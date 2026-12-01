@@ -54,8 +54,9 @@ environment of the server in two ways:
 
 - They leave out the variables that mark an agent session. These are `AI_AGENT`,
   `CLAUDECODE`, `CLAUDE_PID`, `CLAUDE_EFFORT`, the session variables of Claude Code
-  such as `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `CODEX_SANDBOX`,
-  `CODEX_SANDBOX_NETWORK_DISABLED`, `BBFLOW_DIR`, `BBFLOW_SESSION`, and
+  such as `CLAUDE_CODE_SESSION_ID`, `CODEX_SESSION_ID`, `CODEX_THREAD_ID`,
+  `CODEX_TOOL_CALL_ID`, `CODEX_SANDBOX`, `CODEX_SANDBOX_NETWORK_DISABLED`, `BBFLOW_DIR`,
+  `BBFLOW_SESSION`, and
   `GIT_EDITOR=true`. Without this, Claude Code in a demo session acts as a child
   session and saves no transcript. See `sessionMarkers` in
   [main.go](../../../cmd/bbflow-demo/main.go) for the full list.

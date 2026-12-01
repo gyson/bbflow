@@ -4938,9 +4938,9 @@ CLI versions.
   this check did not read it. `bbflow-demo restart` then refused the instance, which
   had no demo marker.
 - Codex 0.172.0 `codex sandbox -- /usr/bin/env` printed `CODEX_SANDBOX=seatbelt` and
-  `CODEX_SANDBOX_NETWORK_DISABLED=1`. The list of Codex variables comes from this
-  output and from `CODEX_THREAD_ID`, which the `review-loop` skill reads in a Codex
-  session.
+  `CODEX_SANDBOX_NETWORK_DISABLED=1`. A review in a live Codex session found
+  `CODEX_SESSION_ID`, `CODEX_THREAD_ID`, and `CODEX_TOOL_CALL_ID` in its commands. The
+  list of Codex variables comes from these two checks.
 
 ### Checks of release and update
 
