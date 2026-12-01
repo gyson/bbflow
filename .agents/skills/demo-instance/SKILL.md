@@ -52,10 +52,15 @@ The sessions use the regular shell of the user, with its colors and settings. Ea
 session inherits the environment of the server. Thus `start` and `restart` change the
 environment of the server in two ways:
 
-- They leave out the variables of an agent session: `CLAUDECODE`, `AI_AGENT`,
-  `GIT_EDITOR`, and each `CLAUDE_` and `BBFLOW_` variable. Without this, Claude Code in
-  a demo session acts as a child session and saves no transcript. The interactive shell
-  sets the variables of its startup files again.
+- They leave out the variables that mark an agent session. These are `AI_AGENT`,
+  `CLAUDECODE`, `CLAUDE_PID`, `CLAUDE_EFFORT`, the session variables of Claude Code
+  such as `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `CODEX_SANDBOX`,
+  `CODEX_SANDBOX_NETWORK_DISABLED`, `BBFLOW_DIR`, `BBFLOW_SESSION`, and
+  `GIT_EDITOR=true`. Without this, Claude Code in a demo session acts as a child
+  session and saves no transcript. See `sessionMarkers` in
+  [main.go](../../../cmd/bbflow-demo/main.go) for the full list.
+- They keep the other variables, because they can be settings of the user, such as
+  `CLAUDE_CONFIG_DIR` or `GIT_EDITOR=vim`.
 - They set `DISABLE_AUTO_UPDATE=true`. This stops the update question of Oh My Zsh in
   the demo shells. Such a question can take the input of the seed, and a Return can
   accept an update of the user's files.
@@ -206,7 +211,8 @@ A removal of the checkout worktree also discards these files, with no warning. T
   for a second demo at the same time. `bbflow-demo` refuses a symbolic link as `DIR`.
 - `seed` adds data only to a new instance. It refuses an instance with projects,
   sessions, events, saved settings, or files that a new server does not create.
-  `clean` refuses an instance that `seed` did not mark.
+  `clean` and `restart` refuse an instance that `seed` did not mark. `start` works on
+  a new directory, because it stops nothing.
 - `seed` and `clean` lock the instance directory while they run. A second `seed` or
   `clean` then stops at once. The system releases the lock when the process ends, also
   after a crash.

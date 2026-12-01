@@ -113,8 +113,10 @@ executable embeds the web UI, so the deployed binary needs no other files.
 - `cmd/bbflow-demo` is a developer tool for the demo-instance project skill. It adds
   simulated data to a new instance through the same Go client and protocol types as the
   CLI, and removes that instance. It starts and restarts the server with the regular
-  `bbflow server` commands. It leaves out the variables of an agent session, so that
-  the demo sessions do not inherit them. Releases do not include it.
+  `bbflow server` commands. It leaves out the variables that mark an agent session,
+  such as `CLAUDECODE`, `CODEX_THREAD_ID`, and `BBFLOW_DIR`, so that the demo sessions
+  do not inherit them. It keeps the other variables. It restarts only an instance that
+  it seeded. Releases do not include it.
 - [DEVELOPMENT.md](DEVELOPMENT.md) gives the build, check, and release commands.
 
 ### Storage and history package
@@ -4922,6 +4924,24 @@ Two-tab checks verified shared output and stop for all views. Those
 checks do not establish compatibility with real agent approval flows or untested agent
 CLI versions.
 
+- `TestDemo` builds `bbflow` and `bbflow-demo`, then starts, seeds, restarts, and cleans
+  real servers in temporary instances. It starts the demo server with `bbflow-demo
+  start` and synthetic agent variables. It checks that `restart` refuses an instance
+  without the demo marker and that its server keeps its PID.
+- `TestServerEnv` checks the environment of `bbflow-demo start` and `restart`. It
+  removes the session variables of Claude Code, Codex, and bbflow, and `GIT_EDITOR=true`.
+  It keeps `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GIT_EDITOR=vim`, and other variables.
+- A live check started a temporary instance with `bbflow-demo start` from a Claude Code
+  2.1.333 session. It added a synthetic `CLAUDE_CONFIG_DIR`, `GIT_EDITOR=true`, and
+  `CODEX_THREAD_ID`. `ps -E` on the server showed `CLAUDE_CONFIG_DIR` and none of the
+  session variables. macOS `ps` did not show the environment of the session shells, so
+  this check did not read it. `bbflow-demo restart` then refused the instance, which
+  had no demo marker.
+- Codex 0.172.0 `codex sandbox -- /usr/bin/env` printed `CODEX_SANDBOX=seatbelt` and
+  `CODEX_SANDBOX_NETWORK_DISABLED=1`. The list of Codex variables comes from this
+  output and from `CODEX_THREAD_ID`, which the `review-loop` skill reads in a Codex
+  session.
+
 ### Checks of release and update
 
 - Release check fixtures use a fake curl, a synthetic release, and this test binary as
@@ -6314,6 +6334,9 @@ repository, and a folder outside Git, each with a shell session.
   in each view, **View diff** from Files, the Changes header only in Changes, a folder
   outside Git, and an empty browser console. It also checked that a hidden terminal
   stays connected and keeps its size.
+- A headless Chrome check of a demo instance clicked the toolbar icons of Messages,
+  Changes, and Messages again. After each click, only the icon of the shown view had
+  `aria-pressed="true"` and the selected background.
 - Web fixtures check the view switch: one pressed button, the same state as the icons,
   a shell start from **Terminal**, and no switch without a session. They also check
   that a click on a file shows the file view, that **← Back**, a change between Changes
