@@ -139,8 +139,15 @@ export class HomeRows {
 
   constructor(private readonly reads: () => HomeReads | null, private readonly changed: () => void) {}
 
-  // Take the session list and the pushed statuses.
+  // Take the session list and the pushed statuses. The list holds only the most recent
+  // sessions of each group, so a live session can leave it. That session keeps its row
+  // with the data of the earlier list. Its update time does not change after that, so
+  // the row shows no time, as for each session outside the list.
   update(listed: SessionInfo[], statuses: Record<string, string>): void {
+    const held = new Set(listed.map(session => session.id));
+    for (const session of this.listed) {
+      if (!held.has(session.id) && session.id in statuses) this.extra.set(session.id, { ...session, updated: '', viewers: 0 });
+    }
     this.listed = listed;
     this.statuses = statuses;
   }
@@ -235,6 +242,63 @@ export const serverReads = (server: ServerInfo): HomeReads => ({
   terminals: id => call(server, { operation: 'session-terminals', session: id }),
 });
 
+// Return the indexes of a longest run of positions that increase. A position of -1 is
+// not part of the run. The items of the run keep their order, so they need no move.
+export function longestIncreasing(positions: number[]): Set<number> {
+  const length = positions.map(() => 1), before = positions.map(() => -1);
+  let best = -1;
+  positions.forEach((position, index) => {
+    if (position < 0) return;
+    for (let earlier = 0; earlier < index; earlier++) {
+      const other = positions[earlier]!;
+      if (other >= 0 && other < position && length[earlier]! >= length[index]!) {
+        length[index] = length[earlier]! + 1;
+        before[index] = earlier;
+      }
+    }
+    if (best < 0 || length[index]! > length[best]!) best = index;
+  });
+  const run = new Set<number>();
+  for (let index = best; index >= 0; index = before[index]!) run.add(index);
+  return run;
+}
+
+// The contents of one row.
+interface RowModel {
+  id: string; status: 'running' | 'idle'; title: string; place: string;
+  // The time since the latest activity and that activity time, or '' for no time.
+  time: string; updated: string;
+  tip: string;
+  // The latest sent message and its age, or '' for none.
+  last: string; sent: string;
+  unsent: boolean;
+}
+
+// The elements of one row, and the group that holds its button. group is '' while the
+// button is in no group.
+interface RowParts {
+  button: HTMLButtonElement; icon: HTMLElement; title: HTMLElement; time: HTMLElement; place: HTMLElement;
+  message: HTMLElement; words: HTMLElement; sent: HTMLElement; chip: HTMLElement;
+  group: string;
+}
+
+// Give the elements of a row their contents. A part without contents does not show.
+function showRow(parts: RowParts, item: RowModel): void {
+  const write = (node: HTMLElement, text: string) => { if (node.textContent !== text) node.textContent = text; };
+  parts.icon.className = `status-icon ${item.status}`;
+  parts.icon.title = item.tip;
+  write(parts.title, item.title);
+  write(parts.time, item.time);
+  parts.time.hidden = !item.time;
+  parts.time.title = item.time ? `Latest activity: ${new Date(item.updated).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}` : '';
+  write(parts.place, item.place);
+  write(parts.words, item.last);
+  write(parts.sent, item.sent ? `${item.sent} ago` : '');
+  parts.sent.hidden = !item.sent;
+  parts.message.hidden = !item.last;
+  parts.chip.hidden = !item.unsent;
+}
+
 interface Host {
   // Return the reads of the row data, or null while the server is not known.
   reads(): HomeReads | null;
@@ -266,6 +330,10 @@ export class HomeView {
   private off = false;
   private rendered = '';
   private menuProjects = '';
+  // The count and the list of each group. The first render of the rows creates them.
+  private readonly lists: { key: 'running' | 'idle'; count: HTMLElement; list: HTMLElement }[] = [];
+  // The elements of each row, by the ID of its session.
+  private readonly parts = new Map<string, RowParts>();
 
   constructor(private readonly host: Host) {
     // A hidden Home reads nothing, also when a reply arrives after Home hides.
@@ -325,7 +393,7 @@ export class HomeView {
     this.renderMenu();
     const { running, idle } = this.rows.groups();
     const now = Date.now();
-    const row = (session: SessionInfo, status: string) => {
+    const row = (session: SessionInfo, status: 'running' | 'idle'): RowModel => {
       const detail = this.rows.detail(session.id);
       return {
         id: session.id, status,
@@ -353,13 +421,58 @@ export class HomeView {
     this.text.hidden = !model.text;
     // Without a project, ＋ Project takes the place of ＋ New session.
     this.addProject.hidden = model.projects > 0;
-    // New buttons replace the rows. Give the keyboard focus to the new button of the same session.
-    const focused = document.activeElement instanceof HTMLElement && this.groups.contains(document.activeElement) ? document.activeElement.dataset.session : undefined;
-    this.groups.replaceChildren();
     this.groups.hidden = !!model.text;
-    if (model.text) return;
+    if (!this.lists.length) this.createGroups();
+    // A render keeps the button of each session and changes its contents, so that the
+    // main area keeps its scroll position.
+    // The main area is a query container. Safari lays it out in the middle of a style
+    // update that also has changes outside the main area. That layout is without the
+    // rows that moved, and the scroll position does not stay below the shorter contents.
+    // Thus the row changes get a style update of their own: one read of a height before
+    // them and one after them.
+    void this.groups.offsetHeight;
+    const focused = document.activeElement instanceof HTMLElement && this.groups.contains(document.activeElement) ? document.activeElement.dataset.session : undefined;
     const byId = new Map([...running, ...idle].map(session => [session.id, session]));
-    for (const [name, key, rows] of [['Running', 'running', model.running], ['Idle', 'idle', model.idle]] as const) {
+    const group = new Map([...model.running, ...model.idle].map(item => [item.id, item.status]));
+    // Remove the rows that left their group first, so that the other rows do not move.
+    for (const [id, parts] of this.parts) {
+      if (group.get(id) === parts.group) continue;
+      parts.button.remove();
+      if (group.has(id)) parts.group = '';
+      else this.parts.delete(id);
+    }
+    for (const { key, count, list } of this.lists) {
+      const rows = model[key];
+      count.textContent = String(rows.length);
+      // The count of the heading tells that a group has no session.
+      list.hidden = !rows.length;
+      const buttons = rows.map(item => {
+        const parts = this.parts.get(item.id) ?? this.createRow(item.id);
+        parts.group = key;
+        showRow(parts, item);
+        const session = byId.get(item.id)!;
+        parts.button.onclick = () => this.host.open(session);
+        return parts.button;
+      });
+      // Move as few buttons as possible. A button that moves loses the keyboard focus,
+      // and the browser cannot keep the visible rows in place with it.
+      const places = new Map([...list.children].map((button, index) => [button, index]));
+      const kept = longestIncreasing(buttons.map(button => places.get(button) ?? -1));
+      let next: HTMLElement | null = null;
+      for (let index = buttons.length - 1; index >= 0; index--) {
+        const button = buttons[index]!;
+        if (!kept.has(index)) list.insertBefore(button, next);
+        next = button;
+      }
+    }
+    void this.groups.offsetHeight;
+    const button = focused ? this.parts.get(focused)?.button : undefined;
+    if (button && document.activeElement !== button) button.focus({ preventScroll: true });
+  }
+
+  // Create the two groups: a heading with the number of its sessions, and a list.
+  private createGroups(): void {
+    for (const [name, key] of [['Running', 'running'], ['Idle', 'idle']] as const) {
       const section = document.createElement('section');
       section.className = 'home-group';
       const heading = document.createElement('h2');
@@ -369,71 +482,41 @@ export class HomeView {
       label.textContent = name;
       const count = document.createElement('span');
       count.className = 'home-count';
-      count.textContent = String(rows.length);
       heading.append(label, ' ', count);
       section.setAttribute('aria-labelledby', heading.id);
-      section.append(heading);
-      // The count of the heading tells that a group has no session.
-      if (!rows.length) { this.groups.append(section); continue; }
       const list = document.createElement('div');
       list.className = 'home-rows';
-      for (const item of rows) {
-        const button = document.createElement('button');
-        button.className = 'home-row';
-        button.dataset.session = item.id;
-        button.disabled = this.off;
-        const icon = document.createElement('span');
-        icon.className = `status-icon ${item.status}`;
-        icon.title = item.tip;
-        icon.setAttribute('aria-hidden', 'true');
-        const body = document.createElement('span');
-        body.className = 'home-row-body';
-        const top = document.createElement('span');
-        top.className = 'home-row-top';
-        const title = document.createElement('strong');
-        title.textContent = item.title;
-        top.append(title);
-        if (item.time) {
-          const time = document.createElement('span');
-          time.className = 'home-time';
-          time.textContent = item.time;
-          if (item.status === 'idle') time.title = `Latest activity: ${new Date(item.updated).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`;
-          top.append(time);
-        }
-        const place = document.createElement('span');
-        place.className = 'home-place';
-        place.textContent = item.place;
-        body.append(top, place);
-        if (item.last) {
-          const message = document.createElement('span');
-          message.className = 'home-message';
-          const words = document.createElement('span');
-          words.className = 'home-message-text';
-          words.textContent = item.last;
-          message.append(words);
-          if (item.sent) {
-            const sent = document.createElement('span');
-            sent.className = 'home-message-time';
-            sent.textContent = `${item.sent} ago`;
-            message.append(' ', sent);
-          }
-          body.append(message);
-        }
-        if (item.unsent) {
-          const chip = document.createElement('span');
-          chip.className = 'home-chip';
-          chip.textContent = 'Unsent message';
-          body.append(chip);
-        }
-        button.append(icon, body);
-        const session = byId.get(item.id)!;
-        button.onclick = () => this.host.open(session);
-        list.append(button);
-      }
-      section.append(list);
+      section.append(heading, list);
       this.groups.append(section);
+      this.lists.push({ key, count, list });
     }
-    if (focused) [...this.groups.querySelectorAll<HTMLElement>('.home-row')].find(button => button.dataset.session === focused)?.focus({ preventScroll: true });
+  }
+
+  // Create the button of a row, with all of its parts. showRow gives them their contents.
+  private createRow(id: string): RowParts {
+    const part = (tag: string, name: string) => {
+      const node = document.createElement(tag);
+      node.className = name;
+      return node;
+    };
+    const button = document.createElement('button');
+    button.className = 'home-row';
+    button.dataset.session = id;
+    button.disabled = this.off;
+    const icon = part('span', 'status-icon');
+    icon.setAttribute('aria-hidden', 'true');
+    const body = part('span', 'home-row-body'), top = part('span', 'home-row-top');
+    const title = document.createElement('strong'), time = part('span', 'home-time'), place = part('span', 'home-place');
+    const message = part('span', 'home-message'), words = part('span', 'home-message-text'), sent = part('span', 'home-message-time');
+    const chip = part('span', 'home-chip');
+    chip.textContent = 'Unsent message';
+    top.append(title, time);
+    message.append(words, ' ', sent);
+    body.append(top, place, message, chip);
+    button.append(icon, body);
+    const parts = { button, icon, title, time, place, message, words, sent, chip, group: '' };
+    this.parts.set(id, parts);
+    return parts;
   }
 
   // The New session menu has one item for each project, in the order of the sidebar.

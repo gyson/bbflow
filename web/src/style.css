@@ -254,6 +254,8 @@ h1 { margin: 0; font-size: 18px; font-weight: 600; overflow: hidden; text-overfl
 .home-rows { margin-top: 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); overflow: hidden; }
 .home-row { width: 100%; display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border: 0; border-top: 1px solid var(--divider); border-radius: 0; background: transparent; text-align: left; white-space: normal; }
 .home-row:first-child { border-top: 0; }
+/* A row keeps all of its parts. A part without contents is hidden. */
+.home-row [hidden] { display: none; }
 .home-row:hover:not(:disabled) { background: var(--hover); border-color: var(--divider); }
 .home-row:focus-visible { outline-offset: -2px; }
 .home-row > .status-icon { margin-top: 4px; }
