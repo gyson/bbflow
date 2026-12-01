@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { HomeRows, HomeView, elapsedText, homeGroups, homeText, lastMessage, listedSession, placeLine, since, unlisted, unsent } from './dist/home.js';
+import { HomeRows, HomeView, elapsedText, homeGroups, homeText, lastMessage, listedSession, longestIncreasing, placeLine, since, unlisted, unsent } from './dist/home.js';
 
 const session = (id, extra = {}) => ({ id, projectId: 'repo', parentId: '', title: id, autoTitle: '', workspace: '/work/repo', updated: '', status: 'ended', archived: false, pinned: false, viewers: 0, ...extra });
 const ids = groups => ({ running: groups.running.map(item => item.id), idle: groups.idle.map(item => item.id) });
@@ -233,6 +233,22 @@ test('Home reads a live session outside the list, and then the data of its row',
   assert.equal(rows.session('x'), undefined);
 });
 
+test('a live session that leaves the list keeps its row, without the update time', async () => {
+  const { rows, log, take, settled } = fixture();
+  const older = session('b', { status: 'idle', title: 'Older', updated: '2026-11-26T09:00:00Z', viewers: 1 });
+  rows.update([launched('a', 'idle'), older, session('c', { status: 'idle' })], { a: 'idle', b: 'idle' });
+  rows.load();
+  rows.update([launched('a', 'idle')], { a: 'idle', b: 'idle' });
+  assert.deepEqual(rows.groups().idle.map(item => [item.id, item.title, item.updated, item.viewers]), [['a', 'a', '', 0], ['b', 'Older', '', 0]], 'the row shows before a read replies, and a session without a live terminal does not');
+  rows.load();
+  assert.deepEqual(log.slice(9), ['session:b'], 'the row keeps its data, and Home reads the session');
+  take('session', 'b').resolve({ archived: false, pinned: false, id: 'b', projectId: 'repo', title: 'Renamed', workspace: '/w', status: 'idle' });
+  await settled();
+  assert.deepEqual(rows.groups().idle.map(item => item.title), ['a', 'Renamed']);
+  rows.update([], { b: 'idle' });
+  assert.deepEqual(rows.groups().idle.map(item => item.id), ['b'], 'a session that ended does not stay');
+});
+
 test('Home reads nothing while the server is not known', () => {
   const { rows, log, setAvailable } = fixture();
   setAvailable(false);
@@ -281,8 +297,21 @@ test('Home reads the top-level session of a row when no list holds it', async ()
   assert.equal(rows.session('p'), undefined, 'Home forgets the top-level session of a row that left');
 });
 
+test('the longest run of increasing positions tells which rows need no move', () => {
+  const run = positions => [...longestIncreasing(positions)].sort((a, b) => a - b);
+  assert.deepEqual(run([]), []);
+  assert.deepEqual(run([0, 1, 2]), [0, 1, 2]);
+  assert.deepEqual(run([1, 2, 3, 0]), [0, 1, 2], 'the first row moved to the end');
+  assert.deepEqual(run([3, 0, 1, 2]), [1, 2, 3], 'the last row moved to the start');
+  assert.deepEqual(run([-1, 0, -1, 1]), [1, 3], 'a new row is not part of the run');
+  assert.deepEqual(run([-1, -1]), []);
+  assert.deepEqual(run([2, 1, 0]).length, 1);
+});
+
 // A small page for HomeView: the elements that it reads, with their children.
 class Node {
+  // The number of elements that a parent got since the last reset.
+  static inserts = 0;
   constructor(tag = 'div') { this.tagName = tag; }
   hidden = false;
   disabled = false;
@@ -292,10 +321,22 @@ class Node {
   dataset = {};
   attributes = {};
   children = [];
+  parent = null;
   names = new Set();
   classList = { toggle: (name, on) => { if (on) this.names.add(name); else this.names.delete(name); } };
-  append(...nodes) { for (const node of nodes) if (node instanceof Node) this.children.push(node); }
-  replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
+  append(...nodes) { for (const node of nodes) if (node instanceof Node) this.insertBefore(node, null); }
+  insertBefore(node, before) {
+    Node.inserts += 1;
+    node.remove();
+    this.children.splice(before ? this.children.indexOf(before) : this.children.length, 0, node);
+    node.parent = this;
+  }
+  remove() {
+    if (!this.parent) return;
+    this.parent.children.splice(this.parent.children.indexOf(this), 1);
+    this.parent = null;
+  }
+  replaceChildren(...nodes) { for (const child of [...this.children]) child.remove(); this.append(...nodes); }
   setAttribute(key, value) { this.attributes[key] = value; }
   addEventListener() {}
   contains(node) { return node === this || this.children.some(child => child.contains(node)); }
@@ -304,7 +345,8 @@ class Node {
     return this.children.flatMap(child => [...(matches(child) ? [child] : []), ...child.querySelectorAll(selector)]);
   }
   focus() {}
-  get text() { return [this.textContent, ...this.children.map(child => child.text)].filter(Boolean).join(' | '); }
+  // The text that shows. A hidden element shows nothing.
+  get text() { return this.hidden ? '' : [this.textContent, ...this.children.map(child => child.text)].filter(Boolean).join(' | '); }
 }
 
 function page() {
@@ -375,6 +417,43 @@ test('the buttons of Home are off while an action runs, also on new rows', () =>
   assert.deepEqual(rows().map(row => row.disabled), [true, true]);
   view.controls(false);
   assert.deepEqual([$('home-add-project').disabled, $('home-new-open').disabled, ...rows().map(row => row.disabled)], [false, false, false, false]);
+});
+
+test('Home keeps the button of each row when the rows change', async () => {
+  const { view, $, rows, opened, take, settled } = page();
+  const list = (...items) => items.map(([id, status]) => session(id, { status }));
+  view.update(repo, list(['a', 'idle'], ['b', 'idle'], ['c', 'idle']), { a: 'idle', b: 'idle', c: 'idle' });
+  const [a, b, c] = rows();
+  assert.equal($('home-groups').text, 'Running | 0 | Idle | 3 | a | Orbit API | b | Orbit API | c | Orbit API');
+  view.update(repo, list(['a', 'idle'], ['b', 'idle'], ['c', 'idle']), { a: 'idle', b: 'running', c: 'idle' });
+  assert.deepEqual(rows(), [b, a, c], 'a status change moves the button to the other group');
+  assert.equal($('home-groups').text, 'Running | 1 | b | Orbit API | Idle | 2 | a | Orbit API | c | Orbit API');
+  assert.deepEqual([b.children[0].className, a.children[0].className], ['status-icon running', 'status-icon idle']);
+  // The status change replaced the first read of the row. Its reply shows nothing.
+  for (const text of ['The reply of the first read.', 'Run the tests.']) {
+    take('sent', 'b').resolve({ messages: [{ revision: 1, created: '', text, attachments: [], confirmed: true }], more: false });
+    take('draft', 'b').resolve({ draft: { revision: 2, text: 'A saved draft.', attachments: [], pending: false }, attachments: [] });
+    take('terminals', 'b').resolve([]);
+  }
+  await settled();
+  assert.deepEqual(rows(), [b, a, c]);
+  assert.equal(b.text, 'b | Orbit API | Run the tests. | Unsent message', 'new data of a row shows in its button');
+  view.update(repo, list(['a0', 'idle'], ['b', 'idle'], ['c', 'idle']), { a0: 'idle', b: 'idle', c: 'idle' });
+  assert.deepEqual(rows().map(row => row.dataset.session), ['a0', 'b', 'c']);
+  assert.deepEqual(rows().slice(1), [b, c], 'a session that ends removes only its button, and a new session adds one');
+  assert.equal(a.parent, null);
+  b.onclick();
+  assert.deepEqual(opened, ['b']);
+  // One row moves to the end, and one moves to the start. The other rows stay.
+  const item = (id, updated) => session(id, { status: 'idle', updated });
+  const statuses = { a0: 'idle', b: 'idle', c: 'idle' };
+  view.update(repo, [item('a0', '2026-11-26T10:03:00Z'), item('b', '2026-11-26T10:02:00Z'), item('c', '2026-11-26T10:01:00Z')], statuses);
+  for (const [times, order] of [[['', '2026-11-26T10:02:00Z', '2026-11-26T10:01:00Z'], ['b', 'c', 'a0']], [['', '2026-11-26T10:02:00Z', '2026-11-26T10:04:00Z'], ['c', 'b', 'a0']]]) {
+    Node.inserts = 0;
+    view.update(repo, [item('a0', times[0]), item('b', times[1]), item('c', times[2])], statuses);
+    assert.deepEqual(rows().map(row => row.dataset.session), order);
+    assert.equal(Node.inserts, 1, 'only one button moves');
+  }
 });
 
 test('Home shows why the page cannot read the session list, also before the first list', () => {

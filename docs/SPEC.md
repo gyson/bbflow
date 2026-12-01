@@ -1106,6 +1106,8 @@ of its session, and a mark when the session has an unsent message.
   to the other group at once.
 - **Running** sorts its rows by title. **Idle** shows the session with the latest
   activity first. Thus a row keeps its place while its session writes output.
+- A change of the rows keeps the button of each session. Home moves as few buttons as
+  possible. Thus the main area keeps its scroll position.
 - A click on a row opens the session.
 
 #### Rows of Home
@@ -1134,6 +1136,8 @@ its age below.
   [Session list order](#session-list-order).
 - The sidebar list holds only the most recent families of each group. For a live
   session outside that list, Home reads `session-config`.
+- A live session that leaves the sidebar list keeps its row. The row shows the data of
+  that list, without the update time.
 - A row of a sub-session shows the title of its top-level session. When that session
   has no live terminal and the list does not hold it, Home reads `session-config` for
   it. That session does not become a row.
@@ -5159,6 +5163,9 @@ at window widths of 1200, 1600, and 1920 pixels.
   check that a hidden Home starts no read when a reply arrives. They check that the
   buttons are off while an action runs, also on new rows, and the text of an
   unavailable server.
+- Web fixtures check that a live session keeps its row when it leaves the list, before
+  a read replies. They check that a change of the rows keeps the button of each
+  session, and that one row that changes its place moves only its own button.
 - A browser check used a demo instance at widths of 1280 and 390 pixels. It checked the
   two groups, the New session menu, a draft from the menu, and a click on a row. It
   checked **Unsent message** after a saved draft, and the latest message after a send.
@@ -5183,8 +5190,15 @@ at window widths of 1200, 1600, and 1920 pixels.
   **＋ New session**.
 - Safari in an iPhone 18 Pro simulator with iOS 27.2 showed Home of the demo instance
   with the drawer closed. That check only loaded the page.
+- Safari in an iPhone 17 simulator with iOS 27.2 showed Home of a demo instance with 12
+  live sessions in one project. A script scrolled the main area to its end. Output in
+  a terminal then changed the status of a session, four times. The main area stayed at
+  its end after each status change and each list refresh, and Home kept its 12 rows.
+  That check scrolled with a script, not with a finger. It did not use a Home Screen
+  web app.
 - The checks used simulated agents and a mouse. They did not use a phone, touch input,
-  or a real agent CLI. No check used a project with more than five live sessions.
+  or a real agent CLI. Only the scroll check used a project with more than five live
+  sessions.
 
 ### Checks of session families
 
