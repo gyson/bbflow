@@ -233,7 +233,8 @@ folder with a `SKILL.md` file.
   `scripts/wait-for-pr.sh`, and its fixture checks in `review-loop` together.
 - Use `demo-instance` to try a code change in the web UI. It adds simulated projects,
   tools, and sessions to a new instance in `.bbflow-demo/`, separate from user data.
-  The regular `bbflow server` commands run its server. It also removes the demo.
+  It starts its server without the variables of an agent session. It also removes the
+  demo.
 - The `demo-instance` skill runs the developer tool `bin/bbflow-demo` from
   `cmd/bbflow-demo`. Its seed uses the Go types of `internal/protocol`. When a change
   breaks the seed or `TestDemo`, update the seed in the same change. When you change the

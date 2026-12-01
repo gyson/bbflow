@@ -48,13 +48,13 @@ try a code change in the web UI without your own data. It keeps all its files in
 
 ```sh
 make build
-DISABLE_AUTO_UPDATE=true ./bin/bbflow --dir .bbflow-demo server start
+./bin/bbflow-demo start
 ./bin/bbflow-demo seed
 ./bin/bbflow-demo clean
 ```
 
-The regular `server` commands start, restart, and stop the demo server. `seed` adds the
-data one time and prints the URL. `clean` stops the server and removes the folder. The
+`start` and `restart` run the regular `server` commands without the variables of an
+agent session. `seed` adds the data one time and prints the URL. `clean` stops the server and removes the folder. The
 [demo-instance skill](../.agents/skills/demo-instance/SKILL.md) gives the full
 procedure, the simulated data, and the limits. Agents load it as a project skill.
 `bbflow-demo` is a developer tool in `cmd/bbflow-demo`. Releases do not include it.
@@ -110,7 +110,7 @@ To capture the screenshots again, do these steps:
 
    ```sh
    make build
-   DISABLE_AUTO_UPDATE=true ./bin/bbflow --dir /Users/Shared/bbflow-demo server start
+   ./bin/bbflow-demo --dir /Users/Shared/bbflow-demo start
    ./bin/bbflow-demo --dir /Users/Shared/bbflow-demo seed
    ```
 

@@ -109,8 +109,8 @@ func TestDemo(t *testing.T) {
 		}
 	}
 
-	// seed needs a running server.
-	if output, err := execute("bbflow-demo", demo, "seed"); err == nil || !strings.Contains(output, "server start") {
+	// seed needs a running server. Its message names the start command.
+	if output, err := execute("bbflow-demo", demo, "seed"); err == nil || !strings.Contains(output, demo+" start") {
 		t.Fatalf("seed without a server: %v\n%s", err, output)
 	}
 
@@ -123,7 +123,11 @@ func TestDemo(t *testing.T) {
 	git(temporary, "init", "--quiet", fixture)
 	git(fixture, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--quiet", "--allow-empty", "--message", "fixture")
 	write(filepath.Join(fixture, "edit.txt"), "uncommitted\n")
-	pass("bbflow", demo, "server", "start")
+	// start leaves out the variables of an agent session.
+	agent := []string{"CLAUDECODE=1", "CLAUDE_CODE_SESSION_ID=agent", "AI_AGENT=agent", "BBFLOW_SESSION=agent"}
+	if output, err := executeWith(agent, "bbflow-demo", demo, "start"); err != nil {
+		t.Fatalf("bbflow-demo start: %v\n%s", err, output)
+	}
 	if err := os.Mkdir(filepath.Join(demo, "demo"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -219,8 +223,8 @@ func TestDemo(t *testing.T) {
 		}
 	}
 
-	// The regular restart keeps the demo data.
-	pass("bbflow", demo, "server", "restart")
+	// A restart keeps the demo data.
+	pass("bbflow-demo", demo, "restart")
 	expect("SELECT count(*) FROM sessions", "[[9]]")
 	expect("SELECT count(*) FROM runs WHERE status='running'", "[[0]]")
 
@@ -315,5 +319,17 @@ func TestDemo(t *testing.T) {
 	}
 	if err := syscall.Kill(server.PID, 0); !errors.Is(err, syscall.ESRCH) {
 		t.Fatalf("the demo server (PID %d) runs after clean: %v", server.PID, err)
+	}
+}
+
+func TestServerEnv(t *testing.T) {
+	env := []string{
+		"PATH=/usr/bin", "SHELL=/bin/zsh", "HOME=/home/demo", "GIT_DIR=/repo/.git", "DISABLE_AUTO_UPDATE=false",
+		"CLAUDECODE=1", "CLAUDE_CODE_SESSION_ID=agent", "CLAUDE_PID=1", "AI_AGENT=agent", "GIT_EDITOR=true",
+		"BBFLOW_DIR=/real", "BBFLOW_SESSION=agent",
+	}
+	got := strings.Join(serverEnv(env), " ")
+	if want := "PATH=/usr/bin SHELL=/bin/zsh HOME=/home/demo GIT_DIR=/repo/.git DISABLE_AUTO_UPDATE=true"; got != want {
+		t.Fatalf("serverEnv:\n got %s\nwant %s", got, want)
 	}
 }

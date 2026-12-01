@@ -112,7 +112,9 @@ executable embeds the web UI, so the deployed binary needs no other files.
 
 - `cmd/bbflow-demo` is a developer tool for the demo-instance project skill. It adds
   simulated data to a new instance through the same Go client and protocol types as the
-  CLI, and removes that instance. Releases do not include it.
+  CLI, and removes that instance. It starts and restarts the server with the regular
+  `bbflow server` commands. It leaves out the variables of an agent session, so that
+  the demo sessions do not inherit them. Releases do not include it.
 - [DEVELOPMENT.md](DEVELOPMENT.md) gives the build, check, and release commands.
 
 ### Storage and history package

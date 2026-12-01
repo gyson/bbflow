@@ -1,7 +1,8 @@
 // Command bbflow-demo adds simulated projects, tools, and sessions to a new bbflow
-// instance, and removes that demo instance after use. The regular bbflow commands
-// start, restart, and stop its server. It is a developer tool for the demo-instance
-// project skill. It is not a bbflow command and is not released.
+// instance, and removes that demo instance after use. It starts and restarts the demo
+// server with the regular bbflow commands, without the variables of an agent session.
+// The regular bbflow commands stop the server. It is a developer tool for the
+// demo-instance project skill. It is not a bbflow command and is not released.
 //
 // See .agents/skills/demo-instance/SKILL.md for the procedure.
 package main
@@ -24,10 +25,15 @@ import (
 	"bbflow/internal/protocol"
 )
 
-const usage = `Usage: bbflow-demo [--dir DIR] seed|clean [--force]
+const usage = `Usage: bbflow-demo [--dir DIR] start|restart|seed|clean [--force]
 
-  seed   Add the demo data to the running server of a new instance.
-  clean  Stop the server and remove the demo instance directory.
+  start    Start the server of the demo instance.
+  restart  Restart the server of the demo instance. This ends its live terminals.
+  seed     Add the demo data to the running server of a new instance.
+  clean    Stop the server and remove the demo instance directory.
+
+start and restart leave out the variables of an agent session, such as CLAUDECODE and
+BBFLOW_DIR, and set DISABLE_AUTO_UPDATE=true.
 
 DIR is the instance directory, as in "bbflow --dir DIR". The default is .bbflow-demo
 next to the bin folder of this executable. BBFLOW_DIR has no effect.`
@@ -74,6 +80,8 @@ func run(args []string) (err error) {
 	switch {
 	case command == "-h" || command == "--help" || command == "help":
 		fmt.Println(usage)
+	case len(args) == 1 && (command == "start" || command == "restart"):
+		locate(dir).server(command)
 	case len(args) == 1 && command == "seed":
 		locate(dir).seed()
 	case command == "clean" && (len(args) == 1 || len(args) == 2 && args[1] == "--force"):
@@ -158,10 +166,48 @@ func call[T any](target client.Target, request protocol.Request) T {
 	return value
 }
 
+// server runs "bbflow server start" or "bbflow server restart" for the demo instance.
+// Each session inherits the environment of the server, so the command gets serverEnv.
+func (d *demo) server(action string) {
+	if !exists(d.binary) {
+		fail("%s does not exist; run \"make build\" first", d.binary)
+	}
+	command := exec.Command(d.binary, "--dir", d.dir, "server", action)
+	command.Env = serverEnv(os.Environ())
+	command.Stdout, command.Stderr = os.Stdout, os.Stderr
+	if err := command.Run(); err != nil {
+		fail("%s the demo server: %w", action, err)
+	}
+}
+
+// serverEnv returns env without the variables of an agent session, and with
+// DISABLE_AUTO_UPDATE=true. That setting stops the update question of Oh My Zsh, which
+// can take the input of the seed. A demo shell is interactive, so its startup files set
+// their own variables again.
+func serverEnv(env []string) []string {
+	var kept []string
+	for _, variable := range env {
+		name, _, _ := strings.Cut(variable, "=")
+		if !agentVariable(name) && name != "DISABLE_AUTO_UPDATE" {
+			kept = append(kept, variable)
+		}
+	}
+	return append(kept, "DISABLE_AUTO_UPDATE=true")
+}
+
+// agentVariable reports whether an agent session sets the variable for its commands.
+// In a demo session, Claude Code would then act as a child session and save no
+// transcript, Git would commit without an editor, and BBFLOW_DIR would select the real
+// instance of the agent session.
+func agentVariable(name string) bool {
+	return name == "CLAUDECODE" || name == "AI_AGENT" || name == "GIT_EDITOR" ||
+		strings.HasPrefix(name, "CLAUDE_") || strings.HasPrefix(name, "BBFLOW_")
+}
+
 func (d *demo) seed() {
 	info, err := d.target.Health()
 	if err != nil {
-		fail("no bbflow server runs in %s: %w\nStart it first:\n  DISABLE_AUTO_UPDATE=true %s --dir %s server start", d.dir, err, d.binary, d.dir)
+		fail("no bbflow server runs in %s: %w\nStart it first:\n  %s --dir %s start", d.dir, err, filepath.Join(filepath.Dir(d.binary), "bbflow-demo"), d.dir)
 	}
 	d.lock()
 	if exists(d.seeded) {

@@ -9,7 +9,8 @@ argument-hint: seed|clean
 A demo instance is a bbflow instance with simulated data. An agent changes the code,
 then starts a demo. The user opens the URL and tries the change.
 
-- The regular `bbflow server` commands start, restart, and stop the demo server.
+- `bin/bbflow-demo start` and `bin/bbflow-demo restart` start and restart the demo
+  server with the regular `bbflow server` commands.
 - `bin/bbflow-demo seed` adds the simulated data one time.
 - `bin/bbflow-demo clean` stops the server and removes the demo instance.
 
@@ -34,7 +35,7 @@ Run these commands from the repository root.
 2. Start the server in the demo instance directory.
 
    ```sh
-   DISABLE_AUTO_UPDATE=true ./bin/bbflow --dir .bbflow-demo server start
+   ./bin/bbflow-demo start
    ```
 
 3. Add the demo data.
@@ -47,16 +48,24 @@ Run these commands from the repository root.
 5. If you must examine the UI, open the URL of a session in a browser tool.
 6. Give the user the URL, and tell the user which sessions show the change.
 
-The sessions use the regular shell of the user, with its colors and settings.
-`DISABLE_AUTO_UPDATE=true` stops the update question of Oh My Zsh in the demo shells.
-Such a question can take the input of the seed, and a Return can accept an update of
-the user's files. Use it for each start and restart of the demo server. It has no effect
-on the other terminals of the user.
+The sessions use the regular shell of the user, with its colors and settings. Each
+session inherits the environment of the server. Thus `start` and `restart` change the
+environment of the server in two ways:
+
+- They leave out the variables of an agent session: `CLAUDECODE`, `AI_AGENT`,
+  `GIT_EDITOR`, and each `CLAUDE_` and `BBFLOW_` variable. Without this, Claude Code in
+  a demo session acts as a child session and saves no transcript. The interactive shell
+  sets the variables of its startup files again.
+- They set `DISABLE_AUTO_UPDATE=true`. This stops the update question of Oh My Zsh in
+  the demo shells. Such a question can take the input of the seed, and a Return can
+  accept an update of the user's files.
+
+Use `start` and `restart` in place of `bbflow server start` and `bbflow server restart`
+for the demo. They have no effect on the other terminals of the user.
 
 If `seed` stops with a timeout, another startup file of the shell can be the cause. Run
-`clean`. Then start the server with `SHELL=/bin/sh` in place of
-`DISABLE_AUTO_UPDATE=true`, and run `seed` again. Tell the user that the demo shells are
-`/bin/sh`, without colors.
+`clean`. Then run `SHELL=/bin/sh ./bin/bbflow-demo start`, and run `seed` again. Tell
+the user that the demo shells are `/bin/sh`, without colors.
 
 The server adds a menu bar icon on macOS, as a regular start does. Run `clean` before
 you complete the task. That stops the server and removes the icon.
@@ -120,14 +129,13 @@ The Demo agent accepts these commands in its terminal:
 
 ## Use the demo after a code change
 
-Use the regular commands with `--dir .bbflow-demo`. See `docs/COMMANDS.md` for each
-command. After each code change, do these steps:
+After each code change, do these steps:
 
 1. Run `make build`.
 2. Restart the server.
 
    ```sh
-   DISABLE_AUTO_UPDATE=true ./bin/bbflow --dir .bbflow-demo server restart
+   ./bin/bbflow-demo restart
    ```
 
 3. Wait for the open page to reload. The server keeps its port. For more information, see
@@ -137,7 +145,8 @@ A restart ends the live terminals. Their sessions then show as ended. To get a l
 terminal again, use **Continue in new terminal** in the UI, or start a new session. To
 get the initial data again, run `clean`, start the server, and run `seed`.
 
-Other regular commands also work:
+Other regular commands also work with `--dir .bbflow-demo`. See `docs/COMMANDS.md` for
+each command.
 
 ```sh
 ./bin/bbflow --dir .bbflow-demo ui
