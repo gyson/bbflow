@@ -109,8 +109,8 @@ func TestDemo(t *testing.T) {
 		}
 	}
 
-	// seed needs a running server.
-	if output, err := execute("bbflow-demo", demo, "seed"); err == nil || !strings.Contains(output, "server start") {
+	// seed needs a running server. Its message names the start command.
+	if output, err := execute("bbflow-demo", demo, "seed"); err == nil || !strings.Contains(output, demo+" start") {
 		t.Fatalf("seed without a server: %v\n%s", err, output)
 	}
 
@@ -123,7 +123,11 @@ func TestDemo(t *testing.T) {
 	git(temporary, "init", "--quiet", fixture)
 	git(fixture, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--quiet", "--allow-empty", "--message", "fixture")
 	write(filepath.Join(fixture, "edit.txt"), "uncommitted\n")
-	pass("bbflow", demo, "server", "start")
+	// start leaves out the variables of an agent session.
+	agent := []string{"CLAUDECODE=1", "CLAUDE_CODE_SESSION_ID=agent", "AI_AGENT=agent", "CODEX_SESSION_ID=agent", "CODEX_THREAD_ID=agent", "CODEX_TOOL_CALL_ID=agent", "BBFLOW_SESSION=agent"}
+	if output, err := executeWith(agent, "bbflow-demo", demo, "start"); err != nil {
+		t.Fatalf("bbflow-demo start: %v\n%s", err, output)
+	}
 	if err := os.Mkdir(filepath.Join(demo, "demo"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -219,8 +223,8 @@ func TestDemo(t *testing.T) {
 		}
 	}
 
-	// The regular restart keeps the demo data.
-	pass("bbflow", demo, "server", "restart")
+	// A restart keeps the demo data.
+	pass("bbflow-demo", demo, "restart")
 	expect("SELECT count(*) FROM sessions", "[[9]]")
 	expect("SELECT count(*) FROM runs WHERE status='running'", "[[0]]")
 
@@ -235,6 +239,16 @@ func TestDemo(t *testing.T) {
 	}
 	pass("bbflow", other, "tool", "add", "Saved", "saved-tool")
 	refused("saved settings", "bbflow-demo", other, "seed")
+	// restart ends live terminals, so it refuses an instance without the marker. The
+	// server keeps its PID.
+	before, err := client.Target{Dir: other}.Health()
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused("is not a demo instance", "bbflow-demo", other, "restart")
+	if after, err := (client.Target{Dir: other}).Health(); err != nil || after.PID != before.PID {
+		t.Fatalf("a refused restart changed the server: PID %d, then %d: %v", before.PID, after.PID, err)
+	}
 	if exists(filepath.Join(other, "demo")) {
 		t.Fatal("a refused seed wrote demo files")
 	}
@@ -315,5 +329,25 @@ func TestDemo(t *testing.T) {
 	}
 	if err := syscall.Kill(server.PID, 0); !errors.Is(err, syscall.ESRCH) {
 		t.Fatalf("the demo server (PID %d) runs after clean: %v", server.PID, err)
+	}
+}
+
+func TestServerEnv(t *testing.T) {
+	env := []string{
+		"PATH=/usr/bin", "SHELL=/bin/zsh", "GIT_DIR=/repo/.git", "DISABLE_AUTO_UPDATE=false",
+		"CLAUDE_CONFIG_DIR=/home/demo/.claude-work", "CLAUDE_CODE_USE_BEDROCK=1", "CODEX_HOME=/home/demo/.codex",
+		"GIT_EDITOR=vim", "BBFLOW_INSTALL_DIR=/opt/bin",
+		"CLAUDECODE=1", "CLAUDE_CODE_SESSION_ID=agent", "CLAUDE_PID=1", "CLAUDE_EFFORT=high", "AI_AGENT=agent",
+		"CODEX_SESSION_ID=thread", "CODEX_THREAD_ID=thread", "CODEX_TOOL_CALL_ID=call",
+		"CODEX_SANDBOX=seatbelt", "CODEX_SANDBOX_NETWORK_DISABLED=1",
+		"BBFLOW_DIR=/real", "BBFLOW_SESSION=agent",
+	}
+	want := "PATH=/usr/bin SHELL=/bin/zsh GIT_DIR=/repo/.git CLAUDE_CONFIG_DIR=/home/demo/.claude-work CLAUDE_CODE_USE_BEDROCK=1 CODEX_HOME=/home/demo/.codex GIT_EDITOR=vim BBFLOW_INSTALL_DIR=/opt/bin DISABLE_AUTO_UPDATE=true"
+	if got := strings.Join(serverEnv(env), " "); got != want {
+		t.Fatalf("serverEnv:\n got %s\nwant %s", got, want)
+	}
+	// Claude Code sets GIT_EDITOR=true for its commands.
+	if got := strings.Join(serverEnv([]string{"GIT_EDITOR=true"}), " "); got != "DISABLE_AUTO_UPDATE=true" {
+		t.Fatalf("serverEnv kept the GIT_EDITOR of Claude Code: %s", got)
 	}
 }

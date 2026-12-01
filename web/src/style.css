@@ -700,13 +700,13 @@ button.primary.danger-action:hover:not(:disabled) { background: var(--danger); b
   .history-context { flex: none; overflow: visible; padding: 16px; }
   .history-help { padding: 12px 16px; }
 }
-/* The session row holds the session and the workspace pane with its Changes and Terminal tabs.
+/* The session row holds the session and the workspace pane with its views.
    The session keeps its minimum width, so that the terminal keeps about 80 columns. The
    pane becomes narrower first. --pane-width is the preferred width from a drag. */
 #session-row { flex: 1; min-height: 480px; display: flex; min-width: 0; }
 #session-row:not(:has(> #session-view:not([hidden]))) { display: none; }
 #session-row > #session-view { min-width: 740px; }
-#pane-changes[aria-pressed="true"], #pane-files[aria-pressed="true"], #pane-terminal[aria-pressed="true"] { background: var(--selected); border-color: var(--selected-border); }
+.toolbar-icon[aria-controls="workspace-pane"][aria-pressed="true"] { background: var(--selected); border-color: var(--selected-border); }
 #workspace-divider { flex: 0 0 9px; margin: 20px -4px 18px; position: relative; z-index: 1; cursor: col-resize; touch-action: none; user-select: none; }
 #workspace-divider::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 3px; border-radius: 2px; transition: background-color .1s; }
 #workspace-divider:hover::after, #workspace-divider:focus-visible::after, .resizing-diff #workspace-divider::after { background: var(--accent); }

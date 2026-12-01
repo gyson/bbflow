@@ -1,7 +1,8 @@
 // Command bbflow-demo adds simulated projects, tools, and sessions to a new bbflow
-// instance, and removes that demo instance after use. The regular bbflow commands
-// start, restart, and stop its server. It is a developer tool for the demo-instance
-// project skill. It is not a bbflow command and is not released.
+// instance, and removes that demo instance after use. It starts and restarts the demo
+// server with the regular bbflow commands, without the variables of an agent session.
+// The regular bbflow commands stop the server. It is a developer tool for the
+// demo-instance project skill. It is not a bbflow command and is not released.
 //
 // See .agents/skills/demo-instance/SKILL.md for the procedure.
 package main
@@ -24,10 +25,16 @@ import (
 	"bbflow/internal/protocol"
 )
 
-const usage = `Usage: bbflow-demo [--dir DIR] seed|clean [--force]
+const usage = `Usage: bbflow-demo [--dir DIR] start|restart|seed|clean [--force]
 
-  seed   Add the demo data to the running server of a new instance.
-  clean  Stop the server and remove the demo instance directory.
+  start    Start the server of the demo instance.
+  restart  Restart the server of the demo instance. This ends its live terminals.
+  seed     Add the demo data to the running server of a new instance.
+  clean    Stop the server and remove the demo instance directory.
+
+start and restart leave out the variables that mark an agent session, such as
+CLAUDECODE, CODEX_THREAD_ID, and BBFLOW_DIR, and set DISABLE_AUTO_UPDATE=true. restart
+refuses an instance that seed did not mark.
 
 DIR is the instance directory, as in "bbflow --dir DIR". The default is .bbflow-demo
 next to the bin folder of this executable. BBFLOW_DIR has no effect.`
@@ -74,6 +81,8 @@ func run(args []string) (err error) {
 	switch {
 	case command == "-h" || command == "--help" || command == "help":
 		fmt.Println(usage)
+	case len(args) == 1 && (command == "start" || command == "restart"):
+		locate(dir).server(command)
 	case len(args) == 1 && command == "seed":
 		locate(dir).seed()
 	case command == "clean" && (len(args) == 1 || len(args) == 2 && args[1] == "--force"):
@@ -158,10 +167,61 @@ func call[T any](target client.Target, request protocol.Request) T {
 	return value
 }
 
+// server runs "bbflow server start" or "bbflow server restart" for the demo instance.
+// Each session inherits the environment of the server, so the command gets serverEnv.
+// A restart ends the live terminals, so it needs the marker of a demo instance. A start
+// stops nothing, and it comes before the seed writes the marker.
+func (d *demo) server(action string) {
+	if action == "restart" && !exists(d.marker) {
+		fail("%s is not a demo instance; bbflow-demo restarts only an instance that it seeded", d.dir)
+	}
+	if !exists(d.binary) {
+		fail("%s does not exist; run \"make build\" first", d.binary)
+	}
+	command := exec.Command(d.binary, "--dir", d.dir, "server", action)
+	command.Env = serverEnv(os.Environ())
+	command.Stdout, command.Stderr = os.Stdout, os.Stderr
+	if err := command.Run(); err != nil {
+		fail("%s the demo server: %w", action, err)
+	}
+}
+
+// serverEnv returns env without the variables that mark an agent session, and with
+// DISABLE_AUTO_UPDATE=true. That setting stops the update question of Oh My Zsh, which
+// can take the input of the seed. Other variables stay, because they can be settings of
+// the user, such as CLAUDE_CONFIG_DIR or GIT_EDITOR=vim.
+func serverEnv(env []string) []string {
+	var kept []string
+	for _, variable := range env {
+		name, _, _ := strings.Cut(variable, "=")
+		// Claude Code sets GIT_EDITOR=true, so that Git does not wait for an editor.
+		if !sessionMarkers[name] && name != "DISABLE_AUTO_UPDATE" && variable != "GIT_EDITOR=true" {
+			kept = append(kept, variable)
+		}
+	}
+	return append(kept, "DISABLE_AUTO_UPDATE=true")
+}
+
+// sessionMarkers are the variables that an agent session sets for its commands. They
+// come from Claude Code 2.1.333, Codex 0.172.0, and bbflow. In a demo session, Claude
+// Code would act as a child session of the agent and save no transcript. A command
+// would see the Codex thread or sandbox of the agent, and BBFLOW_DIR would select the
+// real instance of the agent session.
+var sessionMarkers = map[string]bool{
+	"AI_AGENT": true, "CLAUDECODE": true, "CLAUDE_EFFORT": true, "CLAUDE_PID": true,
+	"CLAUDE_CODE_CHILD_NOTES_DIR": true, "CLAUDE_CODE_CHILD_SESSION": true,
+	"CLAUDE_CODE_ENTRYPOINT": true, "CLAUDE_CODE_EXECPATH": true,
+	"CLAUDE_CODE_MESSAGING_SOCKET": true, "CLAUDE_CODE_MESSAGING_TOKEN": true,
+	"CLAUDE_CODE_SESSION_ATTENDED": true, "CLAUDE_CODE_SESSION_ID": true,
+	"CODEX_SESSION_ID": true, "CODEX_THREAD_ID": true, "CODEX_TOOL_CALL_ID": true,
+	"CODEX_SANDBOX": true, "CODEX_SANDBOX_NETWORK_DISABLED": true,
+	"BBFLOW_DIR": true, "BBFLOW_SESSION": true,
+}
+
 func (d *demo) seed() {
 	info, err := d.target.Health()
 	if err != nil {
-		fail("no bbflow server runs in %s: %w\nStart it first:\n  DISABLE_AUTO_UPDATE=true %s --dir %s server start", d.dir, err, d.binary, d.dir)
+		fail("no bbflow server runs in %s: %w\nStart it first:\n  %s --dir %s start", d.dir, err, filepath.Join(filepath.Dir(d.binary), "bbflow-demo"), d.dir)
 	}
 	d.lock()
 	if exists(d.seeded) {
