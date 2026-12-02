@@ -60,6 +60,10 @@ INSERT INTO worktrees VALUES('saved','/missing/worktree','/missing/repo','main',
 		// From format 22, a preparation has a permission mode.
 		execSQL(t, db, "UPDATE preparations SET data=json_set(data,'$.permission','')")
 	}
+	if version >= 24 {
+		// From format 24, a preparation has Code Mode.
+		execSQL(t, db, "UPDATE preparations SET data=json_set(data,'$.codeMode',json('false'))")
+	}
 	return path, db
 }
 
@@ -99,13 +103,17 @@ func snapshotDatabase(t *testing.T, db *sql.DB) map[string][][]any {
 	for _, query := range []string{"PRAGMA user_version", "SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY name"} {
 		result[query] = sqlRows(t, db, query)
 	}
-	for _, table := range sqlRows(t, db, "SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name") {
+	for _, table := range sqlRows(t, db, "SELECT name,sql FROM sqlite_schema WHERE type='table' ORDER BY name") {
 		name := table[0].(string)
 		var columns []string
 		for _, column := range sqlRows(t, db, "PRAGMA table_info("+name+")") {
 			columns = append(columns, column[1].(string))
 		}
-		query := "SELECT " + strings.Join(columns, ",") + " FROM " + name + " ORDER BY rowid"
+		order := "rowid"
+		if strings.Contains(table[1].(string), "WITHOUT ROWID") {
+			order = "1,2" // The row log has no rowid. Its first two columns are its key.
+		}
+		query := "SELECT " + strings.Join(columns, ",") + " FROM " + name + " ORDER BY " + order
 		result[query] = sqlRows(t, db, query)
 	}
 	return result
@@ -295,7 +303,7 @@ func inferredType(command string) string {
 }
 
 func TestMigrationsPreserveReleasedArchives(t *testing.T) {
-	for _, version := range []int{3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23} {
+	for _, version := range []int{3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) {
 			path, db := oldDatabase(t, version)
 			before := snapshotDatabase(t, db)
@@ -766,6 +774,59 @@ func TestCodeModeUpgrade(t *testing.T) {
 	}
 }
 
+// A name that migration 25 needs is in use, so the migration fails. The upgrade rolls
+// back and keeps format 24 with its output index.
+func TestRowLogUpgradeRollsBack(t *testing.T) {
+	path, db := oldDatabase(t, 24)
+	execSQL(t, db, "CREATE TABLE terminal_rows (evidence TEXT); INSERT INTO terminal_rows VALUES('keep')")
+	before := snapshotDatabase(t, db)
+	db.Close()
+	if store, err := Open(path); err == nil {
+		store.Close()
+		t.Fatal("accepted a table with the name of the row log")
+	} else if !strings.Contains(err.Error(), "apply history migration 25") {
+		t.Fatal(err)
+	}
+	assertSnapshot(t, rawDatabase(t, path), before, true)
+}
+
+// Migration 25 adds the empty row log and removes the output index. Each earlier run
+// has no row log, so the server builds it. The events keep their bytes and their text.
+func TestRowLogUpgrade(t *testing.T) {
+	path, db := oldDatabase(t, 24)
+	events := sqlRows(t, db, "SELECT seq,session_id,run_id,kind,data,text,created,quiet FROM events ORDER BY seq")
+	db.Close()
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if got := sqlRows(t, store.db, "SELECT seq,session_id,run_id,kind,data,text,created,quiet FROM events ORDER BY seq"); !reflect.DeepEqual(got, events) {
+		t.Fatal("the upgrade changed the events")
+	}
+	if got := sqlRows(t, store.db, "SELECT count(*) FROM terminal_rows"); got[0][0] != int64(0) {
+		t.Fatal("the upgrade added rows", got)
+	}
+	if got := sqlRows(t, store.db, "SELECT count(*), sum(row_log) FROM runs"); got[0][0] == int64(0) || got[0][1] != int64(0) {
+		t.Fatal("an earlier run has a row log", got)
+	}
+	if got := sqlRows(t, store.db, "SELECT name FROM sqlite_schema WHERE type='index' AND tbl_name='events' ORDER BY name"); !reflect.DeepEqual(got, [][]any{{"events_run"}, {"events_session"}, {"events_start_run"}}) {
+		t.Fatal("wrong indexes of the events", got)
+	}
+	runs, err := store.RunsWithoutRows()
+	if err != nil || len(runs) == 0 {
+		t.Fatal("no run waits for its row log", runs, err)
+	}
+	for _, run := range runs {
+		if err = store.ReplaceRows(run.ID, []LoggedRow{{TerminalRow: TerminalRow{Text: "replayed"}, Seq: 1}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if runs, err = store.RunsWithoutRows(); err != nil || len(runs) != 0 {
+		t.Fatal("a run still waits for its row log", runs, err)
+	}
+}
+
 // Migration 18 turns the switch of remote access on only where both values are saved,
 // because only there remote access was on. It keeps the values and the revision.
 func TestRemoteSwitchUpgrade(t *testing.T) {
@@ -826,7 +887,7 @@ func TestUnsupportedDatabasesRemainUnchanged(t *testing.T) {
 }
 
 func TestConcurrentUpgrade(t *testing.T) {
-	for _, version := range []int{3, 6, 7, 8, 9, 11, 12, 17, 18, 19, 20, 21, 23} {
+	for _, version := range []int{3, 6, 7, 8, 9, 11, 12, 17, 18, 19, 20, 21, 23, 24} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) { concurrentUpgrade(t, version) })
 	}
 }
@@ -871,7 +932,7 @@ func TestFormat6IndexUpgradeRollsBackAllIndexes(t *testing.T) {
 	}
 	db = rawDatabase(t, path)
 	assertSnapshot(t, db, before, true)
-	if got := sqlRows(t, db, "SELECT name FROM sqlite_schema WHERE type='index' AND name IN ('events_run','events_output_run')"); len(got) != 0 {
+	if got := sqlRows(t, db, "SELECT name FROM sqlite_schema WHERE type='index' AND name IN ('events_run','events_output_run','events_start_run')"); len(got) != 0 {
 		t.Fatal("partial index migration survived", got)
 	}
 }
@@ -883,7 +944,7 @@ func TestCurrentFormatRequiresRunIndexesWithoutChangingData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	execSQL(t, store.db, "DROP INDEX events_output_run")
+	execSQL(t, store.db, "DROP INDEX events_run")
 	before := snapshotDatabase(t, store.db)
 	store.Close()
 	if store, err = Open(path); err == nil {

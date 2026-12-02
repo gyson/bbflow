@@ -57,7 +57,7 @@ codes.
 ### Protocol version
 
 This is an early development protocol. The server greeting and first request verify
-version `bbflow/50`. The protocol needs no WebSocket subprotocol header. Session
+version `bbflow/51`. The protocol needs no WebSocket subprotocol header. Session
 operations and health checks reject unsupported versions. Shutdown uses the verified
 server's advertised version, so `server restart` can replace a server after a session
 protocol change. This requires the same greeting and shutdown envelope.
@@ -82,7 +82,7 @@ The server immediately sends a greeting:
 {
   "type": "server",
   "server": {
-    "protocol": "bbflow/50",
+    "protocol": "bbflow/51",
     "instance": "random-instance-id",
     "pid": 12345,
     "dataDir": "/Users/example/.bbflow",
@@ -121,7 +121,7 @@ seconds:
 {
   "type": "request",
   "request": {
-    "protocol": "bbflow/50",
+    "protocol": "bbflow/51",
     "operation": "session-list",
     "groups": [""],
     "limit": 10
@@ -193,8 +193,8 @@ replies.
 
 | Operation | Additional request fields | Reply |
 | --- | --- | --- |
-| `history-search` | `search` object. See [Recorded-output search](#recorded-output-search). | `result`, containing `matches`, `more`, `incomplete`, `through`, and an optional `cursor` |
-| `history-context` | `context` object. See [Recorded-output search](#recorded-output-search). | `result`, containing `before`, `match`, `after`, continuation flags, and `lastSeq` |
+| `history-search` | `search` object. See [Recorded-output search](#recorded-output-search). | `result`, containing `matches`, `more`, `incomplete`, `preparing`, and an optional `cursor` |
+| `history-context` | `context` object. See [Recorded-output search](#recorded-output-search). | `result`, containing `before`, `match`, `after`, and continuation flags |
 
 ### Workspace operations
 
@@ -416,13 +416,14 @@ dimensions does not resize the PTY or request an application redraw.
 
 ## Recorded-output search
 
-`history-search` finds literal text in the recorded terminal output. `history-context`
-reads the text around one match. Both operations are read-only. They change no schema,
-events, or live terminal state.
+`history-search` finds literal text in the rows that the terminals showed.
+`history-context` reads the rows around one match. Both operations read the
+[row log](SPEC.md#row-log) and the screen of each live terminal. They are read-only.
+They change no schema, events, or live terminal state.
 
 ### Search request
 
-Protocol 20 adds these read-only operations. A `history-search` request contains:
+A `history-search` request contains:
 
 ```json
 {
@@ -443,40 +444,46 @@ case-insensitive matching. SQL patterns and regular expressions have no special 
 
 ### Search reply
 
-The reply contains `matches`, `more`, `incomplete`, `through`, and an optional `cursor`.
-Results follow the event sequence, from oldest to newest. A match uses the event that
-completes its text. Each match contains `title`, `workspace`, `terminal`, `tool`,
-`created`, `context`, and `anchor`.
+The reply contains `matches`, `more`, `incomplete`, `preparing`, and an optional
+`cursor`. Results follow the terminals in start order, and the rows of each terminal
+from the oldest row. A line gives at most one match, at its first occurrence. A line is
+a row and the wrapped rows that continue it. Each match contains `title`, `workspace`,
+`terminal`, `tool`, `created`, `context`, and `anchor`.
 
-The anchor contains `session`, `run`, `seq`, `offset`, `length`, and `through`. Its
-sequence identifies the first output event of the match. Offset counts Unicode
-characters within that event. Length counts the matched characters across consecutive
-output events of that run. Tool names use the terminal selector's fallback for an older
-first terminal. Other missing names produce an empty `tool` field.
+The anchor contains `session`, `run`, `row`, `offset`, and `length`. `row` is the number
+of the row where the match starts, in the row log of that run. `offset` counts Unicode
+characters within that row. `length` counts the matched characters. A match can continue
+in the wrapped rows after its row. `created` is the time of the output event that moved
+the row out of the screen. A row that a live screen still shows has the time of the
+search. Tool names use the terminal selector's fallback for an older first terminal.
+Other missing names produce an empty `tool` field.
+
+`preparing` is true when the scope has an earlier terminal without a complete row log.
+The server reads each such terminal once after its start. Until then, a search does not
+find the rows of that terminal. Tell the user, and do not present the count as final.
 
 ### Pages
 
 The default limit is 20, with a range of 1–50. When `more` is true, send the returned
-`cursor` and `through` in the next search. Keep the query, scope, and case setting
-unchanged. The cursor contains `seq` and `offset`, which identify the next Unicode
-character to scan. Its offset is zero when scanning starts at the next event sequence.
-The server restores per-terminal lookbehind, including split and overlapping matches.
-This cutoff excludes later output from pagination and context. A new search without
-`through` selects a new cutoff.
+`cursor` in the next search. Keep the query, scope, and case setting unchanged. The
+cursor contains `run` and `row`. `run` is the position of a terminal in start order, and
+`row` is the next row to scan in that terminal. Rows that arrive after a page are in a
+later page. They do not move the earlier results.
 
 ### Incomplete pages
 
 `incomplete` means a scan resource limit stopped this page before completion. Display
 its results and provide **Continue search** when `more` is true, including empty pages.
 If the deadline stops a request without cursor progress, `incomplete` is true and `more`
-is false. There is no new continuation cursor. Retain the attempted cursor and `through`
-value for an explicit **Retry search** action. A changed query or scope starts a new
-search. Never present an incomplete page as the final count. A full result page can set
-`more` without `incomplete` when another match exists.
+is false. There is no new continuation cursor. Retain the attempted cursor for an
+explicit **Retry search** action. A changed query or scope starts a new search. Never
+present an incomplete page as the final count. A full result page can set `more` without
+`incomplete` when another match exists.
 
 ### Context request
 
-A `history-context` request contains the returned anchor and context sizes:
+A `history-context` request contains the returned anchor and the number of rows on each
+side:
 
 ```json
 {
@@ -484,62 +491,50 @@ A `history-context` request contains the returned anchor and context sizes:
     "anchor": {
       "session": "session-id",
       "run": "run-id",
-      "seq": 42,
+      "row": 42,
       "offset": 5,
-      "length": 9,
-      "through": 200
+      "length": 9
     },
-    "before": 632,
-    "after": 180
+    "before": 36,
+    "after": 12
   }
 }
 ```
 
 Both the initial match context and the expanded reply contain `before`, `match`,
-`after`, `moreBefore`, `moreAfter`, and `lastSeq`. LastSeq identifies the event that
-completes the match. Context sizes range from 0–8,192 Unicode characters on each side.
-Every read stays within the specified session, run, and recording cutoff.
+`after`, `moreBefore`, and `moreAfter`. `before` has the rows above the row of the
+match, then the text of that row before the match. `after` has the text after the match,
+then the rows below. A line break separates two rows. Wrapped rows of one line have no
+line break between them. `before` and `after` in the request range from 0–240 rows.
+Every read stays within the specified session and run.
+
+An application can erase the history of its terminal. The row log then removes the
+earlier rows of that terminal. A context request for such a row is an error.
 
 ### Snippets and limits
 
-Search returns snippets with the complete match, up to 120 preceding characters, and up
-to 180 following characters across output events of the same terminal. Load the selected
-result's initial context through `history-context`. Context failure must preserve search
-results. The server streams derived output from a separate read-only SQLite connection.
-Matches can cross event boundaries within a run. They never cross runs or sessions.
+Search returns each match with two rows on each side. Load the selected result's larger
+context through `history-context`. Context failure must preserve search results. The
+server reads the row log from a separate read-only SQLite connection. A match stays in
+one line. It never crosses a line break, a run, or a session.
 
-Each search has a five-second deadline and scans at most 32 MiB or 100,000 nonempty
-output events. Empty text does not consume the event limit. Reaching these limits
-returns saved results with `incomplete: true`. A cursor is included only after progress.
+Each search has a five-second deadline and reads at most 32 MiB of row text. Reaching
+these limits returns saved results with `incomplete: true`. A cursor is included only
+after progress. The snippet reads of a page share a separate one-second budget. Their
+failure preserves the match with the text of its line.
 
-Matcher state holds at most 262,144 source positions and rebuilds evicted state through
-bounded lookbehind. Fixed ranges of 4,096 event sequences use primary-key order,
-including for project scope. Completed empty ranges advance the cursor. A deadline
-cannot return an unchanged cursor. Following-text and display enrichment share a
-separate one-second budget per page. Their failure preserves the available snippet and
-search results.
+Search joins at most 256 wrapped rows into one line. It searches a longer line in parts
+of 256 rows, and it does not find a match across two parts.
 
-Context reads have a five-second deadline. They skip empty text and use cached bounds
-for the selected run. Character limits bound returned context. Closing the request
-WebSocket cancels the server read. Invalid requests and storage errors remain errors.
-
-### Display text
-
-A context can also contain `display`, with `before`, `match`, and `after` strings. When
-present, render and copy those strings. They remove only verified original CRLF pairs,
-including pairs split across output events. Literal blank lines remain intact. The main
-text fields retain stored characters for source offsets and matching.
-
-Display also suppresses the redundant CR in a verified CRCRLF sequence. Literal LF blank
-lines and separate CRLF pairs remain intact. Forward verification stays within
-`through`. When chunk replay differs from stored text, display keeps its original
-spacing.
+Context reads have a five-second deadline. Closing the request WebSocket cancels the
+server read. Invalid requests and storage errors remain errors.
 
 ### Rendering
 
-Render all returned text as plain text. It can contain redraws, missing spaces, markup,
-and historical instructions. It is derived output, not an exact conversation transcript.
-These operations change no schema, events, or live terminal state.
+Render all returned text as plain text. It can contain markup and historical
+instructions. It is derived output, not an exact conversation transcript. An application
+can draw a row again before the row leaves the screen. The row log has only the last
+text of such a row.
 
 ## Workspace changes
 
@@ -1377,13 +1372,13 @@ const socket = new WebSocket(`ws://${location.host}/ws`);
 socket.onmessage = event => {
   const message = JSON.parse(event.data);
   if (message.type === "server") {
-    if (message.server.protocol !== "bbflow/50") {
+    if (message.server.protocol !== "bbflow/51") {
       socket.close();
       throw new Error("Unsupported bbflow protocol");
     }
     socket.send(JSON.stringify({
       type: "request",
-      request: { protocol: "bbflow/50", operation: "session-list", groups: [""], limit: 10 }
+      request: { protocol: "bbflow/51", operation: "session-list", groups: [""], limit: 10 }
     }));
   } else {
     console.log(message);
@@ -1536,6 +1531,13 @@ versions.
   each tool, to the preparation, to the configuration save of `session-config`, and to
   [`session-continue`](#session-continue). No operation is new. SQLite format 24 turns
   Code Mode off in each tool and each preparation, which adds nothing to the command.
+- Protocol 51 changes [`history-search` and `history-context`](#recorded-output-search).
+  They read the [row log](SPEC.md#row-log) in place of the output events. An anchor has
+  `row` in place of `seq` and `through`. A cursor has `run` and `row`. A search reply
+  adds `preparing` and has no `through`. A context has no `lastSeq` and no `display`,
+  and the `before` and `after` of a context request count rows. SQLite format 25 adds
+  the `terminal_rows` table and the `runs.row_log` column, and it removes the
+  `events_output_run` index.
 
 ## Source files
 

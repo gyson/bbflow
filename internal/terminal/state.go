@@ -59,6 +59,7 @@ type State struct {
 	history   Cache
 	shown     shown
 	mark      shown // What a view showed at the latest Mark call.
+	rows      rowLog
 }
 
 // shown is a copy of what a view shows after the latest event that ApplyChange compared:
@@ -127,9 +128,12 @@ func (s *State) reset(size protocol.Size) {
 	// that optional protocol to applications in this terminal.
 	s.term.RegisterCsiHandler(xterm.FunctionIdentifier{Prefix: '?', Final: 'u'}, func(*xterm.Params) bool { return true })
 	s.term.OnData(func(data string) { s.responses = append(s.responses, data...) })
+	s.term.RegisterCsiHandler(xterm.FunctionIdentifier{Final: 'J'}, s.eraseRows)
 	s.shown.current = false
 	s.trackBuffer()
 	s.limitHistory()
+	// A new emulator after a panic has no rows. The row log keeps its rows.
+	s.rows.lines, s.rows.next, s.rows.skip = s.term.NormalBuffer().Lines, 0, 0
 }
 
 // Size returns the current size of the terminal.
@@ -178,7 +182,9 @@ func (s *State) resize(cols, rows int) {
 		// rows first, so that the resize allocates no more than widenCells.
 		s.trimHistory(widenCells / cols)
 	}
+	resume := s.beforeReflow()
 	s.term.Resize(cols, rows)
+	resume()
 	s.limitHistory()
 	if narrower {
 		// xterm-go makes the new rows of a reflow at the earlier width. When it makes a
@@ -355,6 +361,7 @@ func (s *State) apply(event history.Event) (responses []byte, err error) {
 		s.term.Write(event.Data)
 	}
 	s.trackBuffer()
+	s.collectRows()
 	s.limitHistory()
 	return s.responses, nil
 }

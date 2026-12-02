@@ -2,18 +2,27 @@ package history
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/ncruces/go-sqlite3"
 )
 
 const (
-	searchBytes  = 32 << 20
-	searchEvents = 100000
-	contextRunes = 8192
-	searchWindow = 4096
+	// searchBytes limits the row text that one page of a search reads.
+	searchBytes = 32 << 20
+	// searchLine limits the wrapped rows that search joins into one line.
+	searchLine = 256
+	// snippetRows is the number of rows on each side of a match in a search result.
+	snippetRows = 2
+	// ContextRows limits the rows on each side of a match in a context read.
+	ContextRows = 240
 )
 
 type SearchFilter struct {
@@ -23,42 +32,35 @@ type SearchFilter struct {
 	Project   string        `json:"project,omitempty"`
 	MatchCase bool          `json:"matchCase"`
 	Limit     int           `json:"limit,omitempty"`
-	Through   int64         `json:"through,omitempty"`
 	Cursor    *SearchCursor `json:"cursor,omitempty"`
 }
 
-// SearchAnchor identifies characters in original event text. Offset counts Unicode
-// characters within one event. Through fixes the recording prefix for later reads.
+// SearchAnchor identifies a match in the row log of one terminal. Row is the row where
+// the match starts. Offset and Length count Unicode characters. A match can continue in
+// the wrapped rows after its row.
 type SearchAnchor struct {
 	Session string `json:"session"`
 	Run     string `json:"run"`
-	Seq     int64  `json:"seq"`
+	Row     int64  `json:"row"`
 	Offset  int    `json:"offset"`
 	Length  int    `json:"length"`
-	Through int64  `json:"through"`
 }
 
+// ContextRequest asks for the rows around a match. Before and After count rows.
 type ContextRequest struct {
 	Anchor SearchAnchor `json:"anchor"`
 	Before int          `json:"before"`
 	After  int          `json:"after"`
 }
 
-type SearchDisplay struct {
-	Before string `json:"before"`
-	Match  string `json:"match"`
-	After  string `json:"after"`
-}
-
+// SearchContext is the text around a match. A line break separates two rows. Wrapped
+// rows of one line have no line break between them.
 type SearchContext struct {
-	Before     string         `json:"before"`
-	Match      string         `json:"match"`
-	After      string         `json:"after"`
-	MoreBefore bool           `json:"moreBefore"`
-	MoreAfter  bool           `json:"moreAfter"`
-	LastSeq    int64          `json:"lastSeq"`
-	Display    *SearchDisplay `json:"display,omitempty"`
-	positions  searchContextPositions
+	Before     string `json:"before"`
+	Match      string `json:"match"`
+	After      string `json:"after"`
+	MoreBefore bool   `json:"moreBefore"`
+	MoreAfter  bool   `json:"moreAfter"`
 }
 
 type SearchHit struct {
@@ -69,29 +71,38 @@ type SearchHit struct {
 	Tool      string        `json:"tool"`
 	Created   string        `json:"created"`
 	Context   SearchContext `json:"context"`
-	last      int64
+	seq       int64
 }
 
-// SearchCursor points to the next character to scan. Offset counts Unicode characters.
+// SearchCursor points to the next row to scan. Run is the position of the terminal in
+// start order.
 type SearchCursor struct {
-	Seq    int64 `json:"seq"`
-	Offset int   `json:"offset"`
+	Run int64 `json:"run"`
+	Row int64 `json:"row"`
 }
 
+// SearchPage is one page of results. Preparing tells that the scope has an earlier
+// terminal without a row log yet, so a later search can find more.
 type SearchPage struct {
 	Matches    []SearchHit   `json:"matches"`
 	More       bool          `json:"more"`
-	Through    int64         `json:"through"`
 	Cursor     *SearchCursor `json:"cursor,omitempty"`
 	Incomplete bool          `json:"incomplete"`
+	Preparing  bool          `json:"preparing"`
 }
 
-// Search uses a separate read-only connection. A cursor resumes at the next character.
-// Bounded lookbehind restores matches that cross page and event boundaries.
-func (s *Store) Search(parent context.Context, filter SearchFilter) (SearchPage, error) {
-	page, err := s.search(parent, filter, 5*time.Second)
+// LiveRows returns the rows that the screen of a live terminal shows and that its row
+// log does not have yet. first is the number that the first of them gets in the log. ok
+// is false for a terminal that is not live.
+type LiveRows func(session, run string) (rows []TerminalRow, first int64, ok bool)
+
+// Search finds text in the row logs. It uses a separate read-only connection. Each
+// terminal gives its rows in order, and a match stays in one line: a row and the wrapped
+// rows that continue it. Each line gives at most one result, at its first match.
+func (s *Store) Search(parent context.Context, filter SearchFilter, live LiveRows) (SearchPage, error) {
+	page, err := s.search(parent, filter, live, 5*time.Second)
 	if err == nil {
-		s.searchSnippets(parent, &page)
+		s.searchSnippets(parent, &page, live)
 	}
 	if parent.Err() != nil {
 		return page, parent.Err()
@@ -99,7 +110,7 @@ func (s *Store) Search(parent context.Context, filter SearchFilter) (SearchPage,
 	return page, err
 }
 
-func (s *Store) search(parent context.Context, filter SearchFilter, timeout time.Duration) (page SearchPage, err error) {
+func (s *Store) search(parent context.Context, filter SearchFilter, live LiveRows, timeout time.Duration) (page SearchPage, err error) {
 	page.Matches = []SearchHit{}
 	if filter.Limit == 0 {
 		filter.Limit = 20
@@ -110,38 +121,33 @@ func (s *Store) search(parent context.Context, filter SearchFilter, timeout time
 	if !utf8.ValidString(filter.Query) || strings.TrimSpace(filter.Query) == "" || utf8.RuneCountInString(filter.Query) > 256 || strings.ContainsRune(filter.Query, 0) {
 		return page, errors.New("search text must contain 1–256 characters without NUL")
 	}
-	if filter.Limit < 1 || filter.Limit > 50 || filter.Through < 0 {
+	if filter.Limit < 1 || filter.Limit > 50 {
 		return page, errors.New("invalid history search page")
 	}
 	next := SearchCursor{}
 	if filter.Cursor != nil {
 		next = *filter.Cursor
-		if filter.Through == 0 || next.Seq <= 0 || next.Seq > filter.Through+1 || next.Offset < 0 {
+		if next.Run < 0 || next.Row < 0 {
 			return page, errors.New("invalid history search cursor")
 		}
 	}
+	initial := next
 	condition := ""
-	args := []any{next.Seq, filter.Through}
+	var scope []any
 	switch filter.Scope {
 	case "session":
 		if filter.Session == "" {
 			return page, errors.New("select a session for history search")
 		}
-		condition = " AND s.id=?"
-		args = append(args, filter.Session)
+		condition, scope = " AND s.id=?", []any{filter.Session}
 	case "project":
 		if filter.Project == "" {
 			return page, errors.New("select a project for history search")
 		}
-		condition = " AND s.project_id=?"
-		args = append(args, filter.Project)
+		condition, scope = " AND s.project_id=?", []any{filter.Project}
 	case "all":
 	default:
 		return page, errors.New("unknown history search scope")
-	}
-	page.Through = filter.Through
-	if next.Seq == 0 {
-		next.Seq = 1
 	}
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
@@ -151,13 +157,10 @@ func (s *Store) search(parent context.Context, filter SearchFilter, timeout time
 			err = parent.Err()
 			return
 		}
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) && page.Through > 0 {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			page.Incomplete, err = true, nil
-			initial := SearchCursor{Seq: 1}
-			if filter.Cursor != nil {
-				initial = *filter.Cursor
-			}
 			page.More = next != initial
+			page.Cursor = nil
 			if page.More {
 				page.Cursor = &next
 			}
@@ -168,196 +171,427 @@ func (s *Store) search(parent context.Context, filter SearchFilter, timeout time
 		return page, err
 	}
 	defer conn.Close()
-	if filter.Through == 0 {
-		stmt, err := searchStatement(conn, "SELECT COALESCE(MAX(seq),0) FROM events")
-		if err != nil {
-			return page, err
-		}
-		if stmt.Step() {
-			filter.Through = stmt.ColumnInt64(0)
-		}
-		err = stmt.Err()
-		stmt.Close()
-		if err != nil {
-			return page, err
-		}
+	stmt, err := searchStatement(conn, `SELECT 1 FROM runs r JOIN sessions s ON s.id=r.session_id
+        WHERE r.row_log<>? AND r.status NOT IN ('starting','running')`+condition+` LIMIT 1`, append([]any{int64(RowLogFormat)}, scope...)...)
+	if err != nil {
+		return page, err
 	}
-	page.Through = filter.Through
+	page.Preparing = stmt.Step()
+	err = stmt.Err()
+	stmt.Close()
+	if err != nil {
+		return page, err
+	}
 	needle := []rune(filter.Query)
 	for i, r := range needle {
 		needle[i] = searchFold(r, filter.MatchCase)
 	}
-	prefix := make([]int, len(needle))
-	for i, j := 1, 0; i < len(needle); i++ {
-		for j > 0 && needle[i] != needle[j] {
-			j = prefix[j-1]
-		}
-		if needle[i] == needle[j] {
-			j++
-		}
-		prefix[i] = j
+	type scopedRun struct {
+		position                      int64
+		id, session, title, workspace string
 	}
-	reader := searchReader{conn: conn, through: page.Through}
-	states := map[string]*searchMatcher{}
-	bytes, events := 0, 0
-	for next.Seq <= page.Through {
-		end := min(page.Through, next.Seq+searchWindow-1)
-		args[0], args[1] = next.Seq, end
-		// Keep events first so project scope cannot sort an entire project before row one.
-		stmt, err := searchStatement(conn, searchEventSQL+condition+` ORDER BY e.seq`, args...)
+	// Read the terminals of the scope first. The rows of one terminal then use their own
+	// statement, and a terminal that starts during the scan does not move the others.
+	stmt, err = searchStatement(conn, `SELECT r.rowid,r.id,r.session_id,COALESCE(NULLIF(s.title,''),s.auto_title),s.workspace
+        FROM runs r JOIN sessions s ON s.id=r.session_id WHERE r.rowid>=?`+condition+` ORDER BY r.rowid`, append([]any{next.Run}, scope...)...)
+	if err != nil {
+		return page, err
+	}
+	var runs []scopedRun
+	for stmt.Step() {
+		runs = append(runs, scopedRun{stmt.ColumnInt64(0), stmt.ColumnText(1), stmt.ColumnText(2), stmt.ColumnText(3), stmt.ColumnText(4)})
+	}
+	err = stmt.Err()
+	stmt.Close()
+	if err != nil {
+		return page, err
+	}
+	reader := searchReader{conn: conn}
+	bytes := 0
+	for _, run := range runs {
+		from := int64(0)
+		if run.position == next.Run {
+			from = next.Row
+		}
+		next = SearchCursor{Run: run.position, Row: from}
+		source := newRowSource(conn, run.session, run.id, live)
+		var line []LoggedRow
+		// match reports the first match of the line. It returns false when the page is full.
+		match := func() (bool, error) {
+			if len(line) == 0 {
+				return true, nil
+			}
+			if err := ctx.Err(); err != nil {
+				return false, err
+			}
+			row, offset := findInLine(line, needle, filter.MatchCase)
+			if row >= 0 {
+				if len(page.Matches) == filter.Limit {
+					page.More, page.Cursor = true, &SearchCursor{Run: run.position, Row: line[0].Row}
+					return false, nil
+				}
+				info, err := reader.run(run.session, run.id)
+				if err != nil {
+					return false, err
+				}
+				hit := SearchHit{
+					Anchor: SearchAnchor{Session: run.session, Run: run.id, Row: line[row].Row, Offset: offset, Length: len(needle)},
+					Title:  run.title, Workspace: run.workspace, Terminal: info.number, Tool: info.tool, seq: line[row].Seq,
+				}
+				hit.Context = lineContext(line, row, offset, len(needle))
+				page.Matches = append(page.Matches, hit)
+			}
+			next.Row = line[len(line)-1].Row + 1
+			line = line[:0]
+			return true, nil
+		}
+		full := false
+		err := source.forward(from, func(row LoggedRow) (bool, error) {
+			if !row.Wrapped || len(line) >= searchLine {
+				if ok, err := match(); !ok || err != nil {
+					full = err == nil
+					return false, err
+				}
+				if bytes > searchBytes {
+					page.More, page.Incomplete, page.Cursor = true, true, &SearchCursor{Run: run.position, Row: row.Row}
+					full = true
+					return false, nil
+				}
+			}
+			bytes += len(row.Text)
+			line = append(line, row)
+			return true, nil
+		})
 		if err != nil {
 			return page, err
 		}
-		// Each range closes before the next range starts, including early returns.
-		rangeErr := func() error {
-			defer stmt.Close()
-			for stmt.Step() {
-				if err := ctx.Err(); err != nil {
-					return err
-				}
-				seq, sid, rid := stmt.ColumnInt64(0), stmt.ColumnText(1), stmt.ColumnText(2)
-				text := []rune(stmt.ColumnText(3))
-				start := 0
-				if seq == next.Seq {
-					start = next.Offset
-				}
-				if start > len(text) {
-					return errors.New("invalid history search cursor offset")
-				}
-				if start == len(text) {
-					next = SearchCursor{Seq: seq + 1}
-					continue
-				}
-				size := len(string(text[start:]))
-				if bytes+size > searchBytes || events == searchEvents {
-					page.More, page.Incomplete, page.Cursor = true, true, &next
-					return errSearchPage
-				}
-				run, err := reader.run(sid, rid)
-				if err != nil {
-					return err
-				}
-				state := states[rid]
-				if state == nil {
-					// Rebuild evicted state from recorded lookbehind when its run returns.
-					if (len(states)+1)*(len(needle)+121) > 262144 {
-						clear(states)
-					}
-					state = &searchMatcher{positions: make([]searchPosition, len(needle)+121)}
-					previous, err := reader.before(sid, rid, seq, start, len(state.positions), run.first)
-					if err != nil {
-						return err
-					}
-					for _, p := range previous {
-						state.push(p, needle, prefix, filter.MatchCase)
-					}
-					states[rid] = state
-				}
-				bytes += size
-				events++
-				for offset := start; offset < len(text); offset++ {
-					if offset%4096 == 0 && ctx.Err() != nil {
-						return ctx.Err()
-					}
-					if state.push(searchPosition{seq, offset, text[offset]}, needle, prefix, filter.MatchCase) {
-						if len(page.Matches) == filter.Limit {
-							page.More, page.Cursor = true, &next
-							return errSearchPage
-						}
-						positions := state.tail(len(needle) + 121)
-						matchStart := len(positions) - len(needle)
-						a := positions[matchStart]
-						before := positions[:matchStart]
-						context := SearchContext{Match: positionText(positions[matchStart:]), LastSeq: seq, MoreBefore: len(before) > 120 || (len(before) > 0 && before[0].seq > run.first)}
-						if len(before) > 120 {
-							before = before[len(before)-120:]
-						}
-						context.Before = positionText(before)
-						context.positions.before = append([]searchPosition(nil), before...)
-						context.positions.match = append([]searchPosition(nil), positions[matchStart:]...)
-						after := text[offset+1:]
-						context.MoreAfter = len(after) > 180 || seq < run.last
-						if len(after) > 180 {
-							after = after[:180]
-						}
-						context.After = string(after)
-						for i, char := range after {
-							context.positions.after = append(context.positions.after, searchPosition{seq, offset + 1 + i, char})
-						}
-						page.Matches = append(page.Matches, SearchHit{
-							Anchor: SearchAnchor{Session: sid, Run: rid, Seq: a.seq, Offset: a.offset, Length: len(needle), Through: page.Through},
-							Title:  run.title, Workspace: run.workspace, Terminal: run.number, Tool: run.tool,
-							Created: stmt.ColumnText(4), Context: context, last: run.last,
-						})
-					}
-					next = SearchCursor{Seq: seq, Offset: offset + 1}
-				}
-				next = SearchCursor{Seq: seq + 1}
-			}
-			return stmt.Err()
-		}()
-		if errors.Is(rangeErr, errSearchPage) {
+		if full {
 			return page, nil
 		}
-		if rangeErr != nil {
-			return page, rangeErr
+		if ok, err := match(); !ok || err != nil {
+			return page, err
 		}
-		// A completed empty range is progress too.
-		next = SearchCursor{Seq: end + 1}
+		next = SearchCursor{Run: run.position + 1}
 	}
 	return page, nil
 }
 
-const searchEventSQL = `SELECT e.seq,e.session_id,e.run_id,e.text,e.created
-            FROM events e CROSS JOIN sessions s CROSS JOIN runs r
-            WHERE s.id=e.session_id AND r.id=e.run_id AND r.session_id=e.session_id
-            AND e.kind='output' AND e.text<>'' AND e.seq>=? AND e.seq<=?`
-
-var errSearchPage = errors.New("history search page complete")
-
-type searchPosition struct {
-	seq    int64
-	offset int
-	char   rune
-}
-type searchMatcher struct {
-	matched, head, count int
-	positions            []searchPosition
-}
-
-func (s *searchMatcher) push(p searchPosition, needle []rune, prefix []int, matchCase bool) bool {
-	s.positions[s.head] = p
-	s.head = (s.head + 1) % len(s.positions)
-	s.count = min(s.count+1, len(s.positions))
-	r := searchFold(p.char, matchCase)
-	for s.matched > 0 && r != needle[s.matched] {
-		s.matched = prefix[s.matched-1]
+// findInLine returns the row and the character offset of the first match in the rows of
+// one line, or -1.
+func findInLine(line []LoggedRow, needle []rune, matchCase bool) (row, offset int) {
+	var text []rune
+	starts := make([]int, len(line))
+	for i, r := range line {
+		starts[i] = len(text)
+		for _, char := range r.Text {
+			text = append(text, searchFold(char, matchCase))
+		}
 	}
-	if r == needle[s.matched] {
-		s.matched++
+	for i := 0; i+len(needle) <= len(text); i++ {
+		if text[i] == needle[0] && slices.Equal(text[i:i+len(needle)], needle) {
+			row = len(starts) - 1
+			for starts[row] > i {
+				row--
+			}
+			return row, i - starts[row]
+		}
 	}
-	if s.matched != len(needle) {
-		return false
-	}
-	s.matched = prefix[len(needle)-1]
-	return true
+	return -1, 0
 }
 
-func (s *searchMatcher) tail(count int) []searchPosition {
-	count = min(count, s.count)
-	result := make([]searchPosition, count)
-	for i := range result {
-		result[i] = s.positions[(s.head-count+i+len(s.positions))%len(s.positions)]
+// lineContext returns the match with the text of its line. A search result has this
+// context when the read of its snippet fails.
+func lineContext(line []LoggedRow, row, offset, length int) SearchContext {
+	var before, rest []rune
+	for i, r := range line {
+		switch {
+		case i < row:
+			before = append(before, []rune(r.Text)...)
+		case i == row:
+			text := []rune(r.Text)
+			before = append(before, text[:offset]...)
+			rest = append(rest, text[offset:]...)
+		default:
+			rest = append(rest, []rune(r.Text)...)
+		}
 	}
-	return result
+	return SearchContext{Before: string(before), Match: string(rest[:length]), After: string(rest[length:])}
 }
 
-func positionText(positions []searchPosition) string {
-	text := make([]rune, len(positions))
-	for i, p := range positions {
-		text[i] = p.char
+// Snippet reads have their own small budget. They cannot discard a search page.
+func (s *Store) searchSnippets(parent context.Context, page *SearchPage, live LiveRows) {
+	if len(page.Matches) == 0 {
+		return
 	}
-	return string(text)
+	ctx, cancel := context.WithTimeout(parent, time.Second)
+	defer cancel()
+	conn, err := s.readConnection(ctx)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	for i := range page.Matches {
+		hit := &page.Matches[i]
+		hit.Created = Now()
+		if stmt, err := searchStatement(conn, "SELECT created FROM events WHERE seq=?", hit.seq); err == nil {
+			if stmt.Step() {
+				hit.Created = stmt.ColumnText(0)
+			}
+			stmt.Close()
+		}
+		source := newRowSource(conn, hit.Anchor.Session, hit.Anchor.Run, live)
+		if text, err := source.context(hit.Anchor, snippetRows, snippetRows); err == nil {
+			hit.Context = text
+		}
+	}
+}
+
+// SearchContext reads the rows around a match.
+func (s *Store) SearchContext(ctx context.Context, request ContextRequest, live LiveRows) (result SearchContext, err error) {
+	a := request.Anchor
+	if a.Session == "" || a.Run == "" || a.Row < 0 || a.Offset < 0 || a.Length < 1 || a.Length > 256 || request.Before < 0 || request.Before > ContextRows || request.After < 0 || request.After > ContextRows {
+		return result, errors.New("invalid history context range")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	conn, err := s.readConnection(ctx)
+	if err != nil {
+		return result, err
+	}
+	defer conn.Close()
+	stmt, err := searchStatement(conn, "SELECT 1 FROM runs WHERE id=? AND session_id=?", a.Run, a.Session)
+	if err != nil {
+		return result, err
+	}
+	found := stmt.Step()
+	err = stmt.Err()
+	stmt.Close()
+	if err != nil {
+		return result, err
+	}
+	if !found {
+		return result, ErrRunNotFound
+	}
+	return newRowSource(conn, a.Session, a.Run, live).context(a, request.Before, request.After)
+}
+
+var errNoMatch = errors.New("history match no longer exists")
+
+// rowSource reads the rows of one terminal: its row log, then the rows that the screen
+// of a live terminal still shows.
+type rowSource struct {
+	conn  *sqlite3.Conn
+	run   string
+	live  []LoggedRow
+	limit int64 // The log gives the rows below this number. The screen gives the others.
+}
+
+func newRowSource(conn *sqlite3.Conn, session, run string, live LiveRows) *rowSource {
+	source := &rowSource{conn: conn, run: run, limit: 1<<63 - 1}
+	if live == nil {
+		return source
+	}
+	// Read the screen first. A row that leaves the screen later is then not read twice.
+	if rows, first, ok := live(session, run); ok {
+		source.limit = first
+		source.live = numbered(first, 0, rows)
+	}
+	return source
+}
+
+// forward gives each row from the row number from, in order, until each returns false.
+func (s *rowSource) forward(from int64, each func(LoggedRow) (bool, error)) error {
+	stmt, err := searchStatement(s.conn, "SELECT row,wrapped,text,seq FROM terminal_rows WHERE run_id=? AND row>=? AND row<? ORDER BY row", s.run, from, s.limit)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for stmt.Step() {
+		row := LoggedRow{TerminalRow: TerminalRow{Text: stmt.ColumnText(2), Wrapped: stmt.ColumnInt(1) != 0}, Row: stmt.ColumnInt64(0), Seq: stmt.ColumnInt64(3)}
+		if ok, err := each(row); !ok || err != nil {
+			return err
+		}
+	}
+	if err = stmt.Err(); err != nil {
+		return err
+	}
+	for _, row := range s.live {
+		if row.Row < from {
+			continue
+		}
+		if ok, err := each(row); !ok || err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// backward returns at most count rows before the row number before, in order.
+func (s *rowSource) backward(before int64, count int) ([]LoggedRow, error) {
+	var rows []LoggedRow
+	for i := len(s.live) - 1; i >= 0 && len(rows) < count; i-- {
+		if s.live[i].Row < before {
+			rows = append(rows, s.live[i])
+		}
+	}
+	if len(rows) < count {
+		stmt, err := searchStatement(s.conn, "SELECT row,wrapped,text,seq FROM terminal_rows WHERE run_id=? AND row<? AND row<? ORDER BY row DESC", s.run, before, s.limit)
+		if err != nil {
+			return nil, err
+		}
+		defer stmt.Close()
+		for len(rows) < count && stmt.Step() {
+			rows = append(rows, LoggedRow{TerminalRow: TerminalRow{Text: stmt.ColumnText(2), Wrapped: stmt.ColumnInt(1) != 0}, Row: stmt.ColumnInt64(0), Seq: stmt.ColumnInt64(3)})
+		}
+		if err = stmt.Err(); err != nil {
+			return nil, err
+		}
+	}
+	slices.Reverse(rows)
+	return rows, nil
+}
+
+// context returns the match of an anchor with at most before rows above its row and
+// after rows below the last row of the match.
+func (s *rowSource) context(a SearchAnchor, before, after int) (result SearchContext, err error) {
+	var match, below []LoggedRow
+	needed := a.Offset + a.Length
+	err = s.forward(a.Row, func(row LoggedRow) (bool, error) {
+		switch {
+		case len(match) == 0 && row.Row != a.Row:
+			return false, errNoMatch
+		case needed > 0:
+			// A match continues only in the wrapped rows of its line.
+			if len(match) > 0 && !row.Wrapped {
+				return false, errNoMatch
+			}
+			match = append(match, row)
+			needed -= utf8.RuneCountInString(row.Text)
+		default:
+			below = append(below, row)
+		}
+		return len(below) <= after, nil
+	})
+	if err != nil {
+		return result, err
+	}
+	if needed > 0 || len(match) == 0 {
+		return result, errNoMatch
+	}
+	above, err := s.backward(a.Row, before+1)
+	if err != nil {
+		return result, err
+	}
+	if len(above) > before {
+		result.MoreBefore = true
+		above = above[1:]
+	}
+	if len(below) > after {
+		result.MoreAfter = true
+		below = below[:after]
+	}
+	var text strings.Builder
+	for i, row := range above {
+		if i > 0 && !row.Wrapped {
+			text.WriteByte('\n')
+		}
+		text.WriteString(row.Text)
+	}
+	if len(above) > 0 && !match[0].Wrapped {
+		text.WriteByte('\n')
+	}
+	var line []rune
+	for _, row := range match {
+		line = append(line, []rune(row.Text)...)
+	}
+	result.Before = text.String() + string(line[:a.Offset])
+	result.Match = string(line[a.Offset : a.Offset+a.Length])
+	text.Reset()
+	text.WriteString(string(line[a.Offset+a.Length:]))
+	for _, row := range below {
+		if !row.Wrapped {
+			text.WriteByte('\n')
+		}
+		text.WriteString(row.Text)
+	}
+	result.After = text.String()
+	return result, nil
+}
+
+type searchRunInfo struct {
+	number int
+	tool   string
+}
+
+type searchReader struct {
+	conn *sqlite3.Conn
+	runs map[string]*searchRunInfo
+}
+
+// run returns the terminal number and the tool of a run. It reads only the runs that
+// have a result.
+func (r *searchReader) run(sid, rid string) (*searchRunInfo, error) {
+	if run := r.runs[rid]; run != nil {
+		return run, nil
+	}
+	stmt, err := searchStatement(r.conn, `SELECT COALESCE(p.data,'{}'),
+        (SELECT count(*) FROM runs prior WHERE prior.session_id=r.session_id AND prior.rowid<=r.rowid)
+        FROM runs r LEFT JOIN preparations p ON p.session_id=r.session_id WHERE r.id=? AND r.session_id=?`, rid, sid)
+	if err != nil {
+		return nil, err
+	}
+	if !stmt.Step() {
+		err = errors.Join(ErrRunNotFound, stmt.Err())
+		stmt.Close()
+		return nil, err
+	}
+	run := &searchRunInfo{number: stmt.ColumnInt(1)}
+	var preparation Preparation
+	json.Unmarshal([]byte(stmt.ColumnText(0)), &preparation)
+	stmt.Close()
+	stmt, err = searchStatement(r.conn, startEventSQL+" ORDER BY seq LIMIT 1", rid, sid)
+	if err != nil {
+		return nil, err
+	}
+	var start []byte
+	if stmt.Step() {
+		start = stmt.ColumnBlob(0, nil)
+	}
+	err = stmt.Err()
+	stmt.Close()
+	if err != nil {
+		return nil, err
+	}
+	run.tool = RunTool(start, run.number == 1, &preparation)
+	if r.runs == nil {
+		r.runs = map[string]*searchRunInfo{}
+	}
+	r.runs[rid] = run
+	return run, nil
+}
+
+const startEventSQL = `SELECT data FROM events WHERE run_id=? AND session_id=? AND kind='start'`
+
+func searchStatement(conn *sqlite3.Conn, sql string, args ...any) (*sqlite3.Stmt, error) {
+	stmt, _, err := conn.Prepare(sql)
+	if err != nil {
+		return nil, err
+	}
+	for i, arg := range args {
+		switch value := arg.(type) {
+		case string:
+			err = stmt.BindText(i+1, value)
+		case int64:
+			err = stmt.BindInt64(i+1, value)
+		default:
+			err = fmt.Errorf("unsupported search parameter %T", value)
+		}
+		if err != nil {
+			stmt.Close()
+			return nil, err
+		}
+	}
+	return stmt, nil
 }
 
 // Simple Unicode folding preserves character offsets. It does not expand characters.

@@ -28,9 +28,9 @@ export function sentText(message: Pick<SentMessage, 'text' | 'attachments'>): st
 
 // The rows without spaces, as one text. An application wraps and indents a message for
 // the terminal width, so the search ignores all spaces and line breaks.
-interface Rows { rows: readonly string[]; text: string; starts: number[] }
+export interface Rows { rows: readonly string[]; text: string; starts: number[] }
 
-function join(rows: readonly string[]): Rows {
+export function joinRows(rows: readonly string[]): Rows {
   const starts: number[] = [];
   let text = '';
   for (const row of rows) {
@@ -42,7 +42,7 @@ function join(rows: readonly string[]): Rows {
 }
 
 // rowAt returns the row that holds the character at offset.
-function rowAt(starts: readonly number[], offset: number): number {
+export function rowAt(starts: readonly number[], offset: number): number {
   let low = 0, high = starts.length - 2;
   while (low < high) {
     const middle = (low + high + 1) >> 1;
@@ -105,7 +105,7 @@ function findLast(joined: Rows, needle: string, limit: number, start: boolean, e
 // The rules for the row start and the row end keep a quote of a message in running text
 // from the search.
 export function locate(rows: readonly string[], messages: readonly string[]): number[] {
-  const joined = join(rows);
+  const joined = joinRows(rows);
   let limit = joined.text.length;
   const found = new Array<number>(messages.length).fill(-1);
   for (let index = messages.length - 1; index >= 0; index--) {

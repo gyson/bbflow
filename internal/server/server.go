@@ -92,6 +92,11 @@ func Serve(ctx context.Context, listener net.Listener, store *history.Store, ver
 			s.checkReleases(ctx)
 		}()
 	}
+	s.jobs.Add(1)
+	go func() {
+		defer s.jobs.Done()
+		s.fillRowLogs(ctx)
+	}()
 	upgrader := websocket.Upgrader{HandshakeTimeout: 5 * time.Second}
 	// The default origin check compares only the host of the Origin. A remote upgrade
 	// needs the complete HTTPS origin of its Host, which remote access admitted.
@@ -353,13 +358,15 @@ func (s *Server) handle(ctx context.Context, conn *protocol.Conn) {
 			s.reply(conn, nil, errors.New("missing history search"))
 			return
 		}
-		s.cancelableRead(ctx, conn, func(ctx context.Context) (any, error) { return s.store.Search(ctx, *request.Search) })
+		s.cancelableRead(ctx, conn, func(ctx context.Context) (any, error) { return s.store.Search(ctx, *request.Search, s.liveRows) })
 	case "history-context":
 		if request.Context == nil {
 			s.reply(conn, nil, errors.New("missing history context"))
 			return
 		}
-		s.cancelableRead(ctx, conn, func(ctx context.Context) (any, error) { return s.store.SearchContext(ctx, *request.Context) })
+		s.cancelableRead(ctx, conn, func(ctx context.Context) (any, error) {
+			return s.store.SearchContext(ctx, *request.Context, s.liveRows)
+		})
 	case "workspace-changes":
 		s.cancelableRead(ctx, conn, func(ctx context.Context) (any, error) { return s.workspaceChanges(ctx, request.Session, request.Diff) })
 	case "workspace-files":

@@ -20,7 +20,7 @@ rules. A "Limits" sub-section gives the limits of one feature.
 | [Terminal runtime](#terminal-runtime) | Launch, recording, signals, exit, and scrollback of a terminal. |
 | [Session views](#session-views) | Shared views, the size owner, frames, and the order of the session list. |
 | [Concurrency and recovery](#concurrency-and-recovery) | Shared workspaces, SQLite access, and recovery after a crash. |
-| [History and storage](#history-and-storage) | The archive, database upgrades, read-only SQL, the storage report, and data handling. |
+| [History and storage](#history-and-storage) | The archive, the row log, database upgrades, read-only SQL, the storage report, and data handling. |
 | [Limitations](#limitations) | The limits that apply to bbflow as a whole. |
 | [Validation](#validation) | The checks of each feature, in the order of the feature sections. |
 
@@ -45,7 +45,7 @@ The Web client section has these features:
 | [Sent messages in the terminal](#sent-messages-in-the-terminal) | The positions of the sent messages in the terminal: the message bar, the marks, the steps, and the jump to another terminal. |
 | [Continue in a new terminal](#continue-in-a-new-terminal) | A new terminal in an ended session, with the handoff folder and prompt. |
 | [Earlier terminals](#earlier-terminals) | The terminal selector and the read-only view of an earlier terminal. |
-| [History search](#history-search) | Search of the recorded terminal output. |
+| [History search](#history-search) | Search of the rows that the terminals showed, and the jump to a result in its terminal. |
 | [Workspace pane](#workspace-pane) | The pane that shows Messages, Changes, Files, or Terminal. |
 | [Changes pane](#changes-pane) | The Changes and Files views, images, the Markdown preview, and the file menu. |
 | [Side terminal](#side-terminal) | An ad hoc shell in the session workspace, without a recording. |
@@ -3631,9 +3631,11 @@ before it can lack the terminal that the server chose.
 
 ### History search
 
-**Search history** finds literal text in the recorded terminal output of one session,
-one project, or all sessions. Each result shows a snippet, and a context pane shows the
-text around it. The search reads the archive only. It does not change a session.
+**Search history** finds literal text in the rows that the terminals of one session, one
+project, or all sessions showed. Each result shows a snippet, and a context pane shows
+the rows around it. **Show in terminal** opens the terminal of a result at its row. The
+search reads the [row log](#row-log) and the screen of each live terminal. It does not
+change a session.
 
 #### Dialog and scope
 
@@ -3658,74 +3660,99 @@ Search matches literal text of 1–256 Unicode characters. It ignores case throu
 Unicode folding unless **Match case** is selected. It does not expand characters or
 normalize Unicode. Wildcards, SQL syntax, and markup have no special meaning.
 
+A match stays in one line. A line is a row and the wrapped rows that continue it, so a
+match can cross the place where the terminal wrapped a long line. A match does not
+cross a line break, a terminal, or a session. Each line gives at most one result, at its
+first match.
+
 The history service uses parameterized SQLite reads on a separate read-only connection.
-It streams existing `output` event text through bounded matching state for each run.
-Matches can cross any number of event boundaries. They never cross terminals or
-sessions. Original events remain unchanged. Format 7 supplies event indexes for
-run-scoped reads. There is no full-text search index.
+It reads the rows of each terminal in order from the row log. For a live terminal, it
+then reads the rows that the screen shows and the log does not have yet. There is no
+full-text search index.
 
 #### Results and pages
 
-Results follow recording order, from oldest to newest. A match uses the event that
-completes its text. Each result identifies its session, terminal number, recorded tool,
-and time. Search and the terminal selector use the same tool-name fallback. For an older
-first terminal without a recorded tool, they use the saved preparation. Other missing
-names appear as **Tool not recorded**. The initial page has at most 20 results. **Show
-more results** appends the next page below them.
+Results follow the terminals in start order, from the oldest. The rows of one terminal
+follow from its oldest row. Each result identifies its session, terminal number,
+recorded tool, and time. The time is the time of the output that moved the row out of
+the screen. A row that a live screen still shows has the time of the search. Search and
+the terminal selector use the same tool-name fallback. For an older first terminal
+without a recorded tool, they use the saved preparation. Other missing names appear as
+**Tool not recorded**. The initial page has at most 20 results. **Show more results**
+appends the next page below them.
 
 The status says **results loaded** while more matches remain. Otherwise, it reports the
-final count and hides that button.
+final count and hides that button. Rows that arrive after a page are in a later page.
+They do not move the earlier results.
+
+The server builds the row log of each earlier terminal once after its start. See
+[Live terminals and replay](#live-terminals-and-replay). While a terminal of the scope
+waits for its log, the status adds **Some earlier terminals are not ready for search
+yet. Search again later.**
 
 #### Scan limits
 
-The first page fixes the highest event sequence. Later pages and context reads use that
-same cutoff, so new output does not move existing results. A new search includes later
-output. Each page scans at most 32 MiB or 100,000 nonempty output events, with a
-five-second deadline. Empty text does not consume the event limit.
-
-Search reads fixed ranges of 4,096 event sequences in primary-key order. Project scope
-cannot sort the whole project before returning its first row. Each completed range
-advances the cursor, including ranges with only empty or out-of-scope events.
+Each page reads at most 32 MiB of row text, with a five-second deadline.
 
 An incomplete scan can continue:
 
 - A bounded scan returns its results, an `incomplete` flag, and a cursor for the next
-  character when progress permits continuation.
+  row when progress permits continuation.
 - The status shows **Search incomplete**, and **Continue search** reads forward from
   that cursor.
 - If the deadline permits no progress, search replaces continuation with **Retry
-  search**. Retry keeps the attempted cursor and fixed recording cutoff.
-- A changed query or scope starts a new search. It preserves the incomplete state and
-  any results. An empty partial page remains incomplete.
-- A later page restores bounded lookbehind per terminal, so split phrases and
-  overlapping matches survive the boundary.
+  search**. Retry keeps the attempted cursor.
+- A changed query or scope starts a new search. An empty partial page remains
+  incomplete.
 - Completed scans report the final count. Caller cancellation stops the request.
 
-The service bounds matcher storage to 262,144 source positions. Evicted state is rebuilt
-from recorded lookbehind. Requests allow at most 50 results. There is no result-offset
-limit or rescan of the whole prefix. Large-archive performance remains unverified.
+Requests allow at most 50 results. There is no result-offset limit or rescan of the
+whole prefix.
 
 #### Snippets and context
 
-- Each result includes a snippet with the complete match, up to 120 preceding
-  characters, and up to 180 following characters across output events of the same
-  terminal.
-- Following-text and display reads share a separate one-second budget per page. A
-  failed snippet read preserves the available text.
-- Selecting a result loads its full initial context separately. A context error
-  preserves the snippet and results.
-- **Show more before** and **Show more after** add 512 characters on their respective
-  side. Each side stops at 8,192 characters with an explicit limit label.
-- Context reads skip empty text and stay within the selected run's output bounds and
-  recording cutoff. They have a five-second timeout.
-- Source references retain session, run, sequence, and character offsets.
+- Each result includes its match with two rows on each side, from the same terminal.
+  The result list shows the text around the match in at most three lines.
+- The snippet reads of a page share a separate one-second budget. A failed snippet read
+  keeps the match with the text of its line.
+- Selecting a result loads 12 rows on each side separately, and the pane scrolls to the
+  match. A context error preserves the snippet and results.
+- **Show more before** and **Show more after** add 24 rows on their respective side.
+  Each side stops at 240 rows with an explicit limit label.
+- Context reads stay within the terminal of the match. They have a five-second timeout.
+- The context has a line break between two rows. Wrapped rows of one line join without
+  a line break.
+- **Source reference** gives the row number, the session, and the run of the match.
+
+#### Show in terminal
+
+**Show in terminal** in the context pane closes the dialog and shows the selected
+result in its terminal.
+
+- When the view shows another terminal or another session, the view first opens the
+  terminal of the result. An earlier terminal shows its saved final screen. The latest
+  terminal of a live session joins its process.
+- In a narrow main area, the view first closes the workspace pane.
+- The view waits until the terminal draws its first frame. Then it searches the text
+  rows of the terminal for the line of the match. The search ignores spaces and line
+  breaks, because the view can have another width than the row log has.
+- The search first looks for the line together with the two lines above it and the two
+  lines below it. Then it looks for the line with the lines below, then with the lines
+  above, and last for the line alone. It takes the last place of the text.
+- The view scrolls to the row of the match and marks that row for a moment.
+- A view that opens a terminal can fit its size after the first frame. The full frame
+  of the new size shows the latest output. When such a frame comes within 2 seconds of
+  the jump, the view scrolls to the row again.
+- When the terminal does not show the row, the view shows the terminal without a jump.
+  An error toast says that the terminal does not show this row.
+- A newer click, another open of the session view, and a step or a jump to a sent
+  message stop a jump that did not scroll yet.
 
 #### Reads and cancellation
 
-Each read caches metadata only for the runs it uses. First and last nonempty output and
-the first start event use direct indexed lookups. Context and lookbehind queries use
-those bounds. Search does not aggregate all events of a session. Terminal lists and
-handoff run bounds use the same run indexes.
+Search reads the terminals of its scope first, then the rows of each terminal through
+the primary key of the row log. It reads the terminal number and the start event only
+for a terminal with a result.
 
 Changing the query or scope, closing the dialog, or selecting another result cancels
 obsolete requests. The client closes their WebSockets. The server cancels their SQLite
@@ -3738,18 +3765,30 @@ execute terminal escapes or interpret HTML or Markdown. **Copy context** copies 
 displayed text. Late replies cannot replace a newer search or a different selected
 result. On narrow screens, the result list appears above the context pane.
 
-Display text removes the second line break only for verified original CRLF pairs. It
-also recognizes pairs split across output events. A verified CRCRLF sequence hides the
-redundant CR. Literal blank lines remain visible. Forward verification respects the
-recording cutoff. Stored derived text and match offsets remain unchanged. Rendering and
-**Copy context** use an optional display representation. If a chunk cannot be
-reconstructed independently, its original spacing remains visible.
+The dialog labels its content as **Derived terminal output**. Input events, unsent
+drafts, and attachment contents are outside this search.
 
-The dialog labels its content as **Derived terminal output**. Search uses recorded text,
-including output no longer present in the final screen or scrollback. Redraws can repeat
-text, and cursor movement can omit spaces. This view is not an exact conversation
-transcript. Input events, unsent drafts, and attachment contents are outside this
-search.
+#### Limits
+
+- Search finds the text that a terminal showed when each row left its screen. It does
+  not find text that the application erased or wrote over before that. See the
+  [limits of the row log](#limits-of-the-row-log).
+- An application that wraps its own text writes separate lines. Search does not find a
+  phrase across two such lines.
+- Search joins at most 256 wrapped rows into one line. It searches a longer line in
+  parts of 256 rows, and it does not find a match across two parts.
+- A long line gives one result, also when it has more matches.
+- A row of a live screen can change after the search. A context read for a row that no
+  longer has the match is an error, and the snippet stays.
+- **Show in terminal** derives the position from the text. It can scroll to another
+  row with the same text. A terminal no longer shows a row that its scrollback dropped,
+  or that the application erased. The context pane still shows that row from the log.
+  See [Terminal scrollback](#terminal-scrollback).
+- A view of an ended terminal shows the saved final screen at its saved size. A view of
+  a live terminal can get a full frame more than 2 seconds after the jump. The view
+  then shows the latest output.
+- Large-archive performance is verified for one archive only. See
+  [Checks of history search](#checks-of-history-search).
 
 ### Workspace pane
 
@@ -4681,25 +4720,107 @@ the selection order. bbflow creates SQLite (`history.sqlite`) under the selected
 directory with private permissions.
 
 The archive stores projects, sessions, runs, settings, preparation choices, worktree
-metadata, and append-only events with stable global sequence numbers. New runs set
+metadata, append-only events with stable global sequence numbers, and the
+[row log](#row-log). New runs set
 `BBFLOW_SESSION` and canonical `BBFLOW_DIR` for CLI retrieval, overriding inherited
 values. `BBFLOW_SESSION` is a value the caller can use in SQL, not an automatic filter.
 No retrieval prompt is automatically added to the agent's conversation. An agent can
 run `bbflow skill` to get the retrieval guide.
 
-Original terminal bytes are authoritative. Derived text strips terminal escapes and
-handles split UTF-8 sequences. This text conversion is not a screen emulator or message
-parser. Redraws can duplicate text.
+Original terminal bytes are authoritative. The `text` of an output event is derived
+text of that event alone. It strips terminal escapes and handles split UTF-8 sequences.
+This text conversion is not a screen emulator or message parser. Redraws can duplicate
+text. The [row log](#row-log) has the rows of the screen without the redraws.
 
-Cursor movement can omit spaces. SQL predicates such as `LIKE` match individual event
-chunks, so phrases spanning chunks may be missed. There is no semantic message search,
-fork ancestry, or inherited history yet.
+In the text of an event, cursor movement can omit spaces. SQL predicates such as `LIKE`
+match individual event chunks, so phrases spanning chunks may be missed. There is no
+semantic message search, fork ancestry, or inherited history yet.
+
+### Row log
+
+The row log holds the text rows that left the screen of each terminal, in the
+`terminal_rows` table. [History search](#history-search) reads it. The log is derived.
+The output events stay the authoritative record, and a replay of them gives the same
+rows.
+
+#### Rows of the log
+
+- The server emulator gives the rows. A row enters the log when it moves from the screen
+  into the scrollback of the normal buffer. An application cannot change a row after
+  that.
+- An application can draw a row again while the screen shows it, for example a status
+  line, a progress bar, or a spinner. The log gets only the last text of such a row.
+- The end of a terminal adds the rows that the screen still shows, without the empty
+  rows at its end.
+- A row is plain text, without styles and without spaces at its end. A row that
+  continues a wrapped line has the `wrapped` flag. A row before a wrapped row keeps its
+  spaces. Thus the rows of one line join to the text of the line.
+- The log keeps a row after the scrollback limit of the terminal drops it.
+- Each row has a number that counts the rows of its run. A number is not used twice.
+- Each row has `seq`, the sequence of the output event that moved it out of the screen.
+  A row from the end of a terminal has the last start, resize, or output event of the
+  run.
+
+#### Erase of the scrollback
+
+An application can erase the scrollback of its terminal (`CSI 3 J`) or reset the
+terminal (`ESC c`). Codex and Antigravity erase the scrollback before they print their
+output again, for example after a change of the width. The log then removes the earlier
+rows of that run, and the row numbers continue. Thus the log has one copy of the output,
+as the terminal has. An erase of the screen alone keeps the log, and so does an erase in
+the alternate screen.
+
+#### Resize and the row log
+
+A resize moves rows between the screen and the scrollback. A change of the width also
+joins or splits wrapped rows. The emulator counts the lines above the first text that
+the log does not have, because a resize keeps the lines. When the top of the screen
+splits a line, it also counts the characters of that line that the log has. Thus a
+resize adds no text twice and drops no text. After such a split, the log can get a row
+with only the last part of a terminal row.
+
+#### Live terminals and replay
+
+- A live terminal adds its rows after the server records each event. An erase and the
+  rows after it are one transaction.
+- `runs.row_log` is the format of the complete row log of a run. It is 0 for a live
+  terminal and for an ended terminal without a complete log. The current format is 1.
+- After its start, the server builds the log of each ended terminal without a complete
+  log, from the oldest. These are the terminals from before format 25, and the terminals
+  that a server stop interrupted. The server serves requests during this work.
+- The replay applies the recorded start, resize, and output events in order to a new
+  emulator. It gives the rows and the row numbers of a live terminal. It skips an event
+  with an unsupported size.
+- The replay reads the events in pages of 64 and releases the database between pages.
+  One transaction replaces the rows of a run and sets `runs.row_log`.
+- A server stop ends the work. The next start continues with the terminals that remain.
+- The replay of one real archive of 1.0 GB, with 116 terminals and 244 MB of output,
+  took about 5 seconds on an Apple silicon laptop. It gave about 152,000 rows with
+  7 MB of text.
+
+#### Limits of the row log
+
+- The log has no text that an application erased or wrote over before the row left the
+  screen. `bbflow query` reads the output events for such text.
+- The log has no row of the alternate screen, except the rows that this screen shows
+  when the terminal ends.
+- A command that erases the scrollback, such as some versions of `clear`, also removes
+  the earlier rows of that terminal from the log.
+- A row has the width of the PTY at the time that it left the screen. An application
+  that prints its output again at another width gives other rows.
+- The scrollback limit can drop the start of a line that the top of the screen splits.
+  After a resize, the log then continues at the next line. A resize that drops rows at
+  the scrollback limit can also skip rows.
+- One event that scrolls more rows than the scrollback keeps loses the rows that the
+  limit dropped.
+- The `text` column of the output events stays. The row log does not replace it for
+  `bbflow query`.
 
 ### Database upgrades
 
 The server upgrades the database by itself at start, in one transaction. A failed
-upgrade changes nothing and stops the start. The current format is 24. Formats 3
-through 24 are supported. Format 3 shipped in v0.0.1.
+upgrade changes nothing and stops the start. The current format is 25. Formats 3
+through 25 are supported. Format 3 shipped in v0.0.1.
 
 #### Upgrade transaction
 
@@ -4715,7 +4836,7 @@ WAL is enabled after the schema transaction commits.
 
 #### Formats
 
-- Empty databases run the format 3 baseline, then migrations 4 through 24. In the same
+- Empty databases run the format 3 baseline, then migrations 4 through 25. In the same
   transaction, a new database sets `worktree` to true in the settings JSON, so new
   installations select **Use worktree** by default. Upgrades keep the saved value.
 - Format 3, shipped in v0.0.1, gains projects and a nullable session project reference.
@@ -4804,7 +4925,11 @@ WAL is enabled after the schema transaction commits.
   preparation, through migration 24. [Code Mode](#code-mode) off adds nothing, so each
   launch submits the same command as before. The order of the tools, the settings
   revision, and the preparation revisions stay.
-- Format 24 opens without running scripts or rewriting history, settings, or metadata.
+- Format 24 gains the empty `terminal_rows` table of the [row log](#row-log) and the
+  `runs.row_log` column through migration 25. Each earlier run gets `row_log` 0, so the
+  server builds its log after the start. The migration removes the index on nonempty
+  output sequences, because search no longer reads it. The events stay unchanged.
+- Format 25 opens without running scripts or rewriting history, settings, or metadata.
 
 #### Preserved data
 
@@ -4887,8 +5012,9 @@ has no `dbstat` table, so the report cannot measure each table or index. SQLite 
 does not record which pages belong to a session. Thus each size for a session, project,
 kind, or day is an estimate: its data and text bytes, plus its event count times the
 average overhead for each event. The average overhead is the used space, less all data
-and text bytes, divided by the event count. The estimates add up to about the used
-space.
+and text bytes, divided by the event count. The used space includes the
+[row log](#row-log), so the overhead has its bytes too. The estimates add up to about
+the used space.
 
 ### Data handling
 
@@ -4901,8 +5027,9 @@ All durable bbflow data is in `history.sqlite`:
 - Session and run metadata.
 - Original terminal input and output blobs.
 - Command and resize events, and interruption notices.
-- Draft revisions, attachment bytes and metadata, and derived text. Reopening SQLite is
-  enough to read this data without transcript sidecars or in-memory caches.
+- Draft revisions, attachment bytes and metadata, derived text, and the row log.
+  Reopening SQLite is enough to read this data without transcript sidecars or in-memory
+  caches.
   `server.json` holds only disposable connection information.
 
 The server log is diagnostic output. Lock files coordinate live processes and do not
@@ -6164,40 +6291,51 @@ agent versions, permission modes, and results.
 
 ### Checks of history search
 
-History search fixtures cover scope, archived sessions, older terminals, literal
-wildcard characters, Unicode folding, split output, overlapping matches, bounded
-context, and fixed pagination cutoffs. Reopen checks preserve original recording bytes.
-A concurrent read check leaves capture writable. Invalid requests and canceled reads
-fail explicitly.
+History search fixtures cover scope, archived sessions, older terminals, terminal
+order, literal wildcard characters, Unicode folding, and **Match case**. They cover a
+match across wrapped rows, no match across two lines, one result for each line, and a
+line with more than 256 wrapped rows. Context fixtures cover the rows on each side, the
+row limits, a match that continues in a wrapped row, and a row that an erase removed.
+Invalid requests and canceled reads fail explicitly.
 
-Limit fixtures cover more than 100,000 empty updates, nonempty-event and byte limits,
-continued scans, split matches at cursors, interleaved terminals, overlaps, and cutoff
-preservation. Query plans verify indexed run bounds and start events without a session
-event scan. Unused-run fixtures keep unrelated oversized metadata outside a search.
+Limit fixtures cover the byte limit with a continued scan, and a deadline that gives no
+unchanged continuation cursor. Query plans verify that row reads use the primary key of
+the row log, and that run reads use the run indexes without a session event scan.
+Unused-run fixtures keep unrelated oversized metadata outside a search. Legacy tool
+fixtures verify the first-terminal fallback. Disconnect fixtures verify cancellation and
+cleanup after a reply.
 
-Legacy tool fixtures verify the first-terminal fallback. Disconnect fixtures verify
-cancellation and cleanup after a reply. Range fixtures verify project ordering without a
-temporary sort and matches across range boundaries. Deadline fixtures reject unchanged
-continuation cursors. Display fixtures preserve original bytes and offsets, CRLF pairs
-across events, and intentional blank lines.
+Live-screen fixtures verify that search reads the rows of the screen after the log, that
+a line can start in the log and end on the screen, and that a row that left the screen
+after the read is not read twice. Another fixture verifies the report of earlier
+terminals without a row log, in the scope only.
 
 Frontend fixtures verify oldest-first page appends, plain-text rendering of markup, and
 explicit scope changes. They verify that the project menu selects **This project**
-without a session. They also verify rejection of stale search and context replies.
+without a session. They also verify rejection of stale search and context replies, the
+row counts of the context requests and their limit, and the status for terminals that
+are not ready. Fixtures for **Show in terminal** verify the line and the nearest lines
+that the dialog gives, and the search of the terminal rows: another width, an indent, a
+line that the terminal shows more than once, and a missing line. Jump fixtures verify a
+result of the shown terminal, an open of another terminal or session, the wait for the
+first frame, a second scroll after a full frame, and each way to stop a jump.
+
 A real temporary server check searches two synthetic shell terminals while the latest
-terminal remains writable. It reads earlier context, archives the session, restarts the
-server, and searches the same recordings again. No real agent CLI is used.
+terminal remains writable. Its second result is on the live screen. It reads the context
+of both results, archives the session, restarts the server, and searches the same
+terminals again. No real agent CLI is used.
 
-A compiled server upgraded an 8.5-million-event synthetic archive from format 6 to 7.
-Search pagination, context, terminal lists, and newest-result reads passed. Reopen
-checks preserved event counts, sequence allocation, and original byte lengths. The
-temporary server was stopped. No user archive or real agent was used.
+A browser check with a demo instance and headless Chrome verified search in all
+sessions, the context rows, and **Show in terminal**. A result of an ended session
+opened that session from another session. A result near the start of a live terminal of
+296 rows scrolled that terminal to its row, also after the full frame of the first fit.
+The browser reported no errors or warnings. The demo was removed after the check.
 
-A browser check with synthetic history verified session, project, and all-session
-scopes. It verified archived results, oldest-first pagination, context expansion, case
-matching, and plain-text rendering of markup. A live synthetic shell remained usable
-after search. The dialog also fit a 390-pixel viewport. The browser reported no errors
-or warnings. The temporary shell and server were stopped after validation.
+A compiled server upgraded a copy of one real archive of 1.0 GB from format 24 to 25.
+The start took about 1 second. The replay of its 116 terminals took about 5 seconds.
+Three searches of all sessions took about 0.1 seconds each. The status line of one tool
+was in about 12,400 output events and in 12 rows of the row log. The copy was removed
+after the check. The archive of the user did not change.
 
 ### Checks of the Changes pane
 
@@ -6730,7 +6868,7 @@ The final display kept its recorded width. This check did not run a real agent C
 
 ### Checks of storage and upgrades
 
-- Frozen schemas from repository history test upgrades from formats 3–23 to format 24
+- Frozen schemas from repository history test upgrades from formats 3–24 to format 25
   and verify that reopen preserves the upgraded data. The format 16 fixture has Codex
   and Code Puppy tools, and the upgrade gives them their types. A blocked preparation
   update rolls back migration 17. The format 17 fixture has both values of remote
@@ -6743,13 +6881,30 @@ The final display kept its recorded width. This check did not run a real agent C
   preparation update rolls back migration 22. Each upgrade adds an empty prompt group
   list and puts each saved prompt at the top level, and a blocked settings update rolls
   back migration 23. Each upgrade turns Code Mode off in each tool and each preparation,
-  and a blocked settings or preparation update rolls back migration 24. Four concurrent
-  opens upgrade a format 19, 20, 21, or 23 archive once.
+  and a blocked settings or preparation update rolls back migration 24. Each upgrade
+  adds the empty row log, leaves each earlier run without a row log, removes the output
+  index, and keeps the events. A table with the name of the row log rolls back migration
+  25. Four concurrent opens upgrade a format 19, 20, 21, 23, or 24 archive once.
 - Fixtures compare original blobs, archive flags, metadata, and event allocation state.
   They test rollback of the entire upgrade after SQL, schema, or foreign-key failures.
   They also cover repeated opens, concurrent upgrades, and unsupported formats.
 - Server subprocess fixtures test migration before queries, interruption recovery, and
   restart without duplicate notices. These checks use temporary synthetic databases.
+- Emulator fixtures of the [row log](#row-log) cover rows that leave the screen, empty
+  rows, styles, and spaces at the end of a row. They cover a status line in a scroll
+  region, a progress bar, and a spinner that the application draws again. They cover
+  wrapped rows, an erase of the scrollback in the same event and in a later event, a
+  full reset, the alternate screen, and an emulator panic. A resize fixture writes 70
+  lines at 10 sizes and verifies that the log and the screen have each line once. A
+  limit fixture verifies the same after the scrollback drops rows.
+- Store fixtures cover appended rows, an erase, row numbers that are not used twice, the
+  complete mark, the replacement of a log, and the list of runs without a log.
+- Server fixtures verify that the log of a live terminal equals the replay of its
+  events, in rows, row numbers, and events. They verify that the log has no frame of a
+  status line, that the end of a terminal adds the rows of the screen, and that an
+  erase keeps one copy of output that the application prints again. Another fixture
+  verifies that the background work replaces the part of a log from an interrupted
+  terminal, and that a stopped server builds no log.
 
 A compiled release binary also passed startup, SQL queries, restart, and shutdown with
 temporary format 3–6 fixtures, running outside the repository. Checks confirmed format

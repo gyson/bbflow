@@ -21,16 +21,56 @@ func searchRun(t *testing.T, s *Store, sid string) *Run {
 	return run
 }
 
-func searchOutput(t *testing.T, s *Store, run *Run, text string) Event {
+// searchRows adds rows to the row log of a run, after its last row. A text that starts
+// with "↩" is a wrapped row, without that mark.
+func searchRows(t *testing.T, s *Store, run *Run, texts ...string) int64 {
 	t.Helper()
-	e, err := s.Append(run.SessionID, run.ID, "output", []byte(text), text)
+	event, err := s.Append(run.SessionID, run.ID, "output", []byte("fixture"), "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return e
+	var first int64
+	if err = s.db.QueryRow("SELECT COALESCE(MAX(row)+1,0) FROM terminal_rows WHERE run_id=?", run.ID).Scan(&first); err != nil {
+		t.Fatal(err)
+	}
+	rows := make([]TerminalRow, len(texts))
+	for i, text := range texts {
+		rest, wrapped := strings.CutPrefix(text, "↩")
+		rows[i] = TerminalRow{Text: rest, Wrapped: wrapped}
+	}
+	if err = s.AppendRows(run.ID, first, event.Seq, rows, false); err != nil {
+		t.Fatal(err)
+	}
+	return first
 }
 
-func TestHistorySearchScopesOldestFirstAndStablePagination(t *testing.T) {
+func searchAll(t *testing.T, s *Store, filter SearchFilter, live LiveRows) []SearchHit {
+	t.Helper()
+	var hits []SearchHit
+	for {
+		page, err := s.Search(context.Background(), filter, live)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hits = append(hits, page.Matches...)
+		if !page.More {
+			return hits
+		}
+		filter.Cursor = page.Cursor
+	}
+}
+
+func hitTexts(hits []SearchHit) []string {
+	texts := []string{}
+	for _, hit := range hits {
+		line := hit.Context.Before[strings.LastIndex(hit.Context.Before, "\n")+1:] + hit.Context.Match
+		after, _, _ := strings.Cut(hit.Context.After, "\n")
+		texts = append(texts, line+after)
+	}
+	return texts
+}
+
+func TestHistorySearchScopesTerminalOrderAndPagination(t *testing.T) {
 	s := testStore(t)
 	project, err := s.CreateProject("Example", t.TempDir())
 	if err != nil {
@@ -46,176 +86,203 @@ func TestHistorySearchScopesOldestFirstAndStablePagination(t *testing.T) {
 	}
 	outside := create(t, s)
 	first := searchRun(t, s, own.ID)
-	a := searchOutput(t, s, first, "migration first")
 	other := searchRun(t, s, sibling.ID)
-	b := searchOutput(t, s, other, "migration sibling")
 	second := searchRun(t, s, own.ID)
-	c := searchOutput(t, s, second, "migration later terminal")
 	foreign := searchRun(t, s, outside.ID)
-	d := searchOutput(t, s, foreign, "migration outside")
+	// The rows arrive in another order than the terminals started.
+	searchRows(t, s, foreign, "migration outside")
+	searchRows(t, s, second, "migration later terminal")
+	searchRows(t, s, other, "migration sibling")
+	searchRows(t, s, first, "migration first", "no match", "migration second row")
 	if _, err = s.db.Exec("UPDATE sessions SET archived=1 WHERE id=?", sibling.ID); err != nil {
 		t.Fatal(err)
 	}
+	ownRows := []string{"migration first", "migration second row", "migration later terminal"}
+	projectRows := []string{"migration first", "migration second row", "migration sibling", "migration later terminal"}
 	for _, test := range []struct {
 		filter SearchFilter
-		want   []int64
+		want   []string
 	}{
-		{SearchFilter{Query: "migration", Session: own.ID}, []int64{a.Seq, c.Seq}},
-		{SearchFilter{Query: "migration", Scope: "project", Project: project.ID}, []int64{a.Seq, b.Seq, c.Seq}},
-		{SearchFilter{Query: "migration", Scope: "all"}, []int64{a.Seq, b.Seq, c.Seq, d.Seq}},
+		{SearchFilter{Query: "migration", Session: own.ID}, ownRows},
+		{SearchFilter{Query: "migration", Scope: "project", Project: project.ID}, projectRows},
+		{SearchFilter{Query: "migration", Scope: "all"}, append(slicesClone(projectRows), "migration outside")},
 	} {
-		page, err := s.Search(context.Background(), test.filter)
+		page, err := s.Search(context.Background(), test.filter, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var got []int64
-		for _, hit := range page.Matches {
-			got = append(got, hit.Anchor.Seq)
-		}
-		if !reflect.DeepEqual(got, test.want) || page.More {
+		if got := hitTexts(page.Matches); !reflect.DeepEqual(got, test.want) || page.More || page.Incomplete {
 			t.Fatal(got, page.More, test.want)
 		}
 	}
 	filter := SearchFilter{Query: "migration", Scope: "all", Limit: 1}
-	page, err := s.Search(context.Background(), filter)
-	if err != nil || len(page.Matches) != 1 || !page.More || page.Matches[0].Anchor.Seq != a.Seq {
+	page, err := s.Search(context.Background(), filter, nil)
+	if err != nil || len(page.Matches) != 1 || !page.More || page.Cursor == nil {
 		t.Fatal(page, err)
 	}
-	searchOutput(t, s, second, "migration after snapshot")
-	filter.Through = page.Through
-	var got []int64
-	for {
-		page, err = s.Search(context.Background(), filter)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, hit := range page.Matches {
-			got = append(got, hit.Anchor.Seq)
-		}
-		if !page.More {
-			break
-		}
-		filter.Cursor = page.Cursor
+	if hit := page.Matches[0]; hit.Tool != "Fixture" || hit.Terminal != 1 || hit.Title != "Own" || hit.Workspace != own.Workspace || hit.Created == "" || hit.Anchor.Run != first.ID {
+		t.Fatal(hit)
 	}
-	if !reflect.DeepEqual(got, []int64{a.Seq, b.Seq, c.Seq, d.Seq}) {
+	// A row after the first page is in a later page, and the earlier results stay.
+	searchRows(t, s, second, "migration after the first page")
+	got := hitTexts(searchAll(t, s, filter, nil))
+	want := []string{"migration first", "migration second row", "migration sibling", "migration later terminal", "migration after the first page", "migration outside"}
+	if !reflect.DeepEqual(got, want) {
 		t.Fatal(got)
 	}
-	if page.Matches[0].Tool != "Fixture" || page.Matches[0].Terminal != 1 {
-		t.Fatal(page.Matches)
+	hits := searchAll(t, s, SearchFilter{Query: "migration", Session: own.ID}, nil)
+	if hits[2].Terminal != 2 || hits[2].Anchor.Run != second.ID {
+		t.Fatal(hits[2])
 	}
 }
 
-func TestHistorySearchCrossesChunksWithUnicodeAndInterleavedRuns(t *testing.T) {
+func slicesClone(values []string) []string { return append([]string{}, values...) }
+
+func TestHistorySearchMatchesInOneLineWithFolding(t *testing.T) {
 	s := testStore(t)
-	own := create(t, s)
-	other := create(t, s)
-	run := searchRun(t, s, own.ID)
-	outside := searchRun(t, s, other.ID)
-	searchOutput(t, s, run, "before ")
-	start := searchOutput(t, s, run, "ca")
-	searchOutput(t, s, outside, "not part of this match")
-	searchOutput(t, s, run, "")
-	end := searchOutput(t, s, run, "fé after 100%_ <script>text</script>")
-	page, err := s.Search(context.Background(), SearchFilter{Query: "CAFÉ", Session: own.ID})
+	session := create(t, s)
+	run := searchRun(t, s, session.ID)
+	// "split phrase" is in two rows of one line. "two lines" is in two lines.
+	searchRows(t, s, run, "start of a split ", "↩phrase in a wrapped line", "two", "lines", "CAFÉ and café", "needle needle")
+	filter := SearchFilter{Query: "split phrase", Session: session.ID}
+	page, err := s.Search(context.Background(), filter, nil)
 	if err != nil || len(page.Matches) != 1 {
 		t.Fatal(page, err)
 	}
 	hit := page.Matches[0]
-	if hit.Anchor.Seq != start.Seq || hit.Context.LastSeq != end.Seq || hit.Context.Match != "café" || hit.Context.Before != "before " || hit.Terminal != 1 {
-		t.Fatal(hit)
+	if hit.Anchor.Row != 0 || hit.Anchor.Offset != 11 || hit.Anchor.Length != 12 || hit.Context.Match != "split phrase" || hit.Context.Before != "start of a " || hit.Context.After != " in a wrapped line\ntwo\nlines" {
+		t.Fatalf("%+v", hit)
 	}
-	for _, text := range []string{"100%_", "<script>", "café after"} {
-		page, err = s.Search(context.Background(), SearchFilter{Query: text, Session: own.ID})
-		if err != nil || len(page.Matches) != 1 {
-			t.Fatal(text, page, err)
-		}
+	filter.Query = "two lines"
+	if hits := searchAll(t, s, filter, nil); len(hits) != 0 {
+		t.Fatal(hits)
 	}
-	page, err = s.Search(context.Background(), SearchFilter{Query: "CAFÉ", Session: own.ID, MatchCase: true})
-	if err != nil || len(page.Matches) != 0 {
-		t.Fatal(page, err)
+	// A match that starts in a wrapped row has the number of that row.
+	filter.Query = "wrapped"
+	hits := searchAll(t, s, filter, nil)
+	if len(hits) != 1 || hits[0].Anchor.Row != 1 || hits[0].Anchor.Offset != 12 || hits[0].Context.Before != "start of a split phrase in a " {
+		t.Fatalf("%+v", hits)
 	}
-	searchOutput(t, s, run, "neverjoin")
-	next := searchRun(t, s, own.ID)
-	searchOutput(t, s, next, "acrossterminals")
-	page, err = s.Search(context.Background(), SearchFilter{Query: "neverjoinacrossterminals", Session: own.ID})
-	if err != nil || len(page.Matches) != 0 {
-		t.Fatal("crossed terminals", page, err)
+	// Simple folding ignores case. Each line gives one result, at its first match.
+	filter.Query = "café"
+	hits = searchAll(t, s, filter, nil)
+	if len(hits) != 1 || hits[0].Context.Match != "CAFÉ" || hits[0].Anchor.Offset != 0 {
+		t.Fatalf("%+v", hits)
 	}
-}
-
-func TestHistorySearchContextBoundsScopeAndSnapshot(t *testing.T) {
-	s := testStore(t)
-	own := create(t, s)
-	run := searchRun(t, s, own.ID)
-	searchOutput(t, s, run, strings.Repeat("你", 1200))
-	searchOutput(t, s, run, "😀needle")
-	searchOutput(t, s, run, strings.Repeat("é", 1200))
-	page, err := s.Search(context.Background(), SearchFilter{Query: "needle", Session: own.ID})
-	if err != nil || len(page.Matches) != 1 {
-		t.Fatal(page, err)
+	filter.MatchCase = true
+	hits = searchAll(t, s, filter, nil)
+	if len(hits) != 1 || hits[0].Context.Match != "café" || hits[0].Anchor.Offset != 9 {
+		t.Fatalf("%+v", hits)
 	}
-	anchor := page.Matches[0].Anchor
-	contextRequest := ContextRequest{Anchor: anchor, Before: 5, After: 7}
-	text, err := s.SearchContext(context.Background(), contextRequest)
-	if err != nil || text.Before != "你你你你😀" || text.Match != "needle" || text.After != strings.Repeat("é", 7) || !text.MoreAfter || !text.MoreBefore {
-		t.Fatal(text, err)
+	filter = SearchFilter{Query: "needle", Session: session.ID}
+	if hits = searchAll(t, s, filter, nil); len(hits) != 1 || hits[0].Anchor.Offset != 0 {
+		t.Fatalf("%+v", hits)
 	}
-	contextRequest.Before, contextRequest.After = 2000, 2000
-	searchOutput(t, s, run, "later output must stay outside context")
-	text, err = s.SearchContext(context.Background(), contextRequest)
-	if err != nil || strings.Contains(text.After, "later") || text.MoreAfter || text.MoreBefore {
-		t.Fatal(text, err)
-	}
-	contextRequest.Anchor.Session = create(t, s).ID
-	if _, err = s.SearchContext(context.Background(), contextRequest); err == nil {
-		t.Fatal("accepted another session's anchor")
-	}
-	contextRequest.Anchor = anchor
-	contextRequest.Anchor.Run = "other"
-	if _, err = s.SearchContext(context.Background(), contextRequest); err == nil {
-		t.Fatal("accepted another terminal's anchor")
-	}
-	contextRequest.Anchor = anchor
-	contextRequest.Before = contextRunes + 1
-	if _, err = s.SearchContext(context.Background(), contextRequest); err == nil {
-		t.Fatal("accepted unbounded context")
+	// Markup and SQL characters are literal text.
+	searchRows(t, s, run, "100% of a_b", "100x of axb")
+	filter.Query = "100% of a_b"
+	if hits = searchAll(t, s, filter, nil); len(hits) != 1 || hits[0].Anchor.Row != 6 {
+		t.Fatalf("%+v", hits)
 	}
 }
 
-func TestHistorySearchOverlapsAndOriginalRecordingsSurviveReopen(t *testing.T) {
+func TestHistorySearchJoinsALimitedNumberOfWrappedRows(t *testing.T) {
 	s := testStore(t)
 	session := create(t, s)
 	run := searchRun(t, s, session.ID)
-	var parser Text
-	for _, raw := range [][]byte{[]byte("\x1b[32mban"), []byte("ana\x1b[0m "), {0xe4, 0xbd}, {0xa0}} {
-		if _, err := s.Append(session.ID, run.ID, "output", raw, parser.Push(raw)); err != nil {
-			t.Fatal(err)
+	rows := []string{"ab"}
+	for range searchLine {
+		rows = append(rows, "↩ab")
+	}
+	rows = append(rows, "↩needle")
+	searchRows(t, s, run, rows...)
+	// The line has more rows than search joins. The match is in its second part.
+	hits := searchAll(t, s, SearchFilter{Query: "needle", Session: session.ID}, nil)
+	if len(hits) != 1 || hits[0].Anchor.Row != searchLine+1 || hits[0].Anchor.Offset != 0 {
+		t.Fatalf("%+v", hits)
+	}
+	// A match across the two parts is not found.
+	if hits = searchAll(t, s, SearchFilter{Query: "abneedle", Session: session.ID}, nil); len(hits) != 1 {
+		t.Fatalf("%+v", hits)
+	}
+	rows = append(rows[:searchLine], "↩ab", "↩needle")
+	other := searchRun(t, s, session.ID)
+	searchRows(t, s, other, rows[1:]...)
+	if hits = searchAll(t, s, SearchFilter{Query: "abneedle", Session: session.ID}, nil); len(hits) != 1 || hits[0].Anchor.Run != run.ID {
+		t.Fatalf("%+v", hits)
+	}
+}
+
+func TestHistorySearchContextRowsAndLimits(t *testing.T) {
+	s := testStore(t)
+	session := create(t, s)
+	run := searchRun(t, s, session.ID)
+	searchRows(t, s, run, "zero", "one", "two wraps ", "↩here", "the needle row", "↩ continues", "six", "seven")
+	other := searchRun(t, s, session.ID)
+	searchRows(t, s, other, "another terminal")
+	anchor := SearchAnchor{Session: session.ID, Run: run.ID, Row: 4, Offset: 4, Length: 6}
+	text, err := s.SearchContext(context.Background(), ContextRequest{Anchor: anchor, Before: 3, After: 1}, nil)
+	// Before and After count rows. A wrapped row counts like each other row.
+	want := SearchContext{Before: "one\ntwo wraps here\nthe ", Match: "needle", After: " row continues", MoreBefore: true, MoreAfter: true}
+	if err != nil || text != want {
+		t.Fatalf("%+v %v", text, err)
+	}
+	// The rows stay in the terminal of the match.
+	text, err = s.SearchContext(context.Background(), ContextRequest{Anchor: anchor, Before: ContextRows, After: ContextRows}, nil)
+	want = SearchContext{Before: "zero\none\ntwo wraps here\nthe ", Match: "needle", After: " row continues\nsix\nseven"}
+	if err != nil || text != want {
+		t.Fatalf("%+v %v", text, err)
+	}
+	text, err = s.SearchContext(context.Background(), ContextRequest{Anchor: anchor}, nil)
+	if err != nil || text != (SearchContext{Before: "the ", Match: "needle", After: " row", MoreBefore: true, MoreAfter: true}) {
+		t.Fatalf("%+v %v", text, err)
+	}
+	// A match can continue in the wrapped rows of its line.
+	across := SearchAnchor{Session: session.ID, Run: run.ID, Row: 4, Offset: 11, Length: 8}
+	text, err = s.SearchContext(context.Background(), ContextRequest{Anchor: across, Before: 1, After: 1}, nil)
+	if err != nil || text != (SearchContext{Before: "here\nthe needle ", Match: "row cont", After: "inues\nsix", MoreBefore: true, MoreAfter: true}) {
+		t.Fatalf("%+v %v", text, err)
+	}
+	for name, request := range map[string]ContextRequest{
+		"a row that the log does not have": {Anchor: SearchAnchor{Session: session.ID, Run: run.ID, Row: 20, Length: 1}},
+		"an offset after the row":          {Anchor: SearchAnchor{Session: session.ID, Run: run.ID, Row: 6, Offset: 3, Length: 1}},
+		"a match across two lines":         {Anchor: SearchAnchor{Session: session.ID, Run: run.ID, Row: 6, Offset: 2, Length: 3}},
+		"another session":                  {Anchor: SearchAnchor{Session: "other", Run: run.ID, Row: 4, Length: 1}},
+		"more rows than the limit":         {Anchor: anchor, Before: ContextRows + 1},
+		"more rows after than the limit":   {Anchor: anchor, After: ContextRows + 1},
+		"a negative row":                   {Anchor: SearchAnchor{Session: session.ID, Run: run.ID, Row: -1, Length: 1}},
+		"no length":                        {Anchor: SearchAnchor{Session: session.ID, Run: run.ID, Row: 4}},
+		"a long match":                     {Anchor: SearchAnchor{Session: session.ID, Run: run.ID, Row: 4, Length: 257}},
+	} {
+		if _, err := s.SearchContext(context.Background(), request, nil); err == nil {
+			t.Fatal("accepted", name)
 		}
 	}
-	before, err := recordedEvents(t, s, session.ID)
-	if err != nil {
+	// An erase of the history removes the rows of the match.
+	if err = s.AppendRows(run.ID, 8, 0, []TerminalRow{{Text: "printed again"}}, true); err != nil {
 		t.Fatal(err)
 	}
-	page, err := s.Search(context.Background(), SearchFilter{Query: "ana", Session: session.ID, Limit: 1})
-	if err != nil || len(page.Matches) != 1 || !page.More {
-		t.Fatal(page, err)
-	}
-	page, err = s.Search(context.Background(), SearchFilter{Query: "ana", Session: session.ID, Limit: 1, Cursor: page.Cursor, Through: page.Through})
-	if err != nil || len(page.Matches) != 1 || page.More || page.Matches[0].Context.Match != "ana" {
-		t.Fatal(page, err)
-	}
-	reopened, err := Open(s.Path)
-	if err != nil {
+	if _, err = s.SearchContext(context.Background(), ContextRequest{Anchor: anchor}, nil); !errors.Is(err, errNoMatch) {
 		t.Fatal(err)
 	}
-	defer reopened.Close()
-	after, err := recordedEvents(t, reopened, session.ID)
-	if err != nil || !reflect.DeepEqual(before, after) {
-		t.Fatal("search changed recording", err)
+	hits := searchAll(t, s, SearchFilter{Query: "again", Session: session.ID}, nil)
+	if len(hits) != 1 || hits[0].Anchor.Row != 8 || hits[0].Context.Before != "printed " || hits[0].Context.MoreBefore {
+		t.Fatalf("%+v", hits)
 	}
-	page, err = reopened.Search(context.Background(), SearchFilter{Query: "你", Session: session.ID})
+}
+
+func TestHistorySearchSnippetHasRowsAroundTheMatch(t *testing.T) {
+	s := testStore(t)
+	session := create(t, s)
+	run := searchRun(t, s, session.ID)
+	searchRows(t, s, run, "a", "b", "c", "the needle", "d", "e", "f")
+	page, err := s.Search(context.Background(), SearchFilter{Query: "needle", Session: session.ID}, nil)
 	if err != nil || len(page.Matches) != 1 {
 		t.Fatal(page, err)
+	}
+	want := SearchContext{Before: "b\nc\nthe ", Match: "needle", After: "\nd\ne", MoreBefore: true, MoreAfter: true}
+	if got := page.Matches[0].Context; got != want {
+		t.Fatalf("%+v", got)
 	}
 }
 
@@ -223,82 +290,32 @@ func TestHistorySearchRejectsInvalidRequestsAndCancellation(t *testing.T) {
 	s := testStore(t)
 	session := create(t, s)
 	run := searchRun(t, s, session.ID)
-	searchOutput(t, s, run, "original")
+	searchRows(t, s, run, "original")
 	for _, filter := range []SearchFilter{
-		{Query: ""}, {Query: "x"}, {Query: "x", Scope: "unknown"}, {Query: "x", Scope: "project"},
+		{Query: ""}, {Query: "  "}, {Query: "x"}, {Query: "x", Scope: "unknown"}, {Query: "x", Scope: "project"},
 		{Query: strings.Repeat("x", 257), Scope: "all"}, {Query: "x\x00", Scope: "all"},
-		{Query: "x", Scope: "all", Cursor: &SearchCursor{Seq: 1}},
-		{Query: "x", Scope: "all", Through: 1, Cursor: &SearchCursor{Seq: 3}},
-		{Query: "x", Scope: "all", Through: 1, Cursor: &SearchCursor{Seq: 1, Offset: -1}}, {Query: "x", Scope: "all", Limit: 51}, {Query: "x", Scope: "all", Through: -1},
+		{Query: "x", Scope: "all", Cursor: &SearchCursor{Run: -1}}, {Query: "x", Scope: "all", Cursor: &SearchCursor{Row: -1}},
+		{Query: "x", Scope: "all", Limit: 51}, {Query: "x", Scope: "all", Limit: -1},
 	} {
-		if _, err := s.Search(context.Background(), filter); err == nil {
+		if _, err := s.Search(context.Background(), filter, nil); err == nil {
 			t.Fatalf("accepted %+v", filter)
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := s.Search(ctx, SearchFilter{Query: "original", Session: session.ID}); err == nil {
+	if _, err := s.Search(ctx, SearchFilter{Query: "original", Session: session.ID}, nil); err == nil {
 		t.Fatal("ignored cancellation")
 	}
 	ctx, cancel = context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { _, err := s.Search(ctx, SearchFilter{Query: "original", Session: session.ID}); done <- err }()
-	searchOutput(t, s, run, "capture continues")
+	go func() {
+		_, err := s.Search(ctx, SearchFilter{Query: "original", Session: session.ID}, nil)
+		done <- err
+	}()
+	searchRows(t, s, run, "capture continues")
 	if err := <-done; err != nil && !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal(err)
-	}
-}
-
-func searchEventsFixture(t *testing.T, s *Store, run *Run, count int, text string) {
-	t.Helper()
-	_, err := s.db.Exec(`WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<?)
-        INSERT INTO events(session_id,run_id,kind,data,text,created)
-        SELECT ?,?,'output',x'1b5b306d',?,? FROM n`, count, run.SessionID, run.ID, text, Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestHistorySearchSkipsEmptyUpdatesInSearchAndContext(t *testing.T) {
-	s := testStore(t)
-	session := create(t, s)
-	run := searchRun(t, s, session.ID)
-	start := searchOutput(t, s, run, "before ca")
-	searchEventsFixture(t, s, run, 100001, "")
-	searchOutput(t, s, run, "fé")
-	searchEventsFixture(t, s, run, 100001, "")
-	page, err := s.Search(context.Background(), SearchFilter{Query: "CAFÉ", Session: session.ID})
-	if err != nil || len(page.Matches) != 1 || page.More || page.Incomplete {
-		t.Fatal(page, err)
-	}
-	if page.Matches[0].Anchor.Seq != start.Seq || page.Matches[0].Context.Match != "café" {
-		t.Fatal(page)
-	}
-	text, err := s.SearchContext(context.Background(), ContextRequest{Anchor: page.Matches[0].Anchor, Before: 8192, After: 8192})
-	if err != nil || text.Before != "before " || text.Match != "café" || text.After != "" || text.MoreAfter || text.MoreBefore {
-		t.Fatal(text, err)
-	}
-}
-
-func TestHistorySearchContinuesAcrossEventLimitWithoutMissingSplitMatch(t *testing.T) {
-	s := testStore(t)
-	session := create(t, s)
-	run := searchRun(t, s, session.ID)
-	searchOutput(t, s, run, "café first")
-	searchEventsFixture(t, s, run, searchEvents-2, ".")
-	start := searchOutput(t, s, run, "ca")
-	searchOutput(t, s, run, "fé last")
-	filter := SearchFilter{Query: "CAFÉ", Session: session.ID}
-	page, err := s.Search(context.Background(), filter)
-	if err != nil || len(page.Matches) != 1 || !page.More || !page.Incomplete || page.Cursor == nil {
-		t.Fatal(page, err)
-	}
-	filter.Cursor, filter.Through = page.Cursor, page.Through
-	searchOutput(t, s, run, "café after cutoff")
-	page, err = s.Search(context.Background(), filter)
-	if err != nil || len(page.Matches) != 1 || page.More || page.Incomplete || page.Matches[0].Anchor.Seq != start.Seq || page.Matches[0].Context.Match != "café" {
-		t.Fatal(page, err)
 	}
 }
 
@@ -306,51 +323,34 @@ func TestHistorySearchContinuesAcrossByteLimit(t *testing.T) {
 	s := testStore(t)
 	session := create(t, s)
 	run := searchRun(t, s, session.ID)
-	searchOutput(t, s, run, "needle first")
-	searchEventsFixture(t, s, run, searchBytes/(64<<10), strings.Repeat(".", 64<<10))
-	last := searchOutput(t, s, run, "needle last")
-	filter := SearchFilter{Query: "needle", Session: session.ID}
-	page, err := s.Search(context.Background(), filter)
-	if err != nil || len(page.Matches) != 1 || !page.Incomplete || page.Cursor == nil {
-		t.Fatal(page, err)
+	searchRows(t, s, run, "needle first")
+	size := 64 << 10
+	if _, err := s.db.Exec(`WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<?)
+        INSERT INTO terminal_rows(run_id,row,text,seq) SELECT ?,x,?,0 FROM n`, searchBytes/size+1, run.ID, strings.Repeat(".", size)); err != nil {
+		t.Fatal(err)
 	}
-	filter.Cursor, filter.Through = page.Cursor, page.Through
-	page, err = s.Search(context.Background(), filter)
-	if err != nil || len(page.Matches) != 1 || page.More || page.Matches[0].Anchor.Seq != last.Seq {
-		t.Fatal(page, err)
+	last := searchRows(t, s, run, "needle last")
+	filter := SearchFilter{Query: "needle", Session: session.ID}
+	page, err := s.Search(context.Background(), filter, nil)
+	if err != nil || len(page.Matches) != 1 || !page.Incomplete || !page.More || page.Cursor == nil {
+		t.Fatal(len(page.Matches), page.Incomplete, page.More, page.Cursor, err)
+	}
+	filter.Cursor = page.Cursor
+	page, err = s.Search(context.Background(), filter, nil)
+	if err != nil || len(page.Matches) != 1 || page.More || page.Incomplete || page.Matches[0].Anchor.Row != last {
+		t.Fatal(len(page.Matches), page.Incomplete, page.More, err)
 	}
 }
 
-func TestHistorySearchCursorRestoresInterleavedRunsAndOverlaps(t *testing.T) {
+func TestHistorySearchExpiredBudgetStopsUnchangedCursor(t *testing.T) {
 	s := testStore(t)
-	own, other := create(t, s), create(t, s)
-	a, b := searchRun(t, s, own.ID), searchRun(t, s, other.ID)
-	searchOutput(t, s, a, "bananaban")
-	searchOutput(t, s, b, "ban")
-	searchOutput(t, s, a, "ana")
-	searchOutput(t, s, b, "ana")
-	filter := SearchFilter{Query: "ana", Scope: "all", Limit: 1}
-	var got []SearchAnchor
-	for i := 0; i < 10; i++ {
-		page, err := s.Search(context.Background(), filter)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, hit := range page.Matches {
-			got = append(got, hit.Anchor)
-		}
-		if !page.More {
-			break
-		}
-		filter.Cursor, filter.Through = page.Cursor, page.Through
-	}
-	all, err := s.Search(context.Background(), SearchFilter{Query: "ana", Scope: "all"})
-	if err != nil || len(got) != 6 || len(all.Matches) != len(got) {
-		t.Fatal(got, all, err)
-	}
-	for i, hit := range all.Matches {
-		if hit.Anchor != got[i] {
-			t.Fatal(got, all)
+	session := create(t, s)
+	run := searchRun(t, s, session.ID)
+	searchRows(t, s, run, "needle")
+	for _, cursor := range []*SearchCursor{nil, {Run: 1, Row: 0}} {
+		page, err := s.search(context.Background(), SearchFilter{Query: "needle", Session: session.ID, Cursor: cursor}, nil, -time.Second)
+		if err != nil || !page.Incomplete || page.More || page.Cursor != nil || len(page.Matches) != 0 {
+			t.Fatal(page, err)
 		}
 	}
 }
@@ -373,141 +373,139 @@ func TestHistorySearchUsesLegacyToolFallbackOnlyForFirstRun(t *testing.T) {
 		if _, err = s.Append(session.ID, run.ID, "start", []byte(`{}`), ""); err != nil {
 			t.Fatal(err)
 		}
-		searchOutput(t, s, run, "needle")
+		searchRows(t, s, run, "needle")
 	}
-	page, err := s.Search(context.Background(), SearchFilter{Query: "needle", Session: session.ID})
+	page, err := s.Search(context.Background(), SearchFilter{Query: "needle", Session: session.ID}, nil)
 	if err != nil || len(page.Matches) != 2 || page.Matches[0].Tool != "Legacy Agent" || page.Matches[1].Tool != "" {
 		t.Fatal(page, err)
 	}
 }
 
-func TestHistorySearchRebuildsEvictedMatchers(t *testing.T) {
+func TestHistorySearchReadsTheScreenOfALiveTerminal(t *testing.T) {
 	s := testStore(t)
 	session := create(t, s)
-	var first *Run
-	for i := 0; i < 700; i++ {
-		run := searchRun(t, s, session.ID)
-		if first == nil {
-			first = run
+	run := searchRun(t, s, session.ID)
+	ended := searchRun(t, s, session.ID)
+	searchRows(t, s, ended, "needle in an ended terminal")
+	// Row 2 left the screen after the read of the screen. The screen still gives it.
+	searchRows(t, s, run, "needle in the log", "a line that the screen ", "needle that the log repeats")
+	live := func(sid, rid string) ([]TerminalRow, int64, bool) {
+		if sid != session.ID || rid != run.ID {
+			return nil, 0, false
 		}
-		searchOutput(t, s, run, strings.Repeat("a", 255))
+		return []TerminalRow{{Text: "continues with a needle", Wrapped: true}, {Text: "needle on the screen"}}, 2, true
 	}
-	searchOutput(t, s, first, "b")
-	page, err := s.Search(context.Background(), SearchFilter{Query: strings.Repeat("a", 255) + "b", Session: session.ID})
-	if err != nil || len(page.Matches) != 1 || page.Matches[0].Anchor.Run != first.ID {
-		t.Fatal(page, err)
+	hits := searchAll(t, s, SearchFilter{Query: "needle", Session: session.ID}, live)
+	want := []string{"needle in the log", "a line that the screen continues with a needle", "needle on the screen", "needle in an ended terminal"}
+	if got := hitTexts(hits); !reflect.DeepEqual(got, want) {
+		t.Fatal(got)
+	}
+	if hits[1].Anchor.Row != 2 || hits[1].Anchor.Offset != 17 || hits[2].Anchor.Row != 3 || hits[2].Created == "" {
+		t.Fatalf("%+v", hits)
+	}
+	text, err := s.SearchContext(context.Background(), ContextRequest{Anchor: hits[2].Anchor, Before: 2, After: 2}, live)
+	if err != nil || text != (SearchContext{Before: "a line that the screen continues with a needle\n", Match: "needle", After: " on the screen", MoreBefore: true}) {
+		t.Fatalf("%+v %v", text, err)
+	}
+	// Without the screen, the log gives its own rows.
+	if got := hitTexts(searchAll(t, s, SearchFilter{Query: "needle", Session: session.ID}, nil)); !reflect.DeepEqual(got, []string{"needle in the log", "needle that the log repeats", "needle in an ended terminal"}) {
+		t.Fatal(got)
+	}
+	// A page can end in the rows of the screen.
+	if got := hitTexts(searchAll(t, s, SearchFilter{Query: "needle", Session: session.ID, Limit: 1}, live)); !reflect.DeepEqual(got, want) {
+		t.Fatal(got)
 	}
 }
 
-func TestHistorySearchExpiredBudgetStopsUnchangedCursor(t *testing.T) {
+func TestHistorySearchReportsTerminalsWithoutRowLog(t *testing.T) {
 	s := testStore(t)
 	session := create(t, s)
+	other := create(t, s)
 	run := searchRun(t, s, session.ID)
-	event := searchOutput(t, s, run, "needle")
-	filter := SearchFilter{Query: "needle", Session: session.ID, Through: event.Seq, Cursor: &SearchCursor{Seq: 1}}
-	page, err := s.search(context.Background(), filter, -time.Second)
-	if err != nil || !page.Incomplete || page.More || page.Cursor != nil || len(page.Matches) != 0 {
-		t.Fatal(page, err)
-	}
-}
-
-func TestHistorySearchProjectRangesKeepOrderWithoutSort(t *testing.T) {
-	s := testStore(t)
-	project, err := s.CreateProject("Range fixture", t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	session, err := s.CreateSession("Ranges", project.Workspace, project.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	run := searchRun(t, s, session.ID)
-	searchEventsFixture(t, s, run, searchWindow-2, "")
-	start := searchOutput(t, s, run, "nee")
-	searchOutput(t, s, run, "dle later text")
-	page, err := s.Search(context.Background(), SearchFilter{Query: "needle", Scope: "project", Project: project.ID})
-	if err != nil || len(page.Matches) != 1 || page.More || page.Matches[0].Anchor.Seq != start.Seq {
-		t.Fatal(page, err)
-	}
-	rows, err := s.db.Query("EXPLAIN QUERY PLAN "+searchEventSQL+" AND s.project_id=? ORDER BY e.seq", 1, searchWindow, project.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var id, parent, unused int
-		var detail string
-		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+	preparing := func(filter SearchFilter) bool {
+		t.Helper()
+		page, err := s.Search(context.Background(), filter, nil)
+		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(detail, "TEMP B-TREE") {
-			t.Fatal(detail)
-		}
+		return page.Preparing
 	}
-	if err := rows.Err(); err != nil {
+	own, all := SearchFilter{Query: "x", Session: session.ID}, SearchFilter{Query: "x", Scope: "all"}
+	// A live terminal writes its own log.
+	if preparing(own) || preparing(all) {
+		t.Fatal("a live terminal waits for a row log")
+	}
+	run.Status = "exited"
+	if err := s.SaveRun(run); err != nil {
 		t.Fatal(err)
 	}
-}
-
-func TestHistorySearchSnippetIncludesLaterEvents(t *testing.T) {
-	s := testStore(t)
-	session := create(t, s)
-	run := searchRun(t, s, session.ID)
-	searchOutput(t, s, run, "needle")
-	searchOutput(t, s, run, "")
-	searchOutput(t, s, run, " then ")
-	searchOutput(t, s, run, "later text")
-	page, err := s.Search(context.Background(), SearchFilter{Query: "needle", Session: session.ID})
-	if err != nil || len(page.Matches) != 1 || page.Matches[0].Context.After != " then later text" || page.Matches[0].Context.MoreAfter {
-		t.Fatal(page, err)
+	if !preparing(own) || !preparing(all) || preparing(SearchFilter{Query: "x", Session: other.ID}) {
+		t.Fatal("wrong scope of the terminals without a row log")
 	}
-}
-
-func TestHistorySearchDisplayPreservesParagraphsAndOriginalOffsets(t *testing.T) {
-	s := testStore(t)
-	session := create(t, s)
-	run := searchRun(t, s, session.ID)
-	var parser Text
-	for _, raw := range []string{"one\r", "\nneedle", "\r", "\n", "\r\n", "para\n\nend"} {
-		if _, err := s.Append(session.ID, run.ID, "output", []byte(raw), parser.Push([]byte(raw))); err != nil {
-			t.Fatal(err)
-		}
+	runs, err := s.RunsWithoutRows()
+	if err != nil || len(runs) != 1 || runs[0].ID != run.ID || runs[0].SessionID != session.ID {
+		t.Fatal(runs, err)
 	}
-	original, err := recordedEvents(t, s, session.ID)
-	if err != nil {
+	if err = s.ReplaceRows(run.ID, []LoggedRow{{TerminalRow: TerminalRow{Text: "x"}, Row: 4, Seq: 1}}); err != nil {
 		t.Fatal(err)
 	}
-	page, err := s.Search(context.Background(), SearchFilter{Query: "needle", Session: session.ID})
-	if err != nil || len(page.Matches) != 1 {
-		t.Fatal(page, err)
+	if preparing(own) || preparing(all) {
+		t.Fatal("a complete row log still waits")
 	}
-	hit := page.Matches[0]
-	if hit.Anchor.Offset != 1 || hit.Context.Before != "one\n\n" || hit.Context.Display == nil || hit.Context.Display.Before != "one\n" || hit.Context.Display.After != "\n\npara\n\nend" {
-		t.Fatal(hit)
-	}
-	text, err := s.SearchContext(context.Background(), ContextRequest{Anchor: hit.Anchor, Before: 8192, After: 8192})
-	if err != nil || text.Display == nil || text.Display.Before != "one\n" || text.Display.Match != "needle" || text.Display.After != "\n\npara\n\nend" {
-		t.Fatal(text, err)
-	}
-	after, err := recordedEvents(t, s, session.ID)
-	if err != nil || !reflect.DeepEqual(original, after) {
-		t.Fatal("display changed stored events", err)
+	if runs, err = s.RunsWithoutRows(); err != nil || len(runs) != 0 {
+		t.Fatal(runs, err)
 	}
 }
 
-func TestHistorySearchDisplayKeepsUnverifiedChunkText(t *testing.T) {
+func TestRowLogWritesEraseAndComplete(t *testing.T) {
 	s := testStore(t)
 	session := create(t, s)
 	run := searchRun(t, s, session.ID)
-	var parser Text
-	for _, raw := range []string{"\x1b[", "0mneedle\r\n"} {
-		if _, err := s.Append(session.ID, run.ID, "output", []byte(raw), parser.Push([]byte(raw))); err != nil {
-			t.Fatal(err)
-		}
+	rows := func() [][]any {
+		t.Helper()
+		return sqlRows(t, s.db, "SELECT row,wrapped,text,seq FROM terminal_rows WHERE run_id='"+run.ID+"' ORDER BY row")
 	}
-	page, err := s.Search(context.Background(), SearchFilter{Query: "needle", Session: session.ID})
-	if err != nil || len(page.Matches) != 1 || page.Matches[0].Context.Display != nil || page.Matches[0].Context.After != "\n\n" {
-		t.Fatal(page, err)
+	format := func() any {
+		t.Helper()
+		return sqlRows(t, s.db, "SELECT row_log FROM runs WHERE id='"+run.ID+"'")[0][0]
+	}
+	if err := s.AppendRows(run.ID, 0, 5, []TerminalRow{{Text: "a"}, {Text: "b", Wrapped: true}}, false); err != nil {
+		t.Fatal(err)
+	}
+	// No rows and no erase write nothing.
+	if err := s.AppendRows(run.ID, 2, 6, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := rows(); !reflect.DeepEqual(got, [][]any{{int64(0), int64(0), "a", int64(5)}, {int64(1), int64(1), "b", int64(5)}}) || format() != int64(0) {
+		t.Fatal(got, format())
+	}
+	// An erase removes the earlier rows. The numbers continue.
+	if err := s.AppendRows(run.ID, 2, 7, []TerminalRow{{Text: "c"}}, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FinishRows(run.ID, 3, 8, []TerminalRow{{Text: "d"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := rows(); !reflect.DeepEqual(got, [][]any{{int64(2), int64(0), "c", int64(7)}, {int64(3), int64(0), "d", int64(8)}}) || format() != int64(RowLogFormat) {
+		t.Fatal(got, format())
+	}
+	// A row number is not used twice. The failed write changes nothing.
+	if err := s.AppendRows(run.ID, 3, 9, []TerminalRow{{Text: "again"}}, false); err == nil {
+		t.Fatal("accepted a used row number")
+	}
+	if err := s.ReplaceRows(run.ID, []LoggedRow{{TerminalRow: TerminalRow{Text: "replay"}, Row: 0, Seq: 2}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := rows(); !reflect.DeepEqual(got, [][]any{{int64(0), int64(0), "replay", int64(2)}}) {
+		t.Fatal(got)
+	}
+	// An empty log is complete too.
+	empty := searchRun(t, s, session.ID)
+	if err := s.FinishRows(empty.ID, 0, 0, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := sqlRows(t, s.db, "SELECT row_log FROM runs WHERE id='"+empty.ID+"'"); got[0][0] != int64(RowLogFormat) {
+		t.Fatal(got)
 	}
 }
 
@@ -515,16 +513,16 @@ func TestHistoryRunReadsUseIndexesWithoutSessionEventAggregation(t *testing.T) {
 	s := testStore(t)
 	session := create(t, s)
 	run := searchRun(t, s, session.ID)
-	event := searchOutput(t, s, run, "needle")
+	searchRows(t, s, run, "needle")
 	for _, test := range []struct {
 		query, index string
 		args         []any
 	}{
-		{outputBoundSQL + " ORDER BY seq LIMIT 1", "events_output_run", []any{run.ID, session.ID, event.Seq}},
-		{outputBoundSQL + " ORDER BY seq DESC LIMIT 1", "events_output_run", []any{run.ID, session.ID, event.Seq}},
-		{startEventSQL + " AND seq<=? ORDER BY seq LIMIT 1", "events_start_run", []any{run.ID, session.ID, event.Seq}},
+		{startEventSQL + " ORDER BY seq LIMIT 1", "events_start_run", []any{run.ID, session.ID}},
 		{runsSQL, "events_run", []any{session.ID}},
 		{runStartsSQL, "events_start_run", []any{session.ID}},
+		{"SELECT row,wrapped,text,seq FROM terminal_rows WHERE run_id=? AND row>=? AND row<? ORDER BY row", "PRIMARY KEY", []any{run.ID, 0, 9}},
+		{"SELECT row,wrapped,text,seq FROM terminal_rows WHERE run_id=? AND row<? AND row<? ORDER BY row DESC", "PRIMARY KEY", []any{run.ID, 9, 9}},
 	} {
 		rows, err := s.db.Query("EXPLAIN QUERY PLAN "+test.query, test.args...)
 		if err != nil {
@@ -555,61 +553,20 @@ func TestHistorySearchDoesNotReadUnusedRunMetadata(t *testing.T) {
 	s := testStore(t)
 	session := create(t, s)
 	own := searchRun(t, s, session.ID)
-	searchOutput(t, s, own, "needle")
+	searchRows(t, s, own, "needle")
 	other, err := s.NewRun(session.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A start event above the size limit of a read. Search reads it only for a result.
 	if _, err := s.Append(session.ID, other.ID, "start", []byte(strings.Repeat("x", 2<<20)), ""); err != nil {
 		t.Fatal(err)
 	}
-	page, err := s.Search(context.Background(), SearchFilter{Query: "needle", Session: session.ID})
+	page, err := s.Search(context.Background(), SearchFilter{Query: "needle", Session: session.ID}, nil)
 	if err != nil || len(page.Matches) != 1 || page.Matches[0].Tool != "Fixture" {
 		t.Fatal(page, err)
 	}
-	if _, err := s.SearchContext(context.Background(), ContextRequest{Anchor: page.Matches[0].Anchor, Before: 120, After: 180}); err != nil {
+	if _, err := s.SearchContext(context.Background(), ContextRequest{Anchor: page.Matches[0].Anchor, Before: 12, After: 12}, nil); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestHistoryDisplayCRCRLFAcrossEventsPreservesParagraphsAndCutoff(t *testing.T) {
-	for _, chunks := range [][]string{
-		{"cmd\r\r\noutput\r\n\r\nparagraph\n\nend"},
-		{"cmd\r", "\r\noutput\r\n\r\nparagraph\n\nend"},
-		{"cmd\r\r", "\noutput\r\n\r\nparagraph\n\nend"},
-		{"cmd\r", "\r", "\noutput\r\n\r\nparagraph\n\nend"},
-	} {
-		s := testStore(t)
-		session := create(t, s)
-		run := searchRun(t, s, session.ID)
-		var parser Text
-		for _, raw := range chunks {
-			if _, err := s.Append(session.ID, run.ID, "output", []byte(raw), parser.Push([]byte(raw))); err != nil {
-				t.Fatal(err)
-			}
-		}
-		page, err := s.Search(context.Background(), SearchFilter{Query: "cmd", Session: session.ID})
-		if err != nil || len(page.Matches) != 1 || page.Matches[0].Context.Display == nil || page.Matches[0].Context.Display.After != "\noutput\n\nparagraph\n\nend" {
-			t.Fatal(chunks, page, err)
-		}
-	}
-	s := testStore(t)
-	session := create(t, s)
-	run := searchRun(t, s, session.ID)
-	var parser Text
-	raw := []byte("needle\r\r")
-	if _, err := s.Append(session.ID, run.ID, "output", raw, parser.Push(raw)); err != nil {
-		t.Fatal(err)
-	}
-	page, err := s.Search(context.Background(), SearchFilter{Query: "needle", Session: session.ID})
-	if err != nil || len(page.Matches) != 1 {
-		t.Fatal(page, err)
-	}
-	if _, err := s.Append(session.ID, run.ID, "output", []byte("\n"), parser.Push([]byte("\n"))); err != nil {
-		t.Fatal(err)
-	}
-	text, err := s.SearchContext(context.Background(), ContextRequest{Anchor: page.Matches[0].Anchor, Before: 120, After: 180})
-	if err != nil || text.After != "\n\n" || text.Display != nil {
-		t.Fatal("display read beyond cutoff", text, err)
 	}
 }
