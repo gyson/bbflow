@@ -4910,9 +4910,18 @@ compacted archive is much smaller.
 
 #### Compaction
 
-- The server compacts a run after its terminal ends. The server start compacts each
-  ended run that waits, before the server serves. These are the runs from before format
-  26, the runs that a server stop interrupted, and the runs of a crash.
+- The server compacts a run after its terminal leaves the server, that is, after the
+  server set its last quiet flags and saved its screen. The runtime saves the ended
+  status of a run before that, so a compaction leaves each run of a session that still
+  has a terminal in the server.
+- The server start compacts each ended run that waits, before the server serves. These
+  are the runs from before format 26, the runs that a server stop interrupted, and the
+  runs of a crash. This work stops after one minute, because `bbflow server start` waits
+  two minutes for the server. The server then compacts the other runs in the
+  background, after it serves.
+- The start compacts before the server serves, because the `VACUUM` of the file needs a
+  time without live terminals, and it is short after the compaction. See
+  [file size](#file-size).
 - An event stays a row when a block cannot give it back exactly. These are an event with
   more than 64 KiB of data, a time that does not come back as the same RFC 3339 text,
   and an event of another session than its run. Thus a run can have rows between its
@@ -4922,7 +4931,8 @@ compacted archive is much smaller.
 - Each block moves in one transaction. The transaction reads the stored block again,
   decodes it, and compares each event with its row. Then it removes the rows, and it
   checks that it removed one row for each event. A failure rolls back that block. The
-  terminal keeps its rows, and the next compaction tries again.
+  terminal keeps its rows, the compaction continues with the next run, and a later
+  compaction tries again.
 - A server stop ends the compaction between blocks. The next start continues.
 - The last transaction of a run compresses each saved screen that an earlier version
   stored as plain JSON. Then it sets `runs.blocks`.
@@ -4934,6 +4944,8 @@ compacted archive is much smaller.
 - At its start, after the compaction, the server rewrites an archive without
   incremental auto-vacuum once with `VACUUM`. This needs free disk space of about the
   size of the file. A failure leaves the file as it was, and the server starts.
+- A start whose compaction stopped after one minute does not rewrite the file. SQLite
+  then uses the free pages for new data, and a later start rewrites the file.
 - After a later compaction, the server frees the pages in steps of 2,048 pages. Each
   step is a short transaction, so live terminals record between steps.
 - At its start, the server truncates the write-ahead log after the work.
@@ -4948,9 +4960,13 @@ compacted archive is much smaller.
 - A search result reads the time of its event from the `meta` of its block.
 - `bbflow query` has the table function `terminal_events(run_id)`. It returns the
   `seq`, `kind`, `created`, `quiet`, `data`, and `text` of the recording events of one
-  run, from its rows and its blocks. It needs a run ID. Constraints on `seq` skip
-  blocks. A query that reads `text` reads the output of the run from its start, because
-  the text of an event depends on the output before it.
+  run, from its rows and its blocks. It needs a run ID. Constraints on `seq` with a
+  number skip blocks, and SQLite checks each constraint again. A constraint with
+  another value, such as text, reads the whole run. A query that reads `text` reads the
+  output of the run from its start, because the text of an event depends on the output
+  before it.
+- A row with more data than the 1 MiB value limit of the connection fails only a read
+  of its `data`, as the same row of `events` does.
 - The function exists only on the connections of `bbflow query`. It cannot be used in
   a view or a trigger.
 
@@ -4962,9 +4978,11 @@ compacted archive is much smaller.
 - A search of the output of many terminals with `terminal_events` and `text` reads each
   terminal from its start. It can reach the time limit of a query.
 - A live terminal keeps one row for each event until it ends.
-- The first start after the upgrade to format 26 takes longer. On an Apple silicon
-  laptop, an archive of 1.1 GB with 127 terminals and 3 million recording events took
-  14 seconds to compact, and its file became 55 MB.
+- The first start after the upgrade to format 26 takes longer, at most about one minute
+  and the `VACUUM`. On an Apple silicon laptop, an archive of 1.1 GB with 127
+  terminals and 3 million recording events took 14 seconds to compact, and its file
+  became 55 MB. A larger archive finishes its compaction in the background, and a
+  later start makes its file smaller.
 
 ### Database upgrades
 
@@ -7117,7 +7135,11 @@ The final display kept its recorded width. This check did not run a real agent C
   `terminal_events` with its derived text and with `seq` bounds, the terminal list, the
   session order, the saved screen, the time of a search result, and the storage report.
   A fixture compacts one block, verifies the readers of the partly compacted run, and
-  continues the compaction after a canceled one. A live terminal waits. The first
+  continues the compaction after a canceled one. A live terminal waits. Upper and lower
+  `seq` bounds of text, BLOB, and NULL values give the rows of SQLite comparison rules.
+  A pass leaves the runs of a session that is still in the server, a run that fails
+  does not stop the other runs, and a server fixture verifies that the quiet flag that
+  the end of a terminal sets stays. A row above 1 MiB fails only a read of its data. The first
   shrink rewrites the file and turns on incremental auto-vacuum, and later compactions
   free their pages in steps. Server subprocess fixtures verify the compaction at the
   start and after a terminal ends.

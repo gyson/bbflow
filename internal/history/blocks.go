@@ -64,6 +64,8 @@ type recorded struct {
 	Data    []byte
 	Text    string
 	inBlock bool
+	// tooLarge marks a row whose data a read connection cannot hold. See connSource.
+	tooLarge bool
 }
 
 func (e recorded) event(session, run string) Event {
@@ -530,22 +532,33 @@ func (s *Store) finishCompaction(run Run) (int64, error) {
 	return int64(len(plain)), tx.Commit()
 }
 
-// CompactEnded compacts each ended run that is not compacted, oldest first. It stops at
-// the first error.
-func (s *Store) CompactEnded(ctx context.Context) (result CompactResult, runs int, err error) {
+// CompactEnded compacts each ended run that is not compacted, oldest first. A run that
+// fails keeps its rows, and the next runs continue. A canceled context ends the work.
+// live tells that the server still has a terminal of a session. The runs of such a
+// session wait: the runtime saves the ended status of a run before the server sets its
+// last quiet flags and saves its screen. A nil live has no live sessions.
+func (s *Store) CompactEnded(ctx context.Context, live func(session string) bool) (result CompactResult, runs int, err error) {
 	pending, err := s.RunsToCompact()
 	if err != nil {
 		return result, 0, err
 	}
+	var failed error
 	for _, run := range pending {
+		if err = ctx.Err(); err != nil {
+			return result, runs, errors.Join(failed, err)
+		}
+		if live != nil && live(run.SessionID) {
+			continue
+		}
 		moved, err := s.CompactRun(ctx, run)
 		result.add(moved)
 		if err != nil {
-			return result, runs, err
+			failed = errors.Join(failed, err)
+			continue
 		}
 		runs++
 	}
-	return result, runs, nil
+	return result, runs, errors.Join(failed, ctx.Err())
 }
 
 // A saved screen is JSON. Format 26 and later store it compressed with zlib. An earlier

@@ -102,6 +102,7 @@ func Serve(ctx context.Context, listener net.Listener, store *history.Store, ver
 		defer s.jobs.Done()
 		s.fillRowLogs(ctx)
 	}()
+	s.compactLater()
 	go func() {
 		defer s.jobs.Done()
 		s.compactTerminals(ctx)

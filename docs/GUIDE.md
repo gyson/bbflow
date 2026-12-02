@@ -360,7 +360,7 @@ See [Privacy](../README.md#privacy) in the README for what bbflow records and se
 - The server upgrades the database automatically when it starts. See
   [database upgrades](SPEC.md#database-upgrades).
 - After a terminal ends, the server compresses its recording and keeps every byte. The
-  first start after the upgrade compresses all earlier terminals, so it can take some
-  seconds. See [compacted terminals](SPEC.md#compacted-terminals).
+  first start after the upgrade compresses the earlier terminals, so it can take up to
+  about one minute. See [compacted terminals](SPEC.md#compacted-terminals).
 
 See [Data handling](SPEC.md#data-handling) for the exact rules.

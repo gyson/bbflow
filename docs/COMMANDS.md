@@ -191,10 +191,11 @@ the [web client specification](SPEC.md#web-client) for the UI controls.
 `server.log`. It creates private data and lock files as needed. Before serving requests,
 it upgrades supported older database formats using SQL embedded in the binary. All
 pending migrations commit together. A failure rolls them back and stops startup. Then it
-compacts each ended terminal that waits, and returns free pages of the database file to
-the system. The first start after the upgrade to format 26 compacts every earlier
-terminal and rewrites the file once, so it takes longer. See
-[compacted terminals](SPEC.md#compacted-terminals).
+compacts each ended terminal that waits, for at most one minute, and returns free pages
+of the database file to the system. The first start after the upgrade to format 26
+compacts the earlier terminals and rewrites the file once, so it takes longer. The
+server compacts the terminals that remain after it starts, and a later start rewrites
+the file. See [compacted terminals](SPEC.md#compacted-terminals).
 
 The command starts no shell or agent. Create sessions in the UI. The server uses the
 port from Settings or the saved port of the directory when it is free. Otherwise, it

@@ -350,7 +350,7 @@ func TestStoppedCompactionContinues(t *testing.T) {
 	if pending, err := s.RunsToCompact(); err != nil || len(pending) != 1 {
 		t.Fatal("the run does not wait", pending, err)
 	}
-	result, runs, err := s.CompactEnded(context.Background())
+	result, runs, err := s.CompactEnded(context.Background(), nil)
 	if err != nil || runs != 1 || result.Events == 0 {
 		t.Fatal(result, runs, err)
 	}
@@ -415,6 +415,13 @@ func TestTerminalEventsBounds(t *testing.T) {
 		fmt.Sprintf("WHERE seq>=%d.5", a):                func(q int64) bool { return q > a },
 		"WHERE seq>'text'":                               func(int64) bool { return false },
 		"WHERE seq<0":                                    func(int64) bool { return false },
+		// SQLite orders a number before text and a BLOB. A bound of another type must
+		// not hide events.
+		"WHERE seq<'text'":  func(int64) bool { return true },
+		"WHERE seq<='text'": func(int64) bool { return true },
+		"WHERE seq<x'00'":   func(int64) bool { return true },
+		"WHERE seq=NULL":    func(int64) bool { return false },
+		fmt.Sprintf("WHERE seq<'text' AND seq>%d", a): func(q int64) bool { return q > a },
 	} {
 		if got := seqs(where + " ORDER BY seq"); !reflect.DeepEqual(got, want(keep)) {
 			t.Fatalf("%s: %v", where, got)
@@ -518,4 +525,69 @@ func TestPlainScreensStayReadable(t *testing.T) {
 	if !strings.HasPrefix(screen, "{") {
 		t.Fatal("fixture")
 	}
+}
+
+// A pass leaves the runs of a live session, and a failed run does not stop the others.
+func TestCompactEndedSkipsLiveSessionsAndContinues(t *testing.T) {
+	s := testStore(t)
+	first, second := create(t, s), create(t, s)
+	recordedRun(t, s, first.ID, 30)
+	ended := recordedRun(t, s, second.ID, 30)
+	live := func(id string) bool { return id == second.ID }
+	if _, runs, err := s.CompactEnded(context.Background(), live); err != nil || runs != 1 {
+		t.Fatal("wrong pass with a live session", runs, err)
+	}
+	if pending, err := s.RunsToCompact(); err != nil || len(pending) != 1 || pending[0].ID != ended.ID {
+		t.Fatal("the run of the live session did not wait", pending, err)
+	}
+	// A block that is in the way makes the compaction of a run fail.
+	next := recordedRun(t, s, first.ID, 30)
+	rows := recordingRows(t, s, next.ID)
+	if _, err := s.db.Exec("INSERT INTO terminal_blocks VALUES(?,?,?,0,0,x'',x'')", next.ID, rows[0].Seq, rows[0].Seq); err != nil {
+		t.Fatal(err)
+	}
+	_, runs, err := s.CompactEnded(context.Background(), nil)
+	if err == nil || runs != 1 {
+		t.Fatal("wrong pass with a failed run", runs, err)
+	}
+	if pending, err := s.RunsToCompact(); err != nil || len(pending) != 1 || pending[0].ID != next.ID {
+		t.Fatal("wrong runs wait", pending, err)
+	}
+	if got := len(recordingRows(t, s, next.ID)); got != len(rows) {
+		t.Fatal("the failed run lost rows", got, len(rows))
+	}
+}
+
+// A row with more data than a read connection holds fails only a read of its data.
+func TestTerminalEventsWithALargeRow(t *testing.T) {
+	s := testStore(t)
+	session := create(t, s)
+	run := recordedRun(t, s, session.ID, 30)
+	large, err := s.Append(session.ID, run.ID, "input", bytes.Repeat([]byte("x"), valueLimit+1), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.CompactRun(context.Background(), *run); err != nil {
+		t.Fatal(err)
+	}
+	result, err := s.Query(context.Background(), "SELECT count(*), max(seq) FROM terminal_events('"+run.ID+"')")
+	if err != nil || result.Rows[0][0] != int64(len(recordingRows(t, s, run.ID))+int(mustCount(t, s, run.ID))) {
+		t.Fatal(result, err)
+	}
+	if _, err = s.Query(context.Background(), fmt.Sprintf("SELECT data FROM terminal_events('%s') WHERE seq=%d", run.ID, large.Seq)); err == nil || !strings.Contains(err.Error(), "too big") {
+		t.Fatal("read the data of a large row", err)
+	}
+	if result, err = s.Query(context.Background(), fmt.Sprintf("SELECT length(data) FROM terminal_events('%s') WHERE seq<%d", run.ID, large.Seq)); err != nil || len(result.Rows) == 0 {
+		t.Fatal("the large row stopped the other events", result, err)
+	}
+}
+
+// mustCount counts the events in the blocks of a run.
+func mustCount(t *testing.T, s *Store, run string) int64 {
+	t.Helper()
+	var n int64
+	if err := s.db.QueryRow("SELECT coalesce(sum(events),0) FROM terminal_blocks WHERE run_id=?", run).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }

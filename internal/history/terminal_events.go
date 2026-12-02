@@ -12,17 +12,22 @@ type connSource struct {
 	run  string
 }
 
+// rows reads the data of a row only when it fits the value limit of the connection. A
+// larger row has no data, and its tooLarge flag is set. Only a read of its data then
+// fails, as a read of the same row of events does.
 func (s connSource) rows(kinds kindSet, after, through int64) ([]recorded, error) {
-	stmt, err := searchStatement(s.conn, `SELECT seq,kind,created,quiet,data,text FROM events
-        WHERE run_id=? AND seq>? AND seq<=? AND kind IN `+kinds.sql()+` ORDER BY seq LIMIT 64`, s.run, after, through)
+	stmt, err := searchStatement(s.conn, `SELECT seq,kind,created,quiet,CASE WHEN octet_length(data)<=? THEN data END,text FROM events
+        WHERE run_id=? AND seq>? AND seq<=? AND kind IN `+kinds.sql()+` ORDER BY seq LIMIT 64`, int64(valueLimit), s.run, after, through)
 	if err != nil {
 		return nil, err
 	}
 	defer stmt.Close()
 	var result []recorded
 	for stmt.Step() {
-		result = append(result, recorded{Seq: stmt.ColumnInt64(0), Kind: stmt.ColumnText(1), Created: stmt.ColumnText(2),
-			Quiet: stmt.ColumnBool(3), Data: stmt.ColumnBlob(4, []byte{}), Text: stmt.ColumnText(5)})
+		e := recorded{Seq: stmt.ColumnInt64(0), Kind: stmt.ColumnText(1), Created: stmt.ColumnText(2),
+			Quiet: stmt.ColumnBool(3), Data: stmt.ColumnBlob(4, []byte{}), Text: stmt.ColumnText(5)}
+		e.tooLarge = stmt.ColumnType(4) == sqlite3.NULL
+		result = append(result, e)
 	}
 	return result, stmt.Err()
 }
@@ -174,29 +179,47 @@ type eventCursor struct {
 func (c *eventCursor) Filter(idxNum int, _ string, arg ...sqlite3.Value) error {
 	c.src = connSource{c.conn, arg[0].Text()}
 	c.from, c.through = 0, math.MaxInt64
+	// A bound only skips events, and SQLite checks each constraint again. A value that
+	// is not a number, such as text, leaves the range open, because SQLite compares
+	// such values by its own rules.
 	next := 1
-	bound := func() float64 {
-		v := arg[next].Float()
+	bound := func() (float64, bool) {
+		v := arg[next]
 		next++
-		return v
+		switch v.Type() {
+		case sqlite3.INTEGER:
+			return float64(v.Int64()), true
+		case sqlite3.FLOAT:
+			return v.Float(), true
+		}
+		return 0, false
 	}
 	floor := func(v float64) int64 { return clamp(math.Floor(v)) }
 	ceil := func(v float64) int64 { return clamp(math.Ceil(v)) }
 	if idxNum&seqEqual != 0 {
-		v := bound()
-		c.from, c.through = max(c.from, ceil(v)-1), min(c.through, floor(v))
+		if v, ok := bound(); ok {
+			c.from, c.through = max(c.from, ceil(v)-1), min(c.through, floor(v))
+		}
 	}
 	if idxNum&seqAbove != 0 {
-		c.from = max(c.from, floor(bound()))
+		if v, ok := bound(); ok {
+			c.from = max(c.from, floor(v))
+		}
 	}
 	if idxNum&seqFrom != 0 {
-		c.from = max(c.from, ceil(bound())-1)
+		if v, ok := bound(); ok {
+			c.from = max(c.from, ceil(v)-1)
+		}
 	}
 	if idxNum&seqBelow != 0 {
-		c.through = min(c.through, ceil(bound())-1)
+		if v, ok := bound(); ok {
+			c.through = min(c.through, ceil(v)-1)
+		}
 	}
 	if idxNum&seqThrough != 0 {
-		c.through = min(c.through, floor(bound()))
+		if v, ok := bound(); ok {
+			c.through = min(c.through, floor(v))
+		}
 	}
 	c.text, c.page, c.at, c.eof = nil, nil, 0, false
 	after := c.from
@@ -267,7 +290,11 @@ func (c *eventCursor) Column(ctx sqlite3.Context, n int) error {
 	case eventsQuiet:
 		ctx.ResultBool(e.Quiet)
 	case eventsData:
-		ctx.ResultBlob(e.Data)
+		if e.tooLarge {
+			ctx.ResultError(sqlite3.TOOBIG)
+		} else {
+			ctx.ResultBlob(e.Data)
+		}
 	case eventsText:
 		ctx.ResultText(c.derived)
 	case eventsRun:

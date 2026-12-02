@@ -283,22 +283,38 @@ func waitServerRelease(target client.Target) error {
 	return errors.New("server has not released its archive; no replacement was started")
 }
 
-// compactArchive compacts each ended terminal before the server serves, while no
+// startCompaction limits the compaction before the server serves. server start waits
+// two minutes for the server, and an archive of several gigabytes can need more time.
+const startCompaction = time.Minute
+
+// compactArchive compacts the ended terminals before the server serves, while no
 // terminal records. Then it returns the free pages of the database file to the system.
-// The first start after the upgrade to format 26 compacts every earlier terminal and
-// rewrites the file once. A failure leaves the rows, which every reader reads, and the
-// server starts.
+// The first start after the upgrade to format 26 compacts the earlier terminals and
+// rewrites the file once. A compaction that needs more than startCompaction stops. The
+// server then compacts the other terminals in the background, and a later start
+// rewrites the file. A failure leaves the rows, which every reader reads, and the server
+// starts.
 func compactArchive(ctx context.Context, store *history.Store) {
 	started := time.Now()
-	result, runs, err := store.CompactEnded(ctx)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "bbflow cannot compact the ended terminals: %v\n", err)
+	budget, cancel := context.WithTimeout(ctx, startCompaction)
+	defer cancel()
+	result, runs, err := store.CompactEnded(budget, nil)
+	late := errors.Is(budget.Err(), context.DeadlineExceeded)
+	if err != nil && budget.Err() == nil {
+		fmt.Fprintf(os.Stderr, "bbflow cannot compact some ended terminals: %v\n", err)
 	}
 	if runs > 0 {
 		fmt.Fprintf(os.Stderr, "bbflow compacted %d ended terminals in %s: %d events, %s of data in %s.\n",
 			runs, time.Since(started).Round(time.Millisecond), result.Events, size(result.Bytes), size(result.Stored))
 	}
 	if ctx.Err() != nil {
+		return
+	}
+	if late {
+		fmt.Fprintln(os.Stderr, "bbflow compacts the other ended terminals after the start. A later start rewrites the archive file.")
+		if err := store.FreePages(ctx); err != nil {
+			fmt.Fprintf(os.Stderr, "bbflow cannot free the pages of the archive file: %v\n", err)
+		}
 		return
 	}
 	started = time.Now()
