@@ -3159,8 +3159,12 @@ The text of the editor stays on:
   cursor. Each edit saves as a draft.
 - A send of this view is the exception. From the start of the send until its end, the
   text is off and no prompt goes in. Thus a later edit is not part of the message that
-  the user sent. The text is on again after each end of the send, also after a save
-  that failed.
+  the user sent.
+- After a send with a receipt, the text is on again. It is also on again when the send
+  stops before it writes to the terminal, for example after a save that failed.
+- If the send leaves a pending draft, the text stays off until the user unlocks the
+  draft. A lost receipt has this result. See
+  [Pending draft and receipt](#pending-draft-and-receipt).
 - **Send**, **Attach files…**, the removal of an attached file, and the unlock of a
   pending draft are off until the action ends. This applies also to a file that an
   upload adds during its action.
