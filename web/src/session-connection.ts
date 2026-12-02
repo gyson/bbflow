@@ -74,6 +74,8 @@ export class SessionConnection {
         fail: message => peer.fail(message),
       });
       const peer = this.peer = new Peer(this.server, this.request, {
+        // The PTY gets a size that still waits before the input of the user.
+        userInput: () => { if (this.peer === peer) this.flush(); },
         message: message => {
           if (this.closed || this.peer !== peer) return;
           if (message.type === 'session') {
@@ -113,9 +115,9 @@ export class SessionConnection {
     return true;
   }
 
-  // Send the size that waits now. Input of the user calls it, so that the PTY has the
-  // size of the view before it gets the input.
-  flush(): void {
+  // Send the size that waits now. The peer calls it before each input of the user, so
+  // that the PTY has the size of the view before it gets the input.
+  private flush(): void {
     const size = this.wanted;
     this.forget();
     if (size && this.peer?.send({ type: 'resize', size })) this.asked = size;

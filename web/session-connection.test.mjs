@@ -135,18 +135,35 @@ test('a view asks for a size only after the size stayed the same for the settle 
   assert.equal(connection.resize({ cols: 90, rows: 24 }), false);
   t.mock.timers.tick(1000);
   assert.equal(resizes().length, 3);
-  // Input of the user sends the size that waits at once, and the timer sends nothing more.
+  // Input of the user sends the size that waits at once, before the input. The timer
+  // sends nothing more.
+  const order = () => sockets.at(-1).sent.filter(message => message.type === 'resize' || message.type === 'input')
+    .map(message => message.type === 'resize' ? `resize ${message.size.cols}` : `input ${message.id ?? message.data}`);
   connection.resize({ cols: 100, rows: 30 });
-  connection.flush();
-  assert.deepEqual(resizes().at(-1), { cols: 100, rows: 30 });
+  t.mock.timers.tick(150);
+  assert.equal(connection.peer.send({ type: 'input', data: 'key' }), true);
+  assert.deepEqual(order().slice(-2), ['resize 100', 'input key']);
   t.mock.timers.tick(1000);
-  connection.flush();
   assert.equal(resizes().length, 4);
+  // A message of the message editor is input of the user too.
+  connection.resize({ cols: 110, rows: 30 });
+  t.mock.timers.tick(150);
+  void connection.peer.writeInput('draft', 'draft-7').catch(() => {});
+  assert.deepEqual(order().slice(-2), ['resize 110', 'input draft-7']);
+  // A report does not send the size that waits. Input without such a size sends none.
+  connection.resize({ cols: 120, rows: 30 });
+  connection.peer.send({ type: 'input', data: 'focus', report: true });
+  connection.peer.send({ type: 'signal', signal: 2 });
+  assert.deepEqual(order().slice(-2), ['input draft-7', 'input focus']);
+  t.mock.timers.tick(500);
+  connection.peer.send({ type: 'input', data: 'later' });
+  assert.deepEqual(order().slice(-3), ['input focus', 'resize 120', 'input later']);
+  assert.equal(resizes().length, 6);
   // A closed view sends no size that waited.
   connection.resize({ cols: 60, rows: 20 });
   connection.close();
   t.mock.timers.tick(1000);
-  assert.equal(resizes().length, 4);
+  assert.equal(resizes().length, 6);
 });
 
 test('leaving a session cancels retries and pending frame callbacks', async t => {

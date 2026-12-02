@@ -4488,8 +4488,9 @@ most one `resize` after the request.
   makes the application draw its screen again, so the view sends only the last one. A
   drag that returns to the size of the PTY sends nothing. Each frame fits the view
   again, and a fit with the size that waits does not start the wait again.
-- Input of the user sends a size that still waits at once, before the input. Thus the
-  PTY has the size of the view when it gets the input. A report does not do this.
+- Input of the user sends a size that still waits at once, before the input: typed
+  keys, a paste, or a message of the message editor. Thus the PTY has the size of the
+  view when it gets the input. A report does not do this.
 - The view sends each size once on a connection. The frames keep the old size until the
   server applies the `resize`. A fit with the same size in that time sends nothing. The
   size of the request counts as sent.
@@ -6725,8 +6726,9 @@ repository, and a folder outside Git, each with a shell session.
   request counts as sent.
 - A connection fixture checks the wait of 500 milliseconds. Ten sizes at intervals of
   100 milliseconds send only the last one, after the wait. A fit with the size that
-  waits does not start the wait again. A return to the sent size sends nothing. Input of the user sends a size that waits at once. A closed view sends
-  no size.
+  waits does not start the wait again. A return to the sent size sends nothing. A typed
+  key and a message of the message editor each send a size that waits before their
+  input, and a report does not. A closed view sends no size.
 - A browser check with a demo instance and headless Chrome changed the window width 20
   times in 2 seconds. The archive recorded one resize, after the last change. A change
   away from a size and back recorded none. A typed key 150 milliseconds after a new size

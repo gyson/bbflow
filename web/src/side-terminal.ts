@@ -188,8 +188,6 @@ export class SideTerminal {
         this.stopGlide();
         if (keyboardShown()) showCursor(this.screen, view);
       }
-      // The PTY gets a size that still waits before the input of the user.
-      if (!input.report) this.connection?.flush();
       const peer = this.connection?.ready ? this.connection.peer : null;
       return !!peer?.active && peer.send(input);
     });

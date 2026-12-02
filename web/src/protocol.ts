@@ -293,6 +293,9 @@ interface Handlers {
   message?(message: ServerMessage): void;
   error?(error: Error): void;
   close?(): void;
+  // The peer is about to send input of the user: typed keys, a paste, or a message of
+  // the message editor. A report is not such input.
+  userInput?(): void;
 }
 
 type Socket = Pick<WebSocket, 'readyState' | 'bufferedAmount' | 'onmessage' | 'onerror' | 'onclose' | 'send' | 'close'>;
@@ -441,6 +444,7 @@ export class Peer {
       this.fail('Connection is too slow. Some input may have been delivered; reconnect before continuing.');
       return false;
     }
+    if (message.type === 'input' && !message.report) this.handlers.userInput?.();
     this.socket.send(JSON.stringify(message));
     return true;
   }
