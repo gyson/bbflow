@@ -219,8 +219,8 @@ let busy = false;
 let replaceable = false;
 // The number of the action that started last. Each action adds one.
 let actions = 0;
-// Resolves when the action that started last ends.
-let lastAction: Promise<void> = Promise.resolve();
+// Makes the promise of the action that started last follow a later action. See action.
+let follow: (later: Promise<void>) => void = () => {};
 let archivedList = false, refreshGeneration = 0;
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
 // The sidebar shows the most recent sessions of each project group. Show more adds a step.
@@ -650,25 +650,33 @@ function controls() {
 //
 // The promise resolves when no action runs: at the end of this action, or at the end of
 // the action that replaced it. Thus the caller of a replaced open does not continue
-// while the later open still changes the view.
+// while the later open still changes the view. It also does not wait for the work of
+// the replaced open, which can end later than the later action.
 function action(work: () => Promise<unknown>, failure = 'The action failed.', open = false): Promise<void> {
   if (busy) {
     if (!open || !replaceable) return Promise.resolve();
     // Stop the open that runs, also when the work of this action opens nothing.
     endOpen(++opens);
   }
+  const replaced = busy ? follow : undefined;
   const own = ++actions;
   busy = true;
   replaceable = open;
   controls();
-  return lastAction = (async () => {
-    // After a later action replaced this one, the controls and the error toast belong to
-    // the later action.
-    try { await work(); } catch (error) { if (own === actions) toasts.show(failure, errorMessage(error)); }
-    if (own !== actions) return lastAction;
-    busy = replaceable = false;
-    controls();
-  })();
+  const done = new Promise<void>(resolve => {
+    follow = resolve;
+    void (async () => {
+      // After a later action replaced this one, the controls and the error toast belong
+      // to the later action.
+      try { await work(); } catch (error) { if (own === actions) toasts.show(failure, errorMessage(error)); }
+      if (own !== actions) return;
+      busy = replaceable = false;
+      controls();
+      resolve();
+    })();
+  });
+  replaced?.(done);
+  return done;
 }
 
 interface RowOptions {
@@ -1365,6 +1373,9 @@ async function showSession(session: SessionView, open: number, launch?: Launch, 
   // new list arrives, the view shows no terminal selector and no tool.
   if (start || selected?.id !== session.id) terminalPicker.update([]);
   selected = session;
+  // The form of another draft does not stay with this session. Its Start session button
+  // would start that draft.
+  preparation.showOnly(session.id ?? '');
   terminalPicker.show(start ? '' : run);
   if (archivedList !== !!session.archived) {
     archivedList = !!session.archived; $('filter').value = '';

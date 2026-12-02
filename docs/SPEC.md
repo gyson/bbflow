@@ -1051,8 +1051,12 @@ are the exception:
 - A click on a session row during such an open replaces the open. The earlier open stops
   and shows no error. The view shows the session of the last click.
 - A replaced open of a draft does not show its form, and it reads no workspace.
+- When the view selects a session, the form of another draft hides at once. The form
+  and **Start session** thus always belong to the selected session, also when the open
+  of that session fails or is replaced.
 - When the open of the page address is replaced, Home does not show while the later
-  open runs. Home shows if that open ends without a session.
+  open runs. Home shows if that open ends without a session. It does not wait for the
+  reply to the replaced open.
 - A click on the row of the session whose live terminal the view shows starts no open.
   The drawer closes, and the terminal gets the focus. The other parts of the view
   continue to load.
@@ -1062,6 +1066,9 @@ are the exception:
 - The action of an open ends when the terminal of the view connects, or when the form
   of a draft shows. The terminal list, the draft of the message editor, and **Handoff
   prompt** load after that. The buttons of the page are on while these parts load.
+- The check of the workspace of a draft also continues after the action. **Start
+  session** is off until the check ends. A save of an edit waits for the check. A draft
+  without an unsaved edit does not, so the view can leave it during the check.
 
 #### Stop from the sidebar
 
@@ -5557,7 +5564,10 @@ at window widths of 1200, 1600, and 1920 pixels.
   when the settings of the earlier open arrive last. A stopped open leaves the form of
   the earlier draft, shows no new form, and reads no workspace. The open of a
   sub-session draft changes no part of the form before the reply about its parent, also
-  when that read fails.
+  when that read fails. The open of the form ends before the reply about the workspace,
+  and **Start session** is off until that reply. A flush without an edit does not wait
+  for that reply, and a save of an edit does. The form hides when the view selects
+  another session, and it stays for its own session.
 - A browser check used a demo instance at a width of 390 pixels. A TCP proxy added 150
   milliseconds in each direction. It added 600 milliseconds more before the first
   request of each new connection, as the time of a TCP and a TLS handshake. After a click
@@ -5583,6 +5593,15 @@ at window widths of 1200, 1600, and 1920 pixels.
 - That check clicked the row of the shown session while its `session-terminals` reply
   waited, and then changed the window size. The view sent no `resize` until the reply
   arrived, and then one, as without the second click.
+- That check also went from one draft to a second draft, replaced that open with the
+  open of a session, and failed the `session-config` read of the session. The form of
+  the first draft was hidden from the selection of the second draft, and no form showed
+  after the failure. Without a replacement, the form of the second draft showed.
+- That check failed the replacement of the open of the page address while the reply to
+  the first open still waited. Home showed with the error toast at once.
+- That check held the `workspace-inspect` reply of a draft. The form showed with
+  **Start session** off, and the other buttons were on. A click on the row of a live
+  session showed that session while the reply still waited.
 - The checks did not use a phone or Tailscale Serve.
 
 ### Checks of Home

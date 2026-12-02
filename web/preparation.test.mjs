@@ -23,7 +23,8 @@ function fixture(t) {
     querySelectorAll() { return []; }
   }
   const nodes = {};
-  const reads = [], parents = [], inspections = [];
+  const reads = [], parents = [], inspections = [], checks = [], saves = [];
+  const hold = { checks: false }; // The replies about the workspace wait when the test sets it.
   class Socket {
     readyState = 1;
     bufferedAmount = 0;
@@ -34,12 +35,16 @@ function fixture(t) {
       const { id, request } = JSON.parse(text);
       if (!request || request.operation === 'calls') return;
       if (request.operation === 'settings-get') reads.push(() => this.reply(id, { revision: 1, tools: [], shellOff: false }));
-      if (request.operation === 'session-config') {
+      if (request.operation === 'session-config' && request.preparation) {
+        saves.push(request.name);
+        this.reply(id, { id: request.session, title: request.name, workspace: '/w', projectId: 'repo', preparation: { ...request.preparation, revision: request.preparation.revision + 1 } });
+      } else if (request.operation === 'session-config') {
         parents.push({ reply: () => this.reply(id, { id: request.session, workspace: '/parent', run: { id: 'run', status: 'running' } }), fail: () => this.fail(id, 'no parent') });
       }
       if (request.operation === 'workspace-inspect') {
         inspections.push(request.workspace);
-        this.reply(id, { available: false, reason: 'Not a Git folder.' });
+        const check = () => this.reply(id, { available: false, reason: 'Not a Git folder.' });
+        if (hold.checks) checks.push(check); else check();
       }
     }
     close() { this.readyState = 3; }
@@ -57,7 +62,8 @@ function fixture(t) {
   }
   const editor = new PreparationEditor({ server: () => server, changed() {}, start: async () => {} });
   nodes.preparation.hidden = true;
-  return { editor, reads, parents, inspections, name: nodes['launch-name'], heading: nodes['launch-heading'], parentPath: nodes['launch-parent-path'] };
+  return { editor, reads, parents, inspections, checks, saves, hold, name: nodes['launch-name'], heading: nodes['launch-heading'],
+    parentPath: nodes['launch-parent-path'], submit: nodes['launch-submit'], form: nodes['launch-form'] };
 }
 
 test('an open of a draft shows the draft', async t => {
@@ -147,4 +153,53 @@ test('the open of a sub-session draft reads its parent before it changes the for
   parents.shift().reply();
   await opened;
   assert.deepEqual([name.value, heading.textContent, parentPath.textContent], ['Sub draft', 'Prepare a sub-session.', '/parent']);
+});
+
+test('the open ends when the form shows, and Start session waits for the workspace check', async t => {
+  const { editor, reads, checks, hold, submit } = fixture(t);
+  hold.checks = true;
+  const opened = editor.open(draft('a', 'First draft'));
+  await settle();
+  reads.shift()();
+  await opened;
+  assert.equal(editor.visible, true);
+  assert.equal(submit.disabled, true);
+  // The view leaves a draft without an edit during the check.
+  await editor.flush();
+  checks.shift()();
+  await settle();
+  assert.equal(submit.disabled, false);
+});
+
+test('a save of an edit waits for the workspace check', async t => {
+  const { editor, reads, checks, saves, hold, name, form } = fixture(t);
+  hold.checks = true;
+  const opened = editor.open(draft('a', 'First draft'));
+  await settle();
+  reads.shift()();
+  await opened;
+  name.value = 'Renamed draft';
+  form.oninput();
+  const flushed = editor.flush();
+  await settle();
+  assert.deepEqual(saves, []);
+  checks.shift()();
+  await flushed;
+  assert.deepEqual(saves, ['Renamed draft']);
+  assert.equal(editor.unsaved, false);
+});
+
+test('the form hides when the view selects another session, and stays for its own session', async t => {
+  const { editor, reads } = fixture(t);
+  const opened = editor.open(draft('a', 'First draft'));
+  await settle();
+  reads.shift()();
+  await opened;
+  editor.showOnly('a');
+  assert.equal(editor.visible, true);
+  editor.showOnly('b');
+  assert.equal(editor.visible, false);
+  // The open of the other draft fails. No form shows for the selected session.
+  await editor.open({ ...draft('b', 'Second draft'), preparation: undefined });
+  assert.equal(editor.visible, false);
 });
