@@ -62,7 +62,7 @@ func TestSessionViewsDoNotChangeActivityOrder(t *testing.T) {
 	// The redraw after a size change is a quiet event, so it does not move the session.
 	// The server marks the output quiet just after it records the output.
 	waitFor(t, func() bool {
-		result, err := store.Query(context.Background(), "SELECT count(*) FROM events WHERE session_id='"+firstID+"' AND kind='output' AND quiet=1 AND instr(CAST(data AS TEXT),'RESIZED=30x100')>0")
+		result, err := store.Query(context.Background(), "SELECT count(*) FROM "+recording(firstID)+" WHERE kind='output' AND quiet=1 AND instr(CAST(data AS TEXT),'RESIZED=30x100')>0")
 		return err == nil && result.Rows[0][0] == int64(1)
 	})
 	if sessionInfos(t, 10)[0].ID == firstID {
@@ -170,7 +170,7 @@ func TestOutputThatChangesNothingKeepsTheSessionIdle(t *testing.T) {
 	}
 	// quiet counts the recorded events of the session of a kind and a quiet flag.
 	quiet := func(kind string, flag int) int64 {
-		result, err := store.Query(context.Background(), fmt.Sprintf("SELECT count(*) FROM events WHERE session_id='%s' AND kind='%s' AND quiet=%d", id, kind, flag))
+		result, err := store.Query(context.Background(), fmt.Sprintf("SELECT count(*) FROM %s WHERE kind='%s' AND quiet=%d", recording(id), kind, flag))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -263,7 +263,7 @@ func TestNoticeThatIsErasedKeepsTheSessionIdle(t *testing.T) {
 	}
 	// frames counts the quiet frames of the notice and of its erase.
 	frames := func() int64 {
-		result, err := store.Query(context.Background(), "SELECT count(*) FROM events WHERE session_id='"+id+"' AND kind='output' AND quiet=1 AND instr(CAST(data AS TEXT),'[24;50H')>0")
+		result, err := store.Query(context.Background(), "SELECT count(*) FROM "+recording(id)+" WHERE kind='output' AND quiet=1 AND instr(CAST(data AS TEXT),'[24;50H')>0")
 		if err != nil {
 			t.Fatal(err)
 		}

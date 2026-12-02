@@ -146,7 +146,10 @@ func (t *terminal) close() {
 // output waits until the recorded output of a session contains text count times. It
 // reads the recording, because rendered frames repeat the text of a changed row.
 func output(target client.Target, session, text string, count int) {
-	sql := "SELECT CAST(data AS TEXT) FROM events WHERE session_id='" + strings.ReplaceAll(session, "'", "''") + "' AND kind='output' ORDER BY seq"
+	// terminal_events reads the output of each terminal of the session, also of an ended
+	// terminal that the server compacted.
+	sql := "SELECT CAST(e.data AS TEXT) FROM runs AS r, terminal_events(r.id) AS e WHERE r.session_id='" +
+		strings.ReplaceAll(session, "'", "''") + "' AND e.kind='output' ORDER BY e.seq"
 	for deadline := time.Now().Add(timeout); time.Now().Before(deadline); time.Sleep(150 * time.Millisecond) {
 		var recorded strings.Builder
 		for _, row := range call[history.QueryResult](target, protocol.Request{Operation: "query", SQL: sql}).Rows {

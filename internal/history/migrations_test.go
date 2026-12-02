@@ -303,7 +303,7 @@ func inferredType(command string) string {
 }
 
 func TestMigrationsPreserveReleasedArchives(t *testing.T) {
-	for _, version := range []int{3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24} {
+	for _, version := range []int{3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) {
 			path, db := oldDatabase(t, version)
 			before := snapshotDatabase(t, db)
@@ -824,6 +824,55 @@ func TestRowLogUpgrade(t *testing.T) {
 	}
 	if runs, err = store.RunsWithoutRows(); err != nil || len(runs) != 0 {
 		t.Fatal("a run still waits for its row log", runs, err)
+	}
+}
+
+// A name that migration 26 needs is in use, so the migration fails. The upgrade rolls
+// back and keeps format 25.
+func TestBlocksUpgradeRollsBack(t *testing.T) {
+	path, db := oldDatabase(t, 25)
+	execSQL(t, db, "CREATE TABLE terminal_blocks (evidence TEXT); INSERT INTO terminal_blocks VALUES('keep')")
+	before := snapshotDatabase(t, db)
+	db.Close()
+	if store, err := Open(path); err == nil {
+		store.Close()
+		t.Fatal("accepted a table with the name of the blocks")
+	} else if !strings.Contains(err.Error(), "apply history migration 26") {
+		t.Fatal(err)
+	}
+	assertSnapshot(t, rawDatabase(t, path), before, true)
+}
+
+// Migration 26 adds the empty blocks table. Each run keeps its rows, and the server
+// compacts each ended run later.
+func TestBlocksUpgrade(t *testing.T) {
+	path, db := oldDatabase(t, 25)
+	events := sqlRows(t, db, "SELECT seq,session_id,run_id,kind,data,text,created,quiet FROM events ORDER BY seq")
+	db.Close()
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if got := sqlRows(t, store.db, "SELECT seq,session_id,run_id,kind,data,text,created,quiet FROM events ORDER BY seq"); !reflect.DeepEqual(got, events) {
+		t.Fatal("the upgrade changed the events")
+	}
+	if got := sqlRows(t, store.db, "SELECT count(*) FROM terminal_blocks"); got[0][0] != int64(0) {
+		t.Fatal("the upgrade added blocks", got)
+	}
+	if got := sqlRows(t, store.db, "SELECT count(*), sum(blocks) FROM runs"); got[0][0] == int64(0) || got[0][1] != int64(0) {
+		t.Fatal("an earlier run is compacted", got)
+	}
+	runs, err := store.RunsToCompact()
+	if err != nil || len(runs) != 1 || runs[0].ID != "finished" {
+		t.Fatal("wrong runs wait for compaction", runs, err)
+	}
+	if _, err = store.CompactRun(context.Background(), runs[0]); err != nil {
+		t.Fatal(err)
+	}
+	// The fixture run has no run event, so its events stay rows.
+	if got := sqlRows(t, store.db, "SELECT count(*) FROM events WHERE run_id='finished'"); got[0][0] != int64(3) {
+		t.Fatal("a run without a status event lost rows", got)
 	}
 }
 

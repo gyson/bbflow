@@ -126,7 +126,7 @@ shell had different settings. SQL does not use `BBFLOW_SESSION` automatically. T
 only the current session from its shell, include it explicitly:
 
 ```sh
-bbflow query "SELECT seq,text FROM events WHERE session_id='$BBFLOW_SESSION' ORDER BY seq LIMIT 100"
+bbflow query "SELECT seq,kind,created FROM events WHERE session_id='$BBFLOW_SESSION' ORDER BY seq LIMIT 100"
 ```
 
 ## Help
@@ -190,7 +190,12 @@ the [web client specification](SPEC.md#web-client) for the UI controls.
 **Impact:** creates or opens the selected history archive and appends server output to
 `server.log`. It creates private data and lock files as needed. Before serving requests,
 it upgrades supported older database formats using SQL embedded in the binary. All
-pending migrations commit together. A failure rolls them back and stops startup.
+pending migrations commit together. A failure rolls them back and stops startup. Then it
+compacts each ended terminal that waits, for at most one minute, and returns free pages
+of the database file to the system. The first start after the upgrade to format 26
+compacts the earlier terminals and rewrites the file once, so it takes longer. The
+server compacts the terminals that remain after it starts, and a later start rewrites
+the file. See [compacted terminals](SPEC.md#compacted-terminals).
 
 The command starts no shell or agent. Create sessions in the UI. The server uses the
 port from Settings or the saved port of the directory when it is free. Otherwise, it
@@ -400,14 +405,14 @@ bbflow query "SELECT id,name,workspace FROM projects ORDER BY name"
 # Recent sessions and their workspace paths.
 bbflow query "SELECT id,title,workspace FROM sessions ORDER BY created DESC LIMIT 10"
 
-# One page of derived output from a session.
-bbflow query "SELECT seq,kind,text FROM events WHERE session_id='SESSION_ID' AND seq>0 ORDER BY seq LIMIT 100"
+# One page of the recording of one terminal, with derived output text.
+bbflow query "SELECT seq,kind,text FROM terminal_events('RUN_ID') WHERE seq>0 ORDER BY seq LIMIT 100"
 
-# Find text across sessions.
-bbflow query "SELECT session_id,seq,text FROM events WHERE text LIKE '%earlier decision%' ORDER BY seq LIMIT 20"
+# Find text in the rows that the terminals showed.
+bbflow query "SELECT run_id,row,text FROM terminal_rows WHERE text LIKE '%earlier decision%' ORDER BY seq LIMIT 20"
 
-# Inspect original evidence for one event. BLOBs are base64 in JSON.
-bbflow query "SELECT * FROM events WHERE seq=42"
+# Inspect original evidence for one event of a terminal. BLOBs are base64 in JSON.
+bbflow query "SELECT * FROM terminal_events('RUN_ID') WHERE seq=42"
 
 # Inspect table definitions.
 bbflow query "SELECT name,sql FROM sqlite_schema WHERE type='table' ORDER BY name"
@@ -421,11 +426,19 @@ The tables are:
 | --- | --- |
 | `projects` | `id`, `name`, `workspace`, `created` |
 | `sessions` | `id`, `title` (user title, or empty), `auto_title` (derived title), `workspace`, `created`, `project_id` (NULL for standalone), `archived` (0 or 1) |
-| `runs` | `id`, `session_id`, `status`, `started`, `ended`, `pid`, `detail` |
+| `runs` | `id`, `session_id`, `status`, `started`, `ended`, `pid`, `detail`, `row_log`, `blocks` (1 for a compacted terminal) |
 | `settings` | `id`, `revision`, `data` (JSON appearance, defaults, tool presets, port, and remote access) |
 | `preparations` | `session_id`, `revision`, `state`, `data` (JSON launch choices) |
 | `worktrees` | `session_id`, `path`, `repository`, `base`, `commit_id`, `branch`, `state` |
-| `events` | `seq`, `session_id`, `run_id`, `kind`, `data`, `text`, `created` |
+| `events` | `seq`, `session_id`, `run_id`, `kind`, `data`, `text`, `created`, `quiet` |
+| `terminal_rows` | `run_id`, `row`, `wrapped`, `text`, `seq` (the row log) |
+| `terminal_blocks` | `run_id`, `first_seq`, `last_seq`, `events`, `bytes`, `meta`, `data` (compressed recordings) |
+
+The table function `terminal_events(run_id)` returns the recording events of one
+terminal: `seq`, `kind`, `created`, `quiet`, `data`, and `text`. It reads the rows and
+the compressed blocks of the terminal. An ended terminal keeps its `output`, `input`,
+`resize`, and `terminal-response` events only in its blocks, so read them with this
+function. See [compacted terminals](SPEC.md#compacted-terminals).
 
 ### Data rules
 
@@ -441,7 +454,9 @@ Archiving hides a draft or finished session in the UI. SQL still includes it unl
 filter `sessions.archived`. Restoration never starts a process.
 
 IDs are text. Timestamps are UTC text. Event sequence numbers are integers shared across
-the archive. `data` holds original bytes. `text` holds derived output. Events are
+the archive. `data` holds original bytes. `text` holds derived output. After a terminal
+ends, the server compacts its recording into `terminal_blocks`. Compaction keeps every
+original byte. Events are
 terminal chunks or lifecycle records, not complete messages.
 
 A `LIKE` predicate checks each chunk separately, so a phrase split across chunks can be
@@ -506,17 +521,19 @@ bbflow storage --redact > storage-report.md
 The report has these sections:
 
 - **Totals:** the database, used, free, and write-ahead log (WAL) sizes, the event
-  count, and the average bytes and overhead for each event.
-- **Used space by events column:** the exact bytes of each events column, and the
-  overhead that remains.
+  count, the events and bytes of the compacted terminals, and the average bytes and
+  overhead for each event row.
+- **Used space by column:** the exact bytes of each events column and of the compressed
+  blocks, and the overhead that remains.
 - **Event kinds**, **Projects**, and **Top 10 sessions**, largest first.
 - **Top 5 sessions in each of the top 3 projects.**
 - **Event kinds in the top 5 sessions.**
 - **Growth by day (UTC).**
 - **Method:** how the report makes its estimates.
 
-Event counts and column bytes are exact. Sizes for each event kind, project, session,
-and day are estimates. See [storage report](SPEC.md#storage-report) for the method.
+Event counts and column bytes are exact. Data sizes are the sizes before compression.
+Sizes for each event kind, project, session, and day are estimates of the space on
+disk. See [storage report](SPEC.md#storage-report) for the method.
 
 ### Names in the report
 

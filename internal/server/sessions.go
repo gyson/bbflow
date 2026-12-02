@@ -463,6 +463,7 @@ func (s *Server) sessionAttachment(ctx context.Context, conn *protocol.Conn, ses
 			delete(s.sessions, session.ID)
 			s.mu.Unlock()
 			close(r.done)
+			s.compactLater()
 		}()
 	}
 	return func() { s.attach(conn, r, run.Size, launch, notice) }

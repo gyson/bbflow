@@ -55,7 +55,7 @@ func TestProjectsLaunchAndRemovalThroughServer(t *testing.T) {
 			customID = info.ID
 		}
 		var count history.QueryResult
-		rpc(protocol.Request{Operation: "query", SQL: fmt.Sprintf("SELECT count(*) FROM events WHERE session_id='%s' AND kind='input'", info.ID)}, &count)
+		rpc(protocol.Request{Operation: "query", SQL: fmt.Sprintf("SELECT count(*) FROM %s WHERE kind='input'", recording(info.ID))}, &count)
 		if count.Rows[0][0] != float64(0) {
 			t.Fatal("project launch injected terminal input")
 		}
@@ -65,7 +65,7 @@ func TestProjectsLaunchAndRemovalThroughServer(t *testing.T) {
 		}
 		waitFor(t, func() bool {
 			var result history.QueryResult
-			rpc(protocol.Request{Operation: "query", SQL: fmt.Sprintf("SELECT text FROM events WHERE session_id='%s' AND kind='output' ORDER BY seq", info.ID)}, &result)
+			rpc(protocol.Request{Operation: "query", SQL: fmt.Sprintf("SELECT text FROM %s WHERE kind='output' ORDER BY seq", recording(info.ID))}, &result)
 			var text strings.Builder
 			for _, row := range result.Rows {
 				text.WriteString(row[0].(string))

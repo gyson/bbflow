@@ -90,10 +90,16 @@ One row for each terminal of a session. Sort by `started` to get the terminal or
 | `pid` | Process ID of the shell. Do not send signals to it. |
 | `detail` | Failure or interruption detail. It can be empty. |
 | `row_log` | `1` when `terminal_rows` has the complete rows of the terminal. `0` for a live terminal, and for an ended terminal that the server did not read yet. |
+| `blocks` | `1` when the server compacted the recording of the ended terminal into `terminal_blocks`. `0` for a live terminal, and for an ended terminal that waits. |
 
 ### `events`
 
 The append-only recording. `seq` gives the order across all sessions.
+
+After a terminal ends, the server compacts its recording. Its `output`, `input`,
+`resize`, and `terminal-response` events then leave this table and go into
+`terminal_blocks`. To read the recording of a terminal, live or ended, use the
+`terminal_events` function. See [The `terminal_events` function](#the-terminal_events-function).
 
 | Column | Meaning |
 | --- | --- |
@@ -119,7 +125,7 @@ Event kinds:
 | `draft` | JSON with `text`, `attachments`, and `pending` for one message editor revision. | Empty. |
 | `attachment` | Bytes of an attached file. | JSON with `name`, `mediaType`, and `size`. |
 | `title` | JSON for the first message editor send with text that reached the terminal: `revision`, the `draft` event of the send; `tool`, the selected title tool; and `requested`, true when the send started an automatic title request. A session has at most one. | Empty. |
-| `terminal-response`, `terminal-screen` | Internal terminal state. | Empty. |
+| `terminal-response`, `terminal-screen` | Internal terminal state. `terminal-screen` is compressed. | Empty. |
 
 Only `input` and `output` events can be quiet. Events of other kinds always have `0`.
 A focus report or a mouse report of a view is a quiet `input`. An `output` is quiet when
@@ -146,7 +152,38 @@ table many times. The end of a terminal adds the rows that its screen still show
 | `row` | Row number in the terminal. It increases from the oldest row. Numbers can have gaps. |
 | `wrapped` | `1` when the row continues the row before it, because the terminal wrapped a long line. Join such rows without a line break. |
 | `text` | Text of the row. |
-| `seq` | Sequence of the `output` event that moved the row out of the screen. `events.created` of that event gives the time. |
+| `seq` | Sequence of the `output` event that moved the row out of the screen. `created` of that event in `terminal_events` gives the time. |
+
+### `terminal_blocks`
+
+The compacted recordings of ended terminals. Each row holds consecutive events of one
+terminal, compressed. Do not read `meta` or `data` directly. Use `terminal_events`.
+
+| Column | Meaning |
+| --- | --- |
+| `run_id` | Terminal of the block. See `runs`. |
+| `first_seq` | `seq` of the first event of the block. |
+| `last_seq` | `seq` of the last event of the block. Other events of the terminal can stay in `events` between blocks. |
+| `events` | Number of events in the block. |
+| `bytes` | Data bytes of the events before compression. |
+| `meta` | Compressed sequence, kind, time, quiet flag, and data length of each event. |
+| `data` | Compressed data bytes of the events. |
+
+### The `terminal_events` function
+
+`terminal_events(run_id)` returns the recording of one terminal in `seq` order: its
+`output`, `input`, `resize`, and `terminal-response` events. It reads `terminal_blocks`
+and `events` together, so it works for a live terminal and for an ended terminal. It
+needs a run ID. Its columns are `seq`, `kind`, `created`, `quiet`, `data`, and `text`,
+with the same meanings as in `events`. The `text` of a compacted `output` event is
+derived again from the bytes of the terminal.
+
+```sh
+bbflow query "SELECT seq,kind,created,text FROM terminal_events('RUN_ID') WHERE seq>0 ORDER BY seq LIMIT 100"
+```
+
+A `seq` range makes the query faster, except for `text`: the text of an event depends on
+the output before it, so a query with `text` reads the terminal from its start.
 
 ### `projects`
 
@@ -223,18 +260,18 @@ replace `-1` with the last `row` of the previous part:
 bbflow query "SELECT row,wrapped,text FROM terminal_rows WHERE run_id='RUN_ID' AND row>-1 ORDER BY row LIMIT 500"
 ```
 
-Read the newest output of your session. The rows are newest first. A live terminal has
-its newest rows only here, because its screen still shows them:
+Read the newest output of your live terminal. The rows are newest first. A live
+terminal has its newest rows only here, because its screen still shows them:
 
 ```sh
-bbflow query "SELECT seq,run_id,created,text FROM events WHERE session_id='$BBFLOW_SESSION' AND kind='output' AND text<>'' ORDER BY seq DESC LIMIT 100"
+bbflow query "SELECT e.seq,e.created,e.text FROM runs r, terminal_events(r.id) e WHERE r.session_id='$BBFLOW_SESSION' AND r.status='running' AND e.kind='output' AND e.text<>'' ORDER BY e.seq DESC LIMIT 100"
 ```
 
 Read the original output of one terminal in parts. Replace `RUN_ID`. For the next part,
 replace `0` with the last `seq` of the previous part:
 
 ```sh
-bbflow query "SELECT seq,created,text FROM events WHERE run_id='RUN_ID' AND kind='output' AND text<>'' AND seq>0 ORDER BY seq LIMIT 500"
+bbflow query "SELECT seq,created,text FROM terminal_events('RUN_ID') WHERE kind='output' AND text<>'' AND seq>0 ORDER BY seq LIMIT 500"
 ```
 
 Find the tool and command of each terminal of your session:
@@ -256,11 +293,12 @@ result, use its `run_id` and `row` in the query for one terminal above:
 bbflow query "SELECT t.run_id,t.row,r.session_id,s.title,t.text FROM terminal_rows t JOIN runs r ON r.id=t.run_id JOIN sessions s ON s.id=r.session_id WHERE t.text LIKE '%WORD%' ORDER BY t.seq DESC LIMIT 50"
 ```
 
-Search the original output of all sessions for a word. Use this for text that
-`terminal_rows` does not have:
+Search the original output of the terminals of your session for a word. Use this for
+text that `terminal_rows` does not have. Each terminal is read from its start, so a
+search of many sessions can reach the time limit of a query:
 
 ```sh
-bbflow query "SELECT e.seq,e.session_id,s.title,e.created,e.text FROM events e JOIN sessions s ON s.id=e.session_id WHERE e.kind='output' AND e.text LIKE '%WORD%' ORDER BY e.seq DESC LIMIT 50"
+bbflow query "SELECT e.seq,r.id AS run_id,e.created,e.text FROM runs r, terminal_events(r.id) e WHERE r.session_id='$BBFLOW_SESSION' AND e.kind='output' AND e.text LIKE '%WORD%' ORDER BY e.seq DESC LIMIT 50"
 ```
 
 List the other sessions in the family of your session: its parent and its sub-sessions,

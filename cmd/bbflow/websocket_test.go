@@ -106,7 +106,7 @@ func TestBrowserLaunchAndReconnect(t *testing.T) {
 			break
 		}
 	}
-	evidence, err := store.Query(t.Context(), "SELECT data FROM events WHERE session_id='"+session.Session+"' AND kind='input' ORDER BY seq")
+	evidence, err := store.Query(t.Context(), "SELECT data FROM "+recording(session.Session)+" WHERE kind='input' ORDER BY seq")
 	if err != nil || len(evidence.Rows) != 2 || !bytes.Equal(evidence.Rows[0][0].([]byte), launch) || !bytes.Equal(evidence.Rows[1][0].([]byte), input) {
 		t.Fatalf("composer input was not recorded once, byte for byte: %+v %v", evidence, err)
 	}

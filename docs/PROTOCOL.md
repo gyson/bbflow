@@ -58,7 +58,7 @@ codes.
 ### Protocol version
 
 This is an early development protocol. The server greeting and first request verify
-version `bbflow/52`. The protocol needs no WebSocket subprotocol header. Session
+version `bbflow/53`. The protocol needs no WebSocket subprotocol header. Session
 operations and health checks reject unsupported versions. Shutdown uses the verified
 server's advertised version, so `server restart` can replace a server after a session
 protocol change. This requires the same greeting and shutdown envelope.
@@ -85,7 +85,7 @@ The server immediately sends a greeting:
 {
   "type": "server",
   "server": {
-    "protocol": "bbflow/52",
+    "protocol": "bbflow/53",
     "instance": "random-instance-id",
     "pid": 12345,
     "dataDir": "/Users/example/.bbflow",
@@ -124,7 +124,7 @@ seconds:
 {
   "type": "request",
   "request": {
-    "protocol": "bbflow/52",
+    "protocol": "bbflow/53",
     "operation": "session-list",
     "groups": [""],
     "limit": 10
@@ -221,7 +221,7 @@ replies.
 | `update-check` | None | `result`, containing `checking`. The server starts a [release check](SPEC.md#release-check) at once, also while the daily check setting is off. A running check answers the request. The status watch sends the result. A build that cannot update rejects it. |
 | `update-start` | `version` and `revision`, the `available` version and the `revision` of the [release offer](#release-check-state) that the user confirmed | `result`, containing `updating`. The server installs the release in the background and then restarts, which ends all live sessions. It rejects another version, an earlier revision, and a second update. |
 | `query` | `sql` | `result`, containing `columns`, `rows`, and `truncated` |
-| `storage-report` | None | `result`, containing database facts, `total`, `columns`, session counts, and the `kinds`, `days`, `projects`, and `sessions` lists. `sessions` has only the largest sessions. The other lists have one entry for each project, day, or kind. Above 16 MiB, the reply is an `error`. See [storage report](SPEC.md#storage-report). Closing the connection cancels the read. |
+| `storage-report` | None | `result`, containing database facts, `total`, `columns`, session counts, and the `kinds`, `days`, `projects`, and `sessions` lists. Each usage has `compacted`, the part in the blocks of compacted terminals. `sessions` has only the largest sessions. The other lists have one entry for each project, day, or kind. Above 16 MiB, the reply is an `error`. See [storage report](SPEC.md#storage-report). Closing the connection cancels the read. |
 | `status-watch` | None | A stream of `statuses` messages: the [status](#session-status) of each live terminal and the [release check state](#release-check-state) first, then all of them again after each change |
 
 ### Project operations
@@ -1448,13 +1448,13 @@ const socket = new WebSocket(`ws://${location.host}/ws`);
 socket.onmessage = event => {
   const message = JSON.parse(event.data);
   if (message.type === "server") {
-    if (message.server.protocol !== "bbflow/52") {
+    if (message.server.protocol !== "bbflow/53") {
       socket.close();
       throw new Error("Unsupported bbflow protocol");
     }
     socket.send(JSON.stringify({
       type: "request",
-      request: { protocol: "bbflow/52", operation: "session-list", groups: [""], limit: 10 }
+      request: { protocol: "bbflow/53", operation: "session-list", groups: [""], limit: 10 }
     }));
   } else {
     console.log(message);
@@ -1621,6 +1621,12 @@ versions.
   `cancel` cancels one call, and `ping` gets `pong`. The web UI sends its calls on one
   shared connection, except `workspace-file` and `composer-attach`. No other operation
   changes.
+- Protocol 53 adds `compacted` to each usage of the
+  [storage report](SPEC.md#storage-report): the events, the data bytes, and the stored
+  share of the [compacted terminals](SPEC.md#compacted-terminals). Its `columns` add
+  `blocks`. The `query` operation adds the table function `terminal_events`, because an
+  ended terminal keeps its recording events in compressed blocks. SQLite format 26 adds
+  the `terminal_blocks` table and the `runs.blocks` column.
 
 ## Source files
 
