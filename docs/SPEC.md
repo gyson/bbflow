@@ -1050,6 +1050,12 @@ are the exception:
   page, from **Reconnect**, or from the choice of another terminal of the session.
 - A click on a session row during such an open replaces the open. The earlier open stops
   and shows no error. The view shows the session of the last click.
+- A replaced open of a draft does not show its form, and it reads no workspace.
+- When the open of the page address is replaced, Home does not show while the later
+  open runs. Home shows if that open ends without a session.
+- A click on the row of the session whose live terminal the view shows starts no open.
+  The drawer closes, and the terminal gets the focus. The other parts of the view
+  continue to load.
 - The session rows are off during each other action. This applies also to **Start
   session**, to a new terminal, and to a jump from the Messages view or from Search
   history.
@@ -5548,7 +5554,10 @@ at window widths of 1200, 1600, and 1920 pixels.
   connect that still waits for its session message, and it does not change a connect
   that got that message. The draft form stays hidden when a close comes during its open.
   When two opens of the form overlap, the form shows the draft of the later open, also
-  when the settings of the earlier open arrive last.
+  when the settings of the earlier open arrive last. A stopped open leaves the form of
+  the earlier draft, shows no new form, and reads no workspace. The open of a
+  sub-session draft changes no part of the form before the reply about its parent, also
+  when that read fails.
 - A browser check used a demo instance at a width of 390 pixels. A TCP proxy added 150
   milliseconds in each direction. It added 600 milliseconds more before the first
   request of each new connection, as the time of a TCP and a TLS handshake. After a click
@@ -5564,7 +5573,17 @@ at window widths of 1200, 1600, and 1920 pixels.
   **Done**, a row of Home, **Start session**, and **Continue in new terminal** each
   showed their view without an error. A change of the window size after an open sent
   one `resize`.
-- The check did not use a phone or Tailscale Serve.
+- A second browser check held chosen replies in the page and released them in a set
+  order. It replaced the open of the page address before the first `session-config`
+  reply. Home stayed hidden and sent no read until the later open ended. When the later
+  open failed, Home showed with the error toast.
+- That check replaced the open of a draft while its `settings-get` reply waited. The
+  draft form did not show, and the page sent no `workspace-inspect`, also when the later
+  open failed.
+- That check clicked the row of the shown session while its `session-terminals` reply
+  waited, and then changed the window size. The view sent no `resize` until the reply
+  arrived, and then one, as without the second click.
+- The checks did not use a phone or Tailscale Serve.
 
 ### Checks of Home
 

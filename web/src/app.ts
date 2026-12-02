@@ -219,6 +219,8 @@ let busy = false;
 let replaceable = false;
 // The number of the action that started last. Each action adds one.
 let actions = 0;
+// Resolves when the action that started last ends.
+let lastAction: Promise<void> = Promise.resolve();
 let archivedList = false, refreshGeneration = 0;
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
 // The sidebar shows the most recent sessions of each project group. Show more adds a step.
@@ -645,9 +647,13 @@ function controls() {
 // open marks an open of a session view that reads the session and changes only this
 // view. Such an action replaces an action with the same mark that still runs. The
 // earlier open stops at its next step, and it shows no error. See current.
-async function action(work: () => Promise<unknown>, failure = 'The action failed.', open = false): Promise<void> {
+//
+// The promise resolves when no action runs: at the end of this action, or at the end of
+// the action that replaced it. Thus the caller of a replaced open does not continue
+// while the later open still changes the view.
+function action(work: () => Promise<unknown>, failure = 'The action failed.', open = false): Promise<void> {
   if (busy) {
-    if (!open || !replaceable) return;
+    if (!open || !replaceable) return Promise.resolve();
     // Stop the open that runs, also when the work of this action opens nothing.
     endOpen(++opens);
   }
@@ -655,14 +661,14 @@ async function action(work: () => Promise<unknown>, failure = 'The action failed
   busy = true;
   replaceable = open;
   controls();
-  // After a later action replaced this one, the controls belong to the later action.
-  try { await work(); } catch (error) { if (own === actions) toasts.show(failure, errorMessage(error)); }
-  finally {
-    if (own === actions) {
-      busy = replaceable = false;
-      controls();
-    }
-  }
+  return lastAction = (async () => {
+    // After a later action replaced this one, the controls and the error toast belong to
+    // the later action.
+    try { await work(); } catch (error) { if (own === actions) toasts.show(failure, errorMessage(error)); }
+    if (own !== actions) return lastAction;
+    busy = replaceable = false;
+    controls();
+  })();
 }
 
 interface RowOptions {
@@ -1140,7 +1146,8 @@ let opening = false;
 let opens = 0;
 
 // Stop an open that a later open replaced. An open calls it after each wait, before it
-// changes the view again. The later open owns the view.
+// changes the view again. The later open owns the view. leaveView stops the draft form
+// of the earlier open, which has waits of its own.
 function current(open: number): void {
   if (open !== opens) throw new Error('A later open replaced this open.');
 }
@@ -1269,6 +1276,8 @@ function makeTerminal(): Terminal {
 // An open passes check, which stops the open after a later open replaced it. Thus an
 // earlier open cannot close the connection of the later open.
 async function leaveView(check: () => void = () => {}) {
+  // An open that a later open replaced can still wait for the data of its draft form.
+  preparation.stopOpen();
   await preparation.flush();
   check();
   await composer.flush();
@@ -1291,6 +1300,13 @@ let settling = 0, settled: Promise<void> = Promise.resolve();
 // run shows an earlier terminal of the session. Without run, the view shows the latest
 // terminal. The promise resolves when the view shows the session. See settled.
 async function openSession(session: SessionView, launch?: Launch, run = ''): Promise<number> {
+  // The view already shows the live terminal of the session. This is not a new open, so
+  // the other parts of the view continue to load. See settled.
+  if (!launch && !run && !showingSettings && selected?.id === session.id && connection?.peer?.active) {
+    sidebar.setDrawer(false);
+    terminal?.focus();
+    return opens;
+  }
   const open = ++opens;
   opening = true;
   try {
@@ -1330,10 +1346,6 @@ async function showSession(session: SessionView, open: number, launch?: Launch, 
   if (!server) throw new Error('The server is unavailable. Reload this page.');
   const start = !!launch;
   sidebar.setDrawer(false);
-  if (!start && !run && !showingSettings && selected?.id === session.id && connection?.peer?.active) {
-    terminal?.focus();
-    return;
-  }
   await leaveView(() => current(open));
   settingsView.close(); showingSettings = false;
   if (!start && session.id) {

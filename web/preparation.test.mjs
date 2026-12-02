@@ -10,9 +10,9 @@ const draft = (id, title) => ({
   preparation: { revision: 1, toolId: '', toolName: '', toolType: '', model: '', effort: '', permission: '', codeMode: false, worktree: false, base: '', branch: '' },
 });
 
-// A small fake DOM and a fake server. The server keeps each settings read until the
-// test releases it. Each fixture has its own server, so that it gets a new connection for
-// its calls.
+// A small fake DOM and a fake server. The server keeps each settings read and each
+// parent read until the test releases it. Each fixture has its own server, so that it
+// gets a new connection for its calls.
 function fixture(t) {
   const server = { protocol: VERSION, instance: 'fixture', dataDir: '/fixture', port: ports++ };
   class Node {
@@ -23,17 +23,24 @@ function fixture(t) {
     querySelectorAll() { return []; }
   }
   const nodes = {};
-  const reads = [];
+  const reads = [], parents = [], inspections = [];
   class Socket {
     readyState = 1;
     bufferedAmount = 0;
     constructor() { queueMicrotask(() => this.onmessage({ data: JSON.stringify({ type: 'server', server }) })); }
     reply(id, result) { queueMicrotask(() => this.onmessage({ data: JSON.stringify({ type: 'result', id, result }) })); }
+    fail(id, error) { queueMicrotask(() => this.onmessage({ data: JSON.stringify({ type: 'error', id, error }) })); }
     send(text) {
       const { id, request } = JSON.parse(text);
       if (!request || request.operation === 'calls') return;
       if (request.operation === 'settings-get') reads.push(() => this.reply(id, { revision: 1, tools: [], shellOff: false }));
-      if (request.operation === 'workspace-inspect') this.reply(id, { available: false, reason: 'Not a Git folder.' });
+      if (request.operation === 'session-config') {
+        parents.push({ reply: () => this.reply(id, { id: request.session, workspace: '/parent', run: { id: 'run', status: 'running' } }), fail: () => this.fail(id, 'no parent') });
+      }
+      if (request.operation === 'workspace-inspect') {
+        inspections.push(request.workspace);
+        this.reply(id, { available: false, reason: 'Not a Git folder.' });
+      }
     }
     close() { this.readyState = 3; }
   }
@@ -50,7 +57,7 @@ function fixture(t) {
   }
   const editor = new PreparationEditor({ server: () => server, changed() {}, start: async () => {} });
   nodes.preparation.hidden = true;
-  return { editor, reads, name: nodes['launch-name'] };
+  return { editor, reads, parents, inspections, name: nodes['launch-name'], heading: nodes['launch-heading'], parentPath: nodes['launch-parent-path'] };
 }
 
 test('an open of a draft shows the draft', async t => {
@@ -86,4 +93,58 @@ test('a later open shows its draft, also when the earlier settings arrive last',
   await first;
   assert.equal(editor.visible, true);
   assert.equal(name.value, 'Second draft');
+});
+
+test('a stopped open leaves the form of the earlier draft and reads no workspace', async t => {
+  const { editor, reads, inspections, name } = fixture(t);
+  const first = editor.open(draft('a', 'First draft'));
+  await settle();
+  reads.shift()();
+  await first;
+  assert.deepEqual(inspections, ['/w']);
+  const second = editor.open(draft('b', 'Second draft'));
+  await settle();
+  // The view leaves before the settings of the second draft arrive.
+  editor.stopOpen();
+  reads.shift()();
+  await second;
+  assert.equal(editor.visible, true);
+  assert.equal(name.value, 'First draft');
+  assert.deepEqual(inspections, ['/w']);
+});
+
+test('a stopped open of a new form shows no form', async t => {
+  const { editor, reads, inspections } = fixture(t);
+  const opened = editor.open(draft('a', 'First draft'));
+  await settle();
+  editor.stopOpen();
+  reads.shift()();
+  await opened;
+  assert.equal(editor.visible, false);
+  assert.deepEqual(inspections, []);
+});
+
+test('the open of a sub-session draft reads its parent before it changes the form', async t => {
+  const { editor, reads, parents, name, heading, parentPath } = fixture(t);
+  const first = editor.open(draft('a', 'First draft'));
+  await settle();
+  reads.shift()();
+  await first;
+  const sub = { ...draft('b', 'Sub draft'), parentId: 'p' };
+  // The parent read fails. The form of the first draft stays complete.
+  const failed = assert.rejects(editor.open(sub), /no parent/);
+  await settle();
+  reads.shift()();
+  await settle();
+  assert.deepEqual([name.value, heading.textContent], ['First draft', 'Prepare a session.']);
+  parents.shift().fail();
+  await failed;
+  assert.deepEqual([name.value, heading.textContent], ['First draft', 'Prepare a session.']);
+  // With both replies, the form shows the sub-session draft and the workspace of its parent.
+  const opened = editor.open(sub);
+  await settle();
+  reads.shift()();
+  parents.shift().reply();
+  await opened;
+  assert.deepEqual([name.value, heading.textContent, parentPath.textContent], ['Sub draft', 'Prepare a sub-session.', '/parent']);
 });

@@ -43,8 +43,8 @@ export class PreparationEditor {
   // A sub-session can start in the parent workspace only after the first terminal of the
   // parent started. Before that, the parent has no launch workspace.
   private parentReady = true;
-  // The number of opens and closes of the editor. An open stops when a later open or
-  // close came during one of its waits, so that it does not show its draft after that.
+  // The number of opens, closes, and stops of the editor. An open ends without a change
+  // of the form when a later one came during its wait.
   private turns = 0;
 
   constructor(private readonly host: {
@@ -79,11 +79,21 @@ export class PreparationEditor {
 
   get visible(): boolean { return !this.panel.hidden; }
 
+  // Stop an open that still waits. The form stays as it is. The view calls it when it
+  // leaves, because an open of another view can replace the open of a draft.
+  stopOpen(): void { this.turns++; }
+
+  // The open reads all of its data before it changes the form. A stopped or failed open
+  // thus leaves the form of an earlier draft complete.
   async open(session: PreparedSession): Promise<void> {
     const turn = ++this.turns;
     await this.flush();
     const server = this.host.server(); if (turn !== this.turns || !server || !session.preparation) return;
-    const settings = await call(server, { operation: 'settings-get' });
+    const sub = !!session.parentId;
+    const [settings, parent] = await Promise.all([
+      call(server, { operation: 'settings-get' }),
+      sub ? call(server, { operation: 'session-config', session: session.parentId! }) : undefined,
+    ]);
     if (turn !== this.turns) return;
     this.session = session; this.edits = this.saved = 0;
     this.error.hidden = true; this.status.textContent = 'Draft saved to project';
@@ -113,7 +123,6 @@ export class PreparationEditor {
       this.changed();
     };
     this.worktree.checked = p.worktree;
-    const sub = !!session.parentId;
     this.heading.textContent = sub ? 'Prepare a sub-session.' : 'Prepare a session.';
     this.worktreeOption.hidden = sub;
     this.place.hidden = !sub;
@@ -121,9 +130,7 @@ export class PreparationEditor {
     this.placeWorktree.checked = p.worktree;
     this.parentReady = true;
     this.parentPath.textContent = '';
-    if (sub) {
-      const parent = await call(server, { operation: 'session-config', session: session.parentId! });
-      if (turn !== this.turns) return;
+    if (parent) {
       this.parentReady = !!parent.run;
       this.parentPath.textContent = !this.parentReady ? 'Start the parent session first. Its workspace is not set yet.'
         : parent.worktree ? `⑂ ${parent.worktree.branch} · ${parent.workspace}` : parent.workspace;
@@ -138,10 +145,8 @@ export class PreparationEditor {
   }
 
   async close(): Promise<void> {
-    const turn = ++this.turns;
-    await this.flush();
-    if (turn !== this.turns) return;
-    this.panel.hidden = true; this.session = null; this.inspecting++;
+    this.turns++;
+    await this.flush(); this.panel.hidden = true; this.session = null; this.inspecting++;
   }
 
   controls(blocked = this.blocked, archived = this.archived): void {
