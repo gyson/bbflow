@@ -1620,7 +1620,8 @@ Ended sessions display the saved final view of their latest terminal. A normal e
 stop writes a derived `terminal-screen` event for that run to SQLite. Its data is the
 JSON of the view, compressed with zlib. Interrupted
 recordings without a final screen are reconstructed on the server from the events of
-that run only, in pages of 64 original display events. Historical queries are discarded
+that run only, in pages of 64 rows or one block. See
+[Reading compacted terminals](#reading-compacted-terminals). Historical queries are discarded
 and recorded input is never sent to a process.
 
 The saved view has the size of the terminal when its process ended. The browser keeps
@@ -4949,6 +4950,9 @@ compacted archive is much smaller.
 - After a later compaction, the server frees the pages in steps of 2,048 pages. Each
   step is a short transaction, so live terminals record between steps.
 - At its start, the server truncates the write-ahead log after the work.
+- A stop signal during this work interrupts the compaction or the `VACUUM`, and the
+  server exits without serving. The file keeps each block that was complete, and the
+  next start continues.
 
 #### Reading compacted terminals
 
@@ -7128,7 +7132,8 @@ The final display kept its recorded width. This check did not run a real agent C
   restart without duplicate notices. These checks use temporary synthetic databases.
 - Block fixtures give back each field of each event: the four kinds, the quiet flag,
   empty data, data of 64 KiB, and times with 0 to 9 digits of fractions. Damaged counts,
-  lengths, sequences, and compressed values are errors. Events that a block cannot give
+  lengths, sequences, and compressed values are errors. These include a block with no
+  events, a count above 4,096, and sequences that do not increase. Events that a block cannot give
   back exactly stay rows.
 - Compaction fixtures record a terminal with escape sequences and characters that two
   chunks share. They compare the readers before and after compaction: the replay,
@@ -7140,8 +7145,8 @@ The final display kept its recorded width. This check did not run a real agent C
   A pass leaves the runs of a session that is still in the server, a run that fails
   does not stop the other runs, and a server fixture verifies that the quiet flag that
   the end of a terminal sets stays. A row above 1 MiB fails only a read of its data. The first
-  shrink rewrites the file and turns on incremental auto-vacuum, and later compactions
-  free their pages in steps. Server subprocess fixtures verify the compaction at the
+  shrink rewrites the file and turns on incremental auto-vacuum, a canceled shrink keeps
+  the file, and later compactions free their pages in steps. Server subprocess fixtures verify the compaction at the
   start and after a terminal ends.
 - Emulator fixtures of the [row log](#row-log) cover rows that leave the screen, empty
   rows, styles, and spaces at the end of a row. They cover a status line in a scroll

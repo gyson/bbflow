@@ -113,6 +113,10 @@ func serve(target client.Target) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT)
 	defer cancel()
 	compactArchive(ctx, store)
+	// A signal during the compaction stops the start. The server did not serve yet.
+	if ctx.Err() != nil {
+		return nil
+	}
 	if menuBar != "off" {
 		menu, err = launchMenuBar(target)
 		if err != nil {
@@ -318,8 +322,8 @@ func compactArchive(ctx context.Context, store *history.Store) {
 		return
 	}
 	started = time.Now()
-	vacuumed, err := store.Shrink()
-	if err != nil {
+	vacuumed, err := store.Shrink(ctx)
+	if err != nil && ctx.Err() == nil {
 		fmt.Fprintf(os.Stderr, "bbflow cannot shrink the archive file: %v\n", err)
 	} else if vacuumed {
 		fmt.Fprintf(os.Stderr, "bbflow rewrote the archive file in %s.\n", time.Since(started).Round(time.Millisecond))

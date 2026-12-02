@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -159,6 +160,11 @@ func fits(e recorded) bool {
 // decodeMeta returns the events of a block without their data. Data holds the length
 // of each event.
 func decodeMeta(b storedBlock) ([]recorded, error) {
+	// Compaction writes 1 to blockEvents events to a block. Check the count before it
+	// sets the limits, so that a damaged count cannot fill the memory.
+	if b.events < 1 || b.events > blockEvents {
+		return nil, fmt.Errorf("block %d: wrong event count", b.first)
+	}
 	meta, err := decompress(b.meta, int64(b.events)*31+10)
 	if err != nil {
 		return nil, fmt.Errorf("block %d: %w", b.first, err)
@@ -178,7 +184,8 @@ func decodeMeta(b storedBlock) ([]recorded, error) {
 		code := meta[0]
 		meta = meta[1:]
 		delta, n1 := binary.Uvarint(meta)
-		if n1 <= 0 {
+		// The first event is at first_seq. Each later event comes after the event before it.
+		if n1 <= 0 || (i == 0) != (delta == 0) || delta > uint64(math.MaxInt64-seq) {
 			return nil, fmt.Errorf("block %d: wrong sequence", b.first)
 		}
 		step, n2 := binary.Varint(meta[n1:])
@@ -195,7 +202,7 @@ func decodeMeta(b storedBlock) ([]recorded, error) {
 		events[i] = recorded{Seq: seq, Kind: blockKinds[code&3], Quiet: code&4 != 0,
 			Created: time.Unix(0, nanos).UTC().Format(time.RFC3339Nano), Data: make([]byte, size), inBlock: true}
 	}
-	if len(meta) != 0 || total != b.bytes || events[0].Seq != b.first || seq != b.last {
+	if len(meta) != 0 || total != b.bytes || seq != b.last {
 		return nil, fmt.Errorf("block %d: wrong events", b.first)
 	}
 	return events, nil
@@ -588,23 +595,24 @@ func (s *Store) Screen(session, run string) ([]byte, error) {
 // incremental auto-vacuum gets it through one VACUUM, which rewrites the file and needs
 // free disk space of about its size. Run it only while no terminal records. Later calls
 // free the pages with incremental vacuum. Shrink then truncates the write-ahead log.
-func (s *Store) Shrink() (vacuumed bool, err error) {
+func (s *Store) Shrink(ctx context.Context) (vacuumed bool, err error) {
 	var mode int
-	if err = s.db.QueryRow("PRAGMA auto_vacuum").Scan(&mode); err != nil {
+	if err = s.db.QueryRowContext(ctx, "PRAGMA auto_vacuum").Scan(&mode); err != nil {
 		return false, err
 	}
 	if mode != 2 {
-		if _, err = s.db.Exec("PRAGMA auto_vacuum=INCREMENTAL"); err != nil {
+		if _, err = s.db.ExecContext(ctx, "PRAGMA auto_vacuum=INCREMENTAL"); err != nil {
 			return false, err
 		}
-		if _, err = s.db.Exec("VACUUM"); err != nil {
+		// A canceled context interrupts the VACUUM. SQLite then keeps the file as it was.
+		if _, err = s.db.ExecContext(ctx, "VACUUM"); err != nil {
 			return false, fmt.Errorf("vacuum the archive: %w", err)
 		}
 		vacuumed = true
-	} else if err = s.FreePages(context.Background()); err != nil {
+	} else if err = s.FreePages(ctx); err != nil {
 		return false, err
 	}
-	_, err = s.db.Exec("PRAGMA wal_checkpoint(TRUNCATE)")
+	_, err = s.db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
 	return vacuumed, err
 }
 

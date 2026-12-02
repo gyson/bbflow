@@ -3,7 +3,9 @@ package history
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"fmt"
+	"math"
 	"math/rand"
 	"os"
 	"reflect"
@@ -163,6 +165,30 @@ func TestBlockGivesBackEachEvent(t *testing.T) {
 		func(b *storedBlock) { b.meta = b.meta[:len(b.meta)-1] },
 		func(b *storedBlock) { b.data = append([]byte{}, b.data...); b.data[len(b.data)-1] ^= 1 },
 		func(b *storedBlock) { b.meta = compress([]byte{1, 9, 0, 0, 0}) },
+		// No events.
+		func(b *storedBlock) { b.events, b.bytes, b.meta = 0, 0, compress([]byte{0}) },
+		// A count that is larger than a block can have, with no event after it.
+		func(b *storedBlock) { b.events, b.meta = 10_000_000, compress(binary.AppendUvarint(nil, 10_000_000)) },
+		func(b *storedBlock) { b.events = -1 },
+		// Sequences that do not increase: 10, 10; 10, 5, 10; 10 and then a delta past MaxInt64.
+		func(b *storedBlock) {
+			*b = storedBlock{first: 10, last: 10, events: 2, meta: compress([]byte{2, 0, 0, 0, 0, 0, 0, 0})}
+		},
+		func(b *storedBlock) {
+			meta := []byte{3, 0, 0, 0, 0, 0}
+			meta = binary.AppendUvarint(meta, math.MaxUint64-4)
+			meta = append(meta, 0, 0, 0)
+			meta = binary.AppendUvarint(meta, 5)
+			*b = storedBlock{first: 10, last: 10, events: 3, meta: compress(append(meta, 0, 0))}
+		},
+		func(b *storedBlock) {
+			meta := binary.AppendUvarint([]byte{2, 0, 0, 0, 0, 0}, math.MaxInt64)
+			*b = storedBlock{first: 10, last: 9, events: 2, meta: compress(append(meta, 0, 0))}
+		},
+		// The first event is not at first_seq.
+		func(b *storedBlock) {
+			*b = storedBlock{first: 10, last: 11, events: 1, meta: compress([]byte{1, 0, 1, 0, 0})}
+		},
 	} {
 		damaged := block
 		damage(&damaged)
@@ -473,7 +499,13 @@ func TestShrinkReturnsFreePages(t *testing.T) {
 		return pages
 	}
 	before := sizeOf()
-	vacuumed, err := s.Shrink()
+	// A canceled shrink, such as one at a signal during the server start, keeps the file.
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if vacuumed, err := s.Shrink(canceled); err == nil || vacuumed || sizeOf() != before {
+		t.Fatal("a canceled shrink changed the file", vacuumed, err)
+	}
+	vacuumed, err := s.Shrink(context.Background())
 	if err != nil || !vacuumed {
 		t.Fatal("the first shrink did not vacuum", err)
 	}
@@ -495,7 +527,7 @@ func TestShrinkReturnsFreePages(t *testing.T) {
 	if err = s.db.QueryRow("PRAGMA freelist_count").Scan(&free); err != nil || free != 0 || sizeOf() >= grown {
 		t.Fatal("incremental vacuum kept free pages", free, err)
 	}
-	if vacuumed, err = s.Shrink(); err != nil || vacuumed {
+	if vacuumed, err = s.Shrink(context.Background()); err != nil || vacuumed {
 		t.Fatal("a later shrink rewrote the file", err)
 	}
 }
