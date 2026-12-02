@@ -778,8 +778,10 @@ delay for a burst of calls, such as the reads of Home.
   opens a new one.
 - A lost connection fails each call that waits for a reply. The tab does not send a
   call again.
-- While calls wait, the tab sends a ping every 5 seconds. A connection without a
-  message for 20 seconds counts as lost.
+- While calls wait, the tab sends a ping every 5 seconds. After a call or a ping, a
+  connection without a message for 10 seconds counts as lost. This limit is below the
+  response limit of a call, so a silent connection ends before its calls time out one
+  by one. A canceled call expects no reply, but a ping always expects one.
 - A call without a reply fails at its response limit, which is 12 seconds for most
   operations. The tab then sends a cancel for it. A canceled search sends a cancel too.
 - A terminal, a side terminal, the status watch, and a draft watch each keep a
@@ -5145,7 +5147,10 @@ errors. The temporary server and shell exited after validation.
 - Server fixtures check the [shared connection](PROTOCOL.md#shared-connection). Each
   reply has the ID of its call, and `ping` gets `pong`. A stream operation, a nested
   `calls`, and an unknown operation get an error with the ID. A request without an ID
-  closes the connection. A slow usage check does not delay a later call. A cancel ends
+  closes the connection. So does an ID that is not larger than the ID before it: the
+  same ID at once after its reply, a smaller ID, a leading zero, zero, and a word. A
+  failed write of a reply closes the connection. A result above 16 MiB gets an error,
+  and the connection stays usable. A slow usage check does not delay a later call. A cancel ends
   the process of that check without a reply, and the connection stays open. A close of
   the connection ends the process too. A server stop closes an idle shared connection at
   once. A remote save that changes the login gets its reply, and then its shared
@@ -5155,9 +5160,11 @@ errors. The temporary server and shell exited after validation.
   and an error reply rejects only its call. A cancel sends `cancel`, and a call canceled
   before the greeting is never sent. A lost connection fails the pending calls without
   a resend, and the next call opens a new connection. A restarted server fails each
-  waiting call with the restart message. A call times out alone, and a quiet connection
-  with a waiting call counts as lost after 20 seconds. A file view and an upload use
-  connections of their own.
+  waiting call with the restart message. A call times out alone while the server
+  answers pings. A connection that sends nothing for 10 seconds after a call or a ping
+  counts as lost, also after the last call timed out. The next call then opens a new
+  connection and does not send the failed call again. A canceled call without a ping
+  leaves the connection open. A file view and an upload use connections of their own.
 
 Earlier browser checks with synthetic terminals verified creation, direct input,
 multiline composition, file selection, and clipboard images. They also verified saved

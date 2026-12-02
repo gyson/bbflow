@@ -170,7 +170,9 @@ one shared connection. To open one:
 
 The connection follows these rules:
 
-- An `id` has 1–64 bytes. Do not use the `id` of a running call again.
+- An `id` is a decimal number from 1 to 18446744073709551615, without leading zeros.
+  Give each call a larger `id` than the call before it on the same connection. Thus an
+  `id` never returns, also after its reply.
 - A call needs no `protocol` field. The `calls` request gives the version of the
   connection.
 - The server runs the calls at the same time. The replies can come in any order.
@@ -186,8 +188,11 @@ The connection follows these rules:
   `session-continue`, `side-terminal-open`, `side-terminal-resume`, `status-watch`,
   `composer-watch`, or `calls` gets an `error` that tells this.
 - The server closes the connection after a message of another type. It also closes it
-  after a `request` without an `id` or without a `request`, after an `id` longer than
-  64 bytes, and after the `id` of a running call.
+  after a `request` without a `request`, and after an `id` that is not larger than the
+  `id` before it.
+- A result above 16 MiB gets the error `the result exceeds 16 MiB` in its place. The
+  connection stays open. After a failed write of a reply, the socket cannot send a later
+  reply. Thus the server closes the connection.
 - A closed connection cancels each running call. A call without a reply has an
   uncertain result. Do not send it again automatically.
 - At server stop, a new call gets the error `server is stopping`. The server closes the
@@ -1609,7 +1614,8 @@ versions.
   the `terminal_rows` table and the `runs.row_log` column, and it removes the
   `events_output_run` index.
 - Protocol 52 adds the [shared connection](#shared-connection). The `calls` request
-  keeps a connection open for many calls. Each call and its reply have an `id`.
+  keeps a connection open for many calls. Each call and its reply have an `id`, a
+  number that is larger for each call.
   `cancel` cancels one call, and `ping` gets `pong`. The web UI sends its calls on one
   shared connection, except `workspace-file` and `composer-attach`. No other operation
   changes.

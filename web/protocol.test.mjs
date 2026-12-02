@@ -274,7 +274,7 @@ test('an error without an ID ends the shared connection', async () => {
   assert.equal(socket.readyState, 3);
 });
 
-test('a call times out alone, and a quiet connection with pending calls counts as lost', async t => {
+test('a call times out alone while the server answers pings, and a ping without an answer ends the connection', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
   const { calls, sockets } = sharedCalls();
   const title = calls.call({ operation: 'title-test', settings: { titleTool: 'claude' } });
@@ -290,11 +290,65 @@ test('a call times out alone, and a quiet connection with pending calls counts a
   await listFailed;
   assert.ok(socket.sent.some(message => message.type === 'cancel' && message.id === '2'));
   assert.equal(socket.readyState, 1);
-  // Without an answer, the connection counts as lost after the quiet limit.
+  // Without an answer, the connection counts as lost at the quiet limit after a ping. The
+  // mock clock runs a timer only in a later tick than the tick that made it.
   const titleFailed = assert.rejects(title, /Connection timed out/);
-  t.mock.timers.tick(quietLimit + 5000);
+  for (let elapsed = 0; elapsed < quietLimit + 5000; elapsed += 5000) t.mock.timers.tick(5000);
   await titleFailed;
   assert.equal(socket.readyState, 3);
+});
+
+test('a silent connection ends within the quiet limit, and the next call opens a new one', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
+  const { calls, sockets } = sharedCalls();
+  // The server greets and then sends nothing. The quiet limit is below the response limit.
+  assert.ok(quietLimit < responseLimit({ operation: 'settings-get' }));
+  const first = calls.call({ operation: 'settings-get' });
+  const socket = greet(calls, sockets);
+  const failed = assert.rejects(first, error => /Connection timed out/.test(error.message) && error.retryable);
+  t.mock.timers.tick(quietLimit);
+  await failed;
+  assert.equal(socket.readyState, 3);
+  // The next call opens a new connection, and the call that failed is not sent again.
+  const second = calls.call({ operation: 'settings-get' });
+  assert.equal(sockets.length, 2);
+  const again = greet(calls, sockets);
+  assert.deepEqual(again.sent.slice(1), [{ type: 'request', id: '2', request: { operation: 'settings-get' } }]);
+  again.receive({ type: 'result', id: '2', result: { revision: 1 } });
+  assert.deepEqual(await second, { revision: 1 });
+});
+
+test('a ping without an answer ends the connection, also after the last call times out', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
+  const { calls, sockets } = sharedCalls();
+  const list = calls.call({ operation: 'session-list', groups: [''] });
+  const socket = greet(calls, sockets);
+  const listFailed = assert.rejects(list, /Server response timed out/);
+  // The server answers the ping of 5 seconds, and not the ping of 10 seconds.
+  t.mock.timers.tick(5000);
+  socket.receive({ type: 'pong' });
+  t.mock.timers.tick(7000);
+  await listFailed;
+  assert.equal(socket.readyState, 1);
+  t.mock.timers.tick(quietLimit);
+  assert.equal(socket.readyState, 3);
+  calls.call({ operation: 'project-list' }).catch(() => {});
+  assert.equal(sockets.length, 2);
+  sockets[1].onclose();
+});
+
+test('a canceled call expects no reply, so the connection stays open', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
+  const { calls, sockets } = sharedCalls();
+  const controller = new AbortController();
+  const search = calls.call({ operation: 'history-search', search: { query: 'needle', scope: 'all', matchCase: false } }, controller.signal);
+  const socket = greet(calls, sockets);
+  const rejected = assert.rejects(search, { name: 'AbortError' });
+  controller.abort();
+  await rejected;
+  t.mock.timers.tick(quietLimit * 3);
+  assert.equal(socket.readyState, 1);
+  assert.equal(socket.sent.filter(message => message.type === 'ping').length, 0);
 });
 
 test('call() shares one connection, and a file view and an upload use their own', async () => {

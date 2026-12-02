@@ -84,6 +84,13 @@ func TestPrepareRunWorkspaceHome(t *testing.T) {
 
 func attachmentPair(t *testing.T) (*protocol.Conn, *websocket.Conn) {
 	t.Helper()
+	conn, peer := socketPair(t)
+	return protocol.Wrap(conn), peer
+}
+
+// socketPair returns the server side and the client side of a WebSocket.
+func socketPair(t *testing.T) (*websocket.Conn, *websocket.Conn) {
+	t.Helper()
 	accepted := make(chan *websocket.Conn, 1)
 	upgrader := websocket.Upgrader{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -101,5 +108,5 @@ func attachmentPair(t *testing.T) (*protocol.Conn, *websocket.Conn) {
 	}
 	conn := <-accepted
 	t.Cleanup(func() { peer.Close(); conn.Close() })
-	return protocol.Wrap(conn), peer
+	return conn, peer
 }

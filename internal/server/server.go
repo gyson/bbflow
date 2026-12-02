@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -468,18 +469,23 @@ type call struct {
 }
 
 func (c call) reply(result any, err error) {
-	if err != nil {
-		c.conn.Send(protocol.Message{Type: "error", ID: c.id, Error: err.Error()})
-		return
+	message := protocol.Message{Type: "result", ID: c.id}
+	if err == nil {
+		message.Result, err = json.Marshal(result)
 	}
-	data, err := json.Marshal(result)
 	if err != nil {
-		c.conn.Send(protocol.Message{Type: "error", ID: c.id, Error: err.Error()})
-		return
+		message = protocol.Message{Type: "error", ID: c.id, Error: err.Error()}
 	}
-	// The client must get an answer, also when the result is too large to send.
-	if errors.Is(c.conn.Send(protocol.Message{Type: "result", ID: c.id, Result: data}), protocol.ErrMessageTooLarge) {
-		c.conn.Send(protocol.Message{Type: "error", ID: c.id, Error: "the result exceeds 16 MiB"})
+	err = c.conn.Send(message)
+	// The client must get an answer, also when the result is too large to send. The
+	// check of the size comes before the write, so the connection stays usable.
+	if errors.Is(err, protocol.ErrMessageTooLarge) {
+		err = c.conn.Send(protocol.Message{Type: "error", ID: c.id, Error: "the result exceeds 16 MiB"})
+	}
+	// After a failed write, the socket cannot send a later reply. The close tells the
+	// client, and it ends the reader of a shared connection.
+	if err != nil {
+		c.conn.Close()
 	}
 }
 
@@ -509,12 +515,11 @@ func oneCall(ctx context.Context, conn *protocol.Conn) (call, func()) {
 	}
 }
 
-// maxCallID limits the ID of a call on a shared connection.
-const maxCallID = 64
-
 // serveCalls runs the calls of a shared connection. Each request has an ID, and its reply
-// has the same ID. The calls run at the same time, so a slow call does not delay the
-// others. A cancel message cancels the read of one call. A closed connection cancels the
+// has the same ID. The ID is a decimal number, and each call has a larger ID than the
+// call before it. Thus an ID never returns, also after its reply, and the check needs no
+// state of the running calls. The calls run at the same time, so a slow call does not
+// delay the others. A cancel message cancels the read of one call. A closed connection cancels the
 // reads of all its calls. The server answers ping with pong. Another message closes the
 // connection. At server stop, the connection closes after the running calls end.
 func (s *Server) serveCalls(ctx context.Context, conn *protocol.Conn) {
@@ -522,6 +527,7 @@ func (s *Server) serveCalls(ctx context.Context, conn *protocol.Conn) {
 	var wg sync.WaitGroup
 	running := map[string]context.CancelFunc{}
 	stopping := false
+	var latest uint64
 	open, closeAll := context.WithCancel(ctx)
 	defer func() { conn.Close(); closeAll(); wg.Wait() }()
 	stop := context.AfterFunc(ctx, func() {
@@ -556,14 +562,12 @@ func (s *Server) serveCalls(ctx context.Context, conn *protocol.Conn) {
 			return
 		}
 		id, request := message.ID, message.Request
-		if id == "" || len(id) > maxCallID || request == nil {
+		number, err := strconv.ParseUint(id, 10, 64)
+		if err != nil || number <= latest || id != strconv.FormatUint(number, 10) || request == nil {
 			return
 		}
+		latest = number
 		mu.Lock()
-		if running[id] != nil {
-			mu.Unlock()
-			return
-		}
 		if stopping {
 			mu.Unlock()
 			call{conn: conn, id: id}.reply(nil, errors.New("server is stopping"))

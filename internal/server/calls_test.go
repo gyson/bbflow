@@ -104,11 +104,11 @@ func TestSharedConnectionAnswersEachCallWithItsID(t *testing.T) {
 	s, sid := composerServer(t)
 	conn, peer := attachmentPair(t)
 	done := openCalls(t, context.Background(), s, conn, peer)
-	sendCall(t, peer, "settings", protocol.Request{Operation: "settings-get"})
-	sendCall(t, peer, "session", protocol.Request{Operation: "session-config", Session: sid})
-	sendCall(t, peer, "unknown", protocol.Request{Operation: "no-such-operation"})
-	sendCall(t, peer, "stream", protocol.Request{Operation: "session-resume", Session: sid})
-	sendCall(t, peer, "nested", protocol.Request{Operation: "calls"})
+	sendCall(t, peer, "1", protocol.Request{Operation: "settings-get"})
+	sendCall(t, peer, "2", protocol.Request{Operation: "session-config", Session: sid})
+	sendCall(t, peer, "3", protocol.Request{Operation: "no-such-operation"})
+	sendCall(t, peer, "4", protocol.Request{Operation: "session-resume", Session: sid})
+	sendCall(t, peer, "5", protocol.Request{Operation: "calls"})
 	if err := peer.WriteJSON(protocol.Message{Type: "ping"}); err != nil {
 		t.Fatal(err)
 	}
@@ -117,14 +117,14 @@ func TestSharedConnectionAnswersEachCallWithItsID(t *testing.T) {
 		message := readMessage(t, peer)
 		replies[message.ID] = message
 	}
-	if replies["settings"].Type != "result" || replies[""].Type != "pong" {
+	if replies["1"].Type != "result" || replies[""].Type != "pong" {
 		t.Fatalf("got %+v", replies)
 	}
 	var session protocol.SessionDetail
-	if err := json.Unmarshal(replies["session"].Result, &session); err != nil || session.ID != sid {
-		t.Fatalf("session reply: %+v %v", replies["session"], err)
+	if err := json.Unmarshal(replies["2"].Result, &session); err != nil || session.ID != sid {
+		t.Fatalf("session reply: %+v %v", replies["2"], err)
 	}
-	for id, want := range map[string]string{"unknown": "unknown request", "stream": "session-resume needs a connection of its own", "nested": "calls needs a connection of its own"} {
+	for id, want := range map[string]string{"3": "unknown request", "4": "session-resume needs a connection of its own", "5": "calls needs a connection of its own"} {
 		if replies[id].Type != "error" || replies[id].Error != want {
 			t.Fatalf("%s: got %+v, want %q", id, replies[id], want)
 		}
@@ -134,18 +134,73 @@ func TestSharedConnectionAnswersEachCallWithItsID(t *testing.T) {
 	waitClosed(t, peer, done, requestLimit)
 }
 
+// Each call needs a larger ID than the call before it. An ID that returns, also at once
+// after its reply, closes the connection, whatever the order of the server work.
+func TestSharedConnectionRejectsAnIDThatIsNotLarger(t *testing.T) {
+	s, _ := composerServer(t)
+	for _, test := range []struct{ name, id string }{{"the same ID after its reply", "7"}, {"a smaller ID", "6"}, {"a leading zero", "08"}, {"zero", "0"}, {"a word", "next"}} {
+		t.Run(test.name, func(t *testing.T) {
+			conn, peer := attachmentPair(t)
+			done := openCalls(t, context.Background(), s, conn, peer)
+			sendCall(t, peer, "7", protocol.Request{Operation: "settings-get"})
+			if reply := readMessage(t, peer); reply.ID != "7" || reply.Type != "result" {
+				t.Fatalf("got %+v", reply)
+			}
+			sendCall(t, peer, test.id, protocol.Request{Operation: "settings-get"})
+			waitClosed(t, peer, done, requestLimit)
+		})
+	}
+}
+
+// A failed write leaves the socket without a writer. The server must close the shared
+// connection, so that it accepts no call whose reply cannot arrive.
+func TestSharedConnectionClosesAfterAFailedReply(t *testing.T) {
+	s, _ := composerServer(t)
+	raw, peer := socketPair(t)
+	done := openCalls(t, context.Background(), s, protocol.Wrap(raw), peer)
+	sendCall(t, peer, "1", protocol.Request{Operation: "settings-get"})
+	if reply := readMessage(t, peer); reply.ID != "1" {
+		t.Fatalf("got %+v", reply)
+	}
+	// Writes of the server fail from now on. Its reads still work.
+	if err := raw.NetConn().(*net.TCPConn).CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	sendCall(t, peer, "2", protocol.Request{Operation: "settings-get"})
+	select {
+	case <-done:
+	case <-time.After(requestLimit):
+		t.Fatal("the shared connection stayed open after a failed reply")
+	}
+}
+
+// A result above the message limit gets an error in its place. The connection stays
+// usable, because the size check comes before the write.
+func TestOversizedResultKeepsTheConnection(t *testing.T) {
+	conn, peer := attachmentPair(t)
+	c := call{conn: conn, id: "3"}
+	go c.reply(strings.Repeat("x", 17<<20), nil)
+	if reply := readMessage(t, peer); reply.ID != "3" || reply.Type != "error" || reply.Error != "the result exceeds 16 MiB" {
+		t.Fatalf("got %+v", reply)
+	}
+	go call{conn: conn, id: "4"}.reply(map[string]bool{"ok": true}, nil)
+	if reply := readMessage(t, peer); reply.ID != "4" || reply.Type != "result" {
+		t.Fatalf("got %+v", reply)
+	}
+}
+
 func TestSharedConnectionRunsCallsAtTheSameTimeAndCancelsOne(t *testing.T) {
 	s, pid := slowUsage(t)
 	conn, peer := attachmentPair(t)
 	done := openCalls(t, context.Background(), s, conn, peer)
-	sendCall(t, peer, "slow", slowCall)
+	sendCall(t, peer, "1", slowCall)
 	waitProcess(t, pid, true)
 	// The slow call does not delay a later call.
-	sendCall(t, peer, "fast", protocol.Request{Operation: "settings-get"})
-	if reply := readMessage(t, peer); reply.ID != "fast" || reply.Type != "result" {
+	sendCall(t, peer, "2", protocol.Request{Operation: "settings-get"})
+	if reply := readMessage(t, peer); reply.ID != "2" || reply.Type != "result" {
 		t.Fatalf("got %+v", reply)
 	}
-	if err := peer.WriteJSON(protocol.Message{Type: "cancel", ID: "slow"}); err != nil {
+	if err := peer.WriteJSON(protocol.Message{Type: "cancel", ID: "1"}); err != nil {
 		t.Fatal(err)
 	}
 	waitProcess(t, pid, false)
@@ -156,8 +211,8 @@ func TestSharedConnectionRunsCallsAtTheSameTimeAndCancelsOne(t *testing.T) {
 	if reply := readMessage(t, peer); reply.Type != "pong" {
 		t.Fatalf("got %+v", reply)
 	}
-	sendCall(t, peer, "again", protocol.Request{Operation: "settings-get"})
-	if reply := readMessage(t, peer); reply.ID != "again" || reply.Type != "result" {
+	sendCall(t, peer, "3", protocol.Request{Operation: "settings-get"})
+	if reply := readMessage(t, peer); reply.ID != "3" || reply.Type != "result" {
 		t.Fatalf("got %+v", reply)
 	}
 	peer.Close()
@@ -168,7 +223,7 @@ func TestSharedConnectionCloseCancelsItsCalls(t *testing.T) {
 	s, pid := slowUsage(t)
 	conn, peer := attachmentPair(t)
 	done := openCalls(t, context.Background(), s, conn, peer)
-	sendCall(t, peer, "slow", slowCall)
+	sendCall(t, peer, "1", slowCall)
 	waitProcess(t, pid, true)
 	peer.Close()
 	waitProcess(t, pid, false)
@@ -185,8 +240,8 @@ func TestSharedConnectionClosesAtServerStop(t *testing.T) {
 	conn, peer := attachmentPair(t)
 	ctx, stop := context.WithCancel(context.Background())
 	done := openCalls(t, ctx, s, conn, peer)
-	sendCall(t, peer, "settings", protocol.Request{Operation: "settings-get"})
-	if reply := readMessage(t, peer); reply.ID != "settings" {
+	sendCall(t, peer, "1", protocol.Request{Operation: "settings-get"})
+	if reply := readMessage(t, peer); reply.ID != "1" {
 		t.Fatalf("got %+v", reply)
 	}
 	stop()
@@ -215,14 +270,14 @@ func TestRemoteSaveClosesItsSharedConnectionAfterTheReply(t *testing.T) {
 	}
 	done := openCalls(t, context.Background(), s, conn, peer)
 	// A save without a change of remote access keeps the connection.
-	sendCall(t, peer, "same", protocol.Request{Operation: "settings-save", Settings: &settings})
+	sendCall(t, peer, "1", protocol.Request{Operation: "settings-save", Settings: &settings})
 	var same history.Settings
-	if reply := readMessage(t, peer); reply.ID != "same" || reply.Type != "result" || json.Unmarshal(reply.Result, &same) != nil {
+	if reply := readMessage(t, peer); reply.ID != "1" || reply.Type != "result" || json.Unmarshal(reply.Result, &same) != nil {
 		t.Fatalf("got %+v", reply)
 	}
 	same.RemoteLogin = "other@example.com"
-	sendCall(t, peer, "change", protocol.Request{Operation: "settings-save", Settings: &same})
-	if reply := readMessage(t, peer); reply.ID != "change" || reply.Type != "result" {
+	sendCall(t, peer, "2", protocol.Request{Operation: "settings-save", Settings: &same})
+	if reply := readMessage(t, peer); reply.ID != "2" || reply.Type != "result" {
 		t.Fatalf("got %+v", reply)
 	}
 	waitClosed(t, peer, done, requestLimit)

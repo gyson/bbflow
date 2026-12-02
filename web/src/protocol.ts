@@ -573,17 +573,21 @@ function separateCall(server: ServerInfo, request: RPCRequest, signal?: AbortSig
   });
 }
 
-// The time without a message after which a connection with pending calls counts as lost.
-// The server answers each ping, and a view sends one every five seconds.
-export const quietLimit = 20000;
+// The time that a tab waits for a message from the server, after it sends a call or a
+// ping. Without a message, the shared connection counts as lost. The server answers each
+// ping at once, and the tab sends one every five seconds while calls wait. The limit is
+// below the response limit of a call, so a silent connection ends before the calls on it
+// time out one by one.
+export const quietLimit = 10000;
 
 interface PendingCall { resolve(result: unknown): void; reject(error: Error): void; done(): void }
 
 // SharedCalls sends the calls of a page on one connection. A browser delays each new
 // connection while other connections to the same server open. Thus a burst of calls on
-// connections of their own can wait for seconds. Each call has an ID, and its reply has
-// the same ID. The server runs the calls at the same time. A lost connection fails each
-// pending call, and the calls are not sent again. The next call opens a new connection.
+// connections of their own can wait for seconds. Each call has an ID, a number larger
+// than the ID of the call before it, and its reply has the same ID. The server runs the
+// calls at the same time. A lost connection fails each pending call, and the calls are
+// not sent again. The next call opens a new connection.
 export class SharedCalls {
   private socket: Socket | null = null;
   private greeted = false;
@@ -591,8 +595,11 @@ export class SharedCalls {
   private waiting: { id: string; text: string }[] = [];
   private readonly pending = new Map<string, PendingCall>();
   private ids = 0;
-  private receivedAt = 0;
   private heartbeat: ReturnType<typeof setInterval> | undefined;
+  // Runs while the tab waits for a message from the server. Any message stops it.
+  private quiet: ReturnType<typeof setTimeout> | undefined;
+  // True from a ping to the next message from the server.
+  private pinged = false;
 
   constructor(readonly server: ServerInfo, private readonly Socket?: SocketConstructor, private readonly host?: string) {}
 
@@ -603,11 +610,7 @@ export class SharedCalls {
       const abort = () => this.cancel(id, canceled());
       const timer = setTimeout(() => this.cancel(id, new ConnectionError('Server response timed out.', true)), responseLimit(request));
       signal?.addEventListener('abort', abort, { once: true });
-      // After a time without calls, the wait for a message starts again.
-      if (!this.pending.size) {
-        this.receivedAt = Date.now();
-        this.heartbeat = setInterval(() => this.beat(), 5000);
-      }
+      if (!this.pending.size) this.heartbeat = setInterval(() => this.beat(), 5000);
       this.pending.set(id, { resolve, reject, done: () => { clearTimeout(timer); signal?.removeEventListener('abort', abort); } });
       const text = JSON.stringify({ type: 'request', id, request });
       if (this.socket && this.greeted) this.socket.send(text);
@@ -615,6 +618,7 @@ export class SharedCalls {
         this.waiting.push({ id, text });
         if (!this.socket) this.open();
       }
+      this.expect();
     });
   }
 
@@ -628,7 +632,9 @@ export class SharedCalls {
     this.greeted = false;
     socket.onmessage = event => {
       if (socket !== this.socket) return;
-      this.receivedAt = Date.now();
+      clearTimeout(this.quiet);
+      this.quiet = undefined;
+      this.pinged = false;
       let message: ServerMessage;
       try {
         message = JSON.parse(event.data) as ServerMessage;
@@ -641,6 +647,7 @@ export class SharedCalls {
         this.greeted = true;
         socket.send(JSON.stringify({ type: 'request', request: { operation: 'calls', protocol: VERSION } }));
         for (const { text } of this.waiting.splice(0)) socket.send(text);
+        if (this.pending.size) this.expect();
         return;
       }
       if (message.type !== 'result' && message.type !== 'error') return;
@@ -671,17 +678,31 @@ export class SharedCalls {
     else this.waiting = this.waiting.filter(item => item.id !== id);
   }
 
-  // While calls wait, ping the server every five seconds. Without a message within the
-  // quiet limit, the connection counts as lost.
+  // While calls wait, ping the server every five seconds. A slow call thus keeps a
+  // responsive connection.
   private beat(): void {
-    if (Date.now() - this.receivedAt > quietLimit) this.fail(new ConnectionError('Connection timed out. Work may still be running.', true));
-    else if (this.socket && this.greeted) this.socket.send(JSON.stringify({ type: 'ping' }));
+    if (!this.socket || !this.greeted) return;
+    this.socket.send(JSON.stringify({ type: 'ping' }));
+    this.pinged = true;
+    this.expect();
   }
 
+  // Wait for a message from the server. Without one within the quiet limit, the
+  // connection counts as lost, and the next call opens a new one.
+  private expect(): void {
+    this.quiet ??= setTimeout(() => this.fail(new ConnectionError('Connection timed out. Work may still be running.', true)), quietLimit);
+  }
+
+  // A canceled read sends no reply, but each ping gets one. Thus the tab expects no
+  // message when no call waits and no ping waits for its answer.
   private settled(id: string, call: PendingCall): void {
     this.pending.delete(id);
     call.done();
-    if (!this.pending.size) clearInterval(this.heartbeat);
+    if (this.pending.size) return;
+    clearInterval(this.heartbeat);
+    if (this.pinged) return;
+    clearTimeout(this.quiet);
+    this.quiet = undefined;
   }
 
   // End the connection, and fail each pending call.
@@ -690,6 +711,9 @@ export class SharedCalls {
     this.socket = null;
     this.greeted = false;
     this.waiting = [];
+    clearTimeout(this.quiet);
+    this.quiet = undefined;
+    this.pinged = false;
     socket?.close();
     const calls = [...this.pending];
     for (const [id, call] of calls) {
