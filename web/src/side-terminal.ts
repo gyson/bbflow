@@ -188,6 +188,8 @@ export class SideTerminal {
         this.stopGlide();
         if (keyboardShown()) showCursor(this.screen, view);
       }
+      // The PTY gets a size that still waits before the input of the user.
+      if (!input.report) this.connection?.flush();
       const peer = this.connection?.ready ? this.connection.peer : null;
       return !!peer?.active && peer.send(input);
     });
@@ -207,9 +209,7 @@ export class SideTerminal {
     if (keyboardShown()) return resized ? showCursor(this.screen, view) : followCursor(this.screen, view);
     const proposed = fitSize(view);
     if (!proposed) return;
-    const size = terminalSize(proposed);
-    if (size.cols !== view.cols || size.rows !== view.rows) {
-      connection.peer.send({ type: 'resize', size });
-    }
+    // The connection sends each size once, after the size stayed the same for a short time.
+    connection.resize(terminalSize(proposed));
   }
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -117,7 +118,7 @@ func TestHistorySearchScopesTerminalOrderAndPagination(t *testing.T) {
 	}{
 		{SearchFilter{Query: "migration", Session: own.ID}, ownRows},
 		{SearchFilter{Query: "migration", Scope: "project", Project: project.ID}, projectRows},
-		{SearchFilter{Query: "migration", Scope: "all"}, append(slicesClone(projectRows), "migration outside")},
+		{SearchFilter{Query: "migration", Scope: "all"}, append(slices.Clone(projectRows), "migration outside")},
 	} {
 		page, err := s.Search(context.Background(), test.filter, nil)
 		if err != nil {
@@ -147,8 +148,6 @@ func TestHistorySearchScopesTerminalOrderAndPagination(t *testing.T) {
 		t.Fatal(hits[2])
 	}
 }
-
-func slicesClone(values []string) []string { return append([]string{}, values...) }
 
 func TestHistorySearchMatchesInOneLineWithFolding(t *testing.T) {
 	s := testStore(t)

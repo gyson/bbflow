@@ -5,25 +5,17 @@ import (
 	"unicode/utf8"
 )
 
-// Text converts terminal bytes to searchable text. It does not emulate a screen or
-// parse messages. Original bytes remain authoritative.
+// Text converts terminal bytes to the text of an output event. It does not emulate a
+// screen or parse messages. Original bytes remain authoritative.
 type Text struct {
-	state      byte
-	pending    []byte
-	previousCR bool
+	state   byte
+	pending []byte
 }
 
 func (p *Text) Push(data []byte) string {
-	text, _ := p.push(data, false)
-	return text
-}
-
-// The optional mask identifies redundant characters in verified CRLF and CRCRLF sequences.
-func (p *Text) push(data []byte, display bool) (string, []bool) {
 	data = append(p.pending, data...)
 	p.pending = nil
 	var out strings.Builder
-	var hidden []bool
 	for len(data) > 0 {
 		if !utf8.FullRune(data) {
 			p.pending = append([]byte(nil), data...)
@@ -31,9 +23,6 @@ func (p *Text) push(data []byte, display bool) (string, []bool) {
 		}
 		r, n := utf8.DecodeRune(data)
 		data = data[n:]
-		hide := p.previousCR && r == '\n'
-		repeatCRLF := p.previousCR && r == '\r' && len(data) > 0 && data[0] == '\n'
-		p.previousCR = r == '\r'
 		switch p.state {
 		case 'e':
 			switch {
@@ -73,16 +62,10 @@ func (p *Text) push(data []byte, display bool) (string, []bool) {
 				p.state = 'e'
 			case r == '\r':
 				out.WriteByte('\n')
-				if display {
-					hidden = append(hidden, repeatCRLF)
-				}
 			case r == '\n' || r == '\t' || r >= 32 && r != 127:
 				out.WriteRune(r)
-				if display {
-					hidden = append(hidden, hide)
-				}
 			}
 		}
 	}
-	return out.String(), hidden
+	return out.String()
 }

@@ -4483,11 +4483,20 @@ most one `resize` after the request.
   current size of the terminal. The side terminal uses the same fit.
 - While the view opens, it sends no `resize`. The terminal selector and the draft load
   after the request. They can change the height of the terminal area. When the open completes, one fit sends a `resize` if the size changed.
+- The view sends a new size after the size stayed the same for 500 milliseconds. A drag
+  of a window edge or of a pane divider gives many sizes. Each size that reaches the PTY
+  makes the application draw its screen again, so the view sends only the last one. A
+  drag that returns to the size of the PTY sends nothing. Each frame fits the view
+  again, and a fit with the size that waits does not start the wait again.
+- Input of the user sends a size that still waits at once, before the input. Thus the
+  PTY has the size of the view when it gets the input. A report does not do this.
 - The view sends each size once on a connection. The frames keep the old size until the
   server applies the `resize`. A fit with the same size in that time sends nothing. The
   size of the request counts as sent.
+- The side terminal sends its sizes by the same rules.
 - A live view gets each frame at its own size. After a size change, the terminal is
-  larger than its area until the frame of the new size arrives. Thus the terminal area
+  larger or smaller than its area until the frame of the new size arrives, for at least
+  the 500 milliseconds of the wait. Thus the terminal area
   of a live view shows no scroll bar, but it still scrolls. A scroll bar would take
   space from the area and make the next fit smaller.
 - The terminal area shows scroll bars for an ended terminal, for an earlier terminal,
@@ -6714,6 +6723,14 @@ repository, and a folder outside Git, each with a shell session.
   same size before the frame of that size arrives sends nothing. A return to the size of
   the request before that frame sends that size. After a reconnect, the size of the new
   request counts as sent.
+- A connection fixture checks the wait of 500 milliseconds. Ten sizes at intervals of
+  100 milliseconds send only the last one, after the wait. A fit with the size that
+  waits does not start the wait again. A return to the sent size sends nothing. Input of the user sends a size that waits at once. A closed view sends
+  no size.
+- A browser check with a demo instance and headless Chrome changed the window width 20
+  times in 2 seconds. The archive recorded one resize, after the last change. A change
+  away from a size and back recorded none. A typed key 150 milliseconds after a new size
+  recorded that size at once.
 - Fixtures with the xterm.js engine check a full frame. At the end of the task that
   receives the frame, the view shows the earlier frame at the earlier size. With a
   resize that takes 15 ms, xterm.js still resizes the view and parses the frame data

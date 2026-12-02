@@ -1135,7 +1135,8 @@ function requestFit(resized = false) {
   rememberSize(dimensions);
   if (opening) return;
   // The frames keep the old size until the server applies the resize in stream order,
-  // after output at the old size. The connection sends each size once.
+  // after output at the old size. The connection sends each size once, after the size
+  // stayed the same for a short time.
   connection.resize(dimensions);
 }
 
@@ -1218,6 +1219,9 @@ function makeTerminal(): Terminal {
       stopGlide();
       if (keyboardShown()) showCursor($('terminal'), view);
     }
+    // The PTY gets a size that still waits before the input of the user. A report is
+    // not such input, and it does not change the size.
+    if (!input.report) connection?.flush();
     return !!connection?.ready && !!connection.peer?.active && connection.peer.send(input);
   });
   messageNav.attach(view);
