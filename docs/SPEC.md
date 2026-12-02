@@ -3161,9 +3161,11 @@ The text of the editor stays on:
   text is off and no prompt goes in. Thus a later edit is not part of the message that
   the user sent.
 - After a send with a receipt, the text is on again. It is also on again when the send
-  stops before it writes to the terminal, for example after a save that failed.
+  stops before it marks the draft as pending. This occurs when the first draft save
+  fails, or when the editor rejects the message.
 - If the send leaves a pending draft, the text stays off until the user unlocks the
-  draft. A lost receipt has this result. See
+  draft. A lost receipt has this result. A failed save of the pending draft has it
+  too, although nothing went to the terminal. See
   [Pending draft and receipt](#pending-draft-and-receipt).
 - **Send**, **Attach files…**, the removal of an attached file, and the unlock of a
   pending draft are off until the action ends. This applies also to a file that an
