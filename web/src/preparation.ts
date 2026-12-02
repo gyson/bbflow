@@ -43,6 +43,9 @@ export class PreparationEditor {
   // A sub-session can start in the parent workspace only after the first terminal of the
   // parent started. Before that, the parent has no launch workspace.
   private parentReady = true;
+  // The number of opens and closes of the editor. An open stops when a later open or
+  // close came during one of its waits, so that it does not show its draft after that.
+  private turns = 0;
 
   constructor(private readonly host: {
     server(): ServerInfo | null;
@@ -77,9 +80,11 @@ export class PreparationEditor {
   get visible(): boolean { return !this.panel.hidden; }
 
   async open(session: PreparedSession): Promise<void> {
+    const turn = ++this.turns;
     await this.flush();
-    const server = this.host.server(); if (!server || !session.preparation) return;
+    const server = this.host.server(); if (turn !== this.turns || !server || !session.preparation) return;
     const settings = await call(server, { operation: 'settings-get' });
+    if (turn !== this.turns) return;
     this.session = session; this.edits = this.saved = 0;
     this.error.hidden = true; this.status.textContent = 'Draft saved to project';
     const p = session.preparation;
@@ -118,6 +123,7 @@ export class PreparationEditor {
     this.parentPath.textContent = '';
     if (sub) {
       const parent = await call(server, { operation: 'session-config', session: session.parentId! });
+      if (turn !== this.turns) return;
       this.parentReady = !!parent.run;
       this.parentPath.textContent = !this.parentReady ? 'Start the parent session first. Its workspace is not set yet.'
         : parent.worktree ? `⑂ ${parent.worktree.branch} · ${parent.workspace}` : parent.workspace;
@@ -132,7 +138,10 @@ export class PreparationEditor {
   }
 
   async close(): Promise<void> {
-    await this.flush(); this.panel.hidden = true; this.session = null; this.inspecting++;
+    const turn = ++this.turns;
+    await this.flush();
+    if (turn !== this.turns) return;
+    this.panel.hidden = true; this.session = null; this.inspecting++;
   }
 
   controls(blocked = this.blocked, archived = this.archived): void {

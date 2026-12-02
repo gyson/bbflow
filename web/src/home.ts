@@ -327,7 +327,7 @@ export class HomeView {
   // The first session list arrived. Before it, Home shows only a problem.
   private loaded = false;
   private trouble = '';
-  private off = false;
+  private rowsOff = false;
   private rendered = '';
   private menuProjects = '';
   // The count and the list of each group. The first render of the rows creates them.
@@ -372,11 +372,12 @@ export class HomeView {
   }
 
   // Turn the buttons of Home off while an action runs or the server is not known, as
-  // for the buttons of the sidebar. A click then has no effect.
-  controls(off: boolean): void {
-    this.off = off;
+  // for the buttons of the sidebar. A click then has no effect. rowsOff is for the session
+  // rows. They stay on during an open of a session view.
+  controls(off: boolean, rowsOff = off): void {
+    this.rowsOff = rowsOff;
     this.addProject.disabled = this.newSession.disabled = off;
-    for (const row of this.groups.querySelectorAll<HTMLButtonElement>('.home-row')) row.disabled = off;
+    for (const row of this.groups.querySelectorAll<HTMLButtonElement>('.home-row')) row.disabled = rowsOff;
   }
 
   private refresh(): void {
@@ -502,7 +503,7 @@ export class HomeView {
     const button = document.createElement('button');
     button.className = 'home-row';
     button.dataset.session = id;
-    button.disabled = this.off;
+    button.disabled = this.rowsOff;
     const icon = part('span', 'status-icon');
     icon.setAttribute('aria-hidden', 'true');
     const body = part('span', 'home-row-body'), top = part('span', 'home-row-top');

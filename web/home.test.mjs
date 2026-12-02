@@ -419,6 +419,16 @@ test('the buttons of Home are off while an action runs, also on new rows', () =>
   assert.deepEqual([$('home-add-project').disabled, $('home-new-open').disabled, ...rows().map(row => row.disabled)], [false, false, false, false]);
 });
 
+test('the session rows of Home stay on during an open of a session view, also new rows', () => {
+  const { view, $, rows, noServer } = page();
+  noServer();
+  view.update(repo, [session('a', { status: 'idle' })], { a: 'idle' });
+  view.controls(true, false);
+  assert.deepEqual([$('home-add-project').disabled, $('home-new-open').disabled, rows()[0].disabled], [true, true, false]);
+  view.update(repo, [session('a', { status: 'idle' }), session('b', { status: 'running' })], { a: 'idle', b: 'running' });
+  assert.deepEqual(rows().map(row => row.disabled), [false, false]);
+});
+
 test('Home keeps the button of each row when the rows change', async () => {
   const { view, $, rows, opened, take, settled } = page();
   const list = (...items) => items.map(([id, status]) => session(id, { status }));

@@ -38,6 +38,8 @@ export class SessionConnection {
   // The size that waits for settleTime, and its timer.
   private wanted: Size | undefined;
   private settle: ReturnType<typeof setTimeout> | undefined;
+  // Rejects the promise of the connect that still waits for its session message.
+  private abandon: ((error: Error) => void) | undefined;
 
   constructor(
     private readonly server: ServerInfo,
@@ -63,6 +65,7 @@ export class SessionConnection {
     if (rejoins(this.request)) this.request = { ...this.request, size: this.host.size() };
     this.asked = this.request.size;
     return new Promise<void>((resolve, reject) => {
+      this.abandon = reject;
       const stream = this.stream = new TerminalStream(this.view, {
         current: () => !this.closed && this.peer === peer,
         acknowledge: revision => peer.acknowledgeFrame(revision),
@@ -128,6 +131,8 @@ export class SessionConnection {
     this.settle = this.wanted = undefined;
   }
 
+  // A connect that still waits for its session message fails. Its caller thus does not
+  // wait for a closed view.
   close(): void {
     this.closed = true;
     this.ready = false;
@@ -135,5 +140,7 @@ export class SessionConnection {
     clearTimeout(this.timer);
     this.stream?.stop();
     this.peer?.close();
+    this.abandon?.(new Error('Session view is closed.'));
+    this.abandon = undefined;
   }
 }

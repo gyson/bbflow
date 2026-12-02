@@ -210,7 +210,15 @@ let handoff: { session: string; info: Handoff } | null = null;
 // code, or the recorded run status.
 let endReason: EndReason | null = null;
 let terminalsGeneration = 0;
+// One action of the page runs at a time. While it runs, the buttons of the page are off,
+// and a click on them has no effect. An open of a session view from a list is the
+// exception. The session rows stay on while it runs, and an open from a row replaces it.
+// See action.
 let busy = false;
+// True while the action that runs is an open that a later open can replace.
+let replaceable = false;
+// The number of the action that started last. Each action adds one.
+let actions = 0;
 let archivedList = false, refreshGeneration = 0;
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
 // The sidebar shows the most recent sessions of each project group. Show more adds a step.
@@ -257,7 +265,7 @@ const handoffPrompt = new HandoffPrompt({ blocked: () => composer.insertBlocked(
 // A view shows one terminal of the selected session. Earlier terminals show their saved
 // final screen. The live process continues while a view shows an earlier terminal.
 const terminalPicker = new TerminalPicker({
-  select: run => action(async () => { if (selected?.id) await openSession(selected, undefined, run); }, failed('show the terminal of', selected)),
+  select: run => action(async () => { if (selected?.id) await openSession(selected, undefined, run); }, failed('show the terminal of', selected), true),
   refresh: () => { if (selected?.id) void loadTerminals(selected.id); },
 });
 const historySearch = new HistorySearch(() => server, undefined, target => { void rowJump.show(target); });
@@ -291,6 +299,8 @@ const messageJump = new MessageJump({
     await action(async () => {
       if (selected?.id === id) open = await openSession(selected, undefined, run);
     }, failed('show the terminal of', selected));
+    // The seek uses the terminal list of the open.
+    await settled;
     return open;
   },
   seek: revision => messageNav.seek(revision),
@@ -308,6 +318,8 @@ const rowJump = new RowJump({
     let open = null as number | null;
     const session: SessionView = sessions.find(item => item.id === target.session) ?? { id: target.session, title: target.title, workspace: target.workspace, status: 'unknown' };
     await action(async () => { open = await openSession(session, undefined, target.run); }, failed(`show terminal ${target.terminal} of`, session));
+    // The terminal list of the open can change the height of the terminal.
+    await settled;
     return open;
   },
   // The frames of the server draw an alternate screen on the screen rows of the normal
@@ -356,7 +368,7 @@ const sidebar = new Sidebar();
 // session or Settings of its URL.
 const home = new HomeView({
   reads: () => server ? serverReads(server) : null,
-  open: session => void action(() => openSession(session), failed('open', session)),
+  open: session => void action(() => openSession(session), failed('open', session), true),
   draft: project => void action(() => showLaunch(project.id), `Could not add a draft to ${project.name}.`),
   addProject: () => showProject(),
 });
@@ -563,7 +575,10 @@ function controls() {
   $('settings-close').disabled = busy;
   composer.controls(busy, !!connection?.ready && !!connection.peer?.active);
   $('add-project').disabled = busy || !server;
-  home.controls(busy || !server);
+  // The session rows of the sidebar and of Home stay on during an open of a session view.
+  // A click on a row then replaces that open.
+  const rowsOff = busy && !replaceable;
+  home.controls(busy || !server, rowsOff || !server);
   // Worktree creation shows as running, but only a terminal can stop or reconnect.
   const terminalLive = !!connection?.peer?.active || hasTerminal(selected);
   const shownRun = terminalPicker.shownRun;
@@ -622,16 +637,32 @@ function controls() {
   $('remove-worktree').disabled = $('rename-session').disabled = $('copy-session-id').disabled = busy;
   sessionMenu.controls();
   $('project-name').disabled = $('project-workspace').disabled = $('rename-name').disabled = busy;
-  for (const button of $('sessions').querySelectorAll('button')) button.disabled = busy;
+  for (const button of $('sessions').querySelectorAll('button')) button.disabled = button.classList.contains('session-item') ? rowsOff : busy;
 }
 
 // failure is the title of the error toast when the work fails. It names the action.
-async function action(work: () => Promise<unknown>, failure = 'The action failed.'): Promise<void> {
-  if (busy) return;
+//
+// open marks an open of a session view that reads the session and changes only this
+// view. Such an action replaces an action with the same mark that still runs. The
+// earlier open stops at its next step, and it shows no error. See current.
+async function action(work: () => Promise<unknown>, failure = 'The action failed.', open = false): Promise<void> {
+  if (busy) {
+    if (!open || !replaceable) return;
+    // Stop the open that runs, also when the work of this action opens nothing.
+    endOpen(++opens);
+  }
+  const own = ++actions;
   busy = true;
+  replaceable = open;
   controls();
-  try { await work(); } catch (error) { toasts.show(failure, errorMessage(error)); }
-  finally { busy = false; controls(); }
+  // After a later action replaced this one, the controls belong to the later action.
+  try { await work(); } catch (error) { if (own === actions) toasts.show(failure, errorMessage(error)); }
+  finally {
+    if (own === actions) {
+      busy = replaceable = false;
+      controls();
+    }
+  }
 }
 
 interface RowOptions {
@@ -692,7 +723,7 @@ function sessionRow(session: SessionInfo, options: RowOptions): HTMLElement {
     workspace.textContent = session.workspace;
     button.append(workspace);
   }
-  button.onclick = () => action(() => openSession(session), failed('open', session));
+  button.onclick = () => action(() => openSession(session), failed('open', session), true);
   const row = document.createElement('div');
   row.className = 'session-row' + (parent ? ' sub-session' : '') + (context ? ' context' : '');
   row.append(button);
@@ -1105,8 +1136,14 @@ function rememberSize(value: Size): void {
 // At the end of the open, one fit corrects the size of the request.
 let opening = false;
 // The number of opens of a session view. Each open adds one, so a jump from the Messages
-// view can tell that another open came after its click.
+// view can tell that another open came after its click. A replaced open also adds one.
 let opens = 0;
+
+// Stop an open that a later open replaced. An open calls it after each wait, before it
+// changes the view again. The later open owns the view.
+function current(open: number): void {
+  if (open !== opens) throw new Error('A later open replaced this open.');
+}
 
 // resized tells that the size of the terminal view changed. Each frame also calls this
 // function.
@@ -1229,34 +1266,67 @@ function makeTerminal(): Terminal {
   return view;
 }
 
-async function leaveView() {
+// An open passes check, which stops the open after a later open replaced it. Thus an
+// earlier open cannot close the connection of the later open.
+async function leaveView(check: () => void = () => {}) {
   await preparation.flush();
+  check();
   await composer.flush();
+  check();
   connection?.close();
   connection = null;
   if (terminal) terminal.options.disableStdin = true;
 }
 
-// The terminal list that the latest session message asked for. An open waits for it,
-// because the terminal selector can change the height of the terminal area.
+// The terminal list that the latest session message asked for. The end of an open waits
+// for it, because the terminal selector can change the height of the terminal area.
 let terminalsLoad: Promise<void> = Promise.resolve();
 
+// The other parts of a session view load after the action of its open: the terminal
+// list, the draft, and Handoff prompt. Thus the page takes other actions while they load.
+// settling is the number of the open that loaded these parts last. settled resolves when
+// they loaded.
+let settling = 0, settled: Promise<void> = Promise.resolve();
+
 // run shows an earlier terminal of the session. Without run, the view shows the latest
-// terminal.
+// terminal. The promise resolves when the view shows the session. See settled.
 async function openSession(session: SessionView, launch?: Launch, run = ''): Promise<number> {
   const open = ++opens;
   opening = true;
   try {
-    await showSession(session, launch, run);
-    await terminalsLoad;
+    await showSession(session, open, launch, run);
     return open;
   } finally {
-    opening = false;
-    requestFit();
+    // An open that loads no other parts ends here.
+    if (settling !== open) endOpen(open);
   }
 }
 
-async function showSession(session: SessionView, launch?: Launch, run = ''): Promise<void> {
+// Load the other parts of the view of the selected session. See settled.
+function settleOpen(open: number): void {
+  settling = open;
+  const session = selected;
+  settled = (async () => {
+    try {
+      // A draft has no terminal, so it has no handoff prompt.
+      if (session?.id) await Promise.all([terminalsLoad, loadDraft(session.id), preparation.visible ? undefined : loadHandoff(session.id)]);
+    } catch (error) {
+      if (open === opens) toasts.show(failed('load the draft of', session), errorMessage(error));
+    } finally {
+      endOpen(open);
+    }
+  })();
+}
+
+// End an open, unless a later open came. The view sends resizes again, and one fit
+// corrects the size of the request.
+function endOpen(open: number): void {
+  if (open !== opens) return;
+  opening = false;
+  requestFit();
+}
+
+async function showSession(session: SessionView, open: number, launch?: Launch, run = ''): Promise<void> {
   if (!server) throw new Error('The server is unavailable. Reload this page.');
   const start = !!launch;
   sidebar.setDrawer(false);
@@ -1264,16 +1334,20 @@ async function showSession(session: SessionView, launch?: Launch, run = ''): Pro
     terminal?.focus();
     return;
   }
-  await leaveView();
+  await leaveView(() => current(open));
   settingsView.close(); showingSettings = false;
   if (!start && session.id) {
     const detail = await call(server, { operation: 'session-config', session: session.id });
+    current(open);
     session = { ...session, ...detail };
   }
   endReason = null;
   // A start, a new terminal, or a reconnect opens the same session again. The message
   // editor then keeps its draft, so the user can write while the terminal starts.
-  if (!composer.holds(session.id ?? '')) await composer.select('');
+  if (!composer.holds(session.id ?? '')) {
+    await composer.select('');
+    current(open);
+  }
   messageNav.select('');
   // A start or a continue adds a terminal, so the list of the session is stale. Until the
   // new list arrives, the view shows no terminal selector and no tool.
@@ -1283,6 +1357,7 @@ async function showSession(session: SessionView, launch?: Launch, run = ''): Pro
   if (archivedList !== !!session.archived) {
     archivedList = !!session.archived; $('filter').value = '';
     await refreshSessions();
+    current(open);
   }
   home.show(false);
   $('session-view').hidden = false;
@@ -1298,10 +1373,13 @@ async function showSession(session: SessionView, launch?: Launch, run = ''): Pro
   if (preparing && session.id) {
     $('status').textContent = session.archived ? 'Draft · Archived' : 'Draft';
     await preparation.open({ ...session, archived: !!session.archived, pinned: !!session.pinned, id: session.id, projectId: session.projectId ?? '' });
-    await loadDraft(session.id);
-    renderSessions(); return;
+    current(open);
+    renderSessions();
+    settleOpen(open);
+    return;
   }
   await preparation.close();
+  current(open);
   sessionSplit.setEnabled(true);
   // The row above the terminal holds the message bar of each session terminal. Show it
   // before the first fit, so that the size in the request is already the final size.
@@ -1390,6 +1468,8 @@ async function showSession(session: SessionView, launch?: Launch, run = ''): Pro
   });
   try { await connection.connect(); }
   catch (error) {
+    // A later open closed this connection.
+    current(open);
     if (start && session.id) {
       await openSession(session);
       // A start that failed leaves the draft, and its form shows the reason. Otherwise the
@@ -1400,10 +1480,8 @@ async function showSession(session: SessionView, launch?: Launch, run = ''): Pro
     }
     throw error;
   } finally {
-    if (selected?.id) {
-      await loadDraft(selected.id);
-      await loadHandoff(selected.id);
-    }
+    // A terminal that did not connect still shows the draft of its session.
+    if (open === opens && selected?.id) settleOpen(open);
   }
 }
 
@@ -1991,7 +2069,7 @@ async function initialize() {
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => { void refreshSessions(); }, 200);
   };
-  $('reconnect').onclick = () => action(async () => { if (selected) await openSession(selected); }, failed('reconnect to', selected));
+  $('reconnect').onclick = () => action(async () => { if (selected) await openSession(selected); }, failed('reconnect to', selected), true);
   $('continue-session').onclick = () => action(showContinue, failed('continue', selected));
   mobileLayout.addEventListener('change', controls);
   $('menu-continue').onclick = () => $('continue-session').click();
@@ -2059,7 +2137,7 @@ async function initialize() {
     void composerMenu.refresh();
     const route = parseRoute(location.pathname);
     if (route.page === 'settings') await action(showSettings, 'Could not open Settings.');
-    else if (route.page === 'session') await action(() => openSession(sessions.find(s => s.id === route.id) || { id: route.id, title: 'Session', workspace: '', status: 'unknown' }), 'Could not open the session of this address.');
+    else if (route.page === 'session') await action(() => openSession(sessions.find(s => s.id === route.id) || { id: route.id, title: 'Session', workspace: '', status: 'unknown' }), 'Could not open the session of this address.', true);
     setInterval(() => {
       if (document.hidden || busy) return;
       refreshSessions();
