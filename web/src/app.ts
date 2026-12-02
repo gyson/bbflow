@@ -366,8 +366,9 @@ new FileListWidth();
 
 let showingSettings = false;
 // Usage shows only when a tool with a usage check is on. The page load, Settings, and the
-// Usage dialog read the settings, and each read updates it. Each read has its own
-// connection, so a reply can come after a newer one. An older revision changes nothing.
+// Usage dialog read the settings, and each read updates it. The server runs the calls of
+// a tab at the same time, so a reply can come after a newer one. An older revision
+// changes nothing.
 // The server does not tell this tab about a change in another tab.
 let usageRevision = -1;
 function showUsageButton(settings: Settings): void {

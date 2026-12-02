@@ -6,6 +6,10 @@ import { VERSION } from './dist/protocol.js';
 const server = { protocol: VERSION, instance: 'fixture', dataDir: '/fixture', port: 1234 };
 const settle = async () => { for (let turn = 0; turn < 4; turn++) await new Promise(resolve => setTimeout(resolve, 2)); };
 
+// The sockets of the fake servers. A close of a socket ends its shared connection.
+const sockets = [];
+const closeSockets = () => { for (const socket of sockets.splice(0)) socket.onclose?.(); };
+
 // A small fake DOM and a fake server. Each settings-get reply comes from replies, or
 // fails when replies has no entry. A reply is a list of prompts, or the prompts and the
 // groups. room gives the menu the room for a flyout at its right.
@@ -34,19 +38,22 @@ async function fixture(t, replies, room = false) {
   nodes['composer-menu-actions'].append(nodes['composer-attach']);
   nodes['composer-menu'].append(nodes['composer-menu-actions'], nodes['composer-prompts-label'], nodes['composer-prompts'],
     nodes['composer-prompts-note'], nodes['composer-prompts-manage'], nodes['composer-flyout']);
+  // A new fake server gets a new shared connection.
+  closeSockets();
   class Socket {
     readyState = 1;
     bufferedAmount = 0;
-    constructor() { queueMicrotask(() => this.onmessage({ data: JSON.stringify({ type: 'server', server }) })); }
+    constructor() { sockets.push(this); queueMicrotask(() => this.onmessage({ data: JSON.stringify({ type: 'server', server }) })); }
     send(text) {
-      const { request } = JSON.parse(text);
+      const { id, request } = JSON.parse(text);
       if (request?.operation !== 'settings-get') return;
       const entry = replies.shift();
       const result = Array.isArray(entry) ? { prompts: entry, promptGroups: [] } : entry;
-      queueMicrotask(() => this.onmessage({ data: JSON.stringify(result ? { type: 'result', result } : { type: 'error', error: 'database is locked' }) }));
+      queueMicrotask(() => this.onmessage({ data: JSON.stringify(result ? { type: 'result', id, result } : { type: 'error', id, error: 'database is locked' }) }));
     }
     close() { this.readyState = 3; }
   }
+  t.after(closeSockets);
   const globals = { WebSocket: Socket, location: { host: 'localhost:1234' }, HTMLElement: Node, HTMLButtonElement: Node,
     Element: Node,
     document: { getElementById: id => nodes[id], createElement: () => new Node(), addEventListener() {}, activeElement: null, documentElement: { clientWidth: room ? 1200 : 500 } } };

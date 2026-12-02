@@ -210,13 +210,57 @@ func (s *Server) handle(ctx context.Context, conn *protocol.Conn) {
 		s.reply(conn, nil, errors.New("server is stopping"))
 		return
 	}
+	if request.Operation == "calls" {
+		s.serveCalls(ctx, conn)
+		return
+	}
+	if open := streams[request.Operation]; open != nil {
+		open(s, ctx, conn, request)
+		return
+	}
+	c, finish := oneCall(ctx, conn)
+	defer finish()
+	s.answer(ctx, c, request)
+}
+
+// A stream keeps its connection after its first reply. It sends more than one message,
+// or it reads control messages from the client. Thus it needs a connection of its own.
+type stream func(s *Server, ctx context.Context, conn *protocol.Conn, request *protocol.Request)
+
+var streams = map[string]stream{
+	"session-start": func(s *Server, ctx context.Context, conn *protocol.Conn, request *protocol.Request) {
+		s.startPrepared(ctx, conn, request)
+	},
+	"session-resume": func(s *Server, ctx context.Context, conn *protocol.Conn, request *protocol.Request) {
+		s.resumeSession(conn, request.Session, request.Run, request.Size)
+	},
+	"session-continue": func(s *Server, ctx context.Context, conn *protocol.Conn, request *protocol.Request) {
+		s.continueSession(ctx, conn, request)
+	},
+	"side-terminal-open": func(s *Server, ctx context.Context, conn *protocol.Conn, request *protocol.Request) {
+		s.openSide(ctx, conn, request.Session, "", request.Size, true)
+	},
+	"side-terminal-resume": func(s *Server, ctx context.Context, conn *protocol.Conn, request *protocol.Request) {
+		s.openSide(ctx, conn, request.Session, request.Shell, request.Size, false)
+	},
+	"status-watch": func(s *Server, ctx context.Context, conn *protocol.Conn, request *protocol.Request) {
+		s.watchStatus(ctx, conn)
+	},
+	"composer-watch": func(s *Server, ctx context.Context, conn *protocol.Conn, request *protocol.Request) {
+		s.watchComposer(ctx, conn, request.Session)
+	},
+}
+
+// answer runs an operation with one reply. ctx ends at server stop. The reads that the
+// client can cancel use the context of the call.
+func (s *Server) answer(ctx context.Context, c call, request *protocol.Request) {
 	switch request.Operation {
 	case "settings-get":
 		result, err := s.store.Settings()
-		s.reply(conn, result, err)
+		c.reply(result, err)
 	case "settings-save":
 		if request.Settings == nil {
-			s.reply(conn, nil, errors.New("missing settings"))
+			c.reply(nil, errors.New("missing settings"))
 			return
 		}
 		err := s.checkPort(request.Settings.Port)
@@ -224,109 +268,103 @@ func (s *Server) handle(ctx context.Context, conn *protocol.Conn) {
 		if err == nil {
 			result, err = s.store.SaveSettings(*request.Settings)
 		}
+		closing := false
 		if err == nil {
 			s.updates.saved(result)
 			// Apply remote access before the reply, so that a change is in effect when
-			// the client learns of the save. A change closes the remote connections. This
-			// connection stays open for its reply, and closes after it.
-			s.remote.saved(result, conn)
+			// the client learns of the save. A change closes the remote connections. The
+			// remote connection of this save stays open for its reply, and closes after it.
+			closing = s.remote.saved(result, c.conn)
 		}
-		s.reply(conn, result, err)
+		c.reply(result, err)
+		if closing {
+			c.conn.Close()
+		}
 	case "workspace-inspect":
-		s.reply(conn, inspectRepository(ctx, request.Workspace), nil)
+		c.reply(inspectRepository(ctx, request.Workspace), nil)
 	case "project-draft":
 		result, err := s.prepareProject(ctx, request.Project, request.Parent)
-		s.reply(conn, s.sessionDetail(result), err)
+		c.reply(s.sessionDetail(result), err)
 	case "session-config":
 		if request.Preparation == nil {
 			result, err := s.store.Session(request.Session)
-			s.reply(conn, s.sessionDetail(result), err)
+			c.reply(s.sessionDetail(result), err)
 		} else {
 			result, err := s.savePreparation(request)
-			s.reply(conn, s.sessionDetail(result), err)
+			c.reply(s.sessionDetail(result), err)
 		}
-	case "session-start":
-		s.startPrepared(ctx, conn, request)
 	case "worktree-remove":
 		err := s.removeWorktree(ctx, request.Session)
-		s.reply(conn, map[string]bool{"removed": err == nil}, err)
+		c.reply(map[string]bool{"removed": err == nil}, err)
 	case "update-check":
 		err := s.checkNow()
-		s.reply(conn, map[string]bool{"checking": err == nil}, err)
+		c.reply(map[string]bool{"checking": err == nil}, err)
 	case "update-start":
 		err := s.startUpdate(request.Version, request.Revision)
-		s.reply(conn, map[string]bool{"updating": err == nil}, err)
+		c.reply(map[string]bool{"updating": err == nil}, err)
 	case "stop":
 		if request.Instance != s.info.Instance {
-			s.reply(conn, nil, errors.New("server instance changed; retry stop"))
+			c.reply(nil, errors.New("server instance changed; retry stop"))
 			return
 		}
-		s.reply(conn, map[string]bool{"stopping": true}, nil)
+		c.reply(map[string]bool{"stopping": true}, nil)
 		s.cancel()
 	case "project-list":
 		result, err := s.store.Projects()
-		s.reply(conn, result, err)
+		c.reply(result, err)
 	case "project-add":
 		result, err := s.addProject(request.Name, request.Workspace)
-		s.reply(conn, result, err)
+		c.reply(result, err)
 	case "project-rename":
 		err := s.store.RenameProject(request.Project, request.Name)
-		s.reply(conn, map[string]bool{"renamed": err == nil}, err)
+		c.reply(map[string]bool{"renamed": err == nil}, err)
 	case "project-remove":
 		err := s.store.RemoveProject(request.Project)
-		s.reply(conn, map[string]bool{"removed": err == nil}, err)
+		c.reply(map[string]bool{"removed": err == nil}, err)
 	case "session-rename":
 		err := s.store.RenameSession(request.Session, request.Name)
 		if err == nil {
 			s.titles.Add(1)
 		}
-		s.reply(conn, map[string]bool{"renamed": err == nil}, err)
+		c.reply(map[string]bool{"renamed": err == nil}, err)
 	case "tool-check":
-		s.cancelableRead(ctx, conn, func(ctx context.Context) (any, error) {
+		c.read(func(ctx context.Context) (any, error) {
 			installed, err := InstalledTools(ctx, s.programs())
 			return map[string]any{"installed": installed}, err
 		})
 	case "tool-models":
 		// A disconnect stops the list command.
-		s.cancelableRead(ctx, conn, func(ctx context.Context) (any, error) {
+		c.read(func(ctx context.Context) (any, error) {
 			return s.toolModels(ctx, request.ToolType, request.Refresh)
 		})
 	case "tool-usage":
 		// A disconnect stops the usage check.
-		s.cancelableRead(ctx, conn, func(ctx context.Context) (any, error) {
+		c.read(func(ctx context.Context) (any, error) {
 			return s.toolUsage(ctx, request.ToolType, request.Refresh)
 		})
 	case "title-tools":
-		s.reply(conn, protocol.TitleTools{Tools: titleToolsWith(s.programs()), Sample: titleSample}, nil)
+		c.reply(protocol.TitleTools{Tools: titleToolsWith(s.programs()), Sample: titleSample}, nil)
 	case "title-test", "title-tool-set":
 		if request.Settings == nil {
-			s.reply(conn, nil, errors.New("missing title tool"))
+			c.reply(nil, errors.New("missing title tool"))
 			return
 		}
 		// A disconnect cancels the test. Then title-tool-set saves nothing.
-		s.cancelableRead(ctx, conn, func(ctx context.Context) (any, error) {
+		c.read(func(ctx context.Context) (any, error) {
 			if request.Operation == "title-test" {
 				return s.testTitleTool(ctx, request.Settings.Choice())
 			}
 			return s.setTitleTool(ctx, request.Settings.Choice())
 		})
-	case "session-resume":
-		s.resumeSession(conn, request.Session, request.Run, request.Size)
 	case "session-terminals":
 		result, err := s.terminals(request.Session)
-		s.reply(conn, result, err)
+		c.reply(result, err)
 	case "session-handoff":
 		result, err := s.handoffInfo(request.Session)
-		s.reply(conn, result, err)
-	case "session-continue":
-		s.continueSession(ctx, conn, request)
-	case "side-terminal-open":
-		s.openSide(ctx, conn, request.Session, "", request.Size, true)
-	case "side-terminal-resume":
-		s.openSide(ctx, conn, request.Session, request.Shell, request.Size, false)
+		c.reply(result, err)
 	case "side-terminal-stop":
 		result, err := s.stopSide(request.Session, request.Shell)
-		s.reply(conn, result, err)
+		c.reply(result, err)
 	case "session-list":
 		// The groups bound the reply. Without them, a reply could list each project.
 		var result protocol.SessionPage
@@ -336,64 +374,60 @@ func (s *Server) handle(ctx context.Context, conn *protocol.Conn) {
 				Limit: request.Limit, Groups: request.Groups, Offset: request.Offset, Include: request.Session, Archived: request.Archived, Query: request.Query,
 			})
 		}
-		s.reply(conn, result, err)
-	case "status-watch":
-		s.watchStatus(ctx, conn)
+		c.reply(result, err)
 	case "session-archive":
 		err := s.archiveSession(request.Session, request.Archived, request.Members)
-		s.reply(conn, map[string]bool{"archived": request.Archived}, err)
+		c.reply(map[string]bool{"archived": request.Archived}, err)
 	case "session-pin":
 		err := s.store.SetSessionPinned(request.Session, request.Pinned)
-		s.reply(conn, map[string]bool{"pinned": request.Pinned}, err)
+		c.reply(map[string]bool{"pinned": request.Pinned}, err)
 	case "session-stop":
 		result, err := s.stopSession(request.Session, request.Members)
-		s.reply(conn, result, err)
+		c.reply(result, err)
 	case "query":
 		result, err := s.store.Query(ctx, request.SQL)
-		s.reply(conn, result, err)
+		c.reply(result, err)
 	case "storage-report":
-		s.cancelableRead(ctx, conn, func(ctx context.Context) (any, error) { return s.store.StorageReport(ctx) })
+		c.read(func(ctx context.Context) (any, error) { return s.store.StorageReport(ctx) })
 	case "history-search":
 		if request.Search == nil {
-			s.reply(conn, nil, errors.New("missing history search"))
+			c.reply(nil, errors.New("missing history search"))
 			return
 		}
-		s.cancelableRead(ctx, conn, func(ctx context.Context) (any, error) { return s.store.Search(ctx, *request.Search, s.liveRows) })
+		c.read(func(ctx context.Context) (any, error) { return s.store.Search(ctx, *request.Search, s.liveRows) })
 	case "history-context":
 		if request.Context == nil {
-			s.reply(conn, nil, errors.New("missing history context"))
+			c.reply(nil, errors.New("missing history context"))
 			return
 		}
-		s.cancelableRead(ctx, conn, func(ctx context.Context) (any, error) {
+		c.read(func(ctx context.Context) (any, error) {
 			return s.store.SearchContext(ctx, *request.Context, s.liveRows)
 		})
 	case "workspace-changes":
-		s.cancelableRead(ctx, conn, func(ctx context.Context) (any, error) { return s.workspaceChanges(ctx, request.Session, request.Diff) })
+		c.read(func(ctx context.Context) (any, error) { return s.workspaceChanges(ctx, request.Session, request.Diff) })
 	case "workspace-files":
-		s.cancelableRead(ctx, conn, func(ctx context.Context) (any, error) { return s.workspaceFiles(ctx, request.Session) })
+		c.read(func(ctx context.Context) (any, error) { return s.workspaceFiles(ctx, request.Session) })
 	case "workspace-folders":
-		s.cancelableRead(ctx, conn, func(ctx context.Context) (any, error) { return s.workspaceFolders(ctx, request.Session, request.Diff) })
+		c.read(func(ctx context.Context) (any, error) { return s.workspaceFolders(ctx, request.Session, request.Diff) })
 	case "workspace-file":
-		s.cancelableRead(ctx, conn, func(ctx context.Context) (any, error) { return s.workspaceFile(ctx, request.Session, request.Diff) })
+		c.read(func(ctx context.Context) (any, error) { return s.workspaceFile(ctx, request.Session, request.Diff) })
 	case "workspace-open":
 		err := s.workspaceOpen(ctx, request.Session, request.Diff)
-		s.reply(conn, map[string]bool{"opened": err == nil}, err)
+		c.reply(map[string]bool{"opened": err == nil}, err)
 	case "workspace-reveal":
 		err := s.workspaceReveal(ctx, request.Session, request.Diff)
-		s.reply(conn, map[string]bool{"revealed": err == nil}, err)
+		c.reply(map[string]bool{"revealed": err == nil}, err)
 	case "composer-draft":
 		result, err := s.composer(request.Session, request.Draft)
-		s.reply(conn, result, err)
-	case "composer-watch":
-		s.watchComposer(ctx, conn, request.Session)
+		c.reply(result, err)
 	case "composer-sent":
 		result, err := s.sentMessages(request.Session, request.Revision)
-		s.reply(conn, result, err)
+		c.reply(result, err)
 	case "composer-attach":
 		result, err := s.upload(request.Session, request.Upload)
-		s.reply(conn, result, err)
+		c.reply(result, err)
 	default:
-		s.reply(conn, nil, errors.New("unknown request"))
+		c.reply(nil, errors.New("unknown request"))
 	}
 }
 
@@ -419,37 +453,141 @@ func (s *Server) checkPort(port int) error {
 	return listener.Close()
 }
 
+// reply sends the reply of a stream that cannot start.
 func (s *Server) reply(conn *protocol.Conn, result any, err error) {
+	call{conn: conn}.reply(result, err)
+}
+
+// A call is one operation with one reply. id names the call on a shared connection. It
+// is "" on a connection of one request. ctx ends when the client cancels the call or
+// disconnects, and at server stop.
+type call struct {
+	conn *protocol.Conn
+	id   string
+	ctx  context.Context
+}
+
+func (c call) reply(result any, err error) {
 	if err != nil {
-		conn.Send(protocol.Message{Type: "error", Error: err.Error()})
+		c.conn.Send(protocol.Message{Type: "error", ID: c.id, Error: err.Error()})
 		return
 	}
 	data, err := json.Marshal(result)
 	if err != nil {
-		conn.Send(protocol.Message{Type: "error", Error: err.Error()})
+		c.conn.Send(protocol.Message{Type: "error", ID: c.id, Error: err.Error()})
 		return
 	}
 	// The client must get an answer, also when the result is too large to send.
-	if errors.Is(conn.Send(protocol.Message{Type: "result", Result: data}), protocol.ErrMessageTooLarge) {
-		conn.Send(protocol.Message{Type: "error", Error: "the result exceeds 16 MiB"})
+	if errors.Is(c.conn.Send(protocol.Message{Type: "result", ID: c.id, Result: data}), protocol.ErrMessageTooLarge) {
+		c.conn.Send(protocol.Message{Type: "error", ID: c.id, Error: "the result exceeds 16 MiB"})
 	}
 }
 
-// A read connection carries one request. Disconnecting cancels its SQLite or Git work.
-func (s *Server) cancelableRead(ctx context.Context, conn *protocol.Conn, read func(context.Context) (any, error)) {
+// read runs SQLite or Git work that the client can cancel. A canceled read sends no
+// reply.
+func (c call) read(read func(context.Context) (any, error)) {
+	result, err := read(c.ctx)
+	if c.ctx.Err() == nil {
+		c.reply(result, err)
+	}
+}
+
+// oneCall returns the call of a connection that carries one request. The client sends
+// nothing after its request, so a disconnect or another message cancels the call. finish
+// closes the connection and waits for the disconnect reader.
+func oneCall(ctx context.Context, conn *protocol.Conn) (call, func()) {
 	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	stopClose := context.AfterFunc(ctx, func() { conn.Close() })
-	defer stopClose()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		conn.Receive()
 		cancel()
 	}()
-	defer func() { conn.Close(); <-done }()
-	result, err := read(ctx)
-	if ctx.Err() == nil {
-		s.reply(conn, result, err)
+	return call{conn: conn, ctx: ctx}, func() {
+		conn.Close()
+		<-done
+	}
+}
+
+// maxCallID limits the ID of a call on a shared connection.
+const maxCallID = 64
+
+// serveCalls runs the calls of a shared connection. Each request has an ID, and its reply
+// has the same ID. The calls run at the same time, so a slow call does not delay the
+// others. A cancel message cancels the read of one call. A closed connection cancels the
+// reads of all its calls. The server answers ping with pong. Another message closes the
+// connection. At server stop, the connection closes after the running calls end.
+func (s *Server) serveCalls(ctx context.Context, conn *protocol.Conn) {
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	running := map[string]context.CancelFunc{}
+	stopping := false
+	open, closeAll := context.WithCancel(ctx)
+	defer func() { conn.Close(); closeAll(); wg.Wait() }()
+	stop := context.AfterFunc(ctx, func() {
+		mu.Lock()
+		defer mu.Unlock()
+		stopping = true
+		if len(running) == 0 {
+			conn.Close()
+		}
+	})
+	defer stop()
+	for {
+		message, err := conn.Receive()
+		if err != nil {
+			return
+		}
+		switch message.Type {
+		case "ping":
+			if conn.Send(protocol.Message{Type: "pong"}) != nil {
+				return
+			}
+			continue
+		case "cancel":
+			mu.Lock()
+			if cancel := running[message.ID]; cancel != nil {
+				cancel()
+			}
+			mu.Unlock()
+			continue
+		case "request":
+		default:
+			return
+		}
+		id, request := message.ID, message.Request
+		if id == "" || len(id) > maxCallID || request == nil {
+			return
+		}
+		mu.Lock()
+		if running[id] != nil {
+			mu.Unlock()
+			return
+		}
+		if stopping {
+			mu.Unlock()
+			call{conn: conn, id: id}.reply(nil, errors.New("server is stopping"))
+			continue
+		}
+		if streams[request.Operation] != nil || request.Operation == "calls" {
+			mu.Unlock()
+			call{conn: conn, id: id}.reply(nil, fmt.Errorf("%s needs a connection of its own", request.Operation))
+			continue
+		}
+		callContext, cancel := context.WithCancel(open)
+		running[id] = cancel
+		wg.Add(1)
+		mu.Unlock()
+		go func() {
+			defer wg.Done()
+			s.answer(ctx, call{conn: conn, id: id, ctx: callContext}, request)
+			mu.Lock()
+			defer mu.Unlock()
+			cancel()
+			delete(running, id)
+			if stopping && len(running) == 0 {
+				conn.Close()
+			}
+		}()
 	}
 }

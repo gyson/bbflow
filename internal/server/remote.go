@@ -112,22 +112,25 @@ func remoteOrigin(r *http.Request) bool {
 // do not apply, because two saves can call this function in the other order. A change
 // closes each open remote connection, so that a view that the earlier values admitted
 // does not stay connected. The connection keep stays open. It is the connection of the
-// save request, which still needs its reply.
-func (a *remoteAccess) saved(settings history.Settings, keep *protocol.Conn) {
+// save request, which still needs its reply. The result is true when keep is a remote
+// connection and the change applies. The caller then closes keep after the reply.
+func (a *remoteAccess) saved(settings history.Settings, keep *protocol.Conn) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if settings.Revision < a.revision {
-		return
+		return false
 	}
 	a.revision = settings.Revision
 	if a.on == settings.RemoteOn && a.host == settings.RemoteHost && a.login == settings.RemoteLogin {
-		return
+		return false
 	}
 	a.on, a.host, a.login = settings.RemoteOn, settings.RemoteHost, settings.RemoteLogin
+	_, remote := a.conns[keep]
 	for conn := range a.conns {
 		if conn != keep {
 			conn.Close()
 			delete(a.conns, conn)
 		}
 	}
+	return remote
 }
