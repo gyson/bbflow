@@ -29,11 +29,14 @@ func (f *rowLogFixture) apply(kind, data string) {
 	if _, err := f.state.Apply(history.Event{Kind: kind, Data: []byte(data)}); err != nil {
 		f.t.Fatal(err)
 	}
-	rows, erased := f.state.TakeRows()
-	if erased {
-		f.rows = nil
+	var logged []history.LoggedRow
+	for _, row := range f.rows {
+		logged = append(logged, history.LoggedRow{TerminalRow: row})
 	}
-	f.rows = append(f.rows, rows...)
+	f.rows = nil
+	for _, row := range f.state.TakeRows().Apply(logged, 0, 0) {
+		f.rows = append(f.rows, row.TerminalRow)
+	}
 }
 
 func (f *rowLogFixture) write(data string) { f.t.Helper(); f.apply("output", data) }
@@ -100,8 +103,8 @@ func TestRowLogHasEachRowThatLeavesTheScreen(t *testing.T) {
 	if _, err := plain.Apply(history.Event{Kind: "output", Data: []byte("a\r\nb\r\nc\r\nd\r\n")}); err != nil {
 		t.Fatal(err)
 	}
-	if rows, erased := plain.TakeRows(); len(rows) != 0 || erased {
-		t.Fatal(rows, erased)
+	if update := plain.TakeRows(); len(update.Rows) != 0 || update.Erased || update.Retract != 0 {
+		t.Fatal(update)
 	}
 }
 
@@ -169,7 +172,7 @@ func TestRowLogFollowsAnEraseOfTheHistory(t *testing.T) {
 	// the alternate screen.
 	f.write("\x1b[2J\x1b[H\x1b[?1049h\x1b[3Jeditor\r\n\r\n\r\n\r\n\x1b[?1049l")
 	f.want("other erases", "new 3", "new 4")
-	if _, erased := f.state.TakeRows(); erased {
+	if update := f.state.TakeRows(); update.Erased {
 		t.Fatal("an erase without a new event")
 	}
 	// A full reset erases the screen and the history.
@@ -272,4 +275,53 @@ func TestRowLogContinuesAfterAnEmulatorPanic(t *testing.T) {
 	f.state.reset(f.state.Size())
 	f.write("e\r\nf\r\ng\r\nh\r\n")
 	f.want("after the panic", "a", "b", "e", "f")
+}
+
+// A resize to more rows moves rows of the history back to the screen. The application
+// can write them again, so the log gives them up until they leave the screen again.
+func TestRowLogGivesUpRowsThatReturnToTheScreen(t *testing.T) {
+	f := newRowLog(t, 20, 3)
+	f.write("one\r\ntwo\r\nthree\r\nfour")
+	f.want("before the resize", "one")
+	f.resize(20, 4)
+	f.want("the row is on the screen again")
+	f.write("\x1b[1;1H\x1b[2KREVISED\x1b[4;5H")
+	if got := f.lines(); !reflect.DeepEqual(got, []string{"REVISED", "two", "three", "four"}) {
+		t.Fatal(got)
+	}
+	f.write("\r\nfive\r\nsix")
+	f.want("the row left the screen again", "REVISED", "two")
+	// A resize that leaves the text as it was gives the same lines.
+	f.resize(20, 6)
+	f.resize(20, 2)
+	if got := f.lines(); !reflect.DeepEqual(got, []string{"REVISED", "two", "three", "four", "five", "six"}) {
+		t.Fatal(got)
+	}
+	// The line of the first screen row starts in the history. Its rows leave the log
+	// together, and the rows in the history enter it again at once.
+	g := newRowLog(t, 10, 3)
+	g.write("first\r\n0123456789abcdefghijABCDEFGHIJ\r\nlast")
+	g.want("a wrapped line above the screen", "first", "0123456789")
+	g.resize(10, 4)
+	g.want("the line is on the screen again", "first")
+	g.resize(10, 2)
+	g.want("the line left the screen", "first", "0123456789", "↩abcdefghij")
+	if got := g.lines(); !reflect.DeepEqual(got, []string{"first", "0123456789abcdefghijABCDEFGHIJ", "last"}) {
+		t.Fatal(got)
+	}
+}
+
+// A character of two cells that does not fit at the end of a row leaves a cell without
+// text. That cell is not a space of the line.
+func TestRowLogKeepsAWordAcrossAWrapBeforeAWideCharacter(t *testing.T) {
+	f := newRowLog(t, 4, 2)
+	f.write("abc界d\r\n\r\n")
+	f.want("a wide character at the wrap", "abc", "↩界d")
+	if got := f.lines(); !reflect.DeepEqual(got, []string{"abc界d"}) {
+		t.Fatal(got)
+	}
+	// A space that the application wrote before the wrap stays.
+	g := newRowLog(t, 4, 2)
+	g.write("ab  cd\r\n\r\n")
+	g.want("spaces at the wrap", "ab  ", "↩cd")
 }

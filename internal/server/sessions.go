@@ -45,11 +45,13 @@ type runningSession struct {
 	quiet func(seq int64) error
 	// logRows adds the rows that left the screen to the row log of the run. It can be
 	// nil, for a side terminal or a fixture. See rows.go.
-	logRows func(run string, first, seq int64, rows []history.TerminalRow, erased bool) error
+	logRows func(run string, first, seq int64, update history.RowUpdate) error
 	// rowsNext is the number of the next row of the row log. rowsDone tells that the end
-	// of the terminal completed the log. They require mu.
-	rowsNext int64
-	rowsDone bool
+	// of the terminal completed the log. rowsFailed tells that a write of the log
+	// failed, so the log has not each row. They require mu.
+	rowsNext   int64
+	rowsDone   bool
+	rowsFailed bool
 	// classifyMu orders publish and settle. Each of them sets quiet flags, then moves
 	// classified.
 	classifyMu sync.Mutex
@@ -273,8 +275,8 @@ func (r *runningSession) publishAt(event history.Event, now time.Time) ([]byte, 
 	if err == nil {
 		err = r.markQuiet(quiet)
 	}
-	if err == nil && r.logRows != nil {
-		err = r.logRows(event.RunID, left.first, event.Seq, left.rows, left.erased)
+	if err == nil {
+		r.writeRows(event, left)
 	}
 	return responses, err
 }
@@ -324,9 +326,8 @@ func (r *runningSession) apply(event history.Event, now time.Time) (responses []
 	if err != nil {
 		return nil, nil, left, err
 	}
-	left.rows, left.erased = r.terminal.TakeRows()
-	left.first = r.rowsNext
-	r.rowsNext += int64(len(left.rows))
+	left.update, left.first = r.terminal.TakeRows(), r.rowsNext
+	r.rowsNext += int64(len(left.update.Rows))
 	r.runID = event.RunID
 	r.published = event.Seq
 	r.revision++

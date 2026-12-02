@@ -37,13 +37,15 @@ type SearchFilter struct {
 
 // SearchAnchor identifies a match in the row log of one terminal. Row is the row where
 // the match starts. Offset and Length count Unicode characters. A match can continue in
-// the wrapped rows after its row.
+// the wrapped rows after its row. Text is the matched text. A row of a live screen can
+// change, so a later read checks that the anchor still has this text.
 type SearchAnchor struct {
 	Session string `json:"session"`
 	Run     string `json:"run"`
 	Row     int64  `json:"row"`
 	Offset  int    `json:"offset"`
 	Length  int    `json:"length"`
+	Text    string `json:"text"`
 }
 
 // ContextRequest asks for the rows around a match. Before and After count rows.
@@ -75,14 +77,16 @@ type SearchHit struct {
 }
 
 // SearchCursor points to the next row to scan. Run is the position of the terminal in
-// start order.
+// start order. Matched tells that the line of Row already gave a result, when Row
+// continues that line.
 type SearchCursor struct {
-	Run int64 `json:"run"`
-	Row int64 `json:"row"`
+	Run     int64 `json:"run"`
+	Row     int64 `json:"row"`
+	Matched bool  `json:"matched,omitempty"`
 }
 
-// SearchPage is one page of results. Preparing tells that the scope has an earlier
-// terminal without a row log yet, so a later search can find more.
+// SearchPage is one page of results. Preparing tells that the scope has a terminal
+// without a complete row log, which search does not read. A later search can find more.
 type SearchPage struct {
 	Matches    []SearchHit   `json:"matches"`
 	More       bool          `json:"more"`
@@ -189,17 +193,18 @@ func (s *Store) search(parent context.Context, filter SearchFilter, live LiveRow
 	type scopedRun struct {
 		position                      int64
 		id, session, title, workspace string
+		complete                      bool
 	}
 	// Read the terminals of the scope first. The rows of one terminal then use their own
 	// statement, and a terminal that starts during the scan does not move the others.
-	stmt, err = searchStatement(conn, `SELECT r.rowid,r.id,r.session_id,COALESCE(NULLIF(s.title,''),s.auto_title),s.workspace
+	stmt, err = searchStatement(conn, `SELECT r.rowid,r.id,r.session_id,COALESCE(NULLIF(s.title,''),s.auto_title),s.workspace,r.row_log
         FROM runs r JOIN sessions s ON s.id=r.session_id WHERE r.rowid>=?`+condition+` ORDER BY r.rowid`, append([]any{next.Run}, scope...)...)
 	if err != nil {
 		return page, err
 	}
 	var runs []scopedRun
 	for stmt.Step() {
-		runs = append(runs, scopedRun{stmt.ColumnInt64(0), stmt.ColumnText(1), stmt.ColumnText(2), stmt.ColumnText(3), stmt.ColumnText(4)})
+		runs = append(runs, scopedRun{stmt.ColumnInt64(0), stmt.ColumnText(1), stmt.ColumnText(2), stmt.ColumnText(3), stmt.ColumnText(4), stmt.ColumnInt(5) == RowLogFormat})
 	}
 	err = stmt.Err()
 	stmt.Close()
@@ -210,13 +215,23 @@ func (s *Store) search(parent context.Context, filter SearchFilter, live LiveRow
 	bytes := 0
 	for _, run := range runs {
 		from := int64(0)
+		// matched tells that the line of the scanned rows already gave a result.
+		matched := false
 		if run.position == next.Run {
-			from = next.Row
+			from, matched = next.Row, next.Matched
 		}
-		next = SearchCursor{Run: run.position, Row: from}
+		next = SearchCursor{Run: run.position, Row: from, Matched: matched}
 		source := newRowSource(conn, run.session, run.id, live)
+		if !run.complete && !source.live {
+			// The log of an interrupted terminal can have rows that a later erase removed.
+			// The log of a terminal from before the row log has no rows. Wait for the replay.
+			page.Preparing = true
+			next = SearchCursor{Run: run.position + 1}
+			continue
+		}
 		var line []LoggedRow
 		// match reports the first match of the line. It returns false when the page is full.
+		// A long line comes in parts, and only its first match gives a result.
 		match := func() (bool, error) {
 			if len(line) == 0 {
 				return true, nil
@@ -224,7 +239,10 @@ func (s *Store) search(parent context.Context, filter SearchFilter, live LiveRow
 			if err := ctx.Err(); err != nil {
 				return false, err
 			}
-			row, offset := findInLine(line, needle, filter.MatchCase)
+			row, offset := -1, 0
+			if !matched {
+				row, offset = findInLine(line, needle, filter.MatchCase)
+			}
 			if row >= 0 {
 				if len(page.Matches) == filter.Limit {
 					page.More, page.Cursor = true, &SearchCursor{Run: run.position, Row: line[0].Row}
@@ -239,9 +257,11 @@ func (s *Store) search(parent context.Context, filter SearchFilter, live LiveRow
 					Title:  run.title, Workspace: run.workspace, Terminal: info.number, Tool: info.tool, seq: line[row].Seq,
 				}
 				hit.Context = lineContext(line, row, offset, len(needle))
+				hit.Anchor.Text = hit.Context.Match
 				page.Matches = append(page.Matches, hit)
+				matched = true
 			}
-			next.Row = line[len(line)-1].Row + 1
+			next.Row, next.Matched = line[len(line)-1].Row+1, matched
 			line = line[:0]
 			return true, nil
 		}
@@ -252,8 +272,11 @@ func (s *Store) search(parent context.Context, filter SearchFilter, live LiveRow
 					full = err == nil
 					return false, err
 				}
+				if !row.Wrapped {
+					matched = false // A new line.
+				}
 				if bytes > searchBytes {
-					page.More, page.Incomplete, page.Cursor = true, true, &SearchCursor{Run: run.position, Row: row.Row}
+					page.More, page.Incomplete, page.Cursor = true, true, &SearchCursor{Run: run.position, Row: row.Row, Matched: matched}
 					full = true
 					return false, nil
 				}
@@ -349,7 +372,7 @@ func (s *Store) searchSnippets(parent context.Context, page *SearchPage, live Li
 // SearchContext reads the rows around a match.
 func (s *Store) SearchContext(ctx context.Context, request ContextRequest, live LiveRows) (result SearchContext, err error) {
 	a := request.Anchor
-	if a.Session == "" || a.Run == "" || a.Row < 0 || a.Offset < 0 || a.Length < 1 || a.Length > 256 || request.Before < 0 || request.Before > ContextRows || request.After < 0 || request.After > ContextRows {
+	if a.Session == "" || a.Run == "" || a.Row < 0 || a.Offset < 0 || a.Length < 1 || a.Length > 256 || utf8.RuneCountInString(a.Text) != a.Length || request.Before < 0 || request.Before > ContextRows || request.After < 0 || request.After > ContextRows {
 		return result, errors.New("invalid history context range")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -359,11 +382,12 @@ func (s *Store) SearchContext(ctx context.Context, request ContextRequest, live 
 		return result, err
 	}
 	defer conn.Close()
-	stmt, err := searchStatement(conn, "SELECT 1 FROM runs WHERE id=? AND session_id=?", a.Run, a.Session)
+	stmt, err := searchStatement(conn, "SELECT row_log FROM runs WHERE id=? AND session_id=?", a.Run, a.Session)
 	if err != nil {
 		return result, err
 	}
 	found := stmt.Step()
+	complete := found && stmt.ColumnInt(0) == RowLogFormat
 	err = stmt.Err()
 	stmt.Close()
 	if err != nil {
@@ -372,7 +396,12 @@ func (s *Store) SearchContext(ctx context.Context, request ContextRequest, live 
 	if !found {
 		return result, ErrRunNotFound
 	}
-	return newRowSource(conn, a.Session, a.Run, live).context(a, request.Before, request.After)
+	source := newRowSource(conn, a.Session, a.Run, live)
+	if !complete && !source.live {
+		// Search does not read a log that is not complete. See search.
+		return result, errNoMatch
+	}
+	return source.context(a, request.Before, request.After)
 }
 
 var errNoMatch = errors.New("history match no longer exists")
@@ -380,10 +409,11 @@ var errNoMatch = errors.New("history match no longer exists")
 // rowSource reads the rows of one terminal: its row log, then the rows that the screen
 // of a live terminal still shows.
 type rowSource struct {
-	conn  *sqlite3.Conn
-	run   string
-	live  []LoggedRow
-	limit int64 // The log gives the rows below this number. The screen gives the others.
+	conn   *sqlite3.Conn
+	run    string
+	live   bool // The terminal is live, and screen has the rows of its screen.
+	screen []LoggedRow
+	limit  int64 // The log gives the rows below this number. The screen gives the others.
 }
 
 func newRowSource(conn *sqlite3.Conn, session, run string, live LiveRows) *rowSource {
@@ -393,8 +423,8 @@ func newRowSource(conn *sqlite3.Conn, session, run string, live LiveRows) *rowSo
 	}
 	// Read the screen first. A row that leaves the screen later is then not read twice.
 	if rows, first, ok := live(session, run); ok {
-		source.limit = first
-		source.live = numbered(first, 0, rows)
+		source.live, source.limit = true, first
+		source.screen = numbered(first, 0, rows)
 	}
 	return source
 }
@@ -415,7 +445,7 @@ func (s *rowSource) forward(from int64, each func(LoggedRow) (bool, error)) erro
 	if err = stmt.Err(); err != nil {
 		return err
 	}
-	for _, row := range s.live {
+	for _, row := range s.screen {
 		if row.Row < from {
 			continue
 		}
@@ -429,9 +459,9 @@ func (s *rowSource) forward(from int64, each func(LoggedRow) (bool, error)) erro
 // backward returns at most count rows before the row number before, in order.
 func (s *rowSource) backward(before int64, count int) ([]LoggedRow, error) {
 	var rows []LoggedRow
-	for i := len(s.live) - 1; i >= 0 && len(rows) < count; i-- {
-		if s.live[i].Row < before {
-			rows = append(rows, s.live[i])
+	for i := len(s.screen) - 1; i >= 0 && len(rows) < count; i-- {
+		if s.screen[i].Row < before {
+			rows = append(rows, s.screen[i])
 		}
 	}
 	if len(rows) < count {
@@ -452,7 +482,7 @@ func (s *rowSource) backward(before int64, count int) ([]LoggedRow, error) {
 }
 
 // context returns the match of an anchor with at most before rows above its row and
-// after rows below the last row of the match.
+// after rows below the last row of the match. The anchor must still have its text.
 func (s *rowSource) context(a SearchAnchor, before, after int) (result SearchContext, err error) {
 	var match, below []LoggedRow
 	needed := a.Offset + a.Length
@@ -504,8 +534,11 @@ func (s *rowSource) context(a SearchAnchor, before, after int) (result SearchCon
 	for _, row := range match {
 		line = append(line, []rune(row.Text)...)
 	}
-	result.Before = text.String() + string(line[:a.Offset])
 	result.Match = string(line[a.Offset : a.Offset+a.Length])
+	if result.Match != a.Text {
+		return SearchContext{}, errNoMatch
+	}
+	result.Before = text.String() + string(line[:a.Offset])
 	text.Reset()
 	text.WriteString(string(line[a.Offset+a.Length:]))
 	for _, row := range below {

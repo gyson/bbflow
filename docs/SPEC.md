@@ -3667,8 +3667,10 @@ first match.
 
 The history service uses parameterized SQLite reads on a separate read-only connection.
 It reads the rows of each terminal in order from the row log. For a live terminal, it
-then reads the rows that the screen shows and the log does not have yet. There is no
-full-text search index.
+then reads the rows that the screen shows and the log does not have yet. It reads the
+log of an ended terminal only when the log is complete. A part of a log from an
+interrupted terminal can have rows that a later erase removed. There is no full-text
+search index.
 
 #### Results and pages
 
@@ -3682,13 +3684,14 @@ without a recorded tool, they use the saved preparation. Other missing names app
 appends the next page below them.
 
 The status says **results loaded** while more matches remain. Otherwise, it reports the
-final count and hides that button. Rows that arrive after a page are in a later page.
-They do not move the earlier results.
+final count and hides that button. A page does not move the earlier results. A row that
+arrives after a page is in a later page only when it is after the place that the search
+reached. A new search finds the other new rows.
 
 The server builds the row log of each earlier terminal once after its start. See
 [Live terminals and replay](#live-terminals-and-replay). While a terminal of the scope
-waits for its log, the status adds **Some earlier terminals are not ready for search
-yet. Search again later.**
+waits for its log, search does not read it, and the status adds **Some earlier
+terminals are not ready for search yet. Search again later.**
 
 #### Scan limits
 
@@ -3715,6 +3718,9 @@ whole prefix.
   The result list shows the text around the match in at most three lines.
 - The snippet reads of a page share a separate one-second budget. A failed snippet read
   keeps the match with the text of its line.
+- Each result keeps the text of its match. A row of a live screen can change after the
+  scan. A snippet read or a context read that finds another text at the place of the
+  match is an error. The result then keeps the text that the scan found.
 - Selecting a result loads 12 rows on each side separately, and the pane scrolls to the
   match. A context error preserves the snippet and results.
 - **Show more before** and **Show more after** add 24 rows on their respective side.
@@ -3739,6 +3745,10 @@ result in its terminal.
 - The search first looks for the line together with the two lines above it and the two
   lines below it. Then it looks for the line with the lines below, then with the lines
   above, and last for the line alone. It takes the last place of the text.
+- The line must be all of a line of the terminal. It starts at the start of a row and
+  ends at the end of a row. Thus a result with the line `cat` does not go to a row with
+  `catalog`. The context of a result can end inside a long line. That side of the line
+  then has no such rule.
 - The view scrolls to the row of the match and marks that row for a moment.
 - A view that opens a terminal can fit its size after the first frame. The full frame
   of the new size shows the latest output. When such a frame comes within 2 seconds of
@@ -3779,7 +3789,8 @@ drafts, and attachment contents are outside this search.
   parts of 256 rows, and it does not find a match across two parts.
 - A long line gives one result, also when it has more matches.
 - A row of a live screen can change after the search. A context read for a row that no
-  longer has the match is an error, and the snippet stays.
+  longer has the match is an error, and the snippet stays. A resize that moves the row
+  of a result back to the screen has the same effect, because the row gets a new number.
 - **Show in terminal** derives the position from the text. It can scroll to another
   row with the same text. A terminal no longer shows a row that its scrollback dropped,
   or that the application erased. The context pane still shows that row from the log.
@@ -4756,6 +4767,8 @@ rows.
   continues a wrapped line has the `wrapped` flag. A row before a wrapped row keeps its
   spaces. Thus the rows of one line join to the text of the line.
 - The log keeps a row after the scrollback limit of the terminal drops it.
+- A terminal leaves the last cell of a row empty when a character of two cells does not
+  fit there. That cell is not a space of the row.
 - Each row has a number that counts the rows of its run. A number is not used twice.
 - Each row has `seq`, the sequence of the output event that moved it out of the screen.
   A row from the end of a terminal has the last start, resize, or output event of the
@@ -4779,15 +4792,25 @@ splits a line, it also counts the characters of that line that the log has. Thus
 resize adds no text twice and drops no text. After such a split, the log can get a row
 with only the last part of a terminal row.
 
+A resize to more rows can move rows of the scrollback back to the screen. The
+application can write such a row again. Thus the log removes each line from the line of
+the first screen row. The rows of that line in the scrollback enter the log again at
+once, and the other rows enter it when they leave the screen. They get new numbers.
+
 #### Live terminals and replay
 
-- A live terminal adds its rows after the server records each event. An erase and the
-  rows after it are one transaction.
+- A live terminal adds its rows after the server records each event. The changes of
+  one event are one transaction: an erase, the lines that a resize removes, and the new
+  rows.
+- A failed write of the log does not stop the terminal. The log of that terminal then
+  gets no more rows, and search does not read it. The end of the terminal builds the
+  log from the recorded events.
 - `runs.row_log` is the format of the complete row log of a run. It is 0 for a live
   terminal and for an ended terminal without a complete log. The current format is 1.
 - After its start, the server builds the log of each ended terminal without a complete
   log, from the oldest. These are the terminals from before format 25, and the terminals
-  that a server stop interrupted. The server serves requests during this work.
+  that a server stop interrupted. The server serves requests during this work. Search
+  does not read a log that is not complete.
 - The replay applies the recorded start, resize, and output events in order to a new
   emulator. It gives the rows and the row numbers of a live terminal. It skips an event
   with an unsupported size.
@@ -6294,9 +6317,11 @@ agent versions, permission modes, and results.
 History search fixtures cover scope, archived sessions, older terminals, terminal
 order, literal wildcard characters, Unicode folding, and **Match case**. They cover a
 match across wrapped rows, no match across two lines, one result for each line, and a
-line with more than 256 wrapped rows. Context fixtures cover the rows on each side, the
-row limits, a match that continues in a wrapped row, and a row that an erase removed.
-Invalid requests and canceled reads fail explicitly.
+line with more than 256 wrapped rows. A line of more than 512 rows with a match in each
+row gives one result, also when the byte limit ends a page inside the line. Context
+fixtures cover the rows on each side, the row limits, a match that continues in a
+wrapped row, a row that an erase removed, and an anchor with another text than its row
+has. Invalid requests and canceled reads fail explicitly.
 
 Limit fixtures cover the byte limit with a continued scan, and a deadline that gives no
 unchanged continuation cursor. Query plans verify that row reads use the primary key of
@@ -6307,8 +6332,11 @@ cleanup after a reply.
 
 Live-screen fixtures verify that search reads the rows of the screen after the log, that
 a line can start in the log and end on the screen, and that a row that left the screen
-after the read is not read twice. Another fixture verifies the report of earlier
-terminals without a row log, in the scope only.
+after the read is not read twice. A fixture changes a row of the screen between the
+scan and the snippet read. The result keeps the text of the scan, and its context read
+fails. Another fixture verifies the report of earlier terminals without a row log, in
+the scope only. A fixture with a part of a log from an interrupted terminal verifies
+that search does not read it before the replay.
 
 Frontend fixtures verify oldest-first page appends, plain-text rendering of markup, and
 explicit scope changes. They verify that the project menu selects **This project**
@@ -6316,7 +6344,9 @@ without a session. They also verify rejection of stale search and context replie
 row counts of the context requests and their limit, and the status for terminals that
 are not ready. Fixtures for **Show in terminal** verify the line and the nearest lines
 that the dialog gives, and the search of the terminal rows: another width, an indent, a
-line that the terminal shows more than once, and a missing line. Jump fixtures verify a
+line that the terminal shows more than once, and a missing line. They verify that a
+line is not found inside a longer line, and that a side that the context cut has no
+such rule. Jump fixtures verify a
 result of the shown terminal, an open of another terminal or session, the wait for the
 first frame, a second scroll after a full frame, and each way to stop a jump.
 
@@ -6896,15 +6926,22 @@ The final display kept its recorded width. This check did not run a real agent C
   wrapped rows, an erase of the scrollback in the same event and in a later event, a
   full reset, the alternate screen, and an emulator panic. A resize fixture writes 70
   lines at 10 sizes and verifies that the log and the screen have each line once. A
-  limit fixture verifies the same after the scrollback drops rows.
-- Store fixtures cover appended rows, an erase, row numbers that are not used twice, the
-  complete mark, the replacement of a log, and the list of runs without a log.
+  limit fixture verifies the same after the scrollback drops rows. Another fixture
+  moves rows back to the screen with a resize, writes one of them again, and verifies
+  that the log gets the new text. A fixture with a character of two cells at a wrap
+  verifies that the line has no added space.
+- Store fixtures cover appended rows, an erase, the removal of the last lines, row
+  numbers that are not used twice, the complete mark, the replacement of a log, and the
+  list of runs without a log.
 - Server fixtures verify that the log of a live terminal equals the replay of its
   events, in rows, row numbers, and events. They verify that the log has no frame of a
   status line, that the end of a terminal adds the rows of the screen, and that an
   erase keeps one copy of output that the application prints again. Another fixture
   verifies that the background work replaces the part of a log from an interrupted
-  terminal, and that a stopped server builds no log.
+  terminal, and that a stopped server builds no log. A fixture fails one write of the
+  log. The terminal continues, search does not read its log, and the end of the terminal
+  builds the complete log. A fixture with rows that a resize moves back to the screen
+  verifies that the live log equals the replay.
 
 A compiled release binary also passed startup, SQL queries, restart, and shutdown with
 temporary format 3–6 fixtures, running outside the repository. Checks confirmed format

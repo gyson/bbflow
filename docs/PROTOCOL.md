@@ -450,25 +450,32 @@ from the oldest row. A line gives at most one match, at its first occurrence. A 
 a row and the wrapped rows that continue it. Each match contains `title`, `workspace`,
 `terminal`, `tool`, `created`, `context`, and `anchor`.
 
-The anchor contains `session`, `run`, `row`, `offset`, and `length`. `row` is the number
-of the row where the match starts, in the row log of that run. `offset` counts Unicode
-characters within that row. `length` counts the matched characters. A match can continue
-in the wrapped rows after its row. `created` is the time of the output event that moved
+The anchor contains `session`, `run`, `row`, `offset`, `length`, and `text`. `row` is the
+number of the row where the match starts, in the row log of that run. `offset` counts
+Unicode characters within that row. `length` counts the matched characters. A match can
+continue in the wrapped rows after its row. `text` is the matched text. A row of a live
+screen can change, so a context read checks this text. `created` is the time of the output event that moved
 the row out of the screen. A row that a live screen still shows has the time of the
 search. Tool names use the terminal selector's fallback for an older first terminal.
 Other missing names produce an empty `tool` field.
 
-`preparing` is true when the scope has an earlier terminal without a complete row log.
-The server reads each such terminal once after its start. Until then, a search does not
-find the rows of that terminal. Tell the user, and do not present the count as final.
+`preparing` is true when the scope has a terminal without a complete row log, other
+than a live terminal. Search does not read the rows of such a terminal, also when the
+log has a part of them. The server builds each such log once after its start. Tell the
+user, and do not present the count as final.
 
 ### Pages
 
 The default limit is 20, with a range of 1–50. When `more` is true, send the returned
 `cursor` in the next search. Keep the query, scope, and case setting unchanged. The
-cursor contains `run` and `row`. `run` is the position of a terminal in start order, and
-`row` is the next row to scan in that terminal. Rows that arrive after a page are in a
-later page. They do not move the earlier results.
+cursor contains `run`, `row`, and an optional `matched`. `run` is the position of a
+terminal in start order, and `row` is the next row to scan in that terminal. `matched`
+is true when `row` continues a line that already gave its result. Send the cursor back
+as it came.
+
+A page does not move the results of the earlier pages. A row that arrives after a page
+is in a later page only when it is after the cursor. The cursor can already be in a
+later terminal. Start a new search to find the other new rows.
 
 ### Incomplete pages
 
@@ -508,8 +515,11 @@ then the rows below. A line break separates two rows. Wrapped rows of one line h
 line break between them. `before` and `after` in the request range from 0–240 rows.
 Every read stays within the specified session and run.
 
-An application can erase the history of its terminal. The row log then removes the
-earlier rows of that terminal. A context request for such a row is an error.
+A context request is an error when the anchor no longer has its `text`. An application
+can erase the history of its terminal, and the row log then removes the earlier rows of
+that terminal. A resize can move a row back to the screen, where the row gets a new
+number when it leaves again. A row of a live screen can also change. Keep the snippet of
+the result then.
 
 ### Snippets and limits
 
@@ -521,10 +531,12 @@ one line. It never crosses a line break, a run, or a session.
 Each search has a five-second deadline and reads at most 32 MiB of row text. Reaching
 these limits returns saved results with `incomplete: true`. A cursor is included only
 after progress. The snippet reads of a page share a separate one-second budget. Their
-failure preserves the match with the text of its line.
+failure preserves the match with the text of its line. A snippet read that finds
+another text at the anchor does the same.
 
 Search joins at most 256 wrapped rows into one line. It searches a longer line in parts
-of 256 rows, and it does not find a match across two parts.
+of 256 rows, and it does not find a match across two parts. The line still gives at
+most one result.
 
 Context reads have a five-second deadline. Closing the request WebSocket cancels the
 server read. Invalid requests and storage errors remain errors.
@@ -1533,7 +1545,8 @@ versions.
   Code Mode off in each tool and each preparation, which adds nothing to the command.
 - Protocol 51 changes [`history-search` and `history-context`](#recorded-output-search).
   They read the [row log](SPEC.md#row-log) in place of the output events. An anchor has
-  `row` in place of `seq` and `through`. A cursor has `run` and `row`. A search reply
+  `row` and `text` in place of `seq` and `through`. A cursor has `run`, `row`, and
+  `matched`. A search reply
   adds `preparing` and has no `through`. A context has no `lastSeq` and no `display`,
   and the `before` and `after` of a context request count rows. SQLite format 25 adds
   the `terminal_rows` table and the `runs.row_log` column, and it removes the

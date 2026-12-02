@@ -35,7 +35,7 @@ const ids = ['history-dialog', 'history-form', 'history-query', 'history-scope',
   'history-copy', 'history-show', 'history-context-status', 'history-close', 'history-context-empty'];
 const server = { protocol: 'test', instance: 'test', port: 1234, dataDir: '/fixture' };
 const context = { before: '<script>before</script> ', match: 'needle', after: ' after', moreBefore: true, moreAfter: true };
-const hit = (row = 1) => ({ anchor: { session: 'own', run: 'run', row, offset: 0, length: 6 },
+const hit = (row = 1) => ({ anchor: { session: 'own', run: 'run', row, offset: 0, length: 6, text: 'needle' },
   title: 'Example', workspace: '/fixture', terminal: row, tool: 'Shell', created: '2026-10-28T12:00:00Z', context });
 const tick = async () => { await Promise.resolve(); await Promise.resolve(); };
 
@@ -229,7 +229,28 @@ test('Show in terminal closes the dialog and gives the line of the match with it
   nodes['history-show'].onclick();
   assert.equal(nodes['history-dialog'].open, false);
   assert.deepEqual(jumps, [{ session: 'own', run: 'run', terminal: 2, title: 'Example', workspace: '/fixture',
-    before: ['b', 'c'], lead: 'the ', match: 'needle', tail: ' row', after: ['d', 'e'] }]);
+    before: ['b', 'c'], lead: 'the ', match: 'needle', tail: ' row', after: ['d', 'e'], cutStart: false, cutEnd: false }]);
+});
+
+test('Show in terminal tells when the context ends inside the line of the match', async () => {
+  const { nodes, pending, submit, jumps } = setup();
+  submit('needle');
+  pending[0].resolve({ matches: [hit(1)], more: false });
+  await tick();
+  // The context has no line break on either side, and more rows on both sides.
+  pending[1].resolve({ before: 'part of a long line ', match: 'needle', after: ' and more of it', moreBefore: true, moreAfter: true });
+  await tick();
+  nodes['history-show'].onclick();
+  assert.deepEqual([jumps[0].cutStart, jumps[0].cutEnd], [true, true]);
+  // The line ends in the context, and the terminal has no more rows after it.
+  nodes['history-dialog'].showModal();
+  submit('other');
+  pending[2].resolve({ matches: [hit(1)], more: false });
+  await tick();
+  pending[3].resolve({ before: 'a\nthe ', match: 'needle', after: ' row', moreBefore: true, moreAfter: false });
+  await tick();
+  nodes['history-show'].onclick();
+  assert.deepEqual([jumps[1].cutStart, jumps[1].cutEnd], [false, false]);
 });
 
 test('a match without other rows gives no lines around it, and a dialog without a jump has no button', async () => {
@@ -238,7 +259,7 @@ test('a match without other rows gives no lines around it, and a dialog without 
   pending[0].resolve({ matches: [{ ...hit(1), context: { before: '', match: 'needle', after: '', moreBefore: false, moreAfter: false } }], more: false });
   await tick();
   nodes['history-show'].onclick();
-  assert.deepEqual([jumps[0].before, jumps[0].lead, jumps[0].tail, jumps[0].after], [[], '', '', []]);
+  assert.deepEqual([jumps[0].before, jumps[0].lead, jumps[0].tail, jumps[0].after, jumps[0].cutStart, jumps[0].cutEnd], [[], '', '', [], false, false]);
   new HistorySearch(() => server, () => new Promise(() => {}));
   assert.equal(nodes['history-show'].hidden, true);
 });

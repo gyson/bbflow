@@ -147,12 +147,14 @@ export interface SentPage { messages: SentMessage[]; more: boolean }
 export type HistoryScope = 'session' | 'project' | 'all';
 export interface HistoryFilter { query: string; scope: HistoryScope; session?: string; project?: string; matchCase: boolean; cursor?: HistoryCursor; limit?: number }
 // A match in the row log of one terminal. row is the row where the match starts. offset
-// and length count characters.
-export interface HistoryAnchor { session: string; run: string; row: number; offset: number; length: number }
+// and length count characters. text is the matched text. The server checks it in a
+// context read, because a row of a live screen can change.
+export interface HistoryAnchor { session: string; run: string; row: number; offset: number; length: number; text: string }
 // The text around a match. A line break separates two rows of the terminal.
 export interface HistoryContext { before: string; match: string; after: string; moreBefore: boolean; moreAfter: boolean }
 export interface HistoryHit { anchor: HistoryAnchor; title: string; workspace: string; terminal: number; tool: string; created: string; context: HistoryContext }
-export interface HistoryCursor { run: number; row: number }
+// The next row to scan. The client sends a cursor back as it got it.
+export interface HistoryCursor { run: number; row: number; matched?: boolean }
 // preparing tells that the scope has an earlier terminal that the server did not read
 // into the row log yet.
 export interface HistoryPage { matches: HistoryHit[]; more: boolean; incomplete: boolean; preparing: boolean; cursor?: HistoryCursor }

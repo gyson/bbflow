@@ -18,12 +18,30 @@ import (
 // that the screen still shows. A terminal without a complete log gets it from a replay:
 // a terminal from before the row log, or a terminal that a server stop interrupted.
 
-// leftRows holds the rows that left the screen with one event. first is the number of
-// the first row. erased tells that the application erased the history before them.
+// leftRows holds the update of the row log by one event. first is the number of its
+// first new row.
 type leftRows struct {
-	rows   []history.TerminalRow
+	update history.RowUpdate
 	first  int64
-	erased bool
+}
+
+// writeRows adds the update of one event to the row log. The log is derived, so a
+// failed write does not stop the terminal. The log of this terminal then gets no more
+// rows, and the end of the terminal builds it from the recorded events. Requires
+// r.classifyMu.
+func (r *runningSession) writeRows(event history.Event, left leftRows) {
+	r.mu.Lock()
+	skip := r.logRows == nil || r.rowsFailed
+	r.mu.Unlock()
+	if skip {
+		return
+	}
+	if err := r.logRows(event.RunID, left.first, event.Seq, left.update); err != nil {
+		log.Printf("session %s: cannot write the row log at event %d; the end of the terminal builds it again: %v", r.id, event.Seq, err)
+		r.mu.Lock()
+		r.rowsFailed = true
+		r.mu.Unlock()
+	}
 }
 
 // finishRows completes the row log at the end of a terminal. A terminal that failed
@@ -34,12 +52,20 @@ func (s *Server) finishRows(r *runningSession) error {
 	r.classifyMu.Lock()
 	defer r.classifyMu.Unlock()
 	r.mu.Lock()
-	run, first, seq, rows := r.runID, r.rowsNext, r.published, r.terminal.UnloggedRows()
+	run, first, seq, rows, failed := r.runID, r.rowsNext, r.published, r.terminal.UnloggedRows(), r.rowsFailed
 	r.rowsNext += int64(len(rows))
 	r.rowsDone = true
 	r.mu.Unlock()
 	if run == "" {
 		return nil
+	}
+	if failed {
+		// The log has not each row. The recorded events have each byte.
+		replayed, err := replayRows(context.Background(), s.store, history.Run{ID: run, SessionID: r.id})
+		if err != nil {
+			return err
+		}
+		return s.store.ReplaceRows(run, replayed)
 	}
 	return s.store.FinishRows(run, first, seq, rows)
 }
@@ -57,7 +83,7 @@ func (s *Server) liveRows(session, run string) ([]history.TerminalRow, int64, bo
 	defer r.classifyMu.Unlock()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.runID != run || r.rowsDone || r.logRows == nil {
+	if r.runID != run || r.rowsDone || r.rowsFailed || r.logRows == nil {
 		return nil, 0, false
 	}
 	return r.terminal.UnloggedRows(), r.rowsNext, true
@@ -93,12 +119,11 @@ func replayRows(ctx context.Context, store *history.Store, run history.Run) ([]h
 	state := terminal.New(protocol.Size{Cols: 80, Rows: 24})
 	state.LogRows()
 	var rows []history.LoggedRow
-	var next, after int64
-	add := func(taken []history.TerminalRow) {
-		for _, row := range taken {
-			rows = append(rows, history.LoggedRow{TerminalRow: row, Row: next, Seq: after})
-			next++
-		}
+	var after int64 // The last applied event.
+	var next int64  // The number of the next row.
+	add := func(update history.RowUpdate) {
+		rows = update.Apply(rows, next, after)
+		next += int64(len(update.Rows))
 	}
 	for {
 		if err := ctx.Err(); err != nil {
@@ -118,13 +143,9 @@ func replayRows(ctx context.Context, store *history.Store, run history.Run) ([]h
 			if _, err := state.Apply(event); err != nil {
 				continue
 			}
-			taken, erased := state.TakeRows()
-			if erased {
-				rows = rows[:0]
-			}
-			add(taken)
+			add(state.TakeRows())
 		}
 	}
-	add(state.UnloggedRows())
+	add(history.RowUpdate{Rows: state.UnloggedRows()})
 	return rows, nil
 }

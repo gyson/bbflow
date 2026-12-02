@@ -13,6 +13,30 @@ type TerminalRow struct {
 	Wrapped bool
 }
 
+// RowUpdate is the change of the row log of one terminal by one event. Its parts apply
+// in this order. Erased removes each row: the application erased the history of its
+// terminal, and it prints its output again. Retract removes this number of lines from
+// the end of the log: a resize moved their rows back to the screen, where they can
+// change. A line is a row and the wrapped rows that continue it. Rows adds rows.
+type RowUpdate struct {
+	Erased  bool
+	Retract int
+	Rows    []TerminalRow
+}
+
+// Apply returns rows after the update. The rows of the update get numbers from first.
+func (u RowUpdate) Apply(rows []LoggedRow, first, seq int64) []LoggedRow {
+	if u.Erased {
+		rows = rows[:0]
+	}
+	for lines := u.Retract; lines > 0 && len(rows) > 0; rows = rows[:len(rows)-1] {
+		if !rows[len(rows)-1].Wrapped {
+			lines--
+		}
+	}
+	return append(rows, numbered(first, seq, u.Rows)...)
+}
+
 // LoggedRow is a row of the row log. Row counts the rows of one run. Seq is the output
 // event that moved the row out of the screen, or the last event of the run for a row
 // that the screen still showed at the end.
@@ -22,25 +46,24 @@ type LoggedRow struct {
 	Seq int64
 }
 
-// AppendRows adds rows to the row log of a live run. The first row gets the number
-// first. erased removes the earlier rows of the run first: the application erased the
-// history of its terminal, so those rows are out of date.
-func (s *Store) AppendRows(run string, first, seq int64, rows []TerminalRow, erased bool) error {
-	if len(rows) == 0 && !erased {
+// AppendRows applies the update of one event to the row log of a live run. The first
+// added row gets the number first.
+func (s *Store) AppendRows(run string, first, seq int64, update RowUpdate) error {
+	if len(update.Rows) == 0 && !update.Erased && update.Retract == 0 {
 		return nil
 	}
-	return s.writeRows(run, numbered(first, seq, rows), erased, false)
+	return s.writeRows(run, update.Erased, update.Retract, numbered(first, seq, update.Rows), false)
 }
 
 // FinishRows adds the rows that the screen showed at the end of a run. Then it marks the
 // row log of the run as complete.
 func (s *Store) FinishRows(run string, first, seq int64, rows []TerminalRow) error {
-	return s.writeRows(run, numbered(first, seq, rows), false, true)
+	return s.writeRows(run, false, 0, numbered(first, seq, rows), true)
 }
 
 // ReplaceRows stores the complete row log of an ended run in place of its earlier rows.
 func (s *Store) ReplaceRows(run string, rows []LoggedRow) error {
-	return s.writeRows(run, rows, true, true)
+	return s.writeRows(run, true, 0, rows, true)
 }
 
 func numbered(first, seq int64, rows []TerminalRow) []LoggedRow {
@@ -51,7 +74,7 @@ func numbered(first, seq int64, rows []TerminalRow) []LoggedRow {
 	return logged
 }
 
-func (s *Store) writeRows(run string, rows []LoggedRow, erase, complete bool) error {
+func (s *Store) writeRows(run string, erase bool, retract int, rows []LoggedRow, complete bool) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -59,6 +82,13 @@ func (s *Store) writeRows(run string, rows []LoggedRow, erase, complete bool) er
 	defer tx.Rollback()
 	if erase {
 		if _, err = tx.Exec("DELETE FROM terminal_rows WHERE run_id=?", run); err != nil {
+			return err
+		}
+	} else if retract > 0 {
+		// The row that starts the last line number retract. Without it, the log has
+		// fewer lines, and each row goes.
+		if _, err = tx.Exec(`DELETE FROM terminal_rows WHERE run_id=? AND row>=COALESCE(
+            (SELECT row FROM terminal_rows WHERE run_id=? AND wrapped=0 ORDER BY row DESC LIMIT 1 OFFSET ?),0)`, run, run, retract-1); err != nil {
 			return err
 		}
 	}

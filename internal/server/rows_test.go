@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -220,7 +221,7 @@ func TestFillRowLogsReplaysEndedTerminals(t *testing.T) {
 	}
 	delete(f.s.sessions, f.r.id)
 	// A part of a log from the interrupted terminal.
-	if err := f.s.store.AppendRows(f.run.ID, 0, 1, []history.TerminalRow{{Text: "a row of the interrupted log"}}, false); err != nil {
+	if err := f.s.store.AppendRows(f.run.ID, 0, 1, history.RowUpdate{Rows: []history.TerminalRow{{Text: "a row of the interrupted log"}}}); err != nil {
 		t.Fatal(err)
 	}
 	page, err := f.s.store.Search(context.Background(), history.SearchFilter{Query: "answer", Scope: "all"}, f.s.liveRows)
@@ -245,5 +246,89 @@ func TestFillRowLogsReplaysEndedTerminals(t *testing.T) {
 	}
 	if runs, err := f.s.store.RunsWithoutRows(); err != nil || len(runs) != 0 {
 		t.Fatal(runs, err)
+	}
+}
+
+// The row log is derived. A failed write does not stop the terminal, and the end of the
+// terminal builds the log from the recorded events.
+func TestRowLogRepairsAFailedWriteAtTheEnd(t *testing.T) {
+	f := newRowsFixture(t, true)
+	writes, fail := 0, true
+	f.r.logRows = func(run string, first, seq int64, update history.RowUpdate) error {
+		writes++
+		if fail && len(update.Rows) > 0 {
+			fail = false
+			return errors.New("fixture: the disk is full")
+		}
+		return f.s.store.AppendRows(run, first, seq, update)
+	}
+	for i := range 8 {
+		f.publish("output", fmt.Sprintf("line %d\r\n", i))
+	}
+	// The first row write failed. The terminal continues, and the log gets no more rows.
+	if rows := f.logged(); len(rows) != 0 {
+		t.Fatal(rows)
+	}
+	before := writes
+	f.publish("output", "more\r\n")
+	if writes != before {
+		t.Fatal("the log got a row after a failed write")
+	}
+	// Search does not read a log with a missing row. It tells that the terminal waits.
+	if _, _, ok := f.s.liveRows(f.r.id, f.run.ID); ok {
+		t.Fatal("a failed log gives the rows of its screen")
+	}
+	page, err := f.s.store.Search(context.Background(), history.SearchFilter{Query: "line", Session: f.r.id}, f.s.liveRows)
+	if err != nil || len(page.Matches) != 0 || !page.Preparing {
+		t.Fatal(page, err)
+	}
+	f.end()
+	rows := f.logged()
+	if len(rows) != 9 || !strings.HasSuffix(rows[0], ":line 0") || !strings.HasPrefix(rows[0], "0:") || !strings.HasSuffix(rows[8], ":more") {
+		t.Fatal(rows)
+	}
+	if runs, err := f.s.store.RunsWithoutRows(); err != nil || len(runs) != 0 {
+		t.Fatal(runs, err)
+	}
+	if got := f.search("line 0"); !reflect.DeepEqual(got, []string{"0:line 0"}) {
+		t.Fatal(got)
+	}
+}
+
+// A resize to more rows moves logged rows back to the screen. The live log and the
+// replay give them up in the same way, and they get the text that the screen has when
+// they leave it again.
+func TestRowLogFollowsRowsThatReturnToTheScreen(t *testing.T) {
+	f := newRowsFixture(t, true)
+	f.publish("output", "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix")
+	if got := f.search("one"); !reflect.DeepEqual(got, []string{"0:one"}) {
+		t.Fatal(got, f.logged())
+	}
+	f.publish("resize", `{"cols":30,"rows":6}`)
+	if rows := f.logged(); len(rows) != 0 {
+		t.Fatal(rows)
+	}
+	f.publish("output", "\x1b[1;1H\x1b[2KREVISED\x1b[6;4H")
+	// The screen gives the row with a new number. The earlier number is not used again.
+	if got := f.search("REVISED"); !reflect.DeepEqual(got, []string{"2:REVISED"}) {
+		t.Fatal(got)
+	}
+	if got := f.search("one"); len(got) != 0 {
+		t.Fatal(got)
+	}
+	f.publish("output", "\r\nseven\r\neight")
+	f.end()
+	live := f.logged()
+	if !strings.HasSuffix(live[0], ":REVISED") || !strings.HasSuffix(live[len(live)-1], ":eight") || len(live) != 8 {
+		t.Fatal(live)
+	}
+	replayed, err := replayRows(context.Background(), f.s.store, *f.run)
+	if err != nil || len(replayed) != len(live) {
+		t.Fatal(replayed, err)
+	}
+	for i, row := range replayed {
+		if live[i] != fmt.Sprintf("%d:%d:%s", row.Row, row.Seq, row.Text) {
+			t.Fatalf("row %d: replay %+v, live %q", i, row, live[i])
+		}
 	}
 }

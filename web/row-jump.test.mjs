@@ -25,6 +25,28 @@ test('locateRow ignores the width and the indent of the view', () => {
   assert.equal(locateRow(rows, line('a long answer that the terminal wraps at its ', 'width', '')), 3);
 });
 
+test('locateRow needs all of a line of the terminal', () => {
+  // The line `cat` is not in a row with `catalog`, `concat`, or `a cat sat`.
+  assert.equal(locateRow(['catalog'], line('', 'cat', '')), -1);
+  assert.equal(locateRow(['concat'], line('', 'cat', '')), -1);
+  assert.equal(locateRow(['a cat sat'], line('', 'cat', '')), -1);
+  assert.equal(locateRow(['catalog', '  cat  ', 'concat'], line('', 'cat', '')), 1);
+  // The rule holds with the lines around the line too.
+  assert.equal(locateRow(['foo', 'catalog'], line('', 'cat', '', ['foo'], [])), -1);
+  assert.equal(locateRow(['foo', 'cat', 'alog'], line('', 'cat', '', ['foo'], ['alog'])), 1);
+  // An earlier place that is all of a line wins over a later place that is not.
+  assert.equal(locateRow(['cat', 'catalog'], line('', 'cat', '')), 0);
+  // A line of several rows starts at a row start and ends at a row end.
+  assert.equal(locateRow(['x', 'a long line that', 'wraps here', 'y'], line('a long line ', 'that', ' wraps here')), 1);
+  assert.equal(locateRow(['x', 'a long line that', 'wraps here and more', 'y'], line('a long line ', 'that', ' wraps here')), -1);
+  // The context of a result can end inside a long line. That side has no rule.
+  const cut = { ...line('line ', 'that', ' wraps'), cutStart: true, cutEnd: true };
+  assert.equal(locateRow(['x', 'a long line that', 'wraps here', 'y'], cut), 1);
+  assert.equal(locateRow(['x', 'a long line that', 'wraps here', 'y'], { ...cut, cutEnd: false }), -1);
+  assert.equal(locateRow(['x', 'a long line that', 'wraps', 'y'], { ...cut, cutEnd: false }), 1);
+  assert.equal(locateRow(['x', 'line that', 'wraps here', 'y'], { ...cut, cutStart: false }), 1);
+});
+
 test('locateRow uses the lines around a line that the terminal shows more than once', () => {
   const rows = ['func a() {', '  return nil', '}', 'func b() {', '  return nil', '}', 'func c() {', '  return nil', '}'];
   // Without other lines, the last place.

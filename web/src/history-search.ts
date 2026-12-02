@@ -82,7 +82,9 @@ export class HistorySearch {
       // The line of the match, and the nearest lines on each side.
       const above = text.before.split('\n'), below = text.after.split('\n');
       const target: RowTarget = { session: hit.anchor.session, run: hit.anchor.run, terminal: hit.terminal, title: hit.title, workspace: hit.workspace,
-        before: above.slice(0, -1).slice(-jumpLines), lead: above.at(-1) ?? '', match: text.match, tail: below[0] ?? '', after: below.slice(1, 1 + jumpLines) };
+        before: above.slice(0, -1).slice(-jumpLines), lead: above.at(-1) ?? '', match: text.match, tail: below[0] ?? '', after: below.slice(1, 1 + jumpLines),
+        // The context can end inside a long line. That side of the line is then not all of it.
+        cutStart: above.length === 1 && text.moreBefore, cutEnd: below.length === 1 && text.moreAfter };
       this.dialog.close();
       this.jump?.(target);
     };

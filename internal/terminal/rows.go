@@ -22,42 +22,31 @@ type rowLog struct {
 	next int64
 	// skip is the number of characters at the start of row next that the log has. A
 	// change of the width can put the end of the logged text inside a row.
-	skip    int
-	pending []history.TerminalRow
-	erased  bool
+	skip int
+	// The update of the log since the last TakeRows call.
+	update history.RowUpdate
 }
 
 // LogRows turns on the row log. Call it before the first event.
 func (s *State) LogRows() { s.rows.on = true }
 
-// TakeRows returns the rows that left the screen since the last call, oldest first.
-// erased tells that the application erased the history of the terminal since the last
-// call, before these rows. The earlier rows of the log are then out of date: an
-// application that erases the history prints its output again.
-func (s *State) TakeRows() (rows []history.TerminalRow, erased bool) {
-	rows, erased = s.rows.pending, s.rows.erased
-	s.rows.pending, s.rows.erased = nil, false
-	return rows, erased
+// TakeRows returns the update of the row log since the last call: the rows that left the
+// screen, and the earlier rows that are out of date. See history.RowUpdate.
+func (s *State) TakeRows() history.RowUpdate {
+	update := s.rows.update
+	s.rows.update = history.RowUpdate{}
+	return update
 }
 
-// UnloggedRows returns the rows of the screen that the row log does not have, without the
-// empty rows at their end. A row is in the log after it leaves the screen. A resize can
-// move a logged row back to the screen, and this skips such a row.
+// UnloggedRows returns the rows of the screen, without the empty rows at its end. The
+// row log does not have them: a row is in the log after it leaves the screen, and a
+// resize takes a row out of the log when it moves the row back to the screen.
 func (s *State) UnloggedRows() []history.TerminalRow {
 	t := s.term
 	active := t.Buffer()
-	top := active.YBase
-	normal := active == t.NormalBuffer()
-	if normal {
-		top = max(top, int(s.rows.next-s.trim))
-	}
 	var rows []history.TerminalRow
-	for y := top; y < active.YBase+t.Rows(); y++ {
-		row := plainRow(active.Lines, y, t.Cols())
-		if normal {
-			row = s.rows.rest(s.trim+int64(y), row)
-		}
-		rows = append(rows, row)
+	for y := active.YBase; y < active.YBase+t.Rows(); y++ {
+		rows = append(rows, plainRow(active.Lines, y, t.Cols()))
 	}
 	for len(rows) > 0 && rows[len(rows)-1].Text == "" {
 		rows = rows[:len(rows)-1]
@@ -75,7 +64,9 @@ func (l *rowLog) rest(y int64, row history.TerminalRow) history.TerminalRow {
 }
 
 // plainRow returns the text of the row at index y of lines, without styles. A row keeps
-// its trailing spaces when a wrapped row follows it.
+// the spaces that the application wrote to its end when a wrapped row follows it. It
+// never keeps a cell without text at its end: the terminal leaves the last cell of a row
+// empty when a character of two cells does not fit there.
 func plainRow(lines *xterm.CircularList[*xterm.BufferLine], y, cols int) history.TerminalRow {
 	line := lines.Get(y)
 	if line == nil {
@@ -86,7 +77,7 @@ func plainRow(lines *xterm.CircularList[*xterm.BufferLine], y, cols int) history
 		next := lines.Get(y + 1)
 		full = next != nil && next.IsWrapped
 	}
-	text := line.TranslateToString(!full, 0, cols)
+	text := line.TranslateToString(true, 0, cols)
 	if !full {
 		// An application can write spaces to the end of a row.
 		text = strings.TrimRight(text, " ")
@@ -103,13 +94,13 @@ func (s *State) collectRows() {
 	lines := s.term.NormalBuffer().Lines
 	if lines != l.lines {
 		// A full reset of the terminal erased the screen and the history.
-		*l = rowLog{on: true, lines: lines, erased: true}
+		*l = rowLog{on: true, lines: lines, update: history.RowUpdate{Erased: true}}
 	}
 	first, end := s.historyRows()
 	// The history limit can drop a row before this call. That needs one event that
 	// scrolls more rows than the history keeps.
 	for y := max(l.next, first); y < end; y++ {
-		l.pending = append(l.pending, l.rest(y, plainRow(lines, int(y-s.trim), s.term.Cols())))
+		l.update.Rows = append(l.update.Rows, l.rest(y, plainRow(lines, int(y-s.trim), s.term.Cols())))
 	}
 	if end > l.next {
 		l.next, l.skip = end, 0
@@ -120,9 +111,26 @@ func (s *State) collectRows() {
 // emulator does. The rows that left the screen before the erase are out of date.
 func (s *State) eraseRows(params *xterm.Params) bool {
 	if s.rows.on && len(params.Params) > 0 && params.Params[0] == 3 && s.term.Buffer() == s.term.NormalBuffer() {
-		s.rows.pending, s.rows.erased = nil, true
+		s.rows.update = history.RowUpdate{Erased: true}
 	}
 	return false // The emulator erases.
+}
+
+// retract takes the last lines out of the log. A line is a row and the wrapped rows that
+// continue it.
+func (l *rowLog) retract(lines int) {
+	rows := l.update.Rows
+	for lines > 0 && len(rows) > 0 {
+		if !rows[len(rows)-1].Wrapped {
+			lines--
+		}
+		rows = rows[:len(rows)-1]
+	}
+	l.update.Rows = rows
+	// After an erase, the log has only the rows of this update.
+	if !l.update.Erased {
+		l.update.Retract += lines
+	}
 }
 
 // beforeReflow prepares the row log for a resize. A resize moves rows between the screen
@@ -132,6 +140,10 @@ func (s *State) eraseRows(params *xterm.Params) bool {
 // A resize keeps the lines: a line is a row and the wrapped rows that continue it. Thus
 // the function counts the lines before that text. The top of the screen can split a
 // line. The function then also counts the characters of the line that the log has.
+//
+// A resize to more rows can move rows of the history back to the screen, where the
+// application can write them again. The function takes the lines of these rows out of
+// the log. They enter it again when they leave the screen.
 func (s *State) beforeReflow() func() {
 	l := &s.rows
 	if !l.on {
@@ -201,5 +213,30 @@ func (s *State) beforeReflow() func() {
 			}
 		}
 		l.next, l.skip = s.trim+int64(y), logged
+		top := s.term.NormalBuffer().YBase
+		if y < top || (y == top && logged == 0) {
+			return
+		}
+		// The screen shows text that the log has. Take out each line from the line of
+		// the first screen row. The rows of that line in the history enter the log again
+		// at once.
+		first := top
+		for first > 0 && wrapped(lines, first) {
+			first--
+		}
+		count := 0
+		if wrapped(lines, first) {
+			count++ // The history limit dropped the start of this line.
+		}
+		for i := first; i < min(y, lines.Length()); i++ {
+			if !wrapped(lines, i) {
+				count++
+			}
+		}
+		if logged > 0 && y < lines.Length() && !wrapped(lines, y) {
+			count++
+		}
+		l.retract(count)
+		l.next, l.skip = s.trim+int64(first), 0
 	}
 }

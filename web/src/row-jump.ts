@@ -3,7 +3,8 @@ import { joinRows, rowAt } from './message-marks.js';
 // A row of a terminal that Search history found. session, run, and terminal identify the
 // terminal. lead, match, and tail are the text of the line of the match: the text before
 // the match, the match, and the text after it. before and after are the lines around
-// that line, nearest last and nearest first.
+// that line, nearest last and nearest first. cutStart and cutEnd tell that the line can
+// have more text before lead or after tail, because the context of the result ends there.
 export interface RowTarget {
   session: string;
   run: string;
@@ -15,6 +16,8 @@ export interface RowTarget {
   match: string;
   tail: string;
   after: readonly string[];
+  cutStart?: boolean;
+  cutEnd?: boolean;
 }
 
 const spaces = /\s+/g;
@@ -27,20 +30,29 @@ const spaces = /\s+/g;
 // for the line with the lines around it, then with the lines of one side, then for the
 // line alone. It takes the last place, because an application that draws its output
 // again leaves earlier copies above the current one.
-export function locateRow(rows: readonly string[], target: Pick<RowTarget, 'before' | 'lead' | 'match' | 'tail' | 'after'>): number {
+//
+// The line of the target must be all of a line of the terminal: it starts at the start
+// of a row and ends at the end of a row. Thus the line `cat` is not in a row with
+// `catalog`. A side that the context of the result cut has no such rule.
+export function locateRow(rows: readonly string[], target: Pick<RowTarget, 'before' | 'lead' | 'match' | 'tail' | 'after' | 'cutStart' | 'cutEnd'>): number {
   const strip = (text: string) => text.replace(spaces, '');
   const lead = strip(target.lead), line = lead + strip(target.match) + strip(target.tail);
   if (!line) return -1;
   const before = target.before.map(strip).join(''), after = target.after.map(strip).join('');
   const joined = joinRows(rows);
+  // The offsets in the joined text where a row starts. The end of a row is the start of
+  // the next one.
+  const edges = new Set(joined.starts);
   const forms: [string, string][] = [[before, after], ['', after], [before, ''], ['', '']];
   const tried = new Set<string>();
   for (const [above, below] of forms) {
     const needle = above + line + below;
-    if (tried.has(`${above.length}:${below.length}`)) continue;
-    tried.add(`${above.length}:${below.length}`);
-    const offset = joined.text.lastIndexOf(needle);
-    if (offset >= 0) return rowAt(joined.starts, offset + above.length + lead.length);
+    if (tried.has(needle)) continue;
+    tried.add(needle);
+    for (let offset = joined.text.lastIndexOf(needle); offset >= 0; offset = offset > 0 ? joined.text.lastIndexOf(needle, offset - 1) : -1) {
+      const start = offset + above.length, end = start + line.length;
+      if ((target.cutStart || edges.has(start)) && (target.cutEnd || edges.has(end))) return rowAt(joined.starts, start + lead.length);
+    }
   }
   return -1;
 }
