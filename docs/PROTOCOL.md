@@ -191,7 +191,9 @@ The connection follows these rules:
   after a `request` without a `request`, and after an `id` that is not larger than the
   `id` before it.
 - A result above 16 MiB gets the error `the result exceeds 16 MiB` in its place. The
-  connection stays open. After a failed write of a reply, the socket cannot send a later
+  connection stays open. An operation that fails with an internal error, such as a
+  panic of the server, gets an `error` with its `id` too. The server log then has the
+  details. After a failed write of a reply, the socket cannot send a later
   reply. Thus the server closes the connection.
 - A closed connection cancels each running call. A call without a reply has an
   uncertain result. Do not send it again automatically.

@@ -5150,10 +5150,13 @@ errors. The temporary server and shell exited after validation.
   closes the connection. So does an ID that is not larger than the ID before it: the
   same ID at once after its reply, a smaller ID, a leading zero, zero, and a word. A
   failed write of a reply closes the connection. A result above 16 MiB gets an error,
-  and the connection stays usable. A slow usage check does not delay a later call. A cancel ends
+  and the connection stays usable. A panic of an operation gets an error with the ID,
+  the log gets its stack, and the server and the connection continue. A slow usage
+  check does not delay a later call. A cancel ends
   the process of that check without a reply, and the connection stays open. A close of
   the connection ends the process too. A server stop closes an idle shared connection at
-  once. A remote save that changes the login gets its reply, and then its shared
+  once. During a server stop with a running call, a new call gets `server is stopping`.
+  The running call still sends its reply, and then the connection closes. A remote save that changes the login gets its reply, and then its shared
   connection and another remote connection close.
 - Web fixtures check the client of the shared connection. Calls before the greeting
   wait, and then follow the `calls` request. Replies in any order settle their calls,

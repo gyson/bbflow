@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -286,4 +287,68 @@ func TestRemoteSaveClosesItsSharedConnectionAfterTheReply(t *testing.T) {
 	if _, _, err := otherPeer.ReadMessage(); err == nil || errors.As(err, &timeout) && timeout.Timeout() {
 		t.Fatalf("the other remote connection stayed open: %v", err)
 	}
+}
+
+// revealServer returns a server with one session whose workspace has notes.md, and the
+// request that shows that file. reveal replaces the Finder call of workspace-reveal.
+func revealServer(t *testing.T, reveal func(context.Context, string) error) (*Server, protocol.Request) {
+	t.Helper()
+	s := diffServer(t)
+	s.reveal = reveal
+	workspace := t.TempDir()
+	writeFiles(t, workspace, map[string]string{"notes.md": "# Notes\n"})
+	id := diffSession(t, s, workspace)
+	return s, protocol.Request{Operation: "workspace-reveal", Session: id, Diff: &protocol.DiffRequest{Path: "notes.md"}}
+}
+
+// A call runs in a goroutine of its own, outside the recovery of net/http. A panic of
+// its operation must not end the server. The call gets an error, and the connection
+// stays usable.
+func TestSharedConnectionRecoversAPanicOfACall(t *testing.T) {
+	s, reveal := revealServer(t, func(context.Context, string) error { panic("fixture panic in an operation") })
+	var logged strings.Builder
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	conn, peer := attachmentPair(t)
+	done := openCalls(t, context.Background(), s, conn, peer)
+	sendCall(t, peer, "1", reveal)
+	if reply := readMessage(t, peer); reply.ID != "1" || reply.Type != "error" || reply.Error != "workspace-reveal failed with an internal error; server.log has the details" {
+		t.Fatalf("got %+v", reply)
+	}
+	sendCall(t, peer, "2", protocol.Request{Operation: "settings-get"})
+	if reply := readMessage(t, peer); reply.ID != "2" || reply.Type != "result" {
+		t.Fatalf("got %+v", reply)
+	}
+	peer.Close()
+	<-done
+	if text := logged.String(); !strings.Contains(text, "workspace-reveal: panic in a call: fixture panic in an operation") || !strings.Contains(text, "goroutine") {
+		t.Fatalf("the log has no panic with a stack: %q", text)
+	}
+}
+
+// At server stop, a new call gets an error. The running call still sends its reply, and
+// the connection closes after it.
+func TestSharedConnectionStopsAfterItsRunningCall(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	s, reveal := revealServer(t, func(context.Context, string) error {
+		close(started)
+		<-release
+		return nil
+	})
+	conn, peer := attachmentPair(t)
+	ctx, stop := context.WithCancel(context.Background())
+	done := openCalls(t, ctx, s, conn, peer)
+	sendCall(t, peer, "1", reveal)
+	<-started
+	stop()
+	sendCall(t, peer, "2", protocol.Request{Operation: "settings-get"})
+	if reply := readMessage(t, peer); reply.ID != "2" || reply.Type != "error" || reply.Error != "server is stopping" {
+		t.Fatalf("got %+v", reply)
+	}
+	close(release)
+	var result map[string]bool
+	if reply := readMessage(t, peer); reply.ID != "1" || reply.Type != "result" || json.Unmarshal(reply.Result, &result) != nil || !result["revealed"] {
+		t.Fatalf("got %+v", reply)
+	}
+	waitClosed(t, peer, done, 3*time.Second)
 }

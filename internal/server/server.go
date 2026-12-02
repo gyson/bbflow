@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -568,7 +570,8 @@ func (s *Server) serveCalls(ctx context.Context, conn *protocol.Conn) {
 		}
 		latest = number
 		mu.Lock()
-		if stopping {
+		// The context ends at once at server stop. The stop callback can run later.
+		if ctx.Err() != nil {
 			mu.Unlock()
 			call{conn: conn, id: id}.reply(nil, errors.New("server is stopping"))
 			continue
@@ -584,14 +587,22 @@ func (s *Server) serveCalls(ctx context.Context, conn *protocol.Conn) {
 		mu.Unlock()
 		go func() {
 			defer wg.Done()
+			defer func() {
+				// net/http recovers a panic only in its own handler goroutine. A call runs in
+				// this goroutine, so it recovers here. The other calls continue.
+				if failure := recover(); failure != nil {
+					log.Printf("%s: panic in a call: %v\n%s", request.Operation, failure, debug.Stack())
+					call{conn: conn, id: id}.reply(nil, fmt.Errorf("%s failed with an internal error; server.log has the details", request.Operation))
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				cancel()
+				delete(running, id)
+				if stopping && len(running) == 0 {
+					conn.Close()
+				}
+			}()
 			s.answer(ctx, call{conn: conn, id: id, ctx: callContext}, request)
-			mu.Lock()
-			defer mu.Unlock()
-			cancel()
-			delete(running, id)
-			if stopping && len(running) == 0 {
-				conn.Close()
-			}
 		}()
 	}
 }
