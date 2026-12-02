@@ -166,6 +166,23 @@ test('a view asks for a size only after the size stayed the same for the settle 
   assert.equal(resizes().length, 6);
 });
 
+test('a close ends a connect that still waits for its session', async t => {
+  const { connection, sockets, greet } = fixture(t);
+  const opened = connection.connect();
+  greet(sockets[0]);
+  const rejected = assert.rejects(opened, /Session view is closed/);
+  connection.close();
+  await rejected;
+});
+
+test('a close after the session message keeps the result of the connect', async t => {
+  const { connection, sockets, attach } = fixture(t);
+  const opened = connection.connect();
+  attach(sockets[0]);
+  connection.close();
+  await opened;
+});
+
 test('leaving a session cancels retries and pending frame callbacks', async t => {
   const { connection, sockets, attach, parse } = fixture(t);
   const opened = connection.connect();

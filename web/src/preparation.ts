@@ -43,6 +43,9 @@ export class PreparationEditor {
   // A sub-session can start in the parent workspace only after the first terminal of the
   // parent started. Before that, the parent has no launch workspace.
   private parentReady = true;
+  // The number of opens, closes, and stops of the editor. An open ends without a change
+  // of the form when a later one came during its wait.
+  private turns = 0;
 
   constructor(private readonly host: {
     server(): ServerInfo | null;
@@ -76,10 +79,33 @@ export class PreparationEditor {
 
   get visible(): boolean { return !this.panel.hidden; }
 
+  // Stop an open that still waits. The form stays as it is. The view calls it when it
+  // leaves, because an open of another view can replace the open of a draft.
+  stopOpen(): void { this.turns++; }
+
+  // Hide the form unless it shows the draft of this session. The view calls it when it
+  // selects a session. The form and its Start session button thus never show for
+  // another session than the selected one, also when the open of that session fails.
+  // The form keeps its draft, so that a save that still waits completes.
+  showOnly(session: string): void {
+    if (this.session?.id === session) return;
+    this.panel.hidden = true;
+    this.inspecting++;
+  }
+
+  // The open reads all of its data before it changes the form. A stopped or failed open
+  // thus leaves the form of an earlier draft complete. The open ends when the form
+  // shows. The check of the workspace continues, and Start session is off until it ends.
   async open(session: PreparedSession): Promise<void> {
+    const turn = ++this.turns;
     await this.flush();
-    const server = this.host.server(); if (!server || !session.preparation) return;
-    const settings = await call(server, { operation: 'settings-get' });
+    const server = this.host.server(); if (turn !== this.turns || !server || !session.preparation) return;
+    const sub = !!session.parentId;
+    const [settings, parent] = await Promise.all([
+      call(server, { operation: 'settings-get' }),
+      sub ? call(server, { operation: 'session-config', session: session.parentId! }) : undefined,
+    ]);
+    if (turn !== this.turns) return;
     this.session = session; this.edits = this.saved = 0;
     this.error.hidden = true; this.status.textContent = 'Draft saved to project';
     const p = session.preparation;
@@ -108,7 +134,6 @@ export class PreparationEditor {
       this.changed();
     };
     this.worktree.checked = p.worktree;
-    const sub = !!session.parentId;
     this.heading.textContent = sub ? 'Prepare a sub-session.' : 'Prepare a session.';
     this.worktreeOption.hidden = sub;
     this.place.hidden = !sub;
@@ -116,8 +141,7 @@ export class PreparationEditor {
     this.placeWorktree.checked = p.worktree;
     this.parentReady = true;
     this.parentPath.textContent = '';
-    if (sub) {
-      const parent = await call(server, { operation: 'session-config', session: session.parentId! });
+    if (parent) {
       this.parentReady = !!parent.run;
       this.parentPath.textContent = !this.parentReady ? 'Start the parent session first. Its workspace is not set yet.'
         : parent.worktree ? `⑂ ${parent.worktree.branch} · ${parent.workspace}` : parent.workspace;
@@ -127,11 +151,11 @@ export class PreparationEditor {
     this.options.hidden = !p.worktree;
     this.panel.hidden = false;
     this.preview();
-    await this.inspect();
-    this.controls();
+    void this.inspect();
   }
 
   async close(): Promise<void> {
+    this.turns++;
     await this.flush(); this.panel.hidden = true; this.session = null; this.inspecting++;
   }
 
@@ -187,13 +211,16 @@ export class PreparationEditor {
   // Show why the draft cannot save or start. The app also uses it after a start fails.
   showError(error: unknown): void { this.error.textContent = errorMessage(error); this.error.hidden = false; }
 
+  // A save waits for the check of the workspace. A draft without an edit has nothing to
+  // save, so the view can leave it during the check.
   async flush(): Promise<void> {
     clearTimeout(this.timer);
-    const inspection = this.inspection;
-    await inspection;
-    if (inspection !== this.inspection) return this.flush();
     if (this.saving) { await this.saving; return this.flush(); }
     if (this.edits === this.saved) return;
+    const inspection = this.inspection;
+    await inspection;
+    // A new check or another save can start during the wait.
+    if (inspection !== this.inspection || this.saving) return this.flush();
     const session = this.session, server = this.host.server();
     if (!session?.preparation || !server) throw new Error('Cannot save launch settings while disconnected.');
     this.saving = (async () => {

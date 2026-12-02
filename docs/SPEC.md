@@ -31,7 +31,7 @@ The Web client section has these features:
 | [Page and connection](#page-and-connection) | The page URL, the server check, the shared connection, the favicon, and the home screen icon. |
 | [Page messages](#page-messages) | The place of each warning and error. |
 | [Mobile layout](#mobile-layout) | The layout of a very narrow window: the sidebar drawer, the short toolbar, the message editor, the file list, and the on-screen keyboard. |
-| [Sidebar](#sidebar) | Projects, session groups, width, search, refresh, and stops from the row menu. |
+| [Sidebar](#sidebar) | Projects, session groups, width, search, refresh, the open of a session, and stops from the row menu. |
 | [Home](#home) | The page at `/`: the New session menu, and the live sessions of all projects in the groups Running and Idle. |
 | [Session families](#session-families) | Sub-sessions and their parent. |
 | [Pinned sessions](#pinned-sessions) | The Pinned group at the top of the sidebar, and the pin rules. |
@@ -1039,6 +1039,37 @@ move a session into or out of the shown part of a group.
 The browser tab title shows the session or draft name. Settings shows `Settings`, and
 the home page shows `bbflow`.
 
+#### Open of a session
+
+An open shows a session in the view. It is an action, so the buttons of the page are off
+while it runs. See [Editor during an action](#editor-during-an-action). The session rows
+are the exception:
+
+- The session rows of the sidebar and of [Home](#home) stay on during an open that only
+  reads the session. Such an open comes from a session row, from the address of the
+  page, from **Reconnect**, or from the choice of another terminal of the session.
+- A click on a session row during such an open replaces the open. The earlier open stops
+  and shows no error. The view shows the session of the last click.
+- A replaced open of a draft does not show its form, and it reads no workspace.
+- When the view selects a session, the form of another draft hides at once. The form
+  and **Start session** thus always belong to the selected session, also when the open
+  of that session fails or is replaced.
+- When the open of the page address is replaced, Home does not show while the later
+  open runs. Home shows if that open ends without a session. It does not wait for the
+  reply to the replaced open.
+- A click on the row of the session whose live terminal the view shows starts no open.
+  The drawer closes, and the terminal gets the focus. The other parts of the view
+  continue to load.
+- The session rows are off during each other action. This applies also to **Start
+  session**, to a new terminal, and to a jump from the Messages view or from Search
+  history.
+- The action of an open ends when the terminal of the view connects, or when the form
+  of a draft shows. The terminal list, the draft of the message editor, and **Handoff
+  prompt** load after that. The buttons of the page are on while these parts load.
+- The check of the workspace of a draft also continues after the action. **Start
+  session** is off until the check ends. A save of an edit waits for the check. A draft
+  without an unsaved edit does not, so the view can leave it during the check.
+
 #### Stop from the sidebar
 
 The row menu of a session can stop that session. The row menu of a top-level session
@@ -1110,7 +1141,8 @@ of its session, and a mark when the session has an unsent message.
   place of the groups. A session of a removed project stays live, so Home can show rows
   without a project.
 - The buttons of Home are off while an action runs, as the buttons of the sidebar are.
-  This applies to **＋ New session**, **＋ Project**, and each row.
+  This applies to **＋ New session**, **＋ Project**, and each row. The rows stay on
+  during an open of a session. See [Open of a session](#open-of-a-session).
 
 #### Groups of Home
 
@@ -3176,7 +3208,8 @@ identity stops the watch until the page reloads.
 
 An action is one operation that the view waits for, such as a session start, a new
 terminal, a reconnect, or a send. The buttons of the view are off while an action runs.
-The text of the editor stays on:
+For the session rows, see [Open of a session](#open-of-a-session). The text of the editor
+stays on:
 
 - The user can write and edit while an action runs. A saved prompt also goes in at the
   cursor. Each edit saves as a draft.
@@ -4504,8 +4537,10 @@ most one `resize` after the request.
   The cell is the unrounded cell size in device pixels, and the ratio is the device
   pixel ratio. The fit compares whole pixels, so its result does not depend on the
   current size of the terminal. The side terminal uses the same fit.
-- While the view opens, it sends no `resize`. The terminal selector and the draft load
-  after the request. They can change the height of the terminal area. When the open completes, one fit sends a `resize` if the size changed.
+- While the view opens, it sends no `resize`. The terminal selector, the draft, and
+  **Handoff prompt** load after the request. They can change the height of the terminal
+  area. After they loaded, one fit sends a `resize` if the size changed. See
+  [Open of a session](#open-of-a-session).
 - The view sends a new size after the size stayed the same for 500 milliseconds. A drag
   of a window edge or of a pane divider gives many sizes. Each size that reaches the PTY
   makes the application draw its screen again, so the view sends only the last one. A
@@ -5522,6 +5557,52 @@ at window widths of 1200, 1600, and 1920 pixels.
   item outside page 1, and narrow-layout search.
 - No browser errors were reported.
 - The tests used synthetic shells, not a real agent CLI.
+- Web fixtures check the open of a session. A close of a session connection ends a
+  connect that still waits for its session message, and it does not change a connect
+  that got that message. The draft form stays hidden when a close comes during its open.
+  When two opens of the form overlap, the form shows the draft of the later open, also
+  when the settings of the earlier open arrive last. A stopped open leaves the form of
+  the earlier draft, shows no new form, and reads no workspace. The open of a
+  sub-session draft changes no part of the form before the reply about its parent, also
+  when that read fails. The open of the form ends before the reply about the workspace,
+  and **Start session** is off until that reply. A flush without an edit does not wait
+  for that reply, and a save of an edit does. The form hides when the view selects
+  another session, and it stays for its own session.
+- A browser check used a demo instance at a width of 390 pixels. A TCP proxy added 150
+  milliseconds in each direction. It added 600 milliseconds more before the first
+  request of each new connection, as the time of a TCP and a TLS handshake. After a click
+  on a row, the session rows were never off, and the other buttons were off for 1.5
+  seconds.
+- The same check clicked a second row during the open of the first one, at once and
+  after 450 milliseconds. It also did this from a draft to a session, from a session to
+  a draft, and with five rows in a row. Each time, the view showed the session of the
+  last click with its terminal or its draft form, its draft in the message editor, and
+  no error. A second click on the same row gave the same view.
+- The check also ran at a width of 1300 pixels, with and without the proxy. A jump from
+  the Messages view to an earlier terminal, **Back to live terminal**, Settings and
+  **Done**, a row of Home, **Start session**, and **Continue in new terminal** each
+  showed their view without an error. A change of the window size after an open sent
+  one `resize`.
+- A second browser check held chosen replies in the page and released them in a set
+  order. It replaced the open of the page address before the first `session-config`
+  reply. Home stayed hidden and sent no read until the later open ended. When the later
+  open failed, Home showed with the error toast.
+- That check replaced the open of a draft while its `settings-get` reply waited. The
+  draft form did not show, and the page sent no `workspace-inspect`, also when the later
+  open failed.
+- That check clicked the row of the shown session while its `session-terminals` reply
+  waited, and then changed the window size. The view sent no `resize` until the reply
+  arrived, and then one, as without the second click.
+- That check also went from one draft to a second draft, replaced that open with the
+  open of a session, and failed the `session-config` read of the session. The form of
+  the first draft was hidden from the selection of the second draft, and no form showed
+  after the failure. Without a replacement, the form of the second draft showed.
+- That check failed the replacement of the open of the page address while the reply to
+  the first open still waited. Home showed with the error toast at once.
+- That check held the `workspace-inspect` reply of a draft. The form showed with
+  **Start session** off, and the other buttons were on. A click on the row of a live
+  session showed that session while the reply still waited.
+- The checks did not use a phone or Tailscale Serve.
 
 ### Checks of Home
 
@@ -5540,7 +5621,8 @@ at window widths of 1200, 1600, and 1920 pixels.
   text without a project and without a live session, and both headings with **0**. They
   check that a hidden Home starts no read when a reply arrives. They check that the
   buttons are off while an action runs, also on new rows, and the text of an
-  unavailable server.
+  unavailable server. They check that the rows stay on during an open of a session, also
+  new rows, while the other buttons are off.
 - Web fixtures check that a live session keeps its row when it leaves the list, before
   a read replies. They check that a change of the rows keeps the button of each
   session, and that one row that changes its place moves only its own button.
