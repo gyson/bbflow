@@ -24,14 +24,13 @@ func (s *Server) saveScreen(r *runningSession) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.store.Append(r.id, runID, "terminal-screen", data, "")
-	return err
+	return s.store.SaveScreen(r.id, runID, data)
 }
 
 // loadScreen returns the final view of one run. A session can have several runs, one
 // after another. Each run has its own terminal.
 func (s *Server) loadScreen(id, runID string) (*terminal.View, error) {
-	data, err := s.store.LastRunEventData(id, runID, "terminal-screen")
+	data, err := s.store.Screen(id, runID)
 	if err != nil {
 		return nil, err
 	}

@@ -437,9 +437,16 @@ func (s *Store) Runs(sid string) ([]RunRecord, error) {
 	return result, rows.Err()
 }
 
+// The first and the last event of a run can be rows or events of its blocks.
 const runsSQL = `SELECT runs.id,runs.session_id,status,started,ended,pid,detail,
-        COALESCE((SELECT seq FROM events WHERE run_id=runs.id AND session_id=runs.session_id ORDER BY seq LIMIT 1),0),
-        COALESCE((SELECT seq FROM events WHERE run_id=runs.id AND session_id=runs.session_id ORDER BY seq DESC LIMIT 1),0),
+        COALESCE(min((SELECT seq FROM events WHERE run_id=runs.id AND session_id=runs.session_id ORDER BY seq LIMIT 1),
+            (SELECT min(first_seq) FROM terminal_blocks WHERE run_id=runs.id)),
+            (SELECT seq FROM events WHERE run_id=runs.id AND session_id=runs.session_id ORDER BY seq LIMIT 1),
+            (SELECT min(first_seq) FROM terminal_blocks WHERE run_id=runs.id),0),
+        COALESCE(max((SELECT seq FROM events WHERE run_id=runs.id AND session_id=runs.session_id ORDER BY seq DESC LIMIT 1),
+            (SELECT max(last_seq) FROM terminal_blocks WHERE run_id=runs.id)),
+            (SELECT seq FROM events WHERE run_id=runs.id AND session_id=runs.session_id ORDER BY seq DESC LIMIT 1),
+            (SELECT max(last_seq) FROM terminal_blocks WHERE run_id=runs.id),0),
         COALESCE((SELECT data FROM events WHERE run_id=runs.id AND session_id=runs.session_id AND kind='start' ORDER BY seq LIMIT 1),x'')
         FROM runs WHERE session_id=? ORDER BY rowid`
 

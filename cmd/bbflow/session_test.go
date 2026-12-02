@@ -360,7 +360,7 @@ func TestShellRunsCommandWithArgumentsBytesAndResize(t *testing.T) {
 			t.Fatalf("missing %q: %s", expected, outputs)
 		}
 	}
-	matches, err := store.Query(context.Background(), "SELECT seq FROM events WHERE session_id='"+session.ID+"' AND text LIKE '%recorded café%'")
+	matches, err := store.Query(context.Background(), "SELECT seq FROM "+recording(session.ID)+" WHERE text LIKE '%recorded café%'")
 	if err != nil || len(matches.Rows) == 0 {
 		t.Fatal("recorded output is not searchable", err)
 	}
@@ -401,7 +401,7 @@ func TestViewClosureKeepsProcessAndHistory(t *testing.T) {
 	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
 		t.Fatalf("explicit stop left child: %v", err)
 	}
-	matches, err := store.Query(context.Background(), "SELECT seq FROM events WHERE session_id='"+sessions[0].ID+"' AND text LIKE '%READY%'")
+	matches, err := store.Query(context.Background(), "SELECT seq FROM "+recording(sessions[0].ID)+" WHERE text LIKE '%READY%'")
 	if err != nil || len(matches.Rows) == 0 {
 		t.Fatal("history lost after view closure", err)
 	}
@@ -635,6 +635,11 @@ func TestViewReconnectKeepsProcessAndBackgroundRecording(t *testing.T) {
 	if !bytes.Equal(input, append(first.launchInput, 'q')) || starts != 1 {
 		t.Fatalf("replayed input or run: %x, starts=%d", input, starts)
 	}
+	// The server compacts the ended terminal. Its saved screen stays readable.
+	waitFor(t, func() bool {
+		result, err := store.Query(context.Background(), "SELECT blocks FROM runs WHERE session_id='"+id+"'")
+		return err == nil && len(result.Rows) == 1 && result.Rows[0][0] == int64(history.BlockFormat)
+	})
 	ended := resumeView(t, id)
 	ended.wait(t, 0)
 	if !strings.Contains(ended.text(), "FINISHED") {
@@ -778,7 +783,12 @@ func TestRecentSessionList(t *testing.T) {
 
 func recordedEvents(t *testing.T, store *history.Store, id string) ([]history.Event, error) {
 	t.Helper()
-	result, err := store.Query(context.Background(), "SELECT kind,data FROM events WHERE session_id='"+id+"' ORDER BY seq")
+	// The recording events of a compacted terminal are in its blocks. terminal_events
+	// reads the blocks and the rows of a run.
+	result, err := store.Query(context.Background(), `SELECT kind,data FROM (
+        SELECT seq,kind,data FROM events WHERE session_id='`+id+`' AND kind NOT IN ('output','input','resize','terminal-response')
+        UNION ALL SELECT e.seq,e.kind,e.data FROM runs AS r, terminal_events(r.id) AS e WHERE r.session_id='`+id+`')
+        ORDER BY seq`)
 	if err != nil {
 		return nil, err
 	}
@@ -787,6 +797,12 @@ func recordedEvents(t *testing.T, store *history.Store, id string) ([]history.Ev
 		events = append(events, history.Event{Kind: row[0].(string), Data: row[1].([]byte)})
 	}
 	return events, nil
+}
+
+// recording is SQL for the recording events of the terminals of a session: rows and the
+// events of compacted blocks. Each row has run_id and the columns of terminal_events.
+func recording(id string) string {
+	return "(SELECT r.id AS run_id,e.seq,e.kind,e.created,e.quiet,e.data,e.text FROM runs AS r, terminal_events(r.id) AS e WHERE r.session_id='" + id + "')"
 }
 
 // Inspect original output for fixture assertions without a product text-replay API.

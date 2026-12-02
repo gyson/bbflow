@@ -77,9 +77,14 @@ func writeStorageReport(w io.Writer, r history.StorageReport, now time.Time) {
 	fmt.Fprintf(w, "- Database: %s. Used space: %s. Free pages: %s. Write-ahead log (WAL) file: %s.\n",
 		size(r.Pages*r.PageSize), size(r.Used()), size(r.FreePages*r.PageSize), size(r.WAL))
 	fmt.Fprintf(w, "- Events: %s. Data: %s. Text: %s.\n", count(r.Total.Events), size(r.Total.Data), size(r.Total.Text))
-	if r.Total.Events > 0 {
-		fmt.Fprintf(w, "- Average for each event: %s bytes of data and text, and about %s bytes of overhead.\n",
-			average(r.Total.Data+r.Total.Text, r.Total.Events), count(int64(math.Round(r.Overhead))))
+	compacted := r.Total.Compacted
+	if compacted.Events > 0 {
+		fmt.Fprintf(w, "- Compacted terminals: %s events with %s of data, stored in %s.\n",
+			count(compacted.Events), size(compacted.Data), size(r.Columns.Blocks))
+	}
+	if rows := r.Total.Events - compacted.Events; rows > 0 {
+		fmt.Fprintf(w, "- Average for each event row: %s bytes of data and text, and about %s bytes of overhead.\n",
+			average(r.Total.Data-compacted.Data+r.Total.Text, rows), count(int64(math.Round(r.Overhead))))
 	}
 	fmt.Fprintf(w, "- Projects with sessions: %d. Sessions: %d (%d archived, %d with no events). Terminals: %d.\n",
 		len(r.Projects), r.SessionCount, r.ArchivedSessions, r.EmptySessions, r.Terminals)
@@ -88,7 +93,7 @@ func writeStorageReport(w io.Writer, r history.StorageReport, now time.Time) {
 	}
 	fmt.Fprintln(w)
 
-	fmt.Fprintln(w, "## Used space by events column")
+	fmt.Fprintln(w, "## Used space by column")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Column sizes are exact. The overhead is the rest of the used space.")
 	fmt.Fprintln(w)
@@ -98,6 +103,7 @@ func writeStorageReport(w io.Writer, r history.StorageReport, now time.Time) {
 	}{
 		{"`session_id`", r.Columns.SessionID}, {"`run_id`", r.Columns.RunID}, {"`kind`", r.Columns.Kind},
 		{"`created`", r.Columns.Created}, {"`data`", r.Columns.Data}, {"`text`", r.Columns.Text},
+		{"`terminal_blocks`: `meta` and `data`", r.Columns.Blocks},
 	}
 	rest := r.Used()
 	var rows [][]string
@@ -183,10 +189,12 @@ func writeStorageReport(w io.Writer, r history.StorageReport, now time.Time) {
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "- The server reads the archive with one read-only transaction. The report has no terminal content or workspace paths.")
 	fmt.Fprintln(w, "- Event counts and the bytes in each events column are exact.")
-	fmt.Fprintln(w, "- SQLite does not record which pages belong to a session. Thus each estimated disk size is the data and text bytes,")
-	fmt.Fprintln(w, "  plus the event count times the average overhead for each event.")
-	fmt.Fprintln(w, "- The average overhead is the used space, less all data and text bytes, divided by the number of events.")
-	fmt.Fprintln(w, "  It includes the other columns, record headers, page space, indexes, and the small tables.")
+	fmt.Fprintln(w, "- SQLite does not record which pages belong to a session. Thus each estimated disk size is the data and text bytes")
+	fmt.Fprintln(w, "  of the event rows, plus the row count times the average overhead for each event row.")
+	fmt.Fprintln(w, "- An event of a compacted terminal adds its share of its compressed block, by its data bytes. Its Data is the size")
+	fmt.Fprintln(w, "  before compression.")
+	fmt.Fprintln(w, "- The average overhead is the used space, less the data and text bytes of the rows and the bytes of the blocks,")
+	fmt.Fprintln(w, "  divided by the number of event rows. It includes the other columns, record headers, page space, indexes, and the small tables.")
 	fmt.Fprintln(w, "- A share is a share of all estimates, unless the column says otherwise. The estimates add up to about the used space.")
 }
 

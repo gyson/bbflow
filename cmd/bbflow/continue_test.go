@@ -171,7 +171,7 @@ func TestContinueWorktreeSessionInNewTerminal(t *testing.T) {
 	}
 	// Each tool run starts with the same command. The only other inputs were sent by the test.
 	var query history.QueryResult
-	rpc(protocol.Request{Operation: "query", SQL: fmt.Sprintf("SELECT run_id,CAST(data AS TEXT) FROM events WHERE session_id='%s' AND kind='input' ORDER BY seq", session.ID)}, &query)
+	rpc(protocol.Request{Operation: "query", SQL: fmt.Sprintf("SELECT run_id,CAST(data AS TEXT) FROM %s WHERE kind='input' ORDER BY seq", recording(session.ID))}, &query)
 	if len(query.Rows) != 4 ||
 		query.Rows[0][0] != firstRun.ID || query.Rows[1][0] != firstRun.ID ||
 		query.Rows[2][0] != secondRun.ID || query.Rows[3][0] != secondRun.ID ||

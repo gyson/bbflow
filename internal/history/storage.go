@@ -26,13 +26,24 @@ const (
 	StorageProjectSessions = 5  // The largest sessions of each of those projects.
 )
 
-// StorageUsage counts event rows. Data and Text are exact byte counts of those columns.
-// Disk is an estimate. See StorageReport.Overhead.
+// StorageUsage counts events, as rows and in the blocks of compacted terminals. Data is
+// the exact count of their data bytes before compression. Text is the exact count of
+// the text bytes of the rows. Disk is an estimate. See StorageReport.Overhead.
 type StorageUsage struct {
+	Events    int64            `json:"events"`
+	Data      int64            `json:"data"`
+	Text      int64            `json:"text"`
+	Disk      int64            `json:"disk"`
+	Compacted StorageCompacted `json:"compacted"`
+}
+
+// StorageCompacted is the part of a usage in the blocks of compacted terminals. Events
+// and Data are exact. Stored is the share of the compressed block bytes, divided among
+// the events of each block by their data bytes.
+type StorageCompacted struct {
 	Events int64 `json:"events"`
 	Data   int64 `json:"data"`
-	Text   int64 `json:"text"`
-	Disk   int64 `json:"disk"`
+	Stored int64 `json:"stored"`
 }
 
 type StorageKind struct {
@@ -69,7 +80,8 @@ type StorageSession struct {
 	Kinds []StorageKind `json:"kinds"` // Largest first.
 }
 
-// StorageColumns has the exact byte count of each events column.
+// StorageColumns has the exact byte count of each events column, and of the compressed
+// meta and data columns of terminal_blocks.
 type StorageColumns struct {
 	SessionID int64 `json:"sessionId"`
 	RunID     int64 `json:"runId"`
@@ -77,13 +89,15 @@ type StorageColumns struct {
 	Created   int64 `json:"created"`
 	Data      int64 `json:"data"`
 	Text      int64 `json:"text"`
+	Blocks    int64 `json:"blocks"`
 }
 
 // StorageReport describes the storage use of the archive at one read snapshot.
 // SQLite does not record which pages belong to a session. Thus Disk values are
-// estimates: Data + Text + Events × Overhead. Overhead is the used space of the
-// database, less all data and text bytes, divided by the number of events. The
-// estimates add up to about the used space.
+// estimates. An event row counts its data and text bytes and Overhead. An event in a
+// block counts its share of the compressed block. Overhead is the used space of the
+// database, less the data and text bytes of the rows and the block bytes, divided by
+// the number of rows. The estimates add up to about the used space.
 type StorageReport struct {
 	Format    int            `json:"format"`
 	SQLite    string         `json:"sqlite"`
@@ -235,11 +249,39 @@ func (s *Store) StorageReport(ctx context.Context) (report StorageReport, err er
 		return report, err
 	}
 
-	// One plain scan of all events, in sequence order. The lengths come from the record
-	// headers, so SQLite does not read or copy the payloads. Only start events return
-	// their small data and run ID.
+	// count adds the usage of an event to the totals, its session, its kind, and its day.
 	kinds := map[string]*StorageKind{}
 	days := map[string]*storageDay{}
+	count := func(item *storageSession, kind, created string, usage StorageUsage) {
+		report.Total.add(usage)
+		item.add(usage)
+		var current *StorageKind
+		for _, other := range item.kinds {
+			if other.Kind == kind {
+				current = other
+				break
+			}
+		}
+		if current == nil {
+			current = &StorageKind{Kind: kind}
+			item.kinds = append(item.kinds, current)
+		}
+		current.add(usage)
+		if kinds[kind] == nil {
+			kinds[kind] = &StorageKind{Kind: kind}
+		}
+		kinds[kind].add(usage)
+		day := created[:min(len(created), len("2006-01-02"))]
+		if days[day] == nil {
+			days[day] = &storageDay{StorageDay: StorageDay{Day: day}, sessions: map[string]bool{}}
+		}
+		days[day].add(usage)
+		days[day].sessions[item.ID] = true
+	}
+
+	// One plain scan of all event rows, in sequence order. The lengths come from the
+	// record headers, so SQLite does not read or copy the payloads. Only start events
+	// return their small data and run ID.
 	err = each(conn, `SELECT session_id, kind, created, octet_length(run_id), octet_length(data), octet_length(text),
         CASE WHEN kind='start' THEN run_id END, CASE WHEN kind='start' THEN data END FROM events`, func(stmt *sqlite3.Stmt) {
 		id, kind, created := stmt.ColumnRawText(0), stmt.ColumnRawText(1), stmt.ColumnRawText(2)
@@ -248,34 +290,8 @@ func (s *Store) StorageReport(ctx context.Context) (report StorageReport, err er
 		report.Columns.Kind += int64(len(kind))
 		report.Columns.Created += int64(len(created))
 		report.Columns.RunID += stmt.ColumnInt64(3)
-		report.Total.add(usage)
-
 		item := session(id)
-		item.add(usage)
-		var current *StorageKind
-		for _, other := range item.kinds {
-			if other.Kind == string(kind) {
-				current = other
-				break
-			}
-		}
-		if current == nil {
-			current = &StorageKind{Kind: string(kind)}
-			item.kinds = append(item.kinds, current)
-		}
-		current.add(usage)
-		if kinds[string(kind)] == nil {
-			kinds[string(kind)] = &StorageKind{Kind: string(kind)}
-		}
-		kinds[string(kind)].add(usage)
-		day := created[:min(len(created), len("2006-01-02"))]
-		if days[string(day)] == nil {
-			days[string(day)] = &storageDay{StorageDay: StorageDay{Day: string(day)}, sessions: map[string]bool{}}
-		}
-		days[string(day)].add(usage)
-		if !days[string(day)].sessions[string(id)] {
-			days[string(day)].sessions[item.ID] = true
-		}
+		count(item, string(kind), string(created), usage)
 
 		if bytes.Equal(kind, []byte("start")) {
 			run := stmt.ColumnText(6)
@@ -288,11 +304,50 @@ func (s *Store) StorageReport(ctx context.Context) (report StorageReport, err er
 		return report, err
 	}
 	report.Columns.Data, report.Columns.Text = report.Total.Data, report.Total.Text
-	if report.Total.Events > 0 {
-		report.Overhead = math.Max(float64(report.Used()-report.Total.Data-report.Total.Text), 0) / float64(report.Total.Events)
+
+	// The events of compacted terminals. Only the meta values are read and expanded:
+	// the kind, time, and data length of each event. The data stays compressed.
+	var damaged error
+	err = each(conn, `SELECT coalesce(r.session_id,''), b.first_seq, b.last_seq, b.events, b.bytes, b.meta,
+        octet_length(b.meta)+octet_length(b.data) FROM terminal_blocks AS b LEFT JOIN runs AS r ON r.id=b.run_id`, func(stmt *sqlite3.Stmt) {
+		if damaged != nil {
+			return
+		}
+		block := storedBlock{first: stmt.ColumnInt64(1), last: stmt.ColumnInt64(2), events: stmt.ColumnInt(3),
+			bytes: stmt.ColumnInt64(4), meta: stmt.ColumnBlob(5, nil)}
+		stored := stmt.ColumnInt64(6)
+		events, err := decodeMeta(block)
+		if err != nil {
+			damaged = err
+			return
+		}
+		report.Columns.Blocks += stored
+		item := session(stmt.ColumnRawText(0))
+		var counted, share int64
+		for i, e := range events {
+			// The share of an event is its part of the data bytes, and an equal part in a
+			// block without data. The shares of a block add up to its stored bytes.
+			counted += int64(len(e.Data))
+			next := stored * int64(i+1) / int64(len(events))
+			if block.bytes > 0 {
+				next = stored * counted / block.bytes
+			}
+			usage := StorageUsage{Events: 1, Data: int64(len(e.Data)),
+				Compacted: StorageCompacted{Events: 1, Data: int64(len(e.Data)), Stored: next - share}}
+			share = next
+			count(item, e.Kind, e.Created, usage)
+		}
+	})
+	if err = errors.Join(err, damaged); err != nil {
+		return report, err
+	}
+	rows := report.Total.Events - report.Total.Compacted.Events
+	if rows > 0 {
+		report.Overhead = math.Max(float64(report.Used()-report.Columns.Data-report.Columns.Text-report.Columns.Blocks), 0) / float64(rows)
 	}
 	estimate := func(usage *StorageUsage) {
-		usage.Disk = usage.Data + usage.Text + int64(math.Round(float64(usage.Events)*report.Overhead))
+		c := usage.Compacted
+		usage.Disk = usage.Data - c.Data + usage.Text + c.Stored + int64(math.Round(float64(usage.Events-c.Events)*report.Overhead))
 	}
 	estimate(&report.Total)
 
@@ -365,6 +420,9 @@ func (u *StorageUsage) add(other StorageUsage) {
 	u.Events += other.Events
 	u.Data += other.Data
 	u.Text += other.Text
+	u.Compacted.Events += other.Compacted.Events
+	u.Compacted.Data += other.Compacted.Data
+	u.Compacted.Stored += other.Compacted.Stored
 }
 
 // byDisk orders the largest estimate first. A tie uses the name, for a stable report.

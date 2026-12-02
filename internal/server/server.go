@@ -41,6 +41,8 @@ type Server struct {
 	// the caller closes the archive.
 	ctx  context.Context
 	jobs sync.WaitGroup
+	// compaction wakes the compaction of the ended terminals.
+	compaction chan struct{}
 	// titles counts title changes. A status watch sends it, so that views read titles again.
 	titles atomic.Int64
 	// version is the bbflow version of the running server.
@@ -76,7 +78,7 @@ func Serve(ctx context.Context, listener net.Listener, store *history.Store, ver
 		Protocol: protocol.Version, Instance: history.ID(), PID: os.Getpid(),
 		DataDir: filepath.Dir(store.Path), Port: listener.Addr().(*net.TCPAddr).Port,
 		Executable: executable,
-	}, version: version, releases: releases, open: desktop.OpenInBrowser, reveal: desktop.Reveal}
+	}, version: version, releases: releases, open: desktop.OpenInBrowser, reveal: desktop.Reveal, compaction: make(chan struct{}, 1)}
 	s.updates.load(store)
 	// Remote access stays off when the settings cannot be read.
 	if settings, err := store.Settings(); err == nil {
@@ -95,10 +97,14 @@ func Serve(ctx context.Context, listener net.Listener, store *history.Store, ver
 			s.checkReleases(ctx)
 		}()
 	}
-	s.jobs.Add(1)
+	s.jobs.Add(2)
 	go func() {
 		defer s.jobs.Done()
 		s.fillRowLogs(ctx)
+	}()
+	go func() {
+		defer s.jobs.Done()
+		s.compactTerminals(ctx)
 	}()
 	upgrader := websocket.Upgrader{HandshakeTimeout: 5 * time.Second}
 	// The default origin check compares only the host of the Origin. A remote upgrade

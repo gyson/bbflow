@@ -143,7 +143,7 @@ func TestPreparedStartupCommandRunsOnceAndKeepsDraft(t *testing.T) {
 			}
 			rpc(protocol.Request{Operation: "session-stop", Session: session.ID}, nil)
 			var query history.QueryResult
-			rpc(protocol.Request{Operation: "query", SQL: fmt.Sprintf("SELECT count(*) FROM events WHERE session_id='%s' AND kind='input'", session.ID)}, &query)
+			rpc(protocol.Request{Operation: "query", SQL: fmt.Sprintf("SELECT count(*) FROM %s WHERE kind='input'", recording(session.ID))}, &query)
 			if query.Rows[0][0] != float64(2) {
 				t.Fatal("unexpected terminal input", query)
 			}

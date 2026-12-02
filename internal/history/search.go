@@ -356,11 +356,8 @@ func (s *Store) searchSnippets(parent context.Context, page *SearchPage, live Li
 	for i := range page.Matches {
 		hit := &page.Matches[i]
 		hit.Created = Now()
-		if stmt, err := searchStatement(conn, "SELECT created FROM events WHERE seq=?", hit.seq); err == nil {
-			if stmt.Step() {
-				hit.Created = stmt.ColumnText(0)
-			}
-			stmt.Close()
+		if created, err := eventCreated(conn, hit.Anchor.Run, hit.seq); err == nil && created != "" {
+			hit.Created = created
 		}
 		source := newRowSource(conn, hit.Anchor.Session, hit.Anchor.Run, live)
 		if text, err := source.context(hit.Anchor, snippetRows, snippetRows); err == nil {

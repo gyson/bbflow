@@ -20,7 +20,7 @@ rules. A "Limits" sub-section gives the limits of one feature.
 | [Terminal runtime](#terminal-runtime) | Launch, recording, signals, exit, and scrollback of a terminal. |
 | [Session views](#session-views) | Shared views, the size owner, frames, and the order of the session list. |
 | [Concurrency and recovery](#concurrency-and-recovery) | Shared workspaces, SQLite access, and recovery after a crash. |
-| [History and storage](#history-and-storage) | The archive, the row log, database upgrades, read-only SQL, the storage report, and data handling. |
+| [History and storage](#history-and-storage) | The archive, the row log, compacted terminals, database upgrades, read-only SQL, the storage report, and data handling. |
 | [Limitations](#limitations) | The limits that apply to bbflow as a whole. |
 | [Validation](#validation) | The checks of each feature, in the order of the feature sections. |
 
@@ -124,8 +124,8 @@ executable embeds the web UI, so the deployed binary needs no other files.
 The SQLite driver exposes query authorization and cancellation through supported APIs.
 This keeps read-only query enforcement in SQLite and avoids a custom SQL parser.
 
-Storage has projects, sessions, session parents, runs, events, settings, preparations,
-worktree metadata, archive flags, and run indexes. Embedded SQL migrations upgrade older
+Storage has projects, sessions, session parents, runs, events, the blocks of compacted
+terminals, settings, preparations, worktree metadata, archive flags, and run indexes. Embedded SQL migrations upgrade older
 formats at server startup. See [database upgrades](#database-upgrades) for the format
 numbers. Commands and APIs may still change during early development. Database upgrades
 preserve durable data.
@@ -1617,7 +1617,8 @@ time that it turns focus reporting on. The same rule applies to the side termina
 #### Display of an ended session
 
 Ended sessions display the saved final view of their latest terminal. A normal exit or
-stop writes a derived `terminal-screen` event for that run to SQLite. Interrupted
+stop writes a derived `terminal-screen` event for that run to SQLite. Its data is the
+JSON of the view, compressed with zlib. Interrupted
 recordings without a final screen are reconstructed on the server from the events of
 that run only, in pages of 64 original display events. Historical queries are discarded
 and recorded input is never sent to a process.
@@ -4762,8 +4763,8 @@ the selection order. bbflow creates SQLite (`history.sqlite`) under the selected
 directory with private permissions.
 
 The archive stores projects, sessions, runs, settings, preparation choices, worktree
-metadata, append-only events with stable global sequence numbers, and the
-[row log](#row-log). New runs set
+metadata, append-only events with stable global sequence numbers, the
+[row log](#row-log), and the blocks of [compacted terminals](#compacted-terminals). New runs set
 `BBFLOW_SESSION` and canonical `BBFLOW_DIR` for CLI retrieval, overriding inherited
 values. `BBFLOW_SESSION` is a value the caller can use in SQL, not an automatic filter.
 No retrieval prompt is automatically added to the agent's conversation. An agent can
@@ -4773,6 +4774,10 @@ Original terminal bytes are authoritative. The `text` of an output event is deri
 text of that event alone. It strips terminal escapes and handles split UTF-8 sequences.
 This text conversion is not a screen emulator or message parser. Redraws can duplicate
 text. The [row log](#row-log) has the rows of the screen without the redraws.
+
+An ended terminal keeps its recording events in compressed blocks. Its output events
+then have no stored text. `terminal_events` derives the text again from the bytes. See
+[compacted terminals](#compacted-terminals).
 
 In the text of an event, cursor movement can omit spaces. SQL predicates such as `LIKE`
 match individual event chunks, so phrases spanning chunks may be missed. There is no
@@ -4873,14 +4878,99 @@ the scrollback.
 - A resize that drops rows at the scrollback limit can skip rows.
 - One event that scrolls more rows than the scrollback keeps loses the rows that the
   limit dropped.
-- The `text` column of the output events stays. The row log does not replace it for
-  `bbflow query`.
+- The row log does not replace the output for `bbflow query`. The
+  [`terminal_events`](#reading-compacted-terminals) function gives the output of a
+  terminal, also of a compacted terminal.
+
+### Compacted terminals
+
+After a terminal ends, the server moves its recording events into a few compressed
+blocks. One block replaces up to 4,096 event rows. The archive keeps every original
+byte, sequence number, time, and quiet flag. Every reader reads the blocks and the rows
+of a run together. Most of an archive is terminal output, and redraws repeat it, so a
+compacted archive is much smaller.
+
+#### Blocks
+
+- The `terminal_blocks` table has the blocks. One block has consecutive events of one
+  run in sequence order. A block is complete at 256 KiB of data or 4,096 events.
+- The blocks hold the `output`, `input`, `resize`, and `terminal-response` events. The
+  `start`, `run`, and `notice` events stay rows, because the terminal list and the
+  session order read them. Session events, such as drafts and attachments, stay rows.
+- `first_seq` and `last_seq` are the first and the last event of a block. `events`
+  counts its events, and `bytes` counts their data bytes before compression.
+- `meta` holds the kind, the quiet flag, the sequence, the time, and the data length of
+  each event. Sequences and times are differences from the event before. A time is in
+  Unix nanoseconds. `data` holds the data bytes of the events, one after another. Both
+  values are compressed with zlib, from the Go standard library.
+- The derived `text` of an output event is not stored. A reader derives it again from
+  the bytes of the run, with the same rules as at record time.
+- `runs.blocks` is the format of the blocks of a compacted run. It is 0 for a live
+  terminal and for an ended terminal that waits. The current format is 1.
+
+#### Compaction
+
+- The server compacts a run after its terminal ends. The server start compacts each
+  ended run that waits, before the server serves. These are the runs from before format
+  26, the runs that a server stop interrupted, and the runs of a crash.
+- An event stays a row when a block cannot give it back exactly. These are an event with
+  more than 64 KiB of data, a time that does not come back as the same RFC 3339 text,
+  and an event of another session than its run. Thus a run can have rows between its
+  blocks.
+- The events after the last `run` or `notice` event of a run stay rows. Thus the latest
+  activity of a session stays a row, and the session order does not change.
+- Each block moves in one transaction. The transaction reads the stored block again,
+  decodes it, and compares each event with its row. Then it removes the rows, and it
+  checks that it removed one row for each event. A failure rolls back that block. The
+  terminal keeps its rows, and the next compaction tries again.
+- A server stop ends the compaction between blocks. The next start continues.
+- The last transaction of a run compresses each saved screen that an earlier version
+  stored as plain JSON. Then it sets `runs.blocks`.
+
+#### File size
+
+- SQLite keeps freed pages inside the database file. Thus the server turns on
+  incremental auto-vacuum, and returns free pages to the system.
+- At its start, after the compaction, the server rewrites an archive without
+  incremental auto-vacuum once with `VACUUM`. This needs free disk space of about the
+  size of the file. A failure leaves the file as it was, and the server starts.
+- After a later compaction, the server frees the pages in steps of 2,048 pages. Each
+  step is a short transaction, so live terminals record between steps.
+- At its start, the server truncates the write-ahead log after the work.
+
+#### Reading compacted terminals
+
+- The replay of a terminal reads its rows and its blocks in sequence order. A page has
+  at most 64 rows, or the events of one block. The display of an ended terminal, the
+  row log, and the handoff transcripts use this replay.
+- The terminal list reads the first and the last event of a run from its rows and its
+  blocks.
+- A search result reads the time of its event from the `meta` of its block.
+- `bbflow query` has the table function `terminal_events(run_id)`. It returns the
+  `seq`, `kind`, `created`, `quiet`, `data`, and `text` of the recording events of one
+  run, from its rows and its blocks. It needs a run ID. Constraints on `seq` skip
+  blocks. A query that reads `text` reads the output of the run from its start, because
+  the text of an event depends on the output before it.
+- The function exists only on the connections of `bbflow query`. It cannot be used in
+  a view or a trigger.
+
+#### Limits of compacted terminals
+
+- `SELECT ... FROM events` does not return the recording events of a compacted terminal.
+  Read them with `terminal_events`.
+- The `sqlite3` shell and other SQLite tools cannot expand the blocks.
+- A search of the output of many terminals with `terminal_events` and `text` reads each
+  terminal from its start. It can reach the time limit of a query.
+- A live terminal keeps one row for each event until it ends.
+- The first start after the upgrade to format 26 takes longer. On an Apple silicon
+  laptop, an archive of 1.1 GB with 127 terminals and 3 million recording events took
+  14 seconds to compact, and its file became 55 MB.
 
 ### Database upgrades
 
 The server upgrades the database by itself at start, in one transaction. A failed
-upgrade changes nothing and stops the start. The current format is 25. Formats 3
-through 25 are supported. Format 3 shipped in v0.0.1.
+upgrade changes nothing and stops the start. The current format is 26. Formats 3
+through 26 are supported. Format 3 shipped in v0.0.1.
 
 #### Upgrade transaction
 
@@ -4896,7 +4986,7 @@ WAL is enabled after the schema transaction commits.
 
 #### Formats
 
-- Empty databases run the format 3 baseline, then migrations 4 through 25. In the same
+- Empty databases run the format 3 baseline, then migrations 4 through 26. In the same
   transaction, a new database sets `worktree` to true in the settings JSON, so new
   installations select **Use worktree** by default. Upgrades keep the saved value.
 - Format 3, shipped in v0.0.1, gains projects and a nullable session project reference.
@@ -4989,7 +5079,12 @@ WAL is enabled after the schema transaction commits.
   `runs.row_log` column through migration 25. Each earlier run gets `row_log` 0, so the
   server builds its log after the start. The migration removes the index on nonempty
   output sequences, because search no longer reads it. The events stay unchanged.
-- Format 25 opens without running scripts or rewriting history, settings, or metadata.
+- Format 25 gains the empty `terminal_blocks` table of the
+  [compacted terminals](#compacted-terminals) and the `runs.blocks` column through
+  migration 26. Each earlier run gets `blocks` 0. The upgrade transaction moves no
+  events. After the upgrade, the server start compacts each ended run, in its own
+  transactions. Then it rewrites the file once. See [file size](#file-size).
+- Format 26 opens without running scripts or rewriting history, settings, or metadata.
 
 #### Preserved data
 
@@ -5015,6 +5110,8 @@ enforces the read-only rule. bbflow has no SQL parser.
 Each query opens a separate `mode=ro` connection with `query_only` enabled and
 `trusted_schema` disabled. The SQLite authorizer permits only reads, selects, recursion,
 and functions. It rejects file and extension functions, which bbflow does not install.
+The connection has one function of bbflow, the table function
+[`terminal_events`](#reading-compacted-terminals).
 All other operations, including PRAGMAs, transactions, schema changes, and ATTACH, are
 denied. SQLite prepares the SQL and its remaining text before execution.
 
@@ -5067,14 +5164,24 @@ first terminal of a session then uses the tool of the session preparation.
 
 #### Estimates
 
-Event counts and the bytes of each events column are exact. The embedded SQLite build
-has no `dbstat` table, so the report cannot measure each table or index. SQLite also
-does not record which pages belong to a session. Thus each size for a session, project,
-kind, or day is an estimate: its data and text bytes, plus its event count times the
-average overhead for each event. The average overhead is the used space, less all data
-and text bytes, divided by the event count. The used space includes the
-[row log](#row-log), so the overhead has its bytes too. The estimates add up to about
-the used space.
+Event counts and the bytes of each events column are exact. The events of
+[compacted terminals](#compacted-terminals) count too, with their data bytes before
+compression. The report reads their kinds, times, and data lengths from the `meta` of
+each block, and it does not expand `data`. The embedded SQLite build has no `dbstat`
+table, so the report cannot measure each table or index. SQLite also does not record
+which pages belong to a session. Thus each size for a session, project, kind, or day is
+an estimate:
+
+- An event row counts its data and text bytes, plus the average overhead for each event
+  row.
+- An event of a block counts its share of the compressed bytes of its block. The share
+  of an event follows its data bytes. The shares of a block add up to its bytes.
+- The average overhead is the used space, less the data and text bytes of the rows and
+  the bytes of the blocks, divided by the number of event rows. The used space includes
+  the [row log](#row-log), so the overhead has its bytes too.
+
+The estimates add up to about the used space. The totals give the events and the data
+bytes of the compacted terminals, and the stored bytes of their blocks.
 
 ### Data handling
 
@@ -5085,7 +5192,8 @@ OS user. bbflow implements no telemetry or cloud storage.
 All durable bbflow data is in `history.sqlite`:
 
 - Session and run metadata.
-- Original terminal input and output blobs.
+- Original terminal input and output blobs, as rows or in the compressed blocks of
+  compacted terminals.
 - Command and resize events, and interruption notices.
 - Draft revisions, attachment bytes and metadata, derived text, and the row log.
   Reopening SQLite is enough to read this data without transcript sidecars or in-memory
@@ -6976,7 +7084,7 @@ The final display kept its recorded width. This check did not run a real agent C
 
 ### Checks of storage and upgrades
 
-- Frozen schemas from repository history test upgrades from formats 3–24 to format 25
+- Frozen schemas from repository history test upgrades from formats 3–25 to format 26
   and verify that reopen preserves the upgraded data. The format 16 fixture has Codex
   and Code Puppy tools, and the upgrade gives them their types. A blocked preparation
   update rolls back migration 17. The format 17 fixture has both values of remote
@@ -6992,12 +7100,27 @@ The final display kept its recorded width. This check did not run a real agent C
   and a blocked settings or preparation update rolls back migration 24. Each upgrade
   adds the empty row log, leaves each earlier run without a row log, removes the output
   index, and keeps the events. A table with the name of the row log rolls back migration
-  25. Four concurrent opens upgrade a format 19, 20, 21, 23, or 24 archive once.
+  25. Each upgrade adds the empty blocks table, leaves each earlier run not compacted,
+  and keeps the events. A table with the name of the blocks rolls back migration 26.
+  Four concurrent opens upgrade a format 19, 20, 21, 23, or 24 archive once.
 - Fixtures compare original blobs, archive flags, metadata, and event allocation state.
   They test rollback of the entire upgrade after SQL, schema, or foreign-key failures.
   They also cover repeated opens, concurrent upgrades, and unsupported formats.
 - Server subprocess fixtures test migration before queries, interruption recovery, and
   restart without duplicate notices. These checks use temporary synthetic databases.
+- Block fixtures give back each field of each event: the four kinds, the quiet flag,
+  empty data, data of 64 KiB, and times with 0 to 9 digits of fractions. Damaged counts,
+  lengths, sequences, and compressed values are errors. Events that a block cannot give
+  back exactly stay rows.
+- Compaction fixtures record a terminal with escape sequences and characters that two
+  chunks share. They compare the readers before and after compaction: the replay,
+  `terminal_events` with its derived text and with `seq` bounds, the terminal list, the
+  session order, the saved screen, the time of a search result, and the storage report.
+  A fixture compacts one block, verifies the readers of the partly compacted run, and
+  continues the compaction after a canceled one. A live terminal waits. The first
+  shrink rewrites the file and turns on incremental auto-vacuum, and later compactions
+  free their pages in steps. Server subprocess fixtures verify the compaction at the
+  start and after a terminal ends.
 - Emulator fixtures of the [row log](#row-log) cover rows that leave the screen, empty
   rows, styles, and spaces at the end of a row. They cover a status line in a scroll
   region, a progress bar, and a spinner that the application draws again. They cover
@@ -7025,6 +7148,15 @@ The final display kept its recorded width. This check did not run a real agent C
   flag for output that scrolls rows, and the log still gets those rows. A fixture with a
   line beyond the scrollback verifies that search finds its start after a resize, and
   that the live log equals the replay.
+
+A development binary started on a copy of a real archive of 1.1 GB at format 24. The
+start upgraded it to format 26, compacted 127 terminals with 2,981,068 recording events
+in 14 seconds, and rewrote the file in 0.1 seconds. The file became 55 MB, with 30 MB of
+blocks and 18 MB of row log. A comparison with the original copy found each recording
+event unchanged in sequence, kind, time, quiet flag, and bytes. The derived text equaled
+the stored text for each of the 2,660,048 output events, and the other events were
+unchanged. `terminal_events` read the largest terminal, 22 MB in 48,557 events, in 0.1
+seconds.
 
 A compiled release binary also passed startup, SQL queries, restart, and shutdown with
 temporary format 3–6 fixtures, running outside the repository. Checks confirmed format

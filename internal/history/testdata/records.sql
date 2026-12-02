@@ -2,7 +2,7 @@
 INSERT INTO sessions(id,title,workspace,created) VALUES
     ('saved','Saved café','/missing/workspace','2026-10-01T01:00:00Z'),
     ('active','Interrupted work','/missing/other','2026-10-01T02:00:00Z');
-INSERT INTO runs VALUES
+INSERT INTO runs(id,session_id,status,started,ended,pid,detail) VALUES
     ('finished','saved','exited','2026-10-01T01:00:01Z','2026-10-01T01:10:00Z',123,'exit status 7'),
     ('unfinished','active','running','2026-10-01T02:00:01Z','',456,'');
 INSERT INTO events(seq,session_id,run_id,kind,data,text,created) VALUES

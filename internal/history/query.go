@@ -53,6 +53,9 @@ func (s *Store) Query(ctx context.Context, query string) (result QueryResult, er
 	conn.Limit(sqlite3.LIMIT_COLUMN, 128)
 	conn.Limit(sqlite3.LIMIT_SQL_LENGTH, querySQLBytes)
 	conn.HardHeapLimit(64 << 20)
+	if err = registerTerminalEvents(conn); err != nil {
+		return result, err
+	}
 	if err = conn.SetAuthorizer(authorizeQuery); err != nil {
 		return result, err
 	}

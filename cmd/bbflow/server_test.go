@@ -5,11 +5,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"syscall"
@@ -528,5 +530,38 @@ func TestLifecycleWaitsForShuttingDownServer(t *testing.T) {
 				t.Fatalf("%s did not start a new server: %+v %v", action, info, err)
 			}
 		})
+	}
+}
+
+// A server start compacts each ended terminal before it serves, and rewrites the file of
+// an earlier archive once.
+func TestServerStartCompactsEndedTerminals(t *testing.T) {
+	directory := t.TempDir()
+	store, err := history.Open(filepath.Join(directory, "history.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, _ := store.CreateSession("earlier", t.TempDir(), "")
+	run, _ := store.NewRun(session.ID)
+	store.Append(session.ID, run.ID, "start", []byte(`{"command":["/bin/sh","-i"],"cols":80,"rows":24}`), "")
+	for i := range 500 {
+		text := fmt.Sprintf("line %d\r\n", i)
+		store.Append(session.ID, run.ID, "output", []byte(text), text)
+	}
+	store.Append(session.ID, run.ID, "run", []byte(`{"status":"exited"}`), "")
+	run.Status, run.Ended = "exited", history.Now()
+	if err = store.SaveRun(run); err != nil {
+		t.Fatal(err)
+	}
+	store.Close()
+	startTestServer(t, directory)
+	store = archive(t, directory)
+	result, err := store.Query(context.Background(), "SELECT (SELECT blocks FROM runs), (SELECT count(*) FROM events WHERE kind='output'), (SELECT count(*) FROM terminal_events('"+run.ID+"'))")
+	if err != nil || !reflect.DeepEqual(result.Rows, [][]any{{int64(history.BlockFormat), int64(0), int64(500)}}) {
+		t.Fatal("the start did not compact the terminal", result, err)
+	}
+	log, _ := os.ReadFile(filepath.Join(directory, "server.log"))
+	if !strings.Contains(string(log), "bbflow compacted 1 ended terminals") || !strings.Contains(string(log), "bbflow rewrote the archive file") {
+		t.Fatalf("missing compaction notes:\n%s", log)
 	}
 }

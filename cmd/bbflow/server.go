@@ -112,6 +112,7 @@ func serve(target client.Target) error {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT)
 	defer cancel()
+	compactArchive(ctx, store)
 	if menuBar != "off" {
 		menu, err = launchMenuBar(target)
 		if err != nil {
@@ -280,4 +281,31 @@ func waitServerRelease(target client.Target) error {
 		time.Sleep(50 * time.Millisecond)
 	}
 	return errors.New("server has not released its archive; no replacement was started")
+}
+
+// compactArchive compacts each ended terminal before the server serves, while no
+// terminal records. Then it returns the free pages of the database file to the system.
+// The first start after the upgrade to format 26 compacts every earlier terminal and
+// rewrites the file once. A failure leaves the rows, which every reader reads, and the
+// server starts.
+func compactArchive(ctx context.Context, store *history.Store) {
+	started := time.Now()
+	result, runs, err := store.CompactEnded(ctx)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "bbflow cannot compact the ended terminals: %v\n", err)
+	}
+	if runs > 0 {
+		fmt.Fprintf(os.Stderr, "bbflow compacted %d ended terminals in %s: %d events, %s of data in %s.\n",
+			runs, time.Since(started).Round(time.Millisecond), result.Events, size(result.Bytes), size(result.Stored))
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	started = time.Now()
+	vacuumed, err := store.Shrink()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "bbflow cannot shrink the archive file: %v\n", err)
+	} else if vacuumed {
+		fmt.Fprintf(os.Stderr, "bbflow rewrote the archive file in %s.\n", time.Since(started).Round(time.Millisecond))
+	}
 }
