@@ -3157,8 +3157,13 @@ The text of the editor stays on:
 
 - The user can write and edit while an action runs. A saved prompt also goes in at the
   cursor. Each edit saves as a draft.
+- A send of this view is the exception. From the start of the send until its end, the
+  text is off and no prompt goes in. Thus a later edit is not part of the message that
+  the user sent. The text is on again after each end of the send, also after a save
+  that failed.
 - **Send**, **Attach files…**, the removal of an attached file, and the unlock of a
-  pending draft are off until the action ends.
+  pending draft are off until the action ends. This applies also to a file that an
+  upload adds during its action.
 - A file that the user pastes or drops during an action is not attached. The status of
   the editor then shows **Wait for the current action to finish.**
 - **Send** also needs an attached live terminal. Thus a message that the user writes
@@ -5888,6 +5893,11 @@ Fixtures check the [Add to message menu](#add-to-message-menu) and the
   stays on, a typed edit and a prompt save as a draft, **Send** and **Attach files…**
   are off, and a pasted file gives the note. They also check that the editor holds the
   draft of its session only while its draft watch is connected.
+- Web fixtures delay the first save of a send. The text is off and no prompt goes in
+  until the send ends, and the message has only the text from before the send. After a
+  first save that failed, the text is on again with its draft.
+- A web fixture delays the save of an attachment reference. The remove button of the
+  new file is off until the action of the upload ends.
 - Web fixtures check that the menu shows the prompts of the latest read, the items that
   are off with their note, and a failed read.
 - Web fixtures check the groups of the menu: the prompts without a group first, a group

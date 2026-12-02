@@ -20,8 +20,12 @@ async function fixture(t, writeInput) {
       this.value = this.value.slice(0, start) + text + this.value.slice(end);
       this.selectionStart = this.selectionEnd = start + text.length;
     }
-    replaceChildren() {}
-    querySelectorAll() { return []; }
+    children = [];
+    append(...nodes) { this.children.push(...nodes); }
+    replaceChildren(...nodes) { this.children = nodes; }
+    // All elements of the tag below this node.
+    querySelectorAll(tag) { return this.children.flatMap(child => [...(child.tag === tag ? [child] : []), ...child.querySelectorAll(tag)]); }
+    setAttribute() {}
   }
   const ids = ['composer', 'composer-text', 'composer-status', 'composer-files', 'composer-picker', 'composer-attach',
     'composer-submit', 'composer-review'];
@@ -29,6 +33,8 @@ async function fixture(t, writeInput) {
   let revision = 0;
   const saved = [], sockets = [];
   let rejection = null; // The reply to the next save, when the server rejects it.
+  let failure = ''; // The error of the next save, when it fails.
+  let gate = null; // The saves that wait for release, when the test delays them.
   class Socket {
     readyState = 1;
     bufferedAmount = 0;
@@ -40,16 +46,28 @@ async function fixture(t, writeInput) {
       this.operation = request.operation;
       const empty = { revision, text: '', attachments: [], pending: false };
       if (request.operation === 'composer-watch') this.reply({ type: 'draft', session: request.session, composer: { draft: empty, attachments: [] } });
-      if (request.operation !== 'composer-draft') return;
-      if (rejection) {
-        this.reply({ type: 'result', result: { ...rejection, rejected: true } });
-        revision = rejection.draft.revision;
-        rejection = null;
-        return;
+      if (request.operation === 'composer-attach') {
+        this.reply({ type: 'result', result: { id: `file-${request.upload.name}`, name: request.upload.name, path: `/fixture/${request.upload.name}` } });
       }
-      const draft = { ...request.draft, revision: ++revision };
-      saved.push(draft);
-      this.reply({ type: 'result', result: { draft, attachments: [] } });
+      if (request.operation !== 'composer-draft') return;
+      const save = () => {
+        if (failure) {
+          this.reply({ type: 'error', error: failure });
+          failure = '';
+          return;
+        }
+        if (rejection) {
+          this.reply({ type: 'result', result: { ...rejection, rejected: true } });
+          revision = rejection.draft.revision;
+          rejection = null;
+          return;
+        }
+        const draft = { ...request.draft, revision: ++revision };
+        saved.push(draft);
+        this.reply({ type: 'result', result: { draft, attachments: [] } });
+      };
+      if (gate) gate.push(save);
+      else save();
     }
     close() { this.readyState = 3; }
     // The connection ends without a close from this page.
@@ -57,7 +75,7 @@ async function fixture(t, writeInput) {
   }
   const globals = { WebSocket: Socket, location: { host: 'localhost:1234' }, HTMLElement: Node, HTMLButtonElement: Node,
     HTMLTextAreaElement: Node, HTMLInputElement: Node, window: { addEventListener() {} },
-    document: { getElementById: id => nodes[id], activeElement: null } };
+    document: { getElementById: id => nodes[id], activeElement: null, createElement: tag => Object.assign(new Node(), { tag }) } };
   for (const [name, value] of Object.entries(globals)) {
     const original = Object.getOwnPropertyDescriptor(globalThis, name);
     Object.defineProperty(globalThis, name, { value, configurable: true });
@@ -69,7 +87,15 @@ async function fixture(t, writeInput) {
   let reports = 0;
   const writes = [];
   const peer = { active: true, writeInput: (data, id) => { writes.push(id); return writeInput(); } };
-  const composer = new Composer({ server: () => server, peer: () => peer, bracketed: () => true, action: work => work(), sent: () => { reports++; } });
+  // The app turns the controls off while an action runs. A test asks for the same.
+  let act = work => work();
+  const composer = new Composer({ server: () => server, peer: () => peer, bracketed: () => true, action: work => act(work), sent: () => { reports++; } });
+  const busy = () => {
+    act = async work => {
+      composer.controls(true);
+      try { await work(); } finally { composer.controls(false); }
+    };
+  };
   await composer.select('one');
   // Close the draft watch, so that the test process can end.
   t.after(() => composer.select(''));
@@ -83,7 +109,10 @@ async function fixture(t, writeInput) {
   const watch = () => sockets.findLast(socket => socket.operation === 'composer-watch');
   // advance adds draft revisions that another view saved.
   return { composer, nodes, saved, writes, send, watch, reports: () => reports, advance: count => { revision += count; },
-    reject: state => { rejection = state; } };
+    reject: state => { rejection = state; }, fail: text => { failure = text; }, busy,
+    // delay holds each save until release. release sends the replies of the held saves.
+    delay: () => { gate = []; },
+    release: () => { const held = gate ?? []; gate = null; for (const save of held) save(); } };
 }
 
 test('a send with a receipt reports one sent message after the draft is clear', async t => {
@@ -295,4 +324,70 @@ test('the editor holds the draft of its session while its draft watch is connect
   assert.equal(composer.holds('one'), true);
   await composer.select('');
   assert.equal(composer.holds('one'), false);
+});
+
+test('the text is off from the start of a send, so a later edit is not part of the message', async t => {
+  const { composer, nodes, saved, writes, delay, release } = await fixture(t, () => Promise.resolve());
+  const text = nodes['composer-text'];
+  text.value = 'First message.';
+  text.oninput();
+  // The first save of the send waits. The user cannot write the next message into it.
+  delay();
+  const sent = nodes['composer-submit'].onclick();
+  await settle();
+  assert.equal(text.disabled, true);
+  assert.match(composer.insertBlocked(), /Wait for the current action/);
+  assert.match(composer.insert(' Next draft.'), /Wait for the current action/);
+  assert.equal(text.value, 'First message.');
+  release();
+  await sent;
+  await settle();
+  assert.equal(saved.find(draft => draft.pending).text, 'First message.');
+  assert.equal(writes.length, 1);
+  assert.equal(text.value, '');
+  assert.equal(text.disabled, false);
+  assert.equal(composer.insertBlocked(), undefined);
+});
+
+test('a send whose first save fails turns the text on again, with its draft', async t => {
+  const { composer, nodes, saved, writes, delay, release, fail } = await fixture(t, () => Promise.resolve());
+  const text = nodes['composer-text'];
+  text.value = 'First message.';
+  text.oninput();
+  delay();
+  fail('The archive is not available.');
+  const sent = nodes['composer-submit'].onclick();
+  await settle();
+  assert.equal(text.disabled, true);
+  release();
+  await sent;
+  await settle();
+  assert.equal(writes.length, 0);
+  assert.equal(text.disabled, false);
+  assert.equal(text.value, 'First message.');
+  assert.equal(composer.insertBlocked(), undefined);
+  assert.match(nodes['composer-status'].textContent, /The archive is not available/);
+  // The next save has the draft.
+  await composer.flush();
+  assert.equal(saved.at(-1).text, 'First message.');
+  assert.equal(saved.at(-1).pending, false);
+});
+
+test('the remove button of a new file is off until the action of its upload ends', async t => {
+  const { nodes, saved, busy, delay, release } = await fixture(t, () => Promise.resolve());
+  busy();
+  // The save of the attachment reference waits, so the action of the upload still runs.
+  delay();
+  const file = { name: 'screen.png', size: 3, type: 'image/png', arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer };
+  nodes.composer.onpaste({ clipboardData: { files: [file] }, preventDefault() {} });
+  for (let turn = 0; turn < 5; turn++) await settle();
+  const remove = () => nodes['composer-files'].querySelectorAll('button');
+  assert.equal(remove().length, 1, 'the file shows before its reference is saved');
+  assert.equal(nodes['composer-attach'].disabled, true);
+  assert.equal(remove()[0].disabled, true);
+  release();
+  for (let turn = 0; turn < 5; turn++) await settle();
+  assert.deepEqual(saved.at(-1).attachments, ['file-screen.png']);
+  assert.equal(nodes['composer-attach'].disabled, false);
+  assert.equal(remove()[0].disabled, false);
 });

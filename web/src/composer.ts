@@ -128,24 +128,31 @@ export class Composer {
 
   // blocked tells that an action of the view runs, such as a session start. The text
   // stays on, so that the user can write during the action. Send, the files, and the
-  // unlock of a pending draft wait for the end of the action.
+  // unlock of a pending draft wait for the end of the action. A send of this view is the
+  // exception: the text is off from its start, so that a later edit is not part of the
+  // message that the user sent.
   controls(blocked = this.blocked, active = this.active): void {
     this.blocked = blocked;
     this.active = active;
     const unavailable = blocked || !this.loaded;
-    this.text.disabled = !this.loaded || this.state.draft.pending;
-    this.attach.disabled = unavailable || this.state.draft.pending;
+    this.text.disabled = !this.loaded || this.sending || this.state.draft.pending;
+    this.attach.disabled = this.filesOff;
     this.submit.disabled = unavailable || !active || this.state.draft.pending || (!this.text.value.trim() && !this.state.attachments.length);
     this.review.hidden = !this.state.draft.pending;
     this.review.disabled = unavailable;
-    for (const button of this.files.querySelectorAll('button')) button.disabled = unavailable || this.state.draft.pending;
+    for (const button of this.files.querySelectorAll('button')) button.disabled = this.filesOff;
     this.host.controls?.();
   }
 
+  // True when the user cannot add or remove a file now.
+  private get filesOff(): boolean {
+    return this.blocked || !this.loaded || this.state.draft.pending;
+  }
+
   // insertBlocked tells why text cannot go into the editor now, or undefined. An insert
-  // is an edit of the text, so an action of the view does not block it.
+  // is an edit of the text, so only a send of this view blocks it, not other actions.
   insertBlocked(): string | undefined {
-    return insertProblem({ loaded: this.loaded, pending: this.state.draft.pending });
+    return this.sending ? 'Wait for the current action to finish.' : insertProblem({ loaded: this.loaded, pending: this.state.draft.pending });
   }
 
   // True when the editor shows the draft of the session and its watch is connected. The
@@ -346,6 +353,8 @@ export class Composer {
       name.textContent = file.name;
       const remove = document.createElement('button');
       remove.textContent = '×';
+      // An upload adds a file while its action runs. The new button follows the controls.
+      remove.disabled = this.filesOff;
       remove.setAttribute('aria-label', `Remove ${file.name}`);
       remove.onclick = () => {
         this.state.attachments = this.state.attachments.filter(item => item.id !== file.id);
@@ -391,6 +400,7 @@ export class Composer {
     if (!this.loaded || !this.active || !peer?.active || this.state.draft.pending) return;
     const generation = this.generation;
     this.sending = true;
+    this.controls();
     // The archive has the pending revision of this send. The list of the sent messages
     // then has the message, also when its receipt is lost.
     let recorded = false;
@@ -424,6 +434,7 @@ export class Composer {
     finally {
       this.sending = false;
       this.reconcile();
+      this.controls();
       // Report the send after the draft is clear, so that the list shows its receipt.
       // After a lost receipt, the list shows the message as not confirmed.
       if (recorded) this.host.sent();
