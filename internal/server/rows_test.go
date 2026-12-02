@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"bbflow/internal/history"
 	"bbflow/internal/protocol"
@@ -72,19 +73,25 @@ func (f *rowsFixture) end() {
 // before its text.
 func (f *rowsFixture) logged() []string {
 	f.t.Helper()
-	result, err := f.s.store.Query(context.Background(), "SELECT row,seq,wrapped,text FROM terminal_rows WHERE run_id='"+f.run.ID+"' ORDER BY row")
-	if err != nil {
-		f.t.Fatal(err)
-	}
 	rows := []string{}
-	for _, row := range result.Rows {
-		mark := ""
-		if row[2] == int64(1) {
-			mark = "↩"
+	// A query gives at most 1,000 rows. Read the log in parts.
+	for last := int64(-1); ; {
+		result, err := f.s.store.Query(context.Background(), fmt.Sprintf("SELECT row,seq,wrapped,text FROM terminal_rows WHERE run_id='%s' AND row>%d ORDER BY row LIMIT 1000", f.run.ID, last))
+		if err != nil {
+			f.t.Fatal(err)
 		}
-		rows = append(rows, fmt.Sprintf("%d:%d:%s%s", row[0], row[1], mark, row[3]))
+		for _, row := range result.Rows {
+			mark := ""
+			if row[2] == int64(1) {
+				mark = "↩"
+			}
+			rows = append(rows, fmt.Sprintf("%d:%d:%s%s", row[0], row[1], mark, row[3]))
+			last = row[0].(int64)
+		}
+		if len(result.Rows) < 1000 {
+			return rows
+		}
 	}
-	return rows
 }
 
 func (f *rowsFixture) search(query string) []string {
@@ -329,6 +336,91 @@ func TestRowLogFollowsRowsThatReturnToTheScreen(t *testing.T) {
 	for i, row := range replayed {
 		if live[i] != fmt.Sprintf("%d:%d:%s", row.Row, row.Seq, row.Text) {
 			t.Fatalf("row %d: replay %+v, live %q", i, row, live[i])
+		}
+	}
+}
+
+// apply takes the rows out of the emulator. A failed quiet flag must not lose them.
+func TestRowLogKeepsRowsWhenAQuietFlagFails(t *testing.T) {
+	f := newRowsFixture(t, true)
+	fail := true
+	f.r.quiet = func(seq int64) error {
+		if fail {
+			fail = false
+			return errors.New("fixture: the quiet flag failed")
+		}
+		return f.s.store.MarkQuiet(seq)
+	}
+	// The output is the echo of a view action, so it is quiet. It scrolls two rows.
+	now := time.Now()
+	f.r.mu.Lock()
+	f.r.activity.viewAction(now)
+	f.r.mu.Unlock()
+	recorded, err := f.s.store.Append(f.r.id, f.run.ID, "output", []byte("one\r\ntwo\r\nthree\r\nfour\r\nfive\r\n"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.r.publishAt(recorded, now); err == nil {
+		t.Fatal("the failed quiet flag gave no error")
+	}
+	if rows := f.logged(); len(rows) != 2 || !strings.HasSuffix(rows[0], ":one") || !strings.HasPrefix(rows[0], "0:") {
+		t.Fatal(rows)
+	}
+	// The next event writes the flag again, and the log continues.
+	f.publish("output", "six\r\n")
+	f.end()
+	rows := f.logged()
+	if len(rows) != 6 || !strings.HasSuffix(rows[0], ":one") || !strings.HasSuffix(rows[5], ":six") {
+		t.Fatal(rows)
+	}
+	if got := f.search("one"); !reflect.DeepEqual(got, []string{"0:one"}) {
+		t.Fatal(got)
+	}
+}
+
+// The scrollback limit drops the start of a very long line. The live log, search, and a
+// replay keep the rows that left the scrollback, also after a resize to more rows.
+func TestRowLogKeepsTextBeyondTheScrollback(t *testing.T) {
+	f := newRowsFixture(t, true)
+	f.publish("resize", `{"cols":100,"rows":3}`)
+	body := strings.Repeat("0123456789", 102_000)
+	f.publish("output", "PREFIX-OF-A-LONG-LINE ")
+	for at := 0; at < len(body); at += 16_000 {
+		f.publish("output", body[at:min(at+16_000, len(body))])
+	}
+	if got := f.search("PREFIX-OF-A-LONG"); len(got) != 1 {
+		t.Fatal(len(got))
+	}
+	rows := len(f.logged())
+	f.publish("resize", `{"cols":100,"rows":4}`)
+	if got := f.search("PREFIX-OF-A-LONG"); len(got) != 1 {
+		t.Fatal("a resize removed the start of the line from search")
+	}
+	if after := len(f.logged()); after != rows {
+		t.Fatal(rows, after)
+	}
+	f.publish("output", " THE END")
+	f.end()
+	live := f.logged()
+	var line strings.Builder
+	for _, row := range live {
+		// A row is "number:event:text".
+		line.WriteString(strings.TrimPrefix(strings.SplitN(row, ":", 3)[2], "↩"))
+	}
+	if got := line.String(); got != "PREFIX-OF-A-LONG-LINE "+body+" THE END" {
+		t.Fatal(len(got), len(body))
+	}
+	replayed, err := replayRows(context.Background(), f.s.store, *f.run)
+	if err != nil || len(replayed) != len(live) {
+		t.Fatal(len(replayed), len(live), err)
+	}
+	for i, row := range replayed {
+		mark := ""
+		if row.Wrapped {
+			mark = "↩"
+		}
+		if live[i] != fmt.Sprintf("%d:%d:%s%s", row.Row, row.Seq, mark, row.Text) {
+			t.Fatalf("row %d differs between the live log and the replay", i)
 		}
 	}
 }

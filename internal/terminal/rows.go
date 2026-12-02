@@ -38,15 +38,25 @@ func (s *State) TakeRows() history.RowUpdate {
 	return update
 }
 
-// UnloggedRows returns the rows of the screen, without the empty rows at its end. The
-// row log does not have them: a row is in the log after it leaves the screen, and a
-// resize takes a row out of the log when it moves the row back to the screen.
+// UnloggedRows returns the rows of the screen that the row log does not have, without
+// the empty rows at their end. A row is in the log after it leaves the screen, and a
+// resize takes a row out of the log when it moves the row back to the screen. The log
+// keeps only the rows of a line whose start the history limit dropped. See beforeReflow.
 func (s *State) UnloggedRows() []history.TerminalRow {
 	t := s.term
 	active := t.Buffer()
+	top := active.YBase
+	normal := active == t.NormalBuffer()
+	if normal {
+		top = max(top, int(s.rows.next-s.trim))
+	}
 	var rows []history.TerminalRow
-	for y := active.YBase; y < active.YBase+t.Rows(); y++ {
-		rows = append(rows, plainRow(active.Lines, y, t.Cols()))
+	for y := top; y < active.YBase+t.Rows(); y++ {
+		row := plainRow(active.Lines, y, t.Cols())
+		if normal {
+			row = s.rows.rest(s.trim+int64(y), row)
+		}
+		rows = append(rows, row)
 	}
 	for len(rows) > 0 && rows[len(rows)-1].Text == "" {
 		rows = rows[:len(rows)-1]
@@ -144,6 +154,10 @@ func (l *rowLog) retract(lines int) {
 // A resize to more rows can move rows of the history back to the screen, where the
 // application can write them again. The function takes the lines of these rows out of
 // the log. They enter it again when they leave the screen.
+//
+// The history limit can drop the start of a long line. The emulator cannot give that
+// line again, so the log keeps its rows, also the rows that return to the screen. Such
+// a line counts its characters from the first row of the buffer.
 func (s *State) beforeReflow() func() {
 	l := &s.rows
 	if !l.on {
@@ -161,21 +175,19 @@ func (s *State) beforeReflow() func() {
 	// start is the first row of the line that has the first text outside the log.
 	start := min(int(l.next-trim), lines.Length())
 	logged := l.skip
+	// headless tells that the history limit dropped the start of that line. The line
+	// then counts from the first row of the buffer.
+	headless := false
 	if start < lines.Length() && (wrapped(lines, start) || logged > 0) {
 		first := start
 		for first > 0 && wrapped(lines, first) {
 			first--
 		}
-		// The history limit can drop the start of the line. Its length is then unknown,
-		// and the log continues at the next line.
-		if !wrapped(lines, first) {
-			for y := first; y < start; y++ {
-				logged += length(lines, y, cols)
-			}
-			start = first
-		} else {
-			logged = 0
+		headless = wrapped(lines, first)
+		for y := first; y < start; y++ {
+			logged += length(lines, y, cols)
 		}
+		start = first
 	}
 	before := 0 // The lines that start above start.
 	for y := range start {
@@ -192,7 +204,7 @@ func (s *State) beforeReflow() func() {
 			return
 		}
 		y := 0
-		for ; y < lines.Length(); y++ {
+		for ; !headless && y < lines.Length(); y++ {
 			if !wrapped(lines, y) {
 				if before == 0 {
 					break
@@ -224,10 +236,16 @@ func (s *State) beforeReflow() func() {
 		for first > 0 && wrapped(lines, first) {
 			first--
 		}
-		count := 0
 		if wrapped(lines, first) {
-			count++ // The history limit dropped the start of this line.
+			// The history limit dropped the start of the line of the first screen row.
+			// The log keeps that line. Take out only the lines after it.
+			for first = top; first < lines.Length() && wrapped(lines, first); first++ {
+			}
+			if first > y || (first == y && logged == 0) {
+				return
+			}
 		}
+		count := 0
 		for i := first; i < min(y, lines.Length()); i++ {
 			if !wrapped(lines, i) {
 				count++

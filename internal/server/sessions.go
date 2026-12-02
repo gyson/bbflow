@@ -273,10 +273,10 @@ func (r *runningSession) publishAt(event history.Event, now time.Time) ([]byte, 
 	defer r.classifyMu.Unlock()
 	responses, quiet, left, err := r.apply(event, now)
 	if err == nil {
-		err = r.markQuiet(quiet)
-	}
-	if err == nil {
+		// apply took the rows out of the emulator. Write them also when a quiet flag
+		// fails, or the log has not each row.
 		r.writeRows(event, left)
+		err = r.markQuiet(quiet)
 	}
 	return responses, err
 }

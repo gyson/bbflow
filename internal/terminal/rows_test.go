@@ -325,3 +325,41 @@ func TestRowLogKeepsAWordAcrossAWrapBeforeAWideCharacter(t *testing.T) {
 	g.write("ab  cd\r\n\r\n")
 	g.want("spaces at the wrap", "ab  ", "↩cd")
 }
+
+// The history limit drops the start of a very long line. The log keeps the rows that
+// it has, also across a resize that moves rows back to the screen.
+func TestRowLogKeepsALineWhoseStartTheHistoryDropped(t *testing.T) {
+	f := newRowLog(t, 100, 3)
+	const prefix = "PREFIX-OF-A-LONG-LINE "
+	body := strings.Repeat("0123456789", 102_000)
+	f.write(prefix)
+	for at := 0; at < len(body); at += 16_000 {
+		f.write(body[at:min(at+16_000, len(body))])
+	}
+	if first, _ := f.state.historyRows(); first == 0 {
+		t.Fatal("the terminal kept the start of the line")
+	}
+	check := func(name string, tail string) {
+		t.Helper()
+		lines := f.lines()
+		if len(lines) == 0 || !strings.HasPrefix(lines[0], prefix) || lines[0] != prefix+body+tail {
+			t.Fatalf("%s: %d lines, first line of %d characters, want %d", name, len(lines), len(lines[0]), len(prefix+body+tail))
+		}
+	}
+	check("before the resize", "")
+	for _, rows := range []int{4, 9, 2, 3} {
+		f.resize(100, rows)
+		check(fmt.Sprintf("after a resize to %d rows", rows), "")
+	}
+	f.resize(100, 8)
+	f.write(" THE END")
+	check("after more text", " THE END")
+	// A complete line after the long line leaves the log and enters it again.
+	f.write("\r\nnext line\r\nlast line\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n")
+	f.resize(100, 30)
+	f.write("\x1b[2A\x1b[2Kchanged")
+	lines := f.lines()
+	if len(lines) < 3 || lines[0] != prefix+body+" THE END" || lines[1] != "next line" || lines[2] != "last line" {
+		t.Fatal(len(lines), lines[1:])
+	}
+}

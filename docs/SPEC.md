@@ -4797,11 +4797,16 @@ application can write such a row again. Thus the log removes each line from the 
 the first screen row. The rows of that line in the scrollback enter the log again at
 once, and the other rows enter it when they leave the screen. They get new numbers.
 
+The scrollback limit can drop the start of a very long line. The emulator cannot give
+that line again. Thus the log keeps the rows of that line, also the rows that a resize
+moves back to the screen. It counts the characters of such a line from the first row of
+the scrollback.
+
 #### Live terminals and replay
 
 - A live terminal adds its rows after the server records each event. The changes of
   one event are one transaction: an erase, the lines that a resize removes, and the new
-  rows.
+  rows. A failed write of a quiet flag for the same event does not prevent this.
 - A failed write of the log does not stop the terminal. The log of that terminal then
   gets no more rows, and search does not read it. The end of the terminal builds the
   log from the recorded events.
@@ -4831,9 +4836,10 @@ once, and the other rows enter it when they leave the screen. They get new numbe
   the earlier rows of that terminal from the log.
 - A row has the width of the PTY at the time that it left the screen. An application
   that prints its output again at another width gives other rows.
-- The scrollback limit can drop the start of a line that the top of the screen splits.
-  After a resize, the log then continues at the next line. A resize that drops rows at
-  the scrollback limit can also skip rows.
+- The scrollback limit can drop the start of a line. A resize can move a row of that
+  line back to the screen. The log keeps the earlier text of that row, also when the
+  application writes the row again.
+- A resize that drops rows at the scrollback limit can skip rows.
 - One event that scrolls more rows than the scrollback keeps loses the rows that the
   limit dropped.
 - The `text` column of the output events stays. The row log does not replace it for
@@ -6929,7 +6935,9 @@ The final display kept its recorded width. This check did not run a real agent C
   limit fixture verifies the same after the scrollback drops rows. Another fixture
   moves rows back to the screen with a resize, writes one of them again, and verifies
   that the log gets the new text. A fixture with a character of two cells at a wrap
-  verifies that the line has no added space.
+  verifies that the line has no added space. A fixture with a line of 1,020,000
+  characters verifies that the log keeps the start of the line after the scrollback
+  dropped it, across resizes to more and fewer rows.
 - Store fixtures cover appended rows, an erase, the removal of the last lines, row
   numbers that are not used twice, the complete mark, the replacement of a log, and the
   list of runs without a log.
@@ -6941,7 +6949,10 @@ The final display kept its recorded width. This check did not run a real agent C
   terminal, and that a stopped server builds no log. A fixture fails one write of the
   log. The terminal continues, search does not read its log, and the end of the terminal
   builds the complete log. A fixture with rows that a resize moves back to the screen
-  verifies that the live log equals the replay.
+  verifies that the live log equals the replay. A fixture fails one write of a quiet
+  flag for output that scrolls rows, and the log still gets those rows. A fixture with a
+  line beyond the scrollback verifies that search finds its start after a resize, and
+  that the live log equals the replay.
 
 A compiled release binary also passed startup, SQL queries, restart, and shutdown with
 temporary format 3–6 fixtures, running outside the repository. Checks confirmed format
