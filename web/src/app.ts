@@ -1225,7 +1225,9 @@ async function showSession(session: SessionView, launch?: Launch, run = ''): Pro
     session = { ...session, ...detail };
   }
   endReason = null;
-  await composer.select('');
+  // A start, a new terminal, or a reconnect opens the same session again. The message
+  // editor then keeps its draft, so the user can write while the terminal starts.
+  if (!composer.holds(session.id ?? '')) await composer.select('');
   messageNav.select('');
   // A start or a continue adds a terminal, so the list of the session is stale. Until the
   // new list arrives, the view shows no terminal selector and no tool.
@@ -1250,7 +1252,7 @@ async function showSession(session: SessionView, launch?: Launch, run = ''): Pro
   if (preparing && session.id) {
     $('status').textContent = session.archived ? 'Draft · Archived' : 'Draft';
     await preparation.open({ ...session, archived: !!session.archived, pinned: !!session.pinned, id: session.id, projectId: session.projectId ?? '' });
-    await composer.select(session.id);
+    await loadDraft(session.id);
     renderSessions(); return;
   }
   await preparation.close();
@@ -1302,7 +1304,9 @@ async function showSession(session: SessionView, launch?: Launch, run = ''): Pro
             showWorkspace(selected.workspace, selected.worktree);
           }
           refreshSessions();
-          view.focus();
+          // The user can write in the message editor while the terminal starts. Then the
+          // focus stays there, so that the next keys do not go to the terminal.
+          if (!composer.focused) view.focus();
           break;
         case 'status':
           selected.status = message.status;
@@ -1350,10 +1354,15 @@ async function showSession(session: SessionView, launch?: Launch, run = ''): Pro
     throw error;
   } finally {
     if (selected?.id) {
-      await composer.select(selected.id);
+      await loadDraft(selected.id);
       await loadHandoff(selected.id);
     }
   }
+}
+
+// Load the draft of the session into the message editor, unless the editor has it.
+async function loadDraft(id: string): Promise<void> {
+  if (!composer.holds(id)) await composer.select(id);
 }
 
 // A missing handoff only hides the button. It does not block the session view.

@@ -244,3 +244,55 @@ test('no prompt goes in while a send may have reached the terminal', async t => 
   assert.equal(nodes['composer-text'].value, 'Run the tests. Then push.');
   await composer.flush();
 });
+
+test('the text stays on while an action of the view runs, and Send and the files wait', async t => {
+  const { composer, nodes, saved } = await fixture(t, () => Promise.resolve());
+  const text = nodes['composer-text'];
+  text.value = 'Write during the start.';
+  text.oninput();
+  assert.equal(nodes['composer-submit'].disabled, false);
+  // An action starts, such as a session start. The terminal is not attached yet.
+  composer.controls(true, false);
+  assert.equal(text.disabled, false);
+  assert.equal(nodes['composer-submit'].disabled, true);
+  assert.equal(nodes['composer-attach'].disabled, true);
+  // A typed edit and a prompt go in, and they save as a draft.
+  text.value += ' More.';
+  text.oninput();
+  assert.equal(composer.insertBlocked(), undefined);
+  text.setSelectionRange(text.value.length, text.value.length);
+  assert.equal(composer.insert(' Then push.'), undefined);
+  await composer.flush();
+  assert.equal(saved.at(-1).text, 'Write during the start. More. Then push.');
+  // A pasted file does not start a second action. A note tells why.
+  let kept = false;
+  nodes.composer.onpaste({ clipboardData: { files: [{ name: 'screen.png', size: 1 }] }, preventDefault() { kept = true; } });
+  assert.equal(kept, true);
+  assert.equal(nodes['composer-status'].textContent, 'Wait for the current action to finish.');
+  // The action ends with an attached terminal.
+  composer.controls(false, true);
+  assert.equal(nodes['composer-submit'].disabled, false);
+  assert.equal(nodes['composer-attach'].disabled, false);
+});
+
+test('the editor holds the draft of its session while its draft watch is connected', async t => {
+  const { composer, nodes, watch } = await fixture(t, () => Promise.resolve());
+  assert.equal(composer.holds('one'), true);
+  assert.equal(composer.holds('two'), false);
+  assert.equal(composer.holds(''), false);
+  // A view that opens another terminal of the session asks first, and then loads nothing.
+  // So the text and the focus stay.
+  nodes['composer-text'].focus();
+  assert.equal(composer.focused, true);
+  // After a lost watch, the next open loads the draft again.
+  const first = watch();
+  first.drop();
+  await settle();
+  assert.equal(composer.holds('one'), false);
+  await new Promise(resolve => setTimeout(resolve, 650));
+  await settle();
+  assert.notEqual(watch(), first, 'the watch connected again');
+  assert.equal(composer.holds('one'), true);
+  await composer.select('');
+  assert.equal(composer.holds('one'), false);
+});

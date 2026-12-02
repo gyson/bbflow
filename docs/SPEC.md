@@ -1432,7 +1432,9 @@ these items:
 Clicking **＋** beside a project opens its saved preparation without launching a process.
 There is no global New session button. The main area has the session name, tool, and
 worktree choices above a persistent message editor. **Start session** replaces the upper
-form with its terminal and adds the session to the project's list.
+form with its terminal and adds the session to the project's list. The message editor
+keeps its text during the start, and the user can write in it. See
+[Editor during an action](#editor-during-an-action).
 
 The message and attachments remain in that session. Clicking **＋** again creates its
 next draft. Launch settings and message drafts save separately. Project removal
@@ -3146,6 +3148,30 @@ server replaces the draft during that send.
 The watch reconnects after a transport failure and loads the latest draft again. While
 it reconnects, the editor still saves through `composer-draft`. A changed server
 identity stops the watch until the page reloads.
+
+#### Editor during an action
+
+An action is one operation that the view waits for, such as a session start, a new
+terminal, a reconnect, or a send. The buttons of the view are off while an action runs.
+The text of the editor stays on:
+
+- The user can write and edit while an action runs. A saved prompt also goes in at the
+  cursor. Each edit saves as a draft.
+- **Send**, **Attach files…**, the removal of an attached file, and the unlock of a
+  pending draft are off until the action ends.
+- A file that the user pastes or drops during an action is not attached. The status of
+  the editor then shows **Wait for the current action to finish.**
+- **Send** also needs an attached live terminal. Thus a message that the user writes
+  during a start can go out only after the terminal is attached.
+- The editor keeps its draft when the view opens a terminal of the same session. This
+  applies to **Start session**, **Continue in new terminal**, **Reconnect**, and the
+  choice of another terminal of the session. The text, the files, and the cursor stay.
+  A start with a worktree can take many seconds, for the base fetch and the checkout.
+- If the text of the editor has the keyboard focus when the terminal attaches, the
+  focus stays there. Otherwise the terminal gets the focus.
+- The editor loads the draft again when the view opens another session. It also loads
+  the draft again when its draft watch is not connected at the open. The text is off
+  until the draft arrives.
 
 #### Pending draft and receipt
 
@@ -5826,6 +5852,24 @@ After a synthetic zsh session started, Send from one tab ran the message. The ed
 the other tab cleared at the same time. The archive held four draft revisions: two
 edits, the pending send, and the cleared draft. No browser errors were reported.
 
+A headless Chrome check of the [editor during an action](#editor-during-an-action) used
+a demo instance. A `post-checkout` hook with a wait of 6 seconds made the worktree
+creation slow. The check started the sub-session draft **Review the refactor** and
+sampled the editor each 2 ms:
+
+- The text stayed on and kept its saved message from the click on **Start session**
+  until the terminal attached, 6.3 seconds later. Before the change, the editor was
+  empty and off for this time.
+- Text typed 1.5 seconds after the click went into the editor and saved as a draft.
+  **Send** stayed off until the terminal attached.
+- The focus stayed in the editor when the terminal attached. Text typed after that
+  also went into the editor. A reload showed the same draft.
+- **Continue in new terminal** in the ended session **Add orbit period endpoint** kept
+  the text of the editor on, with its draft, until the new terminal attached.
+- A switch to another live session loaded the draft of that session. The text was off
+  for 74 ms.
+- Real agent CLIs, a touch device, and **Reconnect** were not used for this check.
+
 Fixtures check the [Add to message menu](#add-to-message-menu) and the
 [saved prompts](#saved-prompts):
 
@@ -5840,6 +5884,10 @@ Fixtures check the [Add to message menu](#add-to-message-menu) and the
   same order and settings revision.
 - Web fixtures check the insert at the cursor and in place of a selection, with and
   without the browser insert command. No text goes in while a send is pending.
+- Web fixtures check the [editor during an action](#editor-during-an-action). The text
+  stays on, a typed edit and a prompt save as a draft, **Send** and **Attach files…**
+  are off, and a pasted file gives the note. They also check that the editor holds the
+  draft of its session only while its draft watch is connected.
 - Web fixtures check that the menu shows the prompts of the latest read, the items that
   are off with their note, and a failed read.
 - Web fixtures check the groups of the menu: the prompts without a group first, a group
