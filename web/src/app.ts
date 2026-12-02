@@ -43,6 +43,7 @@ import { pageBar } from './page-bar.js';
 import { TerminalPicker, earlierHint } from './terminal-picker.js';
 import { MessageNav } from './message-nav.js';
 import { MessageJump } from './message-jump.js';
+import { RowJump } from './row-jump.js';
 import { stepShortcut } from './message-marks.js';
 import { SentHistory } from './sent-history.js';
 import { homePath, parseRoute, sessionURL, settingsPath } from './route.js';
@@ -259,7 +260,7 @@ const terminalPicker = new TerminalPicker({
   select: run => action(async () => { if (selected?.id) await openSession(selected, undefined, run); }, failed('show the terminal of', selected)),
   refresh: () => { if (selected?.id) void loadTerminals(selected.id); },
 });
-const historySearch = new HistorySearch(() => server);
+const historySearch = new HistorySearch(() => server, undefined, target => { void rowJump.show(target); });
 const diffPane = new DiffPane(() => server);
 // Copy path of the file menu joins this workspace and the relative path of the file.
 diffPane.workspace = session => selected?.id === session ? selected.workspace : '';
@@ -272,7 +273,7 @@ const messageNav: MessageNav = new MessageNav({
   reveal: () => { if (!terminalShown()) workspacePane.close(); },
   list: () => workspacePane.show('messages'),
   // A move in the shown terminal stops a jump to another terminal that did not seek yet.
-  moved: () => messageJump.cancel(),
+  moved: () => { messageJump.cancel(); rowJump.cancel(); },
   changed: () => sentHistory.mark(),
   sent: () => sentHistory.refresh(),
 });
@@ -295,6 +296,49 @@ const messageJump = new MessageJump({
   seek: revision => messageNav.seek(revision),
   readError: () => messageNav.readError,
   failed: (number, detail) => toasts.show(failed(number ? `show the message in terminal ${number} of` : 'show the message of', selected), detail),
+});
+// A jump from Search history to a row of a terminal, also of another session.
+const rowJump = new RowJump({
+  session: () => selected?.id ?? '',
+  shownRun: () => terminalPicker.shown()?.run ?? '',
+  drawn: () => !!connection?.ready,
+  opens: () => opens,
+  reveal: () => { if (!terminalShown()) workspacePane.close(); },
+  async open(target) {
+    let open = null as number | null;
+    const session: SessionView = sessions.find(item => item.id === target.session) ?? { id: target.session, title: target.title, workspace: target.workspace, status: 'unknown' };
+    await action(async () => { open = await openSession(session, undefined, target.run); }, failed(`show terminal ${target.terminal} of`, session));
+    return open;
+  },
+  // The frames of the server draw an alternate screen on the screen rows of the normal
+  // buffer, below its scrollback. Thus the view always reads the normal buffer.
+  rows() {
+    const buffer = terminal?.buffer.active;
+    if (!buffer) return null;
+    const rows: string[] = [];
+    for (let y = 0; y < buffer.length; y++) rows.push(buffer.getLine(y)?.translateToString(true) ?? '');
+    return rows;
+  },
+  scroll(row) {
+    const view = terminal;
+    if (!view) return;
+    // A jump to a message that did not seek yet must not move the view after this.
+    messageJump.cancel();
+    view.scrollToLine(row);
+    // Show the row for a moment, because a row near the end is not at the top.
+    const buffer = view.buffer.active;
+    const marker = view.registerMarker(row - buffer.baseY - buffer.cursorY);
+    const flash = view.registerDecoration({ marker, width: view.cols });
+    flash?.onRender(node => node.classList.add('message-flash'));
+    setTimeout(() => { flash?.dispose(); marker.dispose(); }, 1200);
+    if (matchMedia('(pointer: fine)').matches) view.focus();
+  },
+  top: () => terminal?.buffer.active.viewportY ?? 0,
+  atEnd() {
+    const buffer = terminal?.buffer.active;
+    return !buffer || buffer.viewportY >= buffer.baseY;
+  },
+  failed: (target, detail) => toasts.show(failed(`show the row in terminal ${target.terminal} of`, target), detail),
 });
 const sentHistory: SentHistory = new SentHistory(() => server, {
   state: revision => messageNav.state(revision),
@@ -1091,7 +1135,8 @@ function requestFit(resized = false) {
   rememberSize(dimensions);
   if (opening) return;
   // The frames keep the old size until the server applies the resize in stream order,
-  // after output at the old size. The connection sends each size once.
+  // after output at the old size. The connection sends each size once, after the size
+  // stayed the same for a short time.
   connection.resize(dimensions);
 }
 
@@ -1278,6 +1323,7 @@ async function showSession(session: SessionView, launch?: Launch, run = ''): Pro
     ready() {
       view.options.disableStdin = !connection?.peer?.active;
       messageNav.rendered();
+      rowJump.rendered();
       showStatus();
       requestFit();
       controls();

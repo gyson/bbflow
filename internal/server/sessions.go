@@ -43,6 +43,15 @@ type runningSession struct {
 	received func(id string, data []byte)
 	// quiet records that a recorded output is not session activity. It can be nil.
 	quiet func(seq int64) error
+	// logRows adds the rows that left the screen to the row log of the run. It can be
+	// nil, for a side terminal or a fixture. See rows.go.
+	logRows func(run string, first, seq int64, update history.RowUpdate) error
+	// rowsNext is the number of the next row of the row log. rowsDone tells that the end
+	// of the terminal completed the log. rowsFailed tells that a write of the log
+	// failed, so the log has not each row. They require mu.
+	rowsNext   int64
+	rowsDone   bool
+	rowsFailed bool
 	// classifyMu orders publish and settle. Each of them sets quiet flags, then moves
 	// classified.
 	classifyMu sync.Mutex
@@ -262,15 +271,18 @@ func (r *runningSession) publish(event history.Event) ([]byte, error) {
 func (r *runningSession) publishAt(event history.Event, now time.Time) ([]byte, error) {
 	r.classifyMu.Lock()
 	defer r.classifyMu.Unlock()
-	responses, quiet, err := r.apply(event, now)
+	responses, quiet, left, err := r.apply(event, now)
 	if err == nil {
+		// apply took the rows out of the emulator. Write them also when a quiet flag
+		// fails, or the log has not each row.
+		r.writeRows(event, left)
 		err = r.markQuiet(quiet)
 	}
 	return responses, err
 }
 
-// apply returns the events that it found quiet.
-func (r *runningSession) apply(event history.Event, now time.Time) (responses []byte, quiet []int64, err error) {
+// apply returns the events that it found quiet, and the rows that left the screen.
+func (r *runningSession) apply(event history.Event, now time.Time) (responses []byte, quiet []int64, left leftRows, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.terminal == nil {
@@ -312,15 +324,17 @@ func (r *runningSession) apply(event history.Event, now time.Time) (responses []
 		}
 	}
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, left, err
 	}
+	left.update, left.first = r.terminal.TakeRows(), r.rowsNext
+	r.rowsNext += int64(len(left.update.Rows))
 	r.runID = event.RunID
 	r.published = event.Seq
 	r.revision++
 	for client := range r.clients {
 		client.wake()
 	}
-	return responses, quiet, nil
+	return responses, quiet, left, nil
 }
 
 // endBurst ends the burst now. A burst that put the screen back as it was is not
@@ -423,6 +437,8 @@ func (s *Server) sessionAttachment(ctx context.Context, conn *protocol.Conn, ses
 	r := &runningSession{id: session.ID, controls: make(chan agent.Control, 16), cancel: cancel, done: make(chan struct{}), terminal: terminal.New(run.Size), revision: 1, tool: run.Tool, toolID: run.ToolID, activity: activity{output: time.Now()}}
 	r.received = func(id string, data []byte) { s.titleAfterReceipt(session.ID, id, data) }
 	r.quiet = s.store.MarkQuiet
+	r.terminal.LogRows()
+	r.logRows = s.store.AppendRows
 	r.settler = time.AfterFunc(settleTime, func() { r.settleNow(false) })
 	r.settler.Stop()
 	s.sessions[session.ID] = r
@@ -436,7 +452,7 @@ func (s *Server) sessionAttachment(ctx context.Context, conn *protocol.Conn, ses
 			// Each quiet flag must be final before the terminal leaves the sessions. A flag
 			// that this cannot write keeps quiet 0, so the output counts.
 			r.settler.Stop()
-			err = errors.Join(err, r.settle(time.Now(), true), s.saveScreen(r))
+			err = errors.Join(err, r.settle(time.Now(), true), s.saveScreen(r), s.finishRows(r))
 			// A run that failed before its start event has no recorded status.
 			status := ""
 			if run, lookupErr := s.store.SessionRun(session.ID, r.run()); lookupErr == nil {

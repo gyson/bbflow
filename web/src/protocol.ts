@@ -1,7 +1,7 @@
 import { replaces, restartedMessage, serverReplaced } from './restart.js';
 
 // The browser and Go CLI use the same protocol. Each connection carries one request.
-export const VERSION = 'bbflow/50';
+export const VERSION = 'bbflow/51';
 
 // After a lost connection, a view tries again with increasing delays up to this limit.
 // A short limit lets open tabs find a restarted server soon.
@@ -145,13 +145,19 @@ export interface ComposerState { draft: Draft; attachments: Attachment[]; reject
 export interface SentMessage { revision: number; created: string; text: string; attachments: Attachment[]; confirmed: boolean }
 export interface SentPage { messages: SentMessage[]; more: boolean }
 export type HistoryScope = 'session' | 'project' | 'all';
-export interface HistoryFilter { query: string; scope: HistoryScope; session?: string; project?: string; matchCase: boolean; cursor?: HistoryCursor; limit?: number; through?: number }
-export interface HistoryAnchor { session: string; run: string; seq: number; offset: number; length: number; through: number }
-export interface HistoryDisplay { before: string; match: string; after: string }
-export interface HistoryContext { display?: HistoryDisplay; before: string; match: string; after: string; moreBefore: boolean; moreAfter: boolean; lastSeq: number }
+export interface HistoryFilter { query: string; scope: HistoryScope; session?: string; project?: string; matchCase: boolean; cursor?: HistoryCursor; limit?: number }
+// A match in the row log of one terminal. row is the row where the match starts. offset
+// and length count characters. text is the matched text. The server checks it in a
+// context read, because a row of a live screen can change.
+export interface HistoryAnchor { session: string; run: string; row: number; offset: number; length: number; text: string }
+// The text around a match. A line break separates two rows of the terminal.
+export interface HistoryContext { before: string; match: string; after: string; moreBefore: boolean; moreAfter: boolean }
 export interface HistoryHit { anchor: HistoryAnchor; title: string; workspace: string; terminal: number; tool: string; created: string; context: HistoryContext }
-export interface HistoryCursor { seq: number; offset: number }
-export interface HistoryPage { matches: HistoryHit[]; more: boolean; incomplete: boolean; through: number; cursor?: HistoryCursor }
+// The next row to scan. The client sends a cursor back as it got it.
+export interface HistoryCursor { run: number; row: number; matched?: boolean }
+// preparing tells that the scope has an earlier terminal that the server did not read
+// into the row log yet.
+export interface HistoryPage { matches: HistoryHit[]; more: boolean; incomplete: boolean; preparing: boolean; cursor?: HistoryCursor }
 // Read-only diff and file views. The server resolves the workspace from the session.
 // baseline "base" uses the managed worktree commit. "head" uses HEAD. "commit" shows the
 // changes from the `from` commit: it uses the first parent of that commit.
@@ -287,6 +293,9 @@ interface Handlers {
   message?(message: ServerMessage): void;
   error?(error: Error): void;
   close?(): void;
+  // The peer is about to send input of the user: typed keys, a paste, or a message of
+  // the message editor. A report is not such input.
+  userInput?(): void;
 }
 
 type Socket = Pick<WebSocket, 'readyState' | 'bufferedAmount' | 'onmessage' | 'onerror' | 'onclose' | 'send' | 'close'>;
@@ -435,6 +444,7 @@ export class Peer {
       this.fail('Connection is too slow. Some input may have been delivered; reconnect before continuing.');
       return false;
     }
+    if (message.type === 'input' && !message.report) this.handlers.userInput?.();
     this.socket.send(JSON.stringify(message));
     return true;
   }

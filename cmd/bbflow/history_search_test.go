@@ -49,14 +49,19 @@ func TestHistorySearchEarlierTerminalsWhileLatestKeepsRunning(t *testing.T) {
 	if len(firstPage.Matches) != 1 || !firstPage.More || firstPage.Matches[0].Terminal != 1 || !strings.Contains(firstPage.Matches[0].Context.After, "oldest") {
 		t.Fatal(firstPage)
 	}
-	filter.Cursor, filter.Through = firstPage.Cursor, firstPage.Through
+	// The second terminal is live. Its match is on the screen, outside the row log.
+	filter.Cursor = firstPage.Cursor
 	rpc(protocol.Request{Operation: "history-search", Search: &filter}, &secondPage)
-	if len(secondPage.Matches) != 1 || secondPage.More || secondPage.Matches[0].Terminal != 2 || secondPage.Matches[0].Anchor.Seq <= firstPage.Matches[0].Anchor.Seq {
+	if len(secondPage.Matches) != 1 || secondPage.More || secondPage.Matches[0].Terminal != 2 || !strings.Contains(secondPage.Matches[0].Context.After, "newest") || secondPage.Preparing {
 		t.Fatal(secondPage)
 	}
 	var context history.SearchContext
-	rpc(protocol.Request{Operation: "history-context", Context: &history.ContextRequest{Anchor: firstPage.Matches[0].Anchor, Before: 512, After: 512}}, &context)
+	rpc(protocol.Request{Operation: "history-context", Context: &history.ContextRequest{Anchor: firstPage.Matches[0].Anchor, Before: history.ContextRows, After: history.ContextRows}}, &context)
 	if !strings.Contains(context.Match+context.After, "find oldest") || strings.Contains(context.After, "find newest") {
+		t.Fatal(context)
+	}
+	rpc(protocol.Request{Operation: "history-context", Context: &history.ContextRequest{Anchor: secondPage.Matches[0].Anchor, Before: 2, After: 2}}, &context)
+	if !strings.Contains(context.Match+context.After, "find newest") {
 		t.Fatal(context)
 	}
 	if _, err := second.Write([]byte("printf 'STILL_%s\\n' running\r")); err != nil {
@@ -71,7 +76,11 @@ func TestHistorySearchEarlierTerminalsWhileLatestKeepsRunning(t *testing.T) {
 	filter = history.SearchFilter{Query: "find ", Scope: "all"}
 	var reopened history.SearchPage
 	rpc(protocol.Request{Operation: "history-search", Search: &filter}, &reopened)
-	if len(reopened.Matches) != 2 || reopened.Matches[0].Terminal != 1 || reopened.Matches[1].Terminal != 2 {
+	if len(reopened.Matches) != 2 || reopened.Matches[0].Terminal != 1 || reopened.Matches[1].Terminal != 2 || reopened.Preparing {
 		t.Fatal(reopened)
+	}
+	// The row log of the second terminal has the rows of its screen and of its history.
+	if after := reopened.Matches[1].Context.After; !strings.Contains(after, "newest") || !strings.Contains(after, "STILL_running") {
+		t.Fatal(reopened.Matches[1])
 	}
 }

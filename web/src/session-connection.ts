@@ -3,6 +3,11 @@ import type { ServerInfo, ServerMessage, Size, StreamRequest } from './protocol.
 import { TerminalStream } from './terminal-stream.js';
 import type { Display } from './terminal-stream.js';
 
+// A view asks the server for a new size after its size stayed the same for this time, in
+// milliseconds. A drag of a window edge or of a pane divider gives many sizes. Each size
+// that reaches the PTY makes the application draw its screen again.
+export const settleTime = 500;
+
 const rejoins = (request: StreamRequest) => request.operation === 'session-resume' || request.operation === 'side-terminal-resume';
 
 // After the ID is known, retries can only rejoin that session. A view of an earlier
@@ -30,6 +35,9 @@ export class SessionConnection {
   // The size that this connection asked for last: the size of its request, then the size
   // of each resize. The frames of that size arrive later.
   private asked: Size | undefined;
+  // The size that waits for settleTime, and its timer.
+  private wanted: Size | undefined;
+  private settle: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
     private readonly server: ServerInfo,
@@ -51,6 +59,7 @@ export class SessionConnection {
     this.stream?.stop();
     this.peer?.close();
     this.ready = false;
+    this.forget();
     if (rejoins(this.request)) this.request = { ...this.request, size: this.host.size() };
     this.asked = this.request.size;
     return new Promise<void>((resolve, reject) => {
@@ -65,6 +74,8 @@ export class SessionConnection {
         fail: message => peer.fail(message),
       });
       const peer = this.peer = new Peer(this.server, this.request, {
+        // The PTY gets a size that still waits before the input of the user.
+        userInput: () => { if (this.peer === peer) this.flush(); },
         message: message => {
           if (this.closed || this.peer !== peer) return;
           if (message.type === 'session') {
@@ -90,19 +101,37 @@ export class SessionConnection {
     });
   }
 
-  // Ask the server for this view size. Until the frame of a size arrives, other fits can
-  // give the same size again. The connection sends each size only once. Return true when
-  // it sent the resize.
+  // Ask the server for this view size, after the size stayed the same for settleTime.
+  // Until the frame of a size arrives, other fits can give the same size again. The
+  // connection sends each size only once. Return true when the size waits to be sent.
   resize(size: Size): boolean {
+    // Each frame fits the view again. The same size does not start the wait again, or
+    // continuous output would keep the size from the server.
+    if (size.cols === this.wanted?.cols && size.rows === this.wanted.rows) return true;
+    this.forget();
     if (size.cols === this.asked?.cols && size.rows === this.asked.rows) return false;
-    if (!this.peer?.send({ type: 'resize', size })) return false;
-    this.asked = size;
+    this.wanted = size;
+    this.settle = setTimeout(() => this.flush(), settleTime);
     return true;
+  }
+
+  // Send the size that waits now. The peer calls it before each input of the user, so
+  // that the PTY has the size of the view before it gets the input.
+  private flush(): void {
+    const size = this.wanted;
+    this.forget();
+    if (size && this.peer?.send({ type: 'resize', size })) this.asked = size;
+  }
+
+  private forget(): void {
+    clearTimeout(this.settle);
+    this.settle = this.wanted = undefined;
   }
 
   close(): void {
     this.closed = true;
     this.ready = false;
+    this.forget();
     clearTimeout(this.timer);
     this.stream?.stop();
     this.peer?.close();

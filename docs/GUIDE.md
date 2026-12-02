@@ -288,8 +288,16 @@ internal state of the earlier agent.
 
 ## Search the history
 
-Click the search icon to search the recorded output of a session, a project, or all
-sessions.
+Click the search icon to search the output of a session, a project, or all sessions.
+Search reads the rows that each terminal showed. A status line or a progress bar that a
+tool draws again is in the results only once.
+
+1. Enter the text, and select where to search.
+2. Click a result to read the rows around it.
+3. To see the result in its terminal, click **Show in terminal**.
+
+After the update that adds this search, bbflow reads the earlier terminals one time.
+The dialog tells you while some of them are not ready.
 
 `bbflow query` reads the history with read-only SQL. An agent can run `bbflow skill` to
 learn these queries. See [COMMANDS.md](COMMANDS.md).

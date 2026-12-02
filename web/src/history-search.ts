@@ -1,10 +1,19 @@
 import { element } from './dom.js';
 import { call, errorMessage } from './protocol.js';
 import type { HistoryContext, HistoryCursor, HistoryFilter, HistoryHit, HistoryScope, ServerInfo } from './protocol.js';
+import type { RowTarget } from './row-jump.js';
 
 interface Selection { session?: string; project?: string; title?: string; projectName?: string }
 
-// Search reads recorded output. Closing the dialog leaves the session connection alone.
+// The context pane shows rows of the terminal on each side of the match: contextRows at
+// first, contextStep more for each request, and at most contextLimit. The server has the
+// same limit.
+const contextRows = 12, contextStep = 24, contextLimit = 240;
+// A jump to the terminal finds the row with at most this number of lines on each side.
+const jumpLines = 2;
+
+// Search reads the rows that the terminals showed. Closing the dialog leaves the session
+// connection alone.
 export class HistorySearch {
   private readonly dialog = element('history-dialog', HTMLDialogElement);
   private readonly form = element('history-form', HTMLFormElement);
@@ -24,15 +33,15 @@ export class HistorySearch {
   private readonly previous = element('history-previous', HTMLButtonElement);
   private readonly next = element('history-next', HTMLButtonElement);
   private readonly copy = element('history-copy', HTMLButtonElement);
+  private readonly show = element('history-show', HTMLButtonElement);
   private readonly contextStatus = element('history-context-status', HTMLElement);
   private selection: Selection = {};
   private filter: HistoryFilter | null = null;
   private hits: HistoryHit[] = [];
   private selected = -1;
   private context: HistoryContext | null = null;
-  private before = 120;
-  private after = 180;
-  private through = 0;
+  private before = contextRows;
+  private after = contextRows;
   private cursor: HistoryCursor | undefined;
   private searchRequest: AbortController | undefined;
   private contextRequest: AbortController | undefined;
@@ -42,7 +51,8 @@ export class HistorySearch {
   private loading = false;
   private loadingContext = false;
 
-  constructor(private readonly server: () => ServerInfo | null, private readonly send: typeof call = call) {
+  // jump shows a result in its terminal. Without it, the dialog has no such button.
+  constructor(private readonly server: () => ServerInfo | null, private readonly send: typeof call = call, private readonly jump?: (target: RowTarget) => void) {
     element('history-close', HTMLButtonElement).onclick = () => this.dialog.close();
     this.dialog.onclose = () => { this.invalidate(); };
     this.form.onsubmit = event => { event.preventDefault(); this.restart(); };
@@ -61,10 +71,22 @@ export class HistorySearch {
     this.copy.onclick = async () => {
       if (!this.context) return;
       try {
-        const text = this.context.display ?? this.context;
-        await navigator.clipboard.writeText(text.before + text.match + text.after);
+        await navigator.clipboard.writeText(this.context.before + this.context.match + this.context.after);
         this.contextStatus.textContent = 'Copied the displayed context.';
       } catch (error) { this.contextStatus.textContent = `Cannot copy context: ${errorMessage(error)}`; }
+    };
+    this.show.hidden = !jump;
+    this.show.onclick = () => {
+      const hit = this.hits[this.selected], text = this.context;
+      if (!hit || !text) return;
+      // The line of the match, and the nearest lines on each side.
+      const above = text.before.split('\n'), below = text.after.split('\n');
+      const target: RowTarget = { session: hit.anchor.session, run: hit.anchor.run, terminal: hit.terminal, title: hit.title, workspace: hit.workspace,
+        before: above.slice(0, -1).slice(-jumpLines), lead: above.at(-1) ?? '', match: text.match, tail: below[0] ?? '', after: below.slice(1, 1 + jumpLines),
+        // The context can end inside a long line. That side of the line is then not all of it.
+        cutStart: above.length === 1 && text.moreBefore, cutEnd: below.length === 1 && text.moreAfter };
+      this.dialog.close();
+      this.jump?.(target);
     };
     this.list.addEventListener('keydown', event => {
       if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
@@ -108,7 +130,6 @@ export class HistorySearch {
     this.hits = [];
     this.selected = -1;
     this.context = null;
-    this.through = 0;
     this.cursor = undefined;
     this.list.replaceChildren();
     this.more.hidden = true;
@@ -138,7 +159,7 @@ export class HistorySearch {
     const server = this.server();
     if (!server || !this.filter || this.loading || !this.dialog.open) return;
     const generation = this.generation;
-    const filter = { ...this.filter, ...(this.cursor ? { cursor: this.cursor } : {}), ...(this.through ? { through: this.through } : {}) };
+    const filter = { ...this.filter, ...(this.cursor ? { cursor: this.cursor } : {}) };
     const controller = this.searchRequest = new AbortController();
     this.loading = true;
     this.controls();
@@ -146,7 +167,6 @@ export class HistorySearch {
     try {
       const page = await this.send(server, { operation: 'history-search', search: filter }, controller.signal);
       if (generation !== this.generation) return;
-      this.through = page.through;
       this.cursor = page.cursor ?? (page.incomplete ? filter.cursor : undefined);
       const first = this.hits.length;
       this.hits.push(...page.matches);
@@ -154,8 +174,11 @@ export class HistorySearch {
       this.more.hidden = !page.more && !page.incomplete;
       this.more.textContent = page.incomplete ? (page.more ? 'Continue search' : 'Retry search') : 'Show more results';
       const count = `${this.hits.length} ${this.hits.length === 1 ? 'result' : 'results'}`;
-      this.message(page.incomplete ? `${count} loaded · Search incomplete · Oldest first. ${page.more ? 'Continue search to reach newer output.' : 'No progress before the time limit. Retry this page or select a smaller scope.'}` : this.hits.length ? `${count}${page.more ? ' loaded' : ''} · Oldest first`
-        : 'No matching output. Try another search term or a broader scope.');
+      // The server reads each earlier terminal into the row log once. Until then, search
+      // does not find its rows.
+      const preparing = page.preparing ? ' Some earlier terminals are not ready for search yet. Search again later.' : '';
+      this.message((page.incomplete ? `${count} loaded · Search incomplete · Oldest first. ${page.more ? 'Continue search to reach newer output.' : 'No progress before the time limit. Retry this page or select a smaller scope.'}` : this.hits.length ? `${count}${page.more ? ' loaded' : ''} · Oldest first.`
+        : 'No matching output. Try another search term or a broader scope.') + preparing);
       if (this.selected < 0 && this.hits.length) this.select(0);
     } catch (error) {
       if (generation === this.generation) this.message(`Cannot search history: ${errorMessage(error)}`, true);
@@ -178,7 +201,7 @@ export class HistorySearch {
     const snippet = document.createElement('span');
     snippet.className = 'history-snippet';
     const mark = document.createElement('mark');
-    const text = hit.context.display ?? hit.context;
+    const text = hit.context;
     mark.textContent = text.match;
     const before = Array.from(text.before).slice(-60).join('');
     const after = Array.from(text.after).slice(0, 90).join('');
@@ -196,8 +219,7 @@ export class HistorySearch {
     this.contextRequest?.abort();
     this.loadingContext = false;
     this.selected = index;
-    this.before = 120;
-    this.after = 180;
+    this.before = this.after = contextRows;
     this.context = hit.context;
     this.contextStatus.textContent = '';
     this.pane.hidden = false;
@@ -215,10 +237,10 @@ export class HistorySearch {
     const hit = this.hits[this.selected];
     if (!hit || !this.context) return;
     const mark = document.createElement('mark');
-    const text = this.context.display ?? this.context;
+    const text = this.context;
     mark.textContent = text.match;
     this.output.replaceChildren(document.createTextNode(text.before), mark, document.createTextNode(text.after));
-    this.source.textContent = `Match: events ${hit.anchor.seq}–${this.context.lastSeq} · Session ${hit.anchor.session} · Run ${hit.anchor.run}`;
+    this.source.textContent = `Match: row ${hit.anchor.row} · Session ${hit.anchor.session} · Run ${hit.anchor.run}`;
     this.controls();
   }
 
@@ -226,8 +248,8 @@ export class HistorySearch {
     const hit = this.hits[this.selected], server = this.server();
     if (!hit || !server || this.loadingContext) return;
     const generation = ++this.contextGeneration;
-    const before = side === 'before' ? Math.min(8192, this.before + 512) : this.before;
-    const after = side === 'after' ? Math.min(8192, this.after + 512) : this.after;
+    const before = side === 'before' ? Math.min(contextLimit, this.before + contextStep) : this.before;
+    const after = side === 'after' ? Math.min(contextLimit, this.after + contextStep) : this.after;
     const oldHeight = this.output.scrollHeight, oldTop = this.pane.scrollTop;
     const controller = this.contextRequest = new AbortController();
     this.loadingContext = true;
@@ -241,6 +263,8 @@ export class HistorySearch {
       this.after = after;
       this.renderContext();
       if (side === 'before') this.pane.scrollTop = oldTop + this.output.scrollHeight - oldHeight;
+      // The rows before the match can fill the pane. Show the match.
+      if (side === 'initial') this.output.querySelector('mark')?.scrollIntoView({ block: 'center' });
       this.contextStatus.textContent = '';
     } catch (error) {
       if (generation === this.contextGeneration) this.contextStatus.textContent = `Cannot read context: ${errorMessage(error)}`;
@@ -251,13 +275,13 @@ export class HistorySearch {
 
   private controls(): void {
     this.more.disabled = this.loading;
-    this.beforeButton.disabled = this.loadingContext || !this.context?.moreBefore || this.before >= 8192;
-    this.afterButton.disabled = this.loadingContext || !this.context?.moreAfter || this.after >= 8192;
-    this.beforeButton.textContent = this.before >= 8192 ? 'Context limit reached' : '↑ Show more before';
-    this.afterButton.textContent = this.after >= 8192 ? 'Context limit reached' : '↓ Show more after';
+    this.beforeButton.disabled = this.loadingContext || !this.context?.moreBefore || this.before >= contextLimit;
+    this.afterButton.disabled = this.loadingContext || !this.context?.moreAfter || this.after >= contextLimit;
+    this.beforeButton.textContent = this.before >= contextLimit ? 'Context limit reached' : '↑ Show more before';
+    this.afterButton.textContent = this.after >= contextLimit ? 'Context limit reached' : '↓ Show more after';
     this.previous.disabled = this.selected <= 0;
     this.next.disabled = this.selected < 0 || this.selected >= this.hits.length - 1;
-    this.copy.disabled = !this.context;
+    this.copy.disabled = this.show.disabled = !this.context;
   }
 
   private time(created: string): string {

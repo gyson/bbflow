@@ -19,6 +19,7 @@ Follow these rules when you change this file:
 | --- | --- |
 | [Custom context](#custom-context) | Deferred |
 | [Session forks](#session-forks) | Future possibility |
+| [Compact storage of ended terminals](#compact-storage-of-ended-terminals) | Planned |
 | [Cloud backup](#cloud-backup) | Planned |
 
 ## Custom context
@@ -50,6 +51,39 @@ discussion into the fork.
 
 How the user selects the point is still open. Terminal events are chunks, so they do
 not reliably identify message or turn boundaries.
+
+## Compact storage of ended terminals
+
+Status: planned. Store the recorded output of an ended terminal in a few compressed
+rows, in place of one row for each chunk of output. The archive keeps every original
+byte. Today most of the database file is the overhead of small rows, and screen redraws
+repeat most of the output. In one measured archive of 1.0 GB, 2.3 million output rows
+held 244 MB of bytes. In compressed blocks of 64 KiB, these bytes took about 17 MB. A
+smaller file also helps the [cloud backup](#cloud-backup).
+
+- Compaction is lossless. The archive can give back each original event: its bytes, its
+  sequence number, its time, and its quiet flag.
+- A live terminal records as it does today. Compaction starts after the terminal ends.
+  After an upgrade, the server compacts the earlier terminals in the background.
+- The server compares the compressed copy with the original bytes before it removes the
+  original rows.
+- Replay of an earlier terminal, the [row log](SPEC.md#row-log), the session order, and
+  the storage report read both forms.
+- The derived text of the output events of a compacted terminal goes away. The row log
+  has the text for search.
+- The core stays compatible with `CGO_ENABLED=0`.
+
+Still open:
+
+- How `bbflow query` reads the output of a compacted terminal: only through the row
+  log, or also through a function that expands the compressed rows.
+- When the database file gets smaller. SQLite frees pages inside the file, and returns
+  them to the system only on request.
+- Whether input events and saved final screens use the same storage.
+- Whether a terminal that runs for days compacts its older output before it ends.
+
+A rule that deletes the original output of old terminals is outside this plan. It would
+change the invariant that the original bytes stay.
 
 ## Cloud backup
 

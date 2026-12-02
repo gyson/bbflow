@@ -207,9 +207,7 @@ export class SideTerminal {
     if (keyboardShown()) return resized ? showCursor(this.screen, view) : followCursor(this.screen, view);
     const proposed = fitSize(view);
     if (!proposed) return;
-    const size = terminalSize(proposed);
-    if (size.cols !== view.cols || size.rows !== view.rows) {
-      connection.peer.send({ type: 'resize', size });
-    }
+    // The connection sends each size once, after the size stayed the same for a short time.
+    connection.resize(terminalSize(proposed));
   }
 }

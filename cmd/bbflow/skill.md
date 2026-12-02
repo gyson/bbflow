@@ -89,6 +89,7 @@ One row for each terminal of a session. Sort by `started` to get the terminal or
 | `ended` | End time, or empty text while the terminal is live. |
 | `pid` | Process ID of the shell. Do not send signals to it. |
 | `detail` | Failure or interruption detail. It can be empty. |
+| `row_log` | `1` when `terminal_rows` has the complete rows of the terminal. `0` for a live terminal, and for an ended terminal that the server did not read yet. |
 
 ### `events`
 
@@ -131,6 +132,21 @@ before the `quiet` column have `0`.
 
 The session list orders sessions by their latest `start`, `run`, `input`, `output`, or
 `notice` event with `quiet` 0. The Pinned group orders by `pinned_at` instead.
+
+### `terminal_rows`
+
+The row log: the text rows that a terminal showed, without styles. It is derived from
+the `output` events. A row enters the table when it leaves the screen of its terminal.
+Thus a status line or a progress bar that an application draws again is not in the
+table many times. The end of a terminal adds the rows that its screen still shows.
+
+| Column | Meaning |
+| --- | --- |
+| `run_id` | Terminal of the row. See `runs`. |
+| `row` | Row number in the terminal. It increases from the oldest row. Numbers can have gaps. |
+| `wrapped` | `1` when the row continues the row before it, because the terminal wrapped a long line. Join such rows without a line break. |
+| `text` | Text of the row. |
+| `seq` | Sequence of the `output` event that moved the row out of the screen. `events.created` of that event gives the time. |
 
 ### `projects`
 
@@ -200,14 +216,22 @@ List the terminals of your session, oldest first:
 bbflow query "SELECT id,status,started,ended,detail FROM runs WHERE session_id='$BBFLOW_SESSION' ORDER BY started"
 ```
 
-Read the newest output of your session. The rows are newest first:
+Read the rows that one terminal showed, in parts. Replace `RUN_ID`. For the next part,
+replace `-1` with the last `row` of the previous part:
+
+```sh
+bbflow query "SELECT row,wrapped,text FROM terminal_rows WHERE run_id='RUN_ID' AND row>-1 ORDER BY row LIMIT 500"
+```
+
+Read the newest output of your session. The rows are newest first. A live terminal has
+its newest rows only here, because its screen still shows them:
 
 ```sh
 bbflow query "SELECT seq,run_id,created,text FROM events WHERE session_id='$BBFLOW_SESSION' AND kind='output' AND text<>'' ORDER BY seq DESC LIMIT 100"
 ```
 
-Read the output of one terminal in parts. Replace `RUN_ID`. For the next part, replace
-`0` with the last `seq` of the previous part:
+Read the original output of one terminal in parts. Replace `RUN_ID`. For the next part,
+replace `0` with the last `seq` of the previous part:
 
 ```sh
 bbflow query "SELECT seq,created,text FROM events WHERE run_id='RUN_ID' AND kind='output' AND text<>'' AND seq>0 ORDER BY seq LIMIT 500"
@@ -225,7 +249,15 @@ Read the messages that the user sent through the message editor of your session:
 bbflow query "SELECT seq,created,CAST(data AS TEXT)->>'text' AS message FROM events WHERE session_id='$BBFLOW_SESSION' AND kind='draft' AND CAST(data AS TEXT)->>'pending'=1 ORDER BY seq"
 ```
 
-Search the output of all sessions for a word. Replace `WORD`:
+Search the rows of all sessions for a word. Replace `WORD`. To read the rows around a
+result, use its `run_id` and `row` in the query for one terminal above:
+
+```sh
+bbflow query "SELECT t.run_id,t.row,r.session_id,s.title,t.text FROM terminal_rows t JOIN runs r ON r.id=t.run_id JOIN sessions s ON s.id=r.session_id WHERE t.text LIKE '%WORD%' ORDER BY t.seq DESC LIMIT 50"
+```
+
+Search the original output of all sessions for a word. Use this for text that
+`terminal_rows` does not have:
 
 ```sh
 bbflow query "SELECT e.seq,e.session_id,s.title,e.created,e.text FROM events e JOIN sessions s ON s.id=e.session_id WHERE e.kind='output' AND e.text LIKE '%WORD%' ORDER BY e.seq DESC LIMIT 50"
@@ -246,6 +278,11 @@ bbflow query "SELECT id,title,created,archived FROM sessions WHERE workspace='PA
 
 ## Limits
 
+- `terminal_rows` has the last text of each row. It does not have text that an
+  application erased or wrote over before the row left the screen. It does not have the
+  rows that the screen of a live terminal still shows. It has no rows for a terminal
+  with `row_log` 0. An application that erases the scrollback of its terminal also
+  removes the earlier rows of that terminal.
 - `text` of an `output` event is not a screen copy or a chat transcript. Screen redraws
   can repeat text. Cursor movement can remove spaces.
 - One `output` event holds one chunk of bytes. `LIKE` matches inside one chunk, so it
