@@ -28,7 +28,7 @@ The Web client section has these features:
 
 | Feature | Contents |
 | --- | --- |
-| [Page and connection](#page-and-connection) | The page URL, the server check, the favicon, and the home screen icon. |
+| [Page and connection](#page-and-connection) | The page URL, the server check, the shared connection, the favicon, and the home screen icon. |
 | [Page messages](#page-messages) | The place of each warning and error. |
 | [Mobile layout](#mobile-layout) | The layout of a very narrow window: the sidebar drawer, the short toolbar, the message editor, the file list, and the on-screen keyboard. |
 | [Sidebar](#sidebar) | Projects, session groups, width, search, refresh, and stops from the row menu. |
@@ -513,7 +513,8 @@ and the Host and Origin policy.
 
 Shutdown closes HTTP connections and waits for upgraded handlers and agent cleanup
 before releasing the archive. An upgraded peer that sends no request can delay shutdown
-until its five-second request timeout.
+until its five-second request timeout. A shared connection closes at shutdown after its
+running calls end.
 
 ### Loopback address
 
@@ -767,6 +768,25 @@ requires a reload using its current URL. A content security policy restricts scr
 and network access to the origin of the page and blocks framing. Terminal libraries are
 served locally. See [browser access](PROTOCOL.md#browser-access) for the Host, Origin,
 and caching rules.
+
+The calls of a tab share one WebSocket connection. See
+[Shared connection](PROTOCOL.md#shared-connection). A browser delays each new
+connection while other connections to the same server open. One connection avoids this
+delay for a burst of calls, such as the reads of Home.
+
+- The tab opens the shared connection at its first call. After a loss, the next call
+  opens a new one.
+- A lost connection fails each call that waits for a reply. The tab does not send a
+  call again.
+- While calls wait, the tab sends a ping every 5 seconds. After a call or a ping, a
+  connection without a message for 10 seconds counts as lost. This limit is below the
+  response limit of a call, so a silent connection ends before its calls time out one
+  by one. A canceled call expects no reply, but a ping always expects one.
+- A call without a reply fails at its response limit, which is 12 seconds for most
+  operations. The tab then sends a cancel for it. A canceled search sends a cancel too.
+- A terminal, a side terminal, the status watch, and a draft watch each keep a
+  connection of their own. A file view and an upload also use a connection of their
+  own, because their messages can be large.
 
 ### Page messages
 
@@ -2318,8 +2338,9 @@ no history.
   when it loads. A read or a save of the settings in the tab, in Settings or in the
   dialog, shows or hides **Usage** again. If the read at load fails, **Usage** stays
   hidden until a reload or until Settings opens.
-- Each read has its own connection, so its reply can come after the reply of a newer
-  read or save. A reply with an older settings revision does not change **Usage**.
+- The server runs the calls of a tab at the same time, so a reply can come after the
+  reply of a newer read or save. A reply with an older settings revision does not change
+  **Usage**.
 - A close of the dialog moves the focus to **Usage**. If the dialog hid **Usage**, the
   close moves the focus to **Settings**. If the sidebar is hidden, the close moves the
   focus to the sidebar button of the toolbar. ⌘B or a narrow window can hide the
@@ -3765,8 +3786,8 @@ the primary key of the row log. It reads the terminal number and the start event
 for a terminal with a result.
 
 Changing the query or scope, closing the dialog, or selecting another result cancels
-obsolete requests. The client closes their WebSockets. The server cancels their SQLite
-work on disconnect and stops its disconnect reader after a reply.
+obsolete requests. The client sends a cancel for each one on the shared connection. The
+server cancels their SQLite work at the cancel or at a disconnect.
 
 #### Display of results
 
@@ -5123,6 +5144,30 @@ errors. The temporary server and shell exited after validation.
   either of two views moves the real PTY size to that view.
 - Two draft watches on a real server receive each save and a pending send, and a stale
   save gets the latest draft back.
+- Server fixtures check the [shared connection](PROTOCOL.md#shared-connection). Each
+  reply has the ID of its call, and `ping` gets `pong`. A stream operation, a nested
+  `calls`, and an unknown operation get an error with the ID. A request without an ID
+  closes the connection. So does an ID that is not larger than the ID before it: the
+  same ID at once after its reply, a smaller ID, a leading zero, zero, and a word. A
+  failed write of a reply closes the connection. A result above 16 MiB gets an error,
+  and the connection stays usable. A panic of an operation gets an error with the ID,
+  the log gets its stack, and the server and the connection continue. A slow usage
+  check does not delay a later call. A cancel ends
+  the process of that check without a reply, and the connection stays open. A close of
+  the connection ends the process too. A server stop closes an idle shared connection at
+  once. During a server stop with a running call, a new call gets `server is stopping`.
+  The running call still sends its reply, and then the connection closes. A remote save that changes the login gets its reply, and then its shared
+  connection and another remote connection close.
+- Web fixtures check the client of the shared connection. Calls before the greeting
+  wait, and then follow the `calls` request. Replies in any order settle their calls,
+  and an error reply rejects only its call. A cancel sends `cancel`, and a call canceled
+  before the greeting is never sent. A lost connection fails the pending calls without
+  a resend, and the next call opens a new connection. A restarted server fails each
+  waiting call with the restart message. A call times out alone while the server
+  answers pings. A connection that sends nothing for 10 seconds after a call or a ping
+  counts as lost, also after the last call timed out. The next call then opens a new
+  connection and does not send the failed call again. A canceled call without a ping
+  leaves the connection open. A file view and an upload use connections of their own.
 
 Earlier browser checks with synthetic terminals verified creation, direct input,
 multiline composition, file selection, and clipboard images. They also verified saved
@@ -5377,6 +5422,14 @@ at window widths of 1200, 1600, and 1920 pixels.
   Home kept its four live sessions, without idle times.
 - A browser check with a new instance showed the text without a project. **＋ Project**
   on Home opened the Add project dialog.
+- Headless Chrome 158 used a demo instance with 16 live sessions. A script created a
+  draft and clicked **Archive** in the toolbar. The archive and the return to Home sent
+  61 calls on the shared connection and opened no connection. The buttons were off for
+  22 to 44 milliseconds in four runs. The longest time between two frames was 17
+  milliseconds in each run. A session page then opened one
+  shared connection, its terminal, the status watch, the draft watch, and one
+  connection for each file view. The page had no errors. The check did not use Safari
+  or remote access.
 - A browser check at a width of 390 pixels blocked `/client-config`. Home showed the
   failed connection, for the address of Home and for the address of a session. A
   second check stopped the server of a demo instance while Home showed. In 16 seconds,

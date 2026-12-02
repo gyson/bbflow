@@ -13,7 +13,7 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-const Version = "bbflow/51"
+const Version = "bbflow/52"
 const Path = "/ws"
 const maxMessage = 16 << 20
 
@@ -431,7 +431,8 @@ type ServerInfo struct {
 // Type needs. Input bytes and rendered frames use base64 in JSON. Statuses holds running
 // or idle for each session that has a live terminal. In a statuses message, Revision
 // counts session title changes, and Release has the release check state. Run
-// identifies the run that an exit message is about.
+// identifies the run that an exit message is about. ID identifies the input of an
+// input-ack, or a call on a shared connection.
 type Message struct {
 	Type     string            `json:"type"`
 	Revision int64             `json:"revision,omitempty"`

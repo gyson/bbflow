@@ -10,7 +10,7 @@ each operation, and each stream. See [COMMANDS.md](COMMANDS.md) for user command
 | Section | Contents |
 | --- | --- |
 | [Transport](#transport) | The endpoint, the message format, and the protocol version. |
-| [Connections and requests](#connections-and-requests) | The greeting, its verification, shutdown, the request message, and replies. |
+| [Connections and requests](#connections-and-requests) | The greeting, its verification, shutdown, the request message, replies, and the shared connection. |
 | [Operations](#operations) | Each operation, with its request fields and its reply. |
 | [Sessions and projects](#sessions-and-projects) | New sessions, session fields, projects, the session list, archive, stop, and pins. |
 | [Recorded-output search](#recorded-output-search) | `history-search` and `history-context`. |
@@ -27,8 +27,9 @@ each operation, and each stream. See [COMMANDS.md](COMMANDS.md) for user command
 
 ## Transport
 
-Each operation uses one WebSocket connection to a loopback port. Each message is one
-JSON object in a text message. Session operations, queries, and health checks need the
+Each operation uses a WebSocket connection to a loopback port. An operation can have a
+connection of its own, or it can share a connection with other calls. Each message is
+one JSON object in a text message. Session operations, queries, and health checks need the
 same protocol version in the server and the client. Shutdown is the exception. It uses
 the version that the verified server advertises, so a client can stop a server with
 another protocol version.
@@ -57,7 +58,7 @@ codes.
 ### Protocol version
 
 This is an early development protocol. The server greeting and first request verify
-version `bbflow/51`. The protocol needs no WebSocket subprotocol header. Session
+version `bbflow/52`. The protocol needs no WebSocket subprotocol header. Session
 operations and health checks reject unsupported versions. Shutdown uses the verified
 server's advertised version, so `server restart` can replace a server after a session
 protocol change. This requires the same greeting and shutdown envelope.
@@ -69,10 +70,12 @@ and [Protocol versions](#protocol-versions).
 
 ## Connections and requests
 
-Open one connection per operation. The server sends a greeting first. The client
-verifies the greeting, and then sends one request. A health check is the exception. It
-verifies the greeting and closes the connection without a request. Most operations send
-one reply and close the connection. Some operations keep a stream open.
+Open one connection for each operation, or open one
+[shared connection](#shared-connection) for many calls. The server sends a greeting
+first. The client verifies the greeting, and then sends one request. A health check is
+the exception. It verifies the greeting and closes the connection without a request.
+Most operations send one reply and close the connection. Some operations keep a stream
+open. The `calls` request keeps the connection open for more requests.
 
 ### Greeting
 
@@ -82,7 +85,7 @@ The server immediately sends a greeting:
 {
   "type": "server",
   "server": {
-    "protocol": "bbflow/51",
+    "protocol": "bbflow/52",
     "instance": "random-instance-id",
     "pid": 12345,
     "dataDir": "/Users/example/.bbflow",
@@ -121,7 +124,7 @@ seconds:
 {
   "type": "request",
   "request": {
-    "protocol": "bbflow/51",
+    "protocol": "bbflow/52",
     "operation": "session-list",
     "groups": [""],
     "limit": 10
@@ -136,13 +139,72 @@ storage-report operations.
 ### Replies and retries
 
 Ordinary operations send one reply, then close the connection. Replies use
-`{"type":"result","result":...}` or `{"type":"error","error":"..."}`. RPC requests have
-no IDs, connection multiplexing, or automatic retries. Each project-draft request
-creates a new draft.
+`{"type":"result","result":...}` or `{"type":"error","error":"..."}`. A request on a
+connection of its own has no ID. A call on a shared connection has an ID. No request has
+automatic retries. Each project-draft request creates a new draft.
 
 After a lost reply, inspect session-list before creating another. Reopen existing drafts
 by ID through session-config. After an uncertain result, inspect session-config and
 reattach. Never repeat session-start.
+
+### Shared connection
+
+A shared connection carries many calls at the same time. A browser delays each new
+WebSocket connection while other connections to the same server open. Thus a burst of
+calls on connections of their own can wait for seconds. The web UI sends its calls on
+one shared connection. To open one:
+
+1. Verify the greeting.
+2. Send the `calls` request. It has only the `protocol` and `operation` fields.
+3. Send each call as a `request` message with an `id`:
+
+   ```json
+   {"type": "request", "id": "7", "request": {"operation": "session-list", "groups": [""], "limit": 10}}
+   ```
+
+4. Match each reply to its call by the `id`:
+
+   ```json
+   {"type": "result", "id": "7", "result": {"sessions": [], "more": []}}
+   ```
+
+The connection follows these rules:
+
+- An `id` is a decimal number from 1 to 18446744073709551615, without leading zeros.
+  Give each call a larger `id` than the call before it on the same connection. Thus an
+  `id` never returns, also after its reply.
+- A call needs no `protocol` field. The `calls` request gives the version of the
+  connection.
+- The server runs the calls at the same time. The replies can come in any order.
+- An `error` with an `id` is the reply of that call. An `error` without an `id` rejects
+  the `calls` request, for example for another protocol version. The server then closes
+  the connection.
+- To cancel a call, send `{"type": "cancel", "id": "7"}`. A cancel stops each operation
+  that a disconnect stops. A canceled read sends no reply. Another operation continues
+  and can still reply.
+- To check the connection, send `{"type": "ping"}`. The server answers
+  `{"type": "pong"}`.
+- A stream needs a connection of its own. A call of `session-start`, `session-resume`,
+  `session-continue`, `side-terminal-open`, `side-terminal-resume`, `status-watch`,
+  `composer-watch`, or `calls` gets an `error` that tells this.
+- The server closes the connection after a message of another type. It also closes it
+  after a `request` without a `request`, and after an `id` that is not larger than the
+  `id` before it.
+- A result above 16 MiB gets the error `the result exceeds 16 MiB` in its place. The
+  connection stays open. An operation that fails with an internal error, such as a
+  panic of the server, gets an `error` with its `id` too. The server log then has the
+  details. After a failed write of a reply, the socket cannot send a later
+  reply. Thus the server closes the connection.
+- A closed connection cancels each running call. A call without a reply has an
+  uncertain result. Do not send it again automatically.
+- At server stop, a new call gets the error `server is stopping`. The server closes the
+  connection after the running calls end.
+- A change of remote access closes a remote shared connection, as it closes the other
+  [remote connections](#remote-host).
+
+Send an operation with a large message on a connection of its own. On a shared
+connection, a large message delays the replies of the other calls. The web UI sends
+`workspace-file` and `composer-attach` on connections of their own.
 
 ## Operations
 
@@ -154,6 +216,7 @@ replies.
 
 | Operation | Additional request fields | Reply |
 | --- | --- | --- |
+| `calls` | None | No reply. The connection becomes a [shared connection](#shared-connection). |
 | `stop` | `instance`, from the verified greeting | `result`, containing `stopping`. The server then shuts down. |
 | `update-check` | None | `result`, containing `checking`. The server starts a [release check](SPEC.md#release-check) at once, also while the daily check setting is off. A running check answers the request. The status watch sends the result. A build that cannot update rejects it. |
 | `update-start` | `version` and `revision`, the `available` version and the `revision` of the [release offer](#release-check-state) that the user confirmed | `result`, containing `updating`. The server installs the release in the background and then restarts, which ends all live sessions. It rejects another version, an earlier revision, and a second update. |
@@ -787,7 +850,8 @@ current revision.
   server saves it in lower case. remoteLogin has at most 254 printable ASCII characters,
   without spaces. A save with another value fails. A save that changes remoteOn or
   either value closes the open connections of remote requests before its reply. Only
-  the connection of the save stays open for its reply. See [Remote host](#remote-host).
+  the connection of the save stays open for its reply. A remote connection of the save
+  closes after the reply, also a shared connection. See [Remote host](#remote-host).
 - prompts is the list of [saved prompts](SPEC.md#saved-prompts). Each prompt has `id`,
   `name`, `text`, and `group`. `group` is the ID of a group of promptGroups, or empty
   for the top level of the ＋ menu of the message editor. Inside the top level and
@@ -1384,13 +1448,13 @@ const socket = new WebSocket(`ws://${location.host}/ws`);
 socket.onmessage = event => {
   const message = JSON.parse(event.data);
   if (message.type === "server") {
-    if (message.server.protocol !== "bbflow/51") {
+    if (message.server.protocol !== "bbflow/52") {
       socket.close();
       throw new Error("Unsupported bbflow protocol");
     }
     socket.send(JSON.stringify({
       type: "request",
-      request: { protocol: "bbflow/51", operation: "session-list", groups: [""], limit: 10 }
+      request: { protocol: "bbflow/52", operation: "session-list", groups: [""], limit: 10 }
     }));
   } else {
     console.log(message);
@@ -1551,6 +1615,12 @@ versions.
   and the `before` and `after` of a context request count rows. SQLite format 25 adds
   the `terminal_rows` table and the `runs.row_log` column, and it removes the
   `events_output_run` index.
+- Protocol 52 adds the [shared connection](#shared-connection). The `calls` request
+  keeps a connection open for many calls. Each call and its reply have an `id`, a
+  number that is larger for each call.
+  `cancel` cancels one call, and `ping` gets `pong`. The web UI sends its calls on one
+  shared connection, except `workspace-file` and `composer-attach`. No other operation
+  changes.
 
 ## Source files
 

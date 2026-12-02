@@ -1,7 +1,8 @@
 import { replaces, restartedMessage, serverReplaced } from './restart.js';
 
-// The browser and Go CLI use the same protocol. Each connection carries one request.
-export const VERSION = 'bbflow/51';
+// The browser and Go CLI use the same protocol. A stream uses a connection of its own.
+// The other calls of a page share one connection. See SharedCalls.
+export const VERSION = 'bbflow/52';
 
 // After a lost connection, a view tries again with increasing delays up to this limit.
 // A short limit lets open tabs find a restarted server soon.
@@ -280,8 +281,9 @@ export type ServerMessage =
   // revision counts session title changes since the server started. release has the
   // release check state of the server.
   | { type: 'statuses'; statuses?: Record<string, string>; revision?: number; release?: Release }
-  | { type: 'result'; result: unknown }
-  | { type: 'error'; error: string };
+  // id names the call of a reply on the shared connection.
+  | { type: 'result'; result: unknown; id?: string }
+  | { type: 'error'; error: string; id?: string };
 
 export type Control =
   | { type: 'input'; data: string; id?: string; report?: true }
@@ -345,6 +347,26 @@ export const responseLimit = (request: Request) => {
   return 12000;
 };
 
+// An HTTPS page cannot open ws://. Remote access through an HTTPS proxy uses wss://.
+function socketURL(host: string): string {
+  return `${globalThis.location?.protocol === 'https:' ? 'wss' : 'ws'}://${host}/ws`;
+}
+
+// Check the greeting of a connection against the server of the page. Another instance
+// of the same directory and port is a restart of the server.
+function checkGreeting(server: ServerInfo, message: ServerMessage): void {
+  const info = message.type === 'server' ? message.server : undefined;
+  if (message.type !== 'server' || !info || info.protocol !== VERSION ||
+      info.protocol !== server.protocol || info.instance !== server.instance ||
+      info.dataDir !== server.dataDir || info.port !== server.port) {
+    if (message.type === 'server' && replaces(server, info)) {
+      serverReplaced();
+      throw new Error(restartedMessage);
+    }
+    throw new Error('The server changed or uses a different protocol. Reload this page.');
+  }
+}
+
 export class Peer {
   readonly socket: Socket;
   active = false;
@@ -364,9 +386,7 @@ export class Peer {
     Socket: SocketConstructor = WebSocket,
     host = location.host,
   ) {
-    // An HTTPS page cannot open ws://. Remote access through an HTTPS proxy uses wss://.
-    const scheme = globalThis.location?.protocol === 'https:' ? 'wss' : 'ws';
-    this.socket = new Socket(`${scheme}://${host}/ws`);
+    this.socket = new Socket(socketURL(host));
     const limit = responseLimit(request);
     this.timer = setTimeout(() => this.fail('Server response timed out.', true), limit);
     this.heartbeat = setInterval(() => {
@@ -381,16 +401,7 @@ export class Peer {
       try {
         const message = JSON.parse(event.data) as ServerMessage;
         if (!this.greeted) {
-          const info = message.type === 'server' ? message.server : undefined;
-          if (message.type !== 'server' || !info || info.protocol !== VERSION ||
-              info.protocol !== server.protocol || info.instance !== server.instance ||
-              info.dataDir !== server.dataDir || info.port !== server.port) {
-            if (message.type === 'server' && replaces(server, info)) {
-              serverReplaced();
-              throw new Error(restartedMessage);
-            }
-            throw new Error('The server changed or uses a different protocol. Reload this page.');
-          }
+          checkGreeting(server, message);
           this.greeted = true;
           this.socket.send(JSON.stringify({ type: 'request', request: { ...request, protocol: VERSION } }));
           return;
@@ -519,7 +530,28 @@ export function call(server: ServerInfo, request: FileRequest, signal?: AbortSig
 export function call(server: ServerInfo, request: OpenRequest): Promise<{ opened: boolean }>;
 export function call(server: ServerInfo, request: RevealRequest): Promise<{ revealed: boolean }>;
 export function call(server: ServerInfo, request: RPCRequest, signal?: AbortSignal): Promise<unknown> {
-  if (signal?.aborted) return Promise.reject(new DOMException('Request canceled.', 'AbortError'));
+  if (ownConnection.has(request.operation)) return separateCall(server, request, signal);
+  if (!shared || !sameServer(shared.server, server)) {
+    shared?.close();
+    shared = new SharedCalls(server);
+  }
+  return shared.call(request, signal);
+}
+
+// A file view and an upload carry a large message. On the shared connection, such a
+// message would delay the replies of the other calls. Thus each uses a connection of its
+// own.
+const ownConnection = new Set<string>(['workspace-file', 'composer-attach']);
+
+let shared: SharedCalls | undefined;
+
+const sameServer = (a: ServerInfo, b: ServerInfo) =>
+  a.protocol === b.protocol && a.instance === b.instance && a.dataDir === b.dataDir && a.port === b.port;
+
+const canceled = () => new DOMException('Request canceled.', 'AbortError');
+
+function separateCall(server: ServerInfo, request: RPCRequest, signal?: AbortSignal): Promise<unknown> {
+  if (signal?.aborted) return Promise.reject(canceled());
   return new Promise<unknown>((resolve, reject) => {
     const cleanup = () => signal?.removeEventListener('abort', abort);
     const peer = new Peer(server, request, {
@@ -535,8 +567,158 @@ export function call(server: ServerInfo, request: RPCRequest, signal?: AbortSign
     const abort = () => {
       cleanup();
       peer.close();
-      reject(new DOMException('Request canceled.', 'AbortError'));
+      reject(canceled());
     };
     signal?.addEventListener('abort', abort, { once: true });
   });
+}
+
+// The time that a tab waits for a message from the server, after it sends a call or a
+// ping. Without a message, the shared connection counts as lost. The server answers each
+// ping at once, and the tab sends one every five seconds while calls wait. The limit is
+// below the response limit of a call, so a silent connection ends before the calls on it
+// time out one by one.
+export const quietLimit = 10000;
+
+interface PendingCall { resolve(result: unknown): void; reject(error: Error): void; done(): void }
+
+// SharedCalls sends the calls of a page on one connection. A browser delays each new
+// connection while other connections to the same server open. Thus a burst of calls on
+// connections of their own can wait for seconds. Each call has an ID, a number larger
+// than the ID of the call before it, and its reply has the same ID. The server runs the
+// calls at the same time. A lost connection fails each pending call, and the calls are
+// not sent again. The next call opens a new connection.
+export class SharedCalls {
+  private socket: Socket | null = null;
+  private greeted = false;
+  // The requests that wait for the greeting.
+  private waiting: { id: string; text: string }[] = [];
+  private readonly pending = new Map<string, PendingCall>();
+  private ids = 0;
+  private heartbeat: ReturnType<typeof setInterval> | undefined;
+  // Runs while the tab waits for a message from the server. Any message stops it.
+  private quiet: ReturnType<typeof setTimeout> | undefined;
+  // True from a ping to the next message from the server.
+  private pinged = false;
+
+  constructor(readonly server: ServerInfo, private readonly Socket?: SocketConstructor, private readonly host?: string) {}
+
+  call(request: RPCRequest, signal?: AbortSignal): Promise<unknown> {
+    if (signal?.aborted) return Promise.reject(canceled());
+    return new Promise<unknown>((resolve, reject) => {
+      const id = String(++this.ids);
+      const abort = () => this.cancel(id, canceled());
+      const timer = setTimeout(() => this.cancel(id, new ConnectionError('Server response timed out.', true)), responseLimit(request));
+      signal?.addEventListener('abort', abort, { once: true });
+      if (!this.pending.size) this.heartbeat = setInterval(() => this.beat(), 5000);
+      this.pending.set(id, { resolve, reject, done: () => { clearTimeout(timer); signal?.removeEventListener('abort', abort); } });
+      const text = JSON.stringify({ type: 'request', id, request });
+      if (this.socket && this.greeted) this.socket.send(text);
+      else {
+        this.waiting.push({ id, text });
+        if (!this.socket) this.open();
+      }
+      this.expect();
+    });
+  }
+
+  // close ends the connection. Its pending calls fail.
+  close(): void {
+    this.fail(new ConnectionError('The connection closed. Work may still be running.', true));
+  }
+
+  private open(): void {
+    const socket = this.socket = new (this.Socket ?? WebSocket)(socketURL(this.host ?? location.host));
+    this.greeted = false;
+    socket.onmessage = event => {
+      if (socket !== this.socket) return;
+      clearTimeout(this.quiet);
+      this.quiet = undefined;
+      this.pinged = false;
+      let message: ServerMessage;
+      try {
+        message = JSON.parse(event.data) as ServerMessage;
+        if (!this.greeted) checkGreeting(this.server, message);
+      } catch (error) {
+        this.fail(new ConnectionError(errorMessage(error)));
+        return;
+      }
+      if (!this.greeted) {
+        this.greeted = true;
+        socket.send(JSON.stringify({ type: 'request', request: { operation: 'calls', protocol: VERSION } }));
+        for (const { text } of this.waiting.splice(0)) socket.send(text);
+        if (this.pending.size) this.expect();
+        return;
+      }
+      if (message.type !== 'result' && message.type !== 'error') return;
+      // An error without an ID ends the connection, for example a rejected protocol.
+      if (!message.id) {
+        this.fail(new ConnectionError(message.type === 'error' ? message.error : 'The server sent a reply without a call.', false, true));
+        return;
+      }
+      // A canceled call can still get its reply.
+      const call = this.pending.get(message.id);
+      if (!call) return;
+      this.settled(message.id, call);
+      if (message.type === 'result') call.resolve(message.result);
+      else call.reject(new ConnectionError(message.error || 'Request failed.', false, true));
+    };
+    socket.onerror = () => { if (socket === this.socket) this.fail(new ConnectionError('Connection failed.', true)); };
+    socket.onclose = () => { if (socket === this.socket) this.fail(new ConnectionError('Connection lost. Work may still be running.', true)); };
+  }
+
+  // Stop the wait for one call. The server stops a read when it gets the cancel. A
+  // request that waits for the greeting is not sent.
+  private cancel(id: string, error: Error): void {
+    const call = this.pending.get(id);
+    if (!call) return;
+    this.settled(id, call);
+    call.reject(error);
+    if (this.socket && this.greeted) this.socket.send(JSON.stringify({ type: 'cancel', id }));
+    else this.waiting = this.waiting.filter(item => item.id !== id);
+  }
+
+  // While calls wait, ping the server every five seconds. A slow call thus keeps a
+  // responsive connection.
+  private beat(): void {
+    if (!this.socket || !this.greeted) return;
+    this.socket.send(JSON.stringify({ type: 'ping' }));
+    this.pinged = true;
+    this.expect();
+  }
+
+  // Wait for a message from the server. Without one within the quiet limit, the
+  // connection counts as lost, and the next call opens a new one.
+  private expect(): void {
+    this.quiet ??= setTimeout(() => this.fail(new ConnectionError('Connection timed out. Work may still be running.', true)), quietLimit);
+  }
+
+  // A canceled read sends no reply, but each ping gets one. Thus the tab expects no
+  // message when no call waits and no ping waits for its answer.
+  private settled(id: string, call: PendingCall): void {
+    this.pending.delete(id);
+    call.done();
+    if (this.pending.size) return;
+    clearInterval(this.heartbeat);
+    if (this.pinged) return;
+    clearTimeout(this.quiet);
+    this.quiet = undefined;
+  }
+
+  // End the connection, and fail each pending call.
+  private fail(error: Error): void {
+    const socket = this.socket;
+    this.socket = null;
+    this.greeted = false;
+    this.waiting = [];
+    clearTimeout(this.quiet);
+    this.quiet = undefined;
+    this.pinged = false;
+    socket?.close();
+    const calls = [...this.pending];
+    for (const [id, call] of calls) {
+      this.settled(id, call);
+      call.reject(error);
+    }
+  }
 }

@@ -41,30 +41,34 @@ async function fixture(t, writeInput) {
     constructor() { sockets.push(this); queueMicrotask(() => this.onmessage({ data: JSON.stringify({ type: 'server', server }) })); }
     reply(message) { queueMicrotask(() => { if (this.readyState === 1) this.onmessage({ data: JSON.stringify(message) }); }); }
     send(text) {
-      const { request } = JSON.parse(text);
+      const { id, request } = JSON.parse(text);
       if (!request) return;
+      if (request.operation === 'calls') {
+        this.shared = true;
+        return;
+      }
       this.operation = request.operation;
       const empty = { revision, text: '', attachments: [], pending: false };
       if (request.operation === 'composer-watch') this.reply({ type: 'draft', session: request.session, composer: { draft: empty, attachments: [] } });
       if (request.operation === 'composer-attach') {
-        this.reply({ type: 'result', result: { id: `file-${request.upload.name}`, name: request.upload.name, path: `/fixture/${request.upload.name}` } });
+        this.reply({ type: 'result', id, result: { id: `file-${request.upload.name}`, name: request.upload.name, path: `/fixture/${request.upload.name}` } });
       }
       if (request.operation !== 'composer-draft') return;
       const save = () => {
         if (failure) {
-          this.reply({ type: 'error', error: failure });
+          this.reply({ type: 'error', id, error: failure });
           failure = '';
           return;
         }
         if (rejection) {
-          this.reply({ type: 'result', result: { ...rejection, rejected: true } });
+          this.reply({ type: 'result', id, result: { ...rejection, rejected: true } });
           revision = rejection.draft.revision;
           rejection = null;
           return;
         }
         const draft = { ...request.draft, revision: ++revision };
         saved.push(draft);
-        this.reply({ type: 'result', result: { draft, attachments: [] } });
+        this.reply({ type: 'result', id, result: { draft, attachments: [] } });
       };
       if (gate) gate.push(save);
       else save();
@@ -97,8 +101,10 @@ async function fixture(t, writeInput) {
     };
   };
   await composer.select('one');
-  // Close the draft watch, so that the test process can end.
+  // Close the draft watch, so that the test process can end. The next test gets a new
+  // shared connection.
   t.after(() => composer.select(''));
+  t.after(() => { for (const socket of sockets) if (socket.shared) socket.onclose(); });
   composer.controls(false, true);
   const send = async text => {
     nodes['composer-text'].value = text;

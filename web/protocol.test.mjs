@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { call, Peer, VERSION, encodeBytes, decodeBytes, responseLimit, modelListLimit, titleTestLimit } from './dist/protocol.js';
+import { call, Peer, SharedCalls, VERSION, encodeBytes, decodeBytes, responseLimit, modelListLimit, quietLimit, titleTestLimit } from './dist/protocol.js';
 import { composeInput, sendShortcut } from './dist/composer.js';
 
 class Socket {
@@ -168,21 +168,214 @@ test('read-only history acknowledges rendered frames without allowing input', ()
   peer.close();
 });
 
-test('canceling a history RPC closes its socket and rejects the pending request', async () => {
+// Open a shared connection and answer its greeting. Return the socket.
+function greet(calls, sockets) {
+  const socket = sockets.at(-1);
+  socket.receive({ type: 'server', server });
+  return socket;
+}
+
+function sharedCalls() {
+  const sockets = [];
+  class Recording extends Socket { constructor() { super(); sockets.push(this); } }
+  return { calls: new SharedCalls(server, Recording, 'localhost:1234'), sockets };
+}
+
+test('calls share one connection, and each reply settles the call with its ID', async () => {
+  const { calls, sockets } = sharedCalls();
+  const first = calls.call({ operation: 'session-list', groups: [''] });
+  const second = calls.call({ operation: 'settings-get' });
+  assert.equal(sockets.length, 1);
+  // The requests wait for the greeting. Then the connection becomes a shared connection.
+  assert.equal(sockets[0].sent.length, 0);
+  const socket = greet(calls, sockets);
+  assert.deepEqual(socket.sent, [
+    { type: 'request', request: { operation: 'calls', protocol: VERSION } },
+    { type: 'request', id: '1', request: { operation: 'session-list', groups: [''] } },
+    { type: 'request', id: '2', request: { operation: 'settings-get' } },
+  ]);
+  const third = calls.call({ operation: 'project-list' });
+  assert.deepEqual(socket.sent.at(-1), { type: 'request', id: '3', request: { operation: 'project-list' } });
+  // The server runs the calls at the same time, so the replies come in any order.
+  socket.receive({ type: 'result', id: '3', result: ['project'] });
+  socket.receive({ type: 'error', id: '2', error: 'invalid value' });
+  socket.receive({ type: 'result', id: '1', result: { sessions: [] } });
+  assert.deepEqual(await third, ['project']);
+  assert.deepEqual(await first, { sessions: [] });
+  await assert.rejects(second, error => error.message === 'invalid value' && error.fromServer && !error.retryable);
+  assert.equal(sockets.length, 1);
+  assert.equal(socket.readyState, 1);
+});
+
+test('a canceled call sends cancel, and the connection stays open for the other calls', async () => {
+  const { calls, sockets } = sharedCalls();
+  const controller = new AbortController();
+  const search = calls.call({ operation: 'history-search', search: { query: 'needle', scope: 'all', matchCase: false } }, controller.signal);
+  const other = calls.call({ operation: 'settings-get' });
+  const socket = greet(calls, sockets);
+  const rejected = assert.rejects(search, { name: 'AbortError' });
+  controller.abort();
+  await rejected;
+  assert.deepEqual(socket.sent.at(-1), { type: 'cancel', id: '1' });
+  // A late reply of the canceled call changes nothing.
+  socket.receive({ type: 'result', id: '1', result: { hits: [] } });
+  socket.receive({ type: 'result', id: '2', result: { revision: 1 } });
+  assert.deepEqual(await other, { revision: 1 });
+  assert.equal(socket.readyState, 1);
+  // A call with a signal that was aborted sends nothing.
+  const sent = socket.sent.length;
+  await assert.rejects(calls.call({ operation: 'history-context', context: {} }, controller.signal), { name: 'AbortError' });
+  assert.equal(socket.sent.length, sent);
+});
+
+test('a call canceled before the greeting is never sent', async () => {
+  const { calls, sockets } = sharedCalls();
+  const controller = new AbortController();
+  const search = calls.call({ operation: 'history-search', search: { query: 'needle', scope: 'all', matchCase: false } }, controller.signal);
+  const list = calls.call({ operation: 'project-list' });
+  controller.abort();
+  await assert.rejects(search, { name: 'AbortError' });
+  const socket = greet(calls, sockets);
+  assert.deepEqual(socket.sent.map(message => message.id ?? message.request.operation), ['calls', '2']);
+  socket.receive({ type: 'result', id: '2', result: [] });
+  assert.deepEqual(await list, []);
+});
+
+test('a lost connection fails the pending calls without sending them again', async () => {
+  const { calls, sockets } = sharedCalls();
+  const pending = [calls.call({ operation: 'settings-get' }), calls.call({ operation: 'session-archive', session: 'one', archived: true })];
+  const socket = greet(calls, sockets);
+  socket.onclose();
+  for (const result of pending) await assert.rejects(result, error => /Connection lost/.test(error.message) && error.retryable && !error.fromServer);
+  // The next call opens a new connection and sends only itself.
+  const next = calls.call({ operation: 'project-list' });
+  assert.equal(sockets.length, 2);
+  const again = greet(calls, sockets);
+  assert.deepEqual(again.sent.slice(1), [{ type: 'request', id: '3', request: { operation: 'project-list' } }]);
+  again.receive({ type: 'result', id: '3', result: [] });
+  assert.deepEqual(await next, []);
+});
+
+test('a restarted server fails each waiting call with the restart message', async () => {
+  const { calls, sockets } = sharedCalls();
+  const pending = [calls.call({ operation: 'settings-get' }), calls.call({ operation: 'project-list' })];
+  sockets[0].receive({ type: 'server', server: { ...server, instance: 'next' } });
+  for (const result of pending) await assert.rejects(result, /bbflow restarted/);
+  assert.equal(sockets[0].sent.length, 0);
+  assert.equal(sockets[0].readyState, 3);
+});
+
+test('an error without an ID ends the shared connection', async () => {
+  const { calls, sockets } = sharedCalls();
+  const pending = calls.call({ operation: 'settings-get' });
+  const socket = greet(calls, sockets);
+  socket.receive({ type: 'error', error: 'unsupported client protocol; rebuild the client and restart the server' });
+  await assert.rejects(pending, error => /unsupported client protocol/.test(error.message) && error.fromServer);
+  assert.equal(socket.readyState, 3);
+});
+
+test('a call times out alone while the server answers pings, and a ping without an answer ends the connection', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
+  const { calls, sockets } = sharedCalls();
+  const title = calls.call({ operation: 'title-test', settings: { titleTool: 'claude' } });
+  const list = calls.call({ operation: 'session-list', groups: [''] });
+  const socket = greet(calls, sockets);
+  const listFailed = assert.rejects(list, /timed out/);
+  // The view sends a ping every five seconds while calls wait, and the server answers.
+  for (let elapsed = 0; elapsed < 15000; elapsed += 5000) {
+    t.mock.timers.tick(5000);
+    assert.deepEqual(socket.sent.at(-1).type === 'cancel' ? socket.sent.at(-2) : socket.sent.at(-1), { type: 'ping' });
+    socket.receive({ type: 'pong' });
+  }
+  await listFailed;
+  assert.ok(socket.sent.some(message => message.type === 'cancel' && message.id === '2'));
+  assert.equal(socket.readyState, 1);
+  // Without an answer, the connection counts as lost at the quiet limit after a ping. The
+  // mock clock runs a timer only in a later tick than the tick that made it.
+  const titleFailed = assert.rejects(title, /Connection timed out/);
+  for (let elapsed = 0; elapsed < quietLimit + 5000; elapsed += 5000) t.mock.timers.tick(5000);
+  await titleFailed;
+  assert.equal(socket.readyState, 3);
+});
+
+test('a silent connection ends within the quiet limit, and the next call opens a new one', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
+  const { calls, sockets } = sharedCalls();
+  // The server greets and then sends nothing. The quiet limit is below the response limit.
+  assert.ok(quietLimit < responseLimit({ operation: 'settings-get' }));
+  const first = calls.call({ operation: 'settings-get' });
+  const socket = greet(calls, sockets);
+  const failed = assert.rejects(first, error => /Connection timed out/.test(error.message) && error.retryable);
+  t.mock.timers.tick(quietLimit);
+  await failed;
+  assert.equal(socket.readyState, 3);
+  // The next call opens a new connection, and the call that failed is not sent again.
+  const second = calls.call({ operation: 'settings-get' });
+  assert.equal(sockets.length, 2);
+  const again = greet(calls, sockets);
+  assert.deepEqual(again.sent.slice(1), [{ type: 'request', id: '2', request: { operation: 'settings-get' } }]);
+  again.receive({ type: 'result', id: '2', result: { revision: 1 } });
+  assert.deepEqual(await second, { revision: 1 });
+});
+
+test('a ping without an answer ends the connection, also after the last call times out', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
+  const { calls, sockets } = sharedCalls();
+  const list = calls.call({ operation: 'session-list', groups: [''] });
+  const socket = greet(calls, sockets);
+  const listFailed = assert.rejects(list, /Server response timed out/);
+  // The server answers the ping of 5 seconds, and not the ping of 10 seconds.
+  t.mock.timers.tick(5000);
+  socket.receive({ type: 'pong' });
+  t.mock.timers.tick(7000);
+  await listFailed;
+  assert.equal(socket.readyState, 1);
+  t.mock.timers.tick(quietLimit);
+  assert.equal(socket.readyState, 3);
+  calls.call({ operation: 'project-list' }).catch(() => {});
+  assert.equal(sockets.length, 2);
+  sockets[1].onclose();
+});
+
+test('a canceled call expects no reply, so the connection stays open', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
+  const { calls, sockets } = sharedCalls();
+  const controller = new AbortController();
+  const search = calls.call({ operation: 'history-search', search: { query: 'needle', scope: 'all', matchCase: false } }, controller.signal);
+  const socket = greet(calls, sockets);
+  const rejected = assert.rejects(search, { name: 'AbortError' });
+  controller.abort();
+  await rejected;
+  t.mock.timers.tick(quietLimit * 3);
+  assert.equal(socket.readyState, 1);
+  assert.equal(socket.sent.filter(message => message.type === 'ping').length, 0);
+});
+
+test('call() shares one connection, and a file view and an upload use their own', async () => {
   const sockets = [];
   const originalSocket = globalThis.WebSocket, originalLocation = globalThis.location;
   globalThis.WebSocket = class extends Socket { constructor() { super(); sockets.push(this); } };
   globalThis.location = { host: 'localhost:1234' };
   try {
-    const controller = new AbortController();
-    const result = call(server, { operation: 'history-search', search: { query: 'needle', scope: 'all', matchCase: false } }, controller.signal);
-    sockets[0].receive({ type: 'server', server });
-    const rejected = assert.rejects(result, { name: 'AbortError' });
-    controller.abort();
-    await rejected;
-    assert.equal(sockets[0].readyState, 3);
-    await assert.rejects(call(server, { operation: 'history-context', context: {} }, controller.signal), { name: 'AbortError' });
-    assert.equal(sockets.length, 1);
+    const list = call(server, { operation: 'session-list', groups: [''] });
+    const config = call(server, { operation: 'session-config', session: 'one' });
+    const file = call(server, { operation: 'workspace-file', session: 'one', diff: { baseline: 'head', path: 'a' } });
+    const upload = call(server, { operation: 'composer-attach', session: 'one', upload: { name: 'a', mediaType: 'text/plain', data: '' } });
+    assert.equal(sockets.length, 3);
+    const [shared, own, attach] = sockets;
+    shared.receive({ type: 'server', server });
+    own.receive({ type: 'server', server });
+    attach.receive({ type: 'server', server });
+    assert.deepEqual(shared.sent.map(message => message.request.operation), ['calls', 'session-list', 'session-config']);
+    assert.deepEqual(own.sent, [{ type: 'request', request: { operation: 'workspace-file', session: 'one', diff: { baseline: 'head', path: 'a' }, protocol: VERSION } }]);
+    shared.receive({ type: 'result', id: '2', result: { id: 'one' } });
+    shared.receive({ type: 'result', id: '1', result: { sessions: [] } });
+    own.receive({ type: 'result', result: { path: 'a' } });
+    attach.receive({ type: 'result', result: { name: 'a' } });
+    assert.deepEqual(await Promise.all([list, config, file, upload]), [{ sessions: [] }, { id: 'one' }, { path: 'a' }, { name: 'a' }]);
+    assert.equal(own.readyState, 3);
+    assert.equal(shared.readyState, 1);
+    shared.onclose();
   } finally {
     globalThis.WebSocket = originalSocket;
     globalThis.location = originalLocation;
