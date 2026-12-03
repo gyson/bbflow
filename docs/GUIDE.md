@@ -30,7 +30,7 @@ Claude Code.
 2. Sign in to the agent in a terminal, as you do without bbflow.
 3. In bbflow, click **Settings** at the bottom of the sidebar.
 4. Find the agent in **Tools**. bbflow has a built-in tool for **Codex**, **Claude
-   Code**, **Antigravity**, and **Code Puppy**. At its first start, bbflow turns on the
+   Code**, and **Antigravity**. At its first start, bbflow turns on the
    tools whose CLI it finds.
 5. To use an agent, turn its switch on. To hide an agent that you do not have, turn
    its switch off. A tool that is off is not a choice for new sessions. **NOT
@@ -52,7 +52,7 @@ command. bbflow submits the command unchanged, so put all options in it. Check t
 command in **New sessions submit**, then click **Add tool**. To keep a tool but hide it
 for a time, turn its switch off.
 
-For the built-in tools of Codex, Claude Code, Antigravity, and Code Puppy, bbflow adds
+For the built-in tools of Codex, Claude Code, and Antigravity, bbflow adds
 the model, the effort, and the permission mode as options at the end of the command.
 bbflow gets the models from the CLI, for example with `agy models`. If the list does not
 have a model, select **Other…** and type its name. After you install a new CLI version,
@@ -62,7 +62,7 @@ click **Refresh list** in the tool editor of Settings.
 each CLI, for example **Approve for me** of Codex or **Accept edits** of Claude Code.
 **New sessions submit** in the tool editor shows the options that bbflow adds. bbflow
 adds only these options. The CLI decides what each mode does. The help of each CLI says that
-**Full Access**, **Bypass Permissions**, **Skip permissions**, and **YOLO on** skip its
+**Full Access**, **Bypass Permissions**, and **Skip permissions** skip its
 approval or confirmation prompts.
 
 To start each new Codex session in **Approve for me**, set **Default permissions** of

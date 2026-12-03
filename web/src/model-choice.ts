@@ -7,7 +7,7 @@ import type { ServerInfo, ToolModels } from './protocol.js';
 
 // typed tells if bbflow adds model options for the type.
 export function typed(type: string): boolean {
-  return type === 'codex' || type === 'claude' || type === 'agy' || type === 'code-puppy';
+  return type === 'codex' || type === 'claude' || type === 'agy';
 }
 
 export function effortName(effort: string): string {
@@ -47,10 +47,6 @@ const permissionModes: Record<string, readonly PermissionMode[]> = {
     { value: 'plan', label: 'Plan', options: '--mode plan' },
     { value: 'skip-permissions', label: 'Skip permissions', options: '--dangerously-skip-permissions' },
   ],
-  'code-puppy': [
-    { value: 'confirm', label: 'YOLO off', options: '--yolo false' },
-    { value: 'yolo', label: 'YOLO on', options: '--yolo true' },
-  ],
 };
 
 // permissionChoices lists the permission modes of a type. The first choice, the CLI
@@ -89,8 +85,6 @@ export function launchCommand(type: string, command: string, model: string, effo
   } else if (type === 'agy') {
     // Antigravity names the effort in the model ID.
     if (model) options.push(`--model ${effort ? `${model}-${effort}` : model}`);
-  } else if (type === 'code-puppy') {
-    if (model) options.push(`--model ${model}`);
   }
   const mode = permissionOptions(type, permission);
   if (mode) options.push(mode);
@@ -161,8 +155,6 @@ export function effortChoices(type: string, list: ToolModels | null, model: stri
       if (known && !known.efforts.length) return { show: false, choices: [], note: 'This model has no effort levels.' };
       if (!known && !effort) return { show: false, choices: [], note: '' };
       return { show: true, choices: choices(known?.efforts ?? []), note: 'Antigravity names the effort in the model ID.' };
-    case 'code-puppy':
-      return { show: false, choices: [], note: 'Code Puppy has no effort option.' };
   }
   return { show: false, choices: [], note: '' };
 }
@@ -171,7 +163,6 @@ export function effortChoices(type: string, list: ToolModels | null, model: stri
 // Antigravity, a model with efforts needs one, because the effort is part of its ID.
 export function fitEffort(type: string, list: ToolModels | null, model: string, effort: string): string {
   const known = list?.models.find(m => m.id === model);
-  if (type === 'code-puppy') return '';
   if (type === 'codex') return known && effort && !known.efforts.includes(effort) ? '' : effort;
   if (type === 'agy') {
     if (!known || !known.efforts.length) return '';

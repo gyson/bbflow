@@ -66,7 +66,7 @@ func TestToolAndSettingsCommandsEditSavedSettings(t *testing.T) {
 	// The list is text with one tool on each line. Tabs divide the name, the command, and
 	// on or off. The built-in tools come first in a new instance. The test server finds no
 	// CLI, so they are off.
-	builtins := "Codex\tcodex --no-alt-screen\toff\nClaude Code\tclaude\toff\nAntigravity\tagy\toff\nCode Puppy\tcode-puppy\toff\n"
+	builtins := "Codex\tcodex --no-alt-screen\toff\nClaude Code\tclaude\toff\nAntigravity\tagy\toff\n"
 	if output := cli("tool", "list"); output != builtins+"Agent\tagent --slow\ton\nOther\tother\ton\n" {
 		t.Fatalf("tool list: %q", output)
 	}

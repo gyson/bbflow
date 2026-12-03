@@ -58,7 +58,7 @@ codes.
 ### Protocol version
 
 This is an early development protocol. The server greeting and first request verify
-version `bbflow/53`. The protocol needs no WebSocket subprotocol header. Session
+version `bbflow/54`. The protocol needs no WebSocket subprotocol header. Session
 operations and health checks reject unsupported versions. Shutdown uses the verified
 server's advertised version, so `server restart` can replace a server after a session
 protocol change. This requires the same greeting and shutdown envelope.
@@ -85,7 +85,7 @@ The server immediately sends a greeting:
 {
   "type": "server",
   "server": {
-    "protocol": "bbflow/53",
+    "protocol": "bbflow/54",
     "instance": "random-instance-id",
     "pid": 12345,
     "dataDir": "/Users/example/.bbflow",
@@ -124,7 +124,7 @@ seconds:
 {
   "type": "request",
   "request": {
-    "protocol": "bbflow/53",
+    "protocol": "bbflow/54",
     "operation": "session-list",
     "groups": [""],
     "limit": 10
@@ -292,9 +292,9 @@ See [Settings and prepared launches](#settings-and-prepared-launches).
 | `settings-get` | none | `result`, saved settings and revision |
 | `settings-save` | `settings`, including current revision | `result`, updated settings and revision. It keeps the saved `titleTool`, `titleCommand`, `titleModel`, and `titleEffort`. |
 | `tool-check` | None | `result`, containing `installed`: the agent types whose [program](SPEC.md#tool-program) the server finds, such as `{"codex": true}`. It finds only the CLI. |
-| `tool-models` | `toolType`: `codex`, `claude`, `agy`, or `code-puppy`. Optional `refresh` | `result`, the model list of the type. See [Model lists](#model-lists). |
+| `tool-models` | `toolType`: `codex`, `claude`, or `agy`. Optional `refresh` | `result`, the model list of the type. See [Model lists](#model-lists). |
 | `tool-usage` | `toolType`: `codex`, `claude`, or `agy`. Optional `refresh` | `result`, the last usage check of the type. See [Usage limits](#usage-limits). |
-| `title-tools` | None | `result`, containing `tools`, the built-in title tools with `id`, `name`, and the exact `command` with the default model and the [program](SPEC.md#tool-program) of the type, and for Claude, Codex, and Code Puppy also `type`, `prefix`, `suffix`, `model`, and `effort`. The command with another model is `prefix`, the model options of `type`, then `suffix`. and `sample`, the message of a title test. Custom is not in the list. |
+| `title-tools` | None | `result`, containing `tools`, the built-in title tools with `id`, `name`, and the exact `command` with the default model and the [program](SPEC.md#tool-program) of the type, and for Claude and Codex also `type`, `prefix`, `suffix`, `model`, and `effort`. The command with another model is `prefix`, the model options of `type`, then `suffix`. and `sample`, the message of a title test. Custom is not in the list. |
 | `title-test` | `settings` with `titleTool`, `titleModel` and `titleEffort`, and `titleCommand` for `custom` | `result`, containing the `title`. It runs the title tool once with the sample message and saves nothing. `custom` needs `titleCommand`. The client sends the custom command that it shows, so the test runs that command. |
 | `title-tool-set` | `settings` with `titleTool`, `titleModel` and `titleEffort`, and `titleCommand` for `custom` | `result`, containing the saved `settings` with a new revision, and the `title` of the test. See [Title tool change](#title-tool-change). |
 
@@ -823,7 +823,7 @@ current revision.
 - shellOff turns off the built-in Shell, the empty tool ID. defaultTool cannot be empty
   while shellOff is true. `session-config` and `session-continue` reject Shell that is
   off as a new choice.
-- type is `codex`, `claude`, `agy`, or `code-puppy` for a built-in tool, and `custom`
+- type is `codex`, `claude`, or `agy` for a built-in tool, and `custom`
   for each other tool. A save with an empty type for another tool saves `custom`. model,
   effort, and permission of a built-in tool are the defaults of new drafts and new
   terminals. An empty value selects the default of the CLI. See
@@ -878,7 +878,7 @@ type. It returns an object with these fields:
 | `type` | The tool type of the request. |
 | `source` | The command that printed the list, or empty for the built-in list of `claude`. |
 | `models` | The choices. Each has `id`, `name`, `efforts`, and an optional `default` effort. |
-| `efforts` | The efforts that the CLI accepts with any model. It is empty for `agy` and `code-puppy`. |
+| `efforts` | The efforts that the CLI accepts with any model. It is empty for `agy`. |
 | `loaded` | The time of the list command in RFC 3339 format, or empty for a built-in list. |
 
 The server runs the list command once and keeps the list until a request with `refresh`,
@@ -927,8 +927,8 @@ server](SPEC.md#cache-of-the-server).
   at the start of the test. Otherwise another change saved during the test, and the
   request fails without a change.
 - `none` saves without a test, with an empty `title`. An empty `titleTool` is an error.
-- Only `claude`, `codex`, and `code-puppy` take `titleModel` and `titleEffort`. An
-  empty value adds no option. `code-puppy` takes no effort. The test runs with them, and
+- Only `claude` and `codex` take `titleModel` and `titleEffort`. An
+  empty value adds no option. The test runs with them, and
   they save with the choice. The save applies only while the saved tool, command, model,
   and effort are the same as at the start of the test.
 - Only `custom` takes `titleCommand`. It needs one, and the command saves with the
@@ -1448,13 +1448,13 @@ const socket = new WebSocket(`ws://${location.host}/ws`);
 socket.onmessage = event => {
   const message = JSON.parse(event.data);
   if (message.type === "server") {
-    if (message.server.protocol !== "bbflow/53") {
+    if (message.server.protocol !== "bbflow/54") {
       socket.close();
       throw new Error("Unsupported bbflow protocol");
     }
     socket.send(JSON.stringify({
       type: "request",
-      request: { protocol: "bbflow/53", operation: "session-list", groups: [""], limit: 10 }
+      request: { protocol: "bbflow/54", operation: "session-list", groups: [""], limit: 10 }
     }));
   } else {
     console.log(message);
@@ -1627,6 +1627,11 @@ versions.
   `blocks`. The `query` operation adds the table function `terminal_events`, because an
   ended terminal keeps its recording events in compressed blocks. SQLite format 26 adds
   the `terminal_blocks` table and the `runs.blocks` column.
+- Protocol 54 removes built-in Code Puppy support from `tool-models`, `title-tools`,
+  `title-test`, `title-tool-set`, and `settings-save`. SQLite format 27 removes the
+  built-in `code-puppy` tool, resets a `code-puppy` title tool to `none`, converts
+  `code-puppy` preparations to `custom`, and normalizes the names of the remaining
+  built-in tools.
 
 ## Source files
 

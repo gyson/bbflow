@@ -17,9 +17,9 @@ func TestSettingsPersistAndRejectStaleEdits(t *testing.T) {
 	}
 	settings, err := store.Settings()
 	// A new database selects Use worktree, the update check, and the automatic port.
-	// Upgrades keep the saved worktree choice. It has the four built-in tools, off until
+	// Upgrades keep the saved worktree choice. It has the three built-in tools, off until
 	// the tool check of the server.
-	if err != nil || len(settings.Tools) != 4 || !settings.CheckTools || !settings.Worktree || settings.Base != "HEAD" || settings.Appearance != "system" || !settings.UpdateCheck || settings.Port != 0 {
+	if err != nil || len(settings.Tools) != 3 || !settings.CheckTools || !settings.Worktree || settings.Base != "HEAD" || settings.Appearance != "system" || !settings.UpdateCheck || settings.Port != 0 {
 		t.Fatal(settings, err)
 	}
 	settings.Tools = []Tool{{ID: "astra", Name: "Codex 6 Astra", Command: "codex --model=gpt-6-astra"}, {ID: "default", Name: "Codex", Command: "codex"}}
@@ -85,7 +85,7 @@ func TestSettingsPersistAndRejectStaleEdits(t *testing.T) {
 	}
 	defer store.Close()
 	got, err := store.Settings()
-	if err != nil || got.Revision != saved.Revision || got.Tools[4].Command != "codex --model=gpt-6-astra" || got.Worktree || got.Appearance != "dark" || got.UpdateCheck || got.Port != 6001 {
+	if err != nil || got.Revision != saved.Revision || got.Tools[3].Command != "codex --model=gpt-6-astra" || got.Worktree || got.Appearance != "dark" || got.UpdateCheck || got.Port != 6001 {
 		t.Fatal(got, err)
 	}
 	restored, err := store.Session(session.ID)
@@ -95,8 +95,8 @@ func TestSettingsPersistAndRejectStaleEdits(t *testing.T) {
 	if restored, err = store.Session(agent.ID); err != nil || restored.Preparation.Permission != "approve-for-me" {
 		t.Fatal("the permission mode of a draft changed on reopen", restored.Preparation, err)
 	}
-	// The default tool is the first tool after the four built-in tools.
-	got.Tools = slices.Delete(slices.Clone(got.Tools), 4, 5)
+	// The default tool is the first tool after the three built-in tools.
+	got.Tools = slices.Delete(slices.Clone(got.Tools), 3, 4)
 	if _, err = store.SaveSettings(got); err == nil {
 		t.Fatal("accepted absent default tool")
 	}
@@ -419,7 +419,7 @@ func TestToolTypesModelsAndEfforts(t *testing.T) {
 	if settings, err = store.SaveSettings(settings); err != nil {
 		t.Fatal(err)
 	}
-	if got := []string{settings.Tools[0].Type, settings.Tools[1].Type, settings.Tools[4].Type, settings.Tools[5].Type}; !slices.Equal(got, []string{"codex", "claude", "custom", "custom"}) {
+	if got := []string{settings.Tools[0].Type, settings.Tools[1].Type, settings.Tools[3].Type, settings.Tools[4].Type}; !slices.Equal(got, []string{"codex", "claude", "custom", "custom"}) {
 		t.Fatal("wrong types", got)
 	}
 	if settings.Tools[1].Model != "opus" || settings.Tools[1].Effort != "high" {
@@ -431,17 +431,17 @@ func TestToolTypesModelsAndEfforts(t *testing.T) {
 		t.Fatal("the Claude Code tool lost Code Mode", saved.Tools)
 	}
 	for _, change := range []func(*Settings){
-		func(s *Settings) { s.Tools[4].Type = "codex" },
-		func(s *Settings) { s.Tools[4].Model = "gpt-6-luna" },
+		func(s *Settings) { s.Tools[3].Type = "codex" },
+		func(s *Settings) { s.Tools[3].Model = "gpt-6-luna" },
 		func(s *Settings) { s.Tools[0].Model = "gpt 6" },
-		func(s *Settings) { s.Tools[3].Effort = "high" },
+		func(s *Settings) { s.Tools[2].Effort = "high" },
 		// A permission mode belongs to the type of the tool. A Custom tool has none.
 		func(s *Settings) { s.Tools[0].Permission = "accept-edits" },
-		func(s *Settings) { s.Tools[4].Permission = "approve-for-me" },
+		func(s *Settings) { s.Tools[3].Permission = "approve-for-me" },
 		func(s *Settings) { s.Tools[1].Permission = "bypassPermissions" },
 		// Only Claude Code has Code Mode.
 		func(s *Settings) { s.Tools[0].CodeMode = true },
-		func(s *Settings) { s.Tools[4].CodeMode = true },
+		func(s *Settings) { s.Tools[3].CodeMode = true },
 	} {
 		changed := settings
 		changed.Tools = slices.Clone(settings.Tools)
@@ -466,7 +466,7 @@ func TestBuiltinToolsStayAndTurnOn(t *testing.T) {
 	// make its own tool a built-in tool. A new tool starts on, also without the value.
 	settings.Tools = []Tool{{ID: "mine", Name: "Mine", Command: "./mine.sh", Builtin: true}}
 	settings, err = store.SaveSettings(settings)
-	if err != nil || len(settings.Tools) != 5 || settings.Tools[4].ID != "mine" || settings.Tools[4].Builtin || !settings.Tools[4].Enabled || settings.Tools[0].ID != "builtin-codex" {
+	if err != nil || len(settings.Tools) != 4 || settings.Tools[3].ID != "mine" || settings.Tools[3].Builtin || !settings.Tools[3].Enabled || settings.Tools[0].ID != "builtin-codex" {
 		t.Fatal("built-in tools did not stay", settings.Tools, err)
 	}
 	if !settings.CheckTools {
@@ -496,12 +496,12 @@ func TestBuiltinToolsStayAndTurnOn(t *testing.T) {
 	for _, tool := range checked.Tools {
 		on[tool.ID] = tool.Enabled
 	}
-	if want := map[string]bool{"mine": true, "builtin-codex": true, "builtin-claude": true, "builtin-agy": false, "builtin-code-puppy": false}; !maps.Equal(on, want) {
+	if want := map[string]bool{"mine": true, "builtin-codex": true, "builtin-claude": true, "builtin-agy": false}; !maps.Equal(on, want) {
 		t.Fatal("wrong tools after the check", on)
 	}
 	// A saved tool of the user turns off and on like a built-in tool.
-	checked.Tools[4].Enabled = false
-	if checked, err = store.SaveSettings(checked); err != nil || checked.Tools[4].Enabled {
+	checked.Tools[3].Enabled = false
+	if checked, err = store.SaveSettings(checked); err != nil || checked.Tools[3].Enabled {
 		t.Fatal("a tool of the user did not turn off", checked.Tools, err)
 	}
 	// The name, the type, and the command of a built-in tool stay. The CLI path sets the
@@ -512,7 +512,7 @@ func TestBuiltinToolsStayAndTurnOn(t *testing.T) {
 	if changed, err = store.SaveSettings(changed); err != nil || changed.Tools[0].Name != "Codex" || changed.Tools[0].Command != "/opt/bin/codex --no-alt-screen" {
 		t.Fatal("a save changed the name or the command of a built-in tool", changed.Tools[0], err)
 	}
-	changed.Tools[4].Path = "/opt/bin/mine"
+	changed.Tools[3].Path = "/opt/bin/mine"
 	if _, err = store.SaveSettings(changed); err == nil || !strings.Contains(err.Error(), "only a built-in tool has a CLI path") {
 		t.Fatal("a tool of the user got a CLI path", err)
 	}

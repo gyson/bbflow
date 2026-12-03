@@ -7,7 +7,7 @@ const tool = (type, name, builtin = true, enabled = true) => ({ id: `builtin-${t
 test('only the built-in Codex, Claude Code, and Antigravity tools that are on get a check', () => {
   const tools = [
     tool('codex', 'Codex'), tool('claude', 'Claude Code'), tool('agy', 'Antigravity', true, false),
-    tool('code-puppy', 'Code Puppy'), tool('custom', 'codex wrapper', false), tool('', 'Shell'),
+    tool('custom', 'codex wrapper', false), tool('', 'Shell'),
   ];
   assert.deepEqual(usageTools(tools).map(item => item.name), ['Claude Code', 'Codex']);
   assert.deepEqual(usageTools([...tools, tool('agy', 'Antigravity')]).map(item => item.type), ['agy', 'claude', 'codex']);

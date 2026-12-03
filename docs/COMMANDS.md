@@ -576,7 +576,7 @@ bbflow tool add 'Codex (fast)' 'codex --no-alt-screen --profile fast'
 ```
 
 Each instance has a [built-in tool](SPEC.md#built-in-tools) for Codex, Claude Code,
-Antigravity, and Code Puppy. A script uses their names, such as `Codex`.
+and Antigravity. A script uses their names, such as `Codex`.
 
 `tool list` prints one saved tool on each line, in the saved order: the name, the startup
 command, and `on` or `off`, divided by tabs. A name and a command contain no tab, so a
@@ -706,17 +706,17 @@ bbflow title-tool set none
 ```
 
 The title tool makes automatic session titles. `TOOL` is `none`, `claude`, `codex`,
-`code-puppy`, `apple`, or `custom`. `apple` uses the on-device model of macOS 27. `none`
+`apple`, or `custom`. `apple` uses the on-device model of macOS 27. `none`
 turns automatic titles off. A new installation starts with `none`. The upgrade to SQLite
 format 10, which added automatic titles, also set `none`. Later upgrades keep the saved
-value.
+value, except format 27, which resets the removed `code-puppy` title tool to `none`.
 
 ### Subcommands
 
 - `list` prints the ID and the exact command of each built-in tool, one tool on each
   line. The commands come from the running server. A later release can change them.
 - `show` prints the saved tool and the command that the server runs for it. For
-  `claude`, `codex`, and `code-puppy`, it also prints the model and the effort. It also
+  `claude` and `codex`, it also prints the model and the effort. It also
   prints a saved custom command when another tool is selected.
 - `set TOOL` runs the tool once with a fixed sample message, then saves it. Before the
   test, the command writes the tool name and its exact command to standard error. If the
@@ -725,10 +725,10 @@ value.
   and the error. It then exits with code `1` and changes nothing. If another change of
   the title tool saves during the test, the command also changes nothing and exits with
   code `1`. `set none` saves without a test. An empty `TOOL` is an error.
-- `--model` and `--effort` select the model and the thinking effort of `claude`,
-  `codex`, or `code-puppy`. Without them, `set` uses the default model and effort of the
+- `--model` and `--effort` select the model and the thinking effort of `claude` or
+  `codex`. Without them, `set` uses the default model and effort of the
   tool, which `list` shows in the command. An empty value adds no option, so the CLI uses
-  its own default. `code-puppy` has no effort. The test runs with the chosen model, and
+  its own default. The test runs with the chosen model, and
   the model saves only after a passed test. See
   [title models](SPEC.md#title-models).
 - `set custom COMMAND` tests `COMMAND` and saves it together with the Custom choice.
@@ -741,7 +741,7 @@ value.
 ### Test
 
 A test can take up to 90 seconds. The command waits 100 seconds for the reply. Press
-Ctrl-C to cancel a test. Then the tool does not save. Claude, Codex, and Code Puppy send
+Ctrl-C to cancel a test. Then the tool does not save. Claude and Codex send
 the sample message to their provider and use your sign-in. Apple keeps it on the Mac.
 The test runs in the server environment, so the CLI must be on the PATH of the server.
 

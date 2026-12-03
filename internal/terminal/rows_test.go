@@ -110,7 +110,7 @@ func TestRowLogHasEachRowThatLeavesTheScreen(t *testing.T) {
 
 func TestRowLogSkipsRowsThatTheApplicationDrawsAgain(t *testing.T) {
 	f := newRowLog(t, 40, 4)
-	// A status line on the last row, as Code Puppy draws it: save the cursor, go to the
+	// A status line on the last row: save the cursor, go to the
 	// row, erase it, write it, restore the cursor.
 	status := func(frame int) string {
 		return fmt.Sprintf("\x1b7\x1b[4;1H\x1b[2K( frame %d ) 36.4k tokens\x1b8", frame)

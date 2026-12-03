@@ -369,8 +369,8 @@ func TestTitleToolSettings(t *testing.T) {
 		t.Fatalf("none lost the custom command: %+v, %v", settings, err)
 	}
 	for _, test := range []struct{ tool, command, want string }{
-		{"", "", "none, claude, codex, code-puppy, apple, custom"},
-		{"claude -p", "", "none, claude, codex, code-puppy, apple, custom"},
+		{"", "", "none, claude, codex, apple, custom"},
+		{"claude -p", "", "none, claude, codex, apple, custom"},
 		{"codex", "codex exec -", "only the custom title tool takes a command"},
 		{"custom", " ", "enter a command for the custom title tool"},
 		{"custom", "my-llm\nrm -rf", "must be one line"},

@@ -13,7 +13,7 @@ import (
 )
 
 // agentTypes are the tool types with a CLI, in the order of the built-in tools.
-var agentTypes = []string{models.Codex, models.Claude, models.Agy, models.CodePuppy}
+var agentTypes = []string{models.Codex, models.Claude, models.Agy}
 
 // toolPrograms returns the program of each agent type: the CLI path of its built-in
 // tool, or the plain CLI name when the path is empty. The model lists, the check for

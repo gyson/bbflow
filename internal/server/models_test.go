@@ -18,7 +18,7 @@ func TestDraftsTakeToolDefaultsAndLaunchWithTheChosenModelAndPermissions(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The built-in Codex and Code Puppy tools have default models. Codex also has a default
+	// The built-in Codex and Antigravity tools have default models. Codex also has a default
 	// permission mode. Script is a tool of the user.
 	settings, err := s.store.Settings()
 	if err != nil {
@@ -30,8 +30,8 @@ func TestDraftsTakeToolDefaultsAndLaunchWithTheChosenModelAndPermissions(t *test
 		switch tool.Type {
 		case models.Codex:
 			tool.Model, tool.Effort, tool.Permission = "gpt-6-luna", "medium", "approve-for-me"
-		case models.CodePuppy:
-			tool.Model = "codex-gpt-6-luna"
+		case models.Agy:
+			tool.Model = "gemini-4-neon"
 		}
 	}
 	settings.Tools = append(settings.Tools, history.Tool{ID: "script", Name: "Script", Command: "echo script"})
@@ -60,8 +60,8 @@ func TestDraftsTakeToolDefaultsAndLaunchWithTheChosenModelAndPermissions(t *test
 	if err != nil || saved.Preparation.Model != "gpt-6-sol" || saved.Preparation.Effort != "high" || saved.Preparation.Permission != "read-only" {
 		t.Fatalf("the draft did not save its model: %+v %v", saved.Preparation, err)
 	}
-	for _, invalid := range [][4]string{{"builtin-codex", "gpt; id", "", ""}, {"builtin-code-puppy", "codex-gpt-6-luna", "high", ""}, {"script", "gpt-6-luna", "", ""}, {"", "gpt-6-luna", "", ""},
-		{"builtin-codex", "", "", "accept-edits"}, {"script", "", "", "yolo"}, {"", "", "", "approve-for-me"}} {
+	for _, invalid := range [][4]string{{"builtin-codex", "gpt; id", "", ""}, {"builtin-agy", "", "high", ""}, {"script", "gpt-6-luna", "", ""}, {"", "gpt-6-luna", "", ""},
+		{"builtin-codex", "", "", "accept-edits"}, {"script", "", "", "plan"}, {"", "", "", "approve-for-me"}} {
 		if _, err = save(invalid[0], invalid[1], invalid[2], invalid[3]); err == nil {
 			t.Fatalf("accepted %q", invalid)
 		}
@@ -86,7 +86,7 @@ func TestDraftsTakeToolDefaultsAndLaunchWithTheChosenModelAndPermissions(t *test
 	// permission mode of the view, as a draft does. The view sends the defaults of the
 	// tool, unless the user changes them. An empty value selects the default of the CLI.
 	for _, c := range []struct{ tool, model, effort, permission, name, command string }{
-		{"builtin-code-puppy", "codex-gpt-6-luna", "", "", "Code Puppy", "code-puppy --model codex-gpt-6-luna"},
+		{"builtin-agy", "gemini-4-neon", "high", "", "Antigravity", "agy --model gemini-4-neon-high"},
 		{"builtin-codex", "gpt-6-sol", "high", "", "Codex", "codex --no-alt-screen --model gpt-6-sol -c model_reasoning_effort=high"},
 		{"builtin-codex", "", "", "", "Codex", "codex --no-alt-screen"},
 		{"builtin-codex", "", "", "approve-for-me", "Codex", "codex --no-alt-screen --approve-for-me"},
@@ -101,8 +101,8 @@ func TestDraftsTakeToolDefaultsAndLaunchWithTheChosenModelAndPermissions(t *test
 	}
 	// A new terminal rejects the same choices as a draft. Shell has no model, effort, or
 	// permission mode.
-	for _, invalid := range [][4]string{{"builtin-codex", "gpt; id", "", ""}, {"builtin-code-puppy", "codex-gpt-6-luna", "high", ""}, {"script", "gpt-6-luna", "", ""}, {"", "gpt-6-luna", "", ""}, {"", "", "high", ""},
-		{"builtin-codex", "", "", "plan"}, {"script", "", "", "approve-for-me"}, {"", "", "", "yolo"}} {
+	for _, invalid := range [][4]string{{"builtin-codex", "gpt; id", "", ""}, {"builtin-agy", "", "high", ""}, {"script", "gpt-6-luna", "", ""}, {"", "gpt-6-luna", "", ""}, {"", "", "high", ""},
+		{"builtin-codex", "", "", "plan"}, {"script", "", "", "approve-for-me"}, {"", "", "", "plan"}} {
 		if _, _, err = s.continueTool(invalid[0], invalid[1], invalid[2], invalid[3], false, project.Workspace); err == nil {
 			t.Fatalf("a new terminal accepted %q", invalid)
 		}
@@ -198,7 +198,7 @@ func TestToolModelsRunsTheListCommandUntilARefresh(t *testing.T) {
 	if err := os.WriteFile(failing, []byte("#!/bin/sh\necho 'not signed in' >&2\nexit 3\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	commands := map[string]string{models.Agy: script, models.CodePuppy: failing}
+	commands := map[string]string{models.Agy: script, models.Codex: failing}
 	original := modelListCommand
 	modelListCommand = func(kind, program string) string { return commands[kind] }
 	t.Cleanup(func() { modelListCommand = original })
@@ -221,7 +221,7 @@ func TestToolModelsRunsTheListCommandUntilARefresh(t *testing.T) {
 	}
 	// A failed list saves nothing, so the next request tries again.
 	for range 2 {
-		if _, err := s.toolModels(context.Background(), models.CodePuppy, false); err == nil || !strings.Contains(err.Error(), "not signed in") {
+		if _, err := s.toolModels(context.Background(), models.Codex, false); err == nil || !strings.Contains(err.Error(), "not signed in") {
 			t.Fatalf("failure not reported: %v", err)
 		}
 	}

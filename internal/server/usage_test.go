@@ -152,11 +152,10 @@ func TestToolUsageKeepsTheLastReportAfterAFailure(t *testing.T) {
 func TestToolUsageNeedsABuiltinToolThatIsOn(t *testing.T) {
 	s := usageServer(t, nil, models.Claude)
 	for kind, message := range map[string]string{
-		models.Codex:     "Codex is off",
-		models.Agy:       "Antigravity is off",
-		models.CodePuppy: "Code Puppy has no usage check",
-		models.Custom:    "Custom has no usage check",
-		"":               "has no usage check",
+		models.Codex:  "Codex is off",
+		models.Agy:    "Antigravity is off",
+		models.Custom: "Custom has no usage check",
+		"":            "has no usage check",
 	} {
 		if _, err := s.toolUsage(context.Background(), kind, false); err == nil || !strings.Contains(err.Error(), message) {
 			t.Fatalf("%q: got %v, want %q", kind, err, message)

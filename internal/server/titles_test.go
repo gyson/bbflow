@@ -26,8 +26,7 @@ func TestParseTitle(t *testing.T) {
 		{"bbflow-title: " + strings.Repeat("é", 300), strings.Repeat("é", 200)},
 		// The request masks paths. The title gets them back.
 		{"bbflow-title: Fix src\u2215app.ts in \u223c\u2215work", "Fix src/app.ts in ~/work"},
-		// Synthetic output in the form of code-puppy 0.0.969 with -p. The CLI prints
-		// status lines and the request before the answer.
+		// Synthetic output with status lines and the request printed before the answer.
 		{"🎯 Using model: small\nExecuting prompt: Write a short title for a work session.\n" +
 			"Start the line with the word bbflow-title and a colon, then write the title.\n" +
 			"<message>\nFix the login\n</message>\nCurrent version: 0.0.969\n\nbbflow-title: Fix Blank Page After Login\n\n",
@@ -179,10 +178,9 @@ func TestTitleToolsMatchSettings(t *testing.T) {
 	// Each tool runs its own CLI. The Apple command must keep the system path of fm and
 	// the on-device model.
 	starts := map[string]string{
-		"claude":     "claude -p ",
-		"codex":      "codex exec ",
-		"code-puppy": "code-puppy ",
-		"apple":      "/usr/bin/fm respond --model system ",
+		"claude": "claude -p ",
+		"codex":  "codex exec ",
+		"apple":  "/usr/bin/fm respond --model system ",
 	}
 	var ids []string
 	for _, tool := range titleTools {
@@ -768,8 +766,7 @@ func TestLateTitleTestKeepsALaterChange(t *testing.T) {
 func TestTitleCommandsTakeTheChosenModel(t *testing.T) {
 	// The defaults give the commands of earlier releases.
 	for id, want := range map[string]string{
-		"claude":     `claude -p --model haiku --restricted --tools "" --strict-mcp-config`,
-		"code-puppy": `code-puppy --no-tools --model codex-gpt-6-luna -p "$(cat)"`,
+		"claude": `claude -p --model haiku --restricted --tools "" --strict-mcp-config`,
 	} {
 		if tool, err := findTitleTool(titleChoice(id, "")); err != nil || tool.Command != want {
 			t.Errorf("%s: %q %v", id, tool.Command, err)
@@ -786,7 +783,6 @@ func TestTitleCommandsTakeTheChosenModel(t *testing.T) {
 	for _, choice := range []history.TitleChoice{
 		{Tool: "apple", Model: "system"},
 		{Tool: "custom", Command: "my-llm", Model: "x"},
-		{Tool: "code-puppy", Model: "codex-gpt-6-luna", Effort: "low"},
 		{Tool: "claude", Model: "opus; id"},
 	} {
 		if _, err := findTitleTool(choice); err == nil {
