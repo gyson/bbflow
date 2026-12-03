@@ -3,6 +3,7 @@
 package terminal
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"unicode"
 
 	"bbflow/internal/history"
@@ -36,6 +38,10 @@ const (
 	historyBudget = 8 << 20
 	// frameLimit keeps a base64 frame below the 16 MiB protocol message limit.
 	frameLimit = 11 << 20
+	// cacheCompactRows and cacheCompactBytes bound the dropped prefix that a Cache
+	// backing array retains before dropTo copies the remaining rows into a new slice.
+	cacheCompactRows  = 512
+	cacheCompactBytes = 1 << 20
 )
 
 func ValidSize(size protocol.Size) bool {
@@ -80,33 +86,69 @@ type shown struct {
 
 // Cache keeps rendered history rows for one width. Row numbers count from the start of
 // the buffer. They stay stable when the emulator trims old rows. A new epoch or width
-// discards the rows.
+// discards the rows. Views share capped sub-slices of rows, so dropTo never clears
+// elements in place.
 type Cache struct {
-	cols  int
-	epoch int64
-	first int64
-	rows  []string
-	bytes int
+	cols         int
+	epoch        int64
+	first        int64
+	gen          uint64
+	rows         []string
+	bytes        int
+	droppedRows  int
+	droppedBytes int
 }
+
+var nextCacheGen atomic.Uint64
 
 func (c *Cache) end() int64 { return c.first + int64(len(c.rows)) }
 
 func (c *Cache) reset(cols int, epoch, first int64) {
-	*c = Cache{cols: cols, epoch: epoch, first: first}
+	*c = Cache{cols: cols, epoch: epoch, first: first, gen: nextCacheGen.Add(1)}
 }
 
 func (c *Cache) dropTo(first int64) {
-	for len(c.rows) > 0 && c.first < first {
-		c.bytes -= rowCost(c.rows[0])
-		c.rows[0] = "" // Views hold copies. Release the row now.
-		c.rows = c.rows[1:]
+	dropped := 0
+	droppedCost := 0
+	for dropped < len(c.rows) && c.first < first {
+		cost := rowCost(c.rows[dropped])
+		c.bytes -= cost
+		droppedCost += cost
+		dropped++
 		c.first++
+	}
+	if dropped > 0 {
+		if dropped == len(c.rows) {
+			// Release the backing array when no live rows remain.
+			c.rows = nil
+			c.droppedRows = 0
+			c.droppedBytes = 0
+		} else {
+			c.rows = c.rows[dropped:]
+			c.droppedRows += dropped
+			c.droppedBytes += droppedCost
+			// Copy the live tail when the discarded prefix grows large, so the garbage
+			// collector can reclaim old strings once no View references the old array.
+			if c.droppedRows >= max(len(c.rows), cacheCompactRows) || c.droppedBytes >= cacheCompactBytes {
+				fresh := make([]string, len(c.rows))
+				copy(fresh, c.rows)
+				c.rows = fresh
+				c.droppedRows = 0
+				c.droppedBytes = 0
+			}
+		}
 	}
 	c.first = max(c.first, first)
 }
 
 func (c *Cache) add(row string) {
+	oldCap := cap(c.rows)
 	c.rows = append(c.rows, row)
+	if cap(c.rows) != oldCap {
+		// Append allocated a new backing array, so no dropped prefix remains attached.
+		c.droppedRows = 0
+		c.droppedBytes = 0
+	}
 	c.bytes += rowCost(row)
 }
 
@@ -380,11 +422,25 @@ type View struct {
 	// Reports describes the reports of a live view that shows this frame. A saved view
 	// does not need it.
 	Reports Reports `json:"-"`
+	// histGen identifies the Cache reset that produced History. Two views with the same
+	// non-zero histGen hold identical rendered strings at every overlapping offset.
+	histGen uint64
+}
+
+// sharedHistory returns a capped sub-slice of rows. Setting the capacity to the length
+// prevents appends to a View from overwriting Cache.rows. Appends to Cache.rows still
+// reuse spare capacity beyond the length of earlier views.
+func sharedHistory(rows []string) []string {
+	if len(rows) == 0 {
+		return nil
+	}
+	return rows[:len(rows):len(rows)]
 }
 
 func (s *State) View() *View {
 	v := s.screen()
-	v.History = slices.Clone(s.history.rows)
+	v.History = sharedHistory(s.history.rows)
+	v.histGen = s.history.gen
 	return v
 }
 
@@ -434,8 +490,12 @@ func (s *State) syncHistory() {
 	for _, row := range added {
 		c.add(row)
 	}
-	for c.bytes > historyBudget {
-		c.dropTo(c.first + 1)
+	drop := 0
+	for bytes := c.bytes; bytes > historyBudget && drop < len(c.rows); drop++ {
+		bytes -= rowCost(c.rows[drop])
+	}
+	if drop > 0 {
+		c.dropTo(c.first + int64(drop))
 	}
 }
 
@@ -446,6 +506,7 @@ func (s *State) syncHistory() {
 func (s *State) ViewFor(size protocol.Size, cache *Cache) *View {
 	v := s.screen()
 	history := s.history.rows
+	histGen := s.history.gen
 	if size.Cols < v.Size.Cols {
 		if cache == nil {
 			cache = &Cache{}
@@ -459,14 +520,20 @@ func (s *State) ViewFor(size protocol.Size, cache *Cache) *View {
 			cache.add(s.row(y, cols))
 		}
 		history = cache.rows
+		histGen = cache.gen
 	}
-	v.History = slices.Clone(history)
+	v.History = sharedHistory(history)
+	v.histGen = histGen
 	if v.Size == size {
 		return v
 	}
 	t := s.term
 	active := t.Buffer()
 	top := max(0, t.Rows()-int(size.Rows))
+	if top > 0 {
+		// Clipped top screen rows are live and can change on the next frame.
+		v.histGen = 0
+	}
 	v.Lines = nil
 	for y := 0; y < max(t.Rows(), int(size.Rows)); y++ {
 		line := "\x1b[0m\x1b[K"
@@ -502,39 +569,65 @@ func renderLine(line *xterm.BufferLine, cols int) string {
 	if line == nil {
 		return "\x1b[0m\x1b[K"
 	}
-	var out strings.Builder
-	lastStyle := ""
-	cell := xterm.NewCellData()
-	previous := xterm.NewCellData()
 	length := min(cols, line.GetNoBgTrimmedLength())
+	if length == 0 {
+		if cols > 0 {
+			return "\x1b[0m\x1b[K"
+		}
+		return "\x1b[0m"
+	}
+	var out strings.Builder
+	out.Grow(length + 32)
+	var styleBuf [64]byte
+	var lastStyleBuf [64]byte
+	var lastStyle []byte
+	var emptyExt xterm.ExtendedAttrs
+	var cellA, cellB xterm.CellData
+	cellA.Extended = &emptyExt
+	cellB.Extended = &emptyExt
+	cell, previous := &cellA, &cellB
 	for x := 0; x < length; x++ {
+		cell.Extended = &emptyExt
 		line.LoadCell(x, cell)
-		if cell.GetWidth() == 0 {
+		w := cell.GetWidth()
+		if w == 0 {
 			continue
 		}
-		if x+cell.GetWidth() > cols {
+		if x+w > cols {
 			length = x
 			break
 		}
 		// Other attributes can give the same style, for example a color in another SGR
 		// form. Write a style only when it changes, so that equal cells give equal rows.
-		if lastStyle == "" || !cell.AttributesEqual(previous) {
-			if style := cellStyle(cell); style != lastStyle {
-				lastStyle = style
-				out.WriteString(style)
+		if len(lastStyle) == 0 || cell.Fg != previous.Fg || cell.Bg != previous.Bg || (cell.Bg&xterm.BgFlagHasExtended != 0 && !cell.AttributesEqual(previous)) {
+			style := appendCellStyle(styleBuf[:0], cell)
+			if !bytes.Equal(style, lastStyle) {
+				lastStyle = append(lastStyleBuf[:0], style...)
+				out.Write(style)
 			}
-		}
-		chars := cell.GetChars()
-		if chars == "" {
-			chars = " "
 		}
 		// Untrusted text must not add a control sequence to a rendered row.
-		out.WriteString(strings.Map(func(r rune) rune {
-			if unicode.IsControl(r) {
-				return -1
+		if cell.IsCombined() == 0 {
+			cp := cell.Content & xterm.ContentCodepointMask
+			if cp == 0 {
+				out.WriteByte(' ')
+			} else if cp >= 0x20 && cp <= 0x7e {
+				out.WriteByte(byte(cp))
+			} else if r := rune(cp); !unicode.IsControl(r) {
+				out.WriteRune(r)
 			}
-			return r
-		}, chars))
+		} else {
+			chars := cell.CombinedData
+			if chars == "" {
+				out.WriteByte(' ')
+			} else {
+				for _, r := range chars {
+					if !unicode.IsControl(r) {
+						out.WriteRune(r)
+					}
+				}
+			}
+		}
 		cell, previous = previous, cell
 	}
 	out.WriteString("\x1b[0m")
@@ -544,35 +637,60 @@ func renderLine(line *xterm.BufferLine, cols int) string {
 	return out.String()
 }
 
-func cellStyle(c *xterm.CellData) string {
-	codes := []string{"0"}
-	for _, flag := range []struct {
-		value uint32
-		code  string
-	}{
-		{c.IsBold(), "1"}, {c.IsDim(), "2"}, {c.IsItalic(), "3"}, {c.IsBlink(), "5"},
-		{c.IsInverse(), "7"}, {c.IsInvisible(), "8"}, {c.IsStrikethrough(), "9"}, {c.IsOverline(), "53"},
-	} {
-		if flag.value != 0 {
-			codes = append(codes, flag.code)
-		}
+func appendCellStyle(buf []byte, c *xterm.CellData) []byte {
+	buf = append(buf, "\x1b[0"...)
+	if c.IsBold() != 0 {
+		buf = append(buf, ";1"...)
+	}
+	if c.IsDim() != 0 {
+		buf = append(buf, ";2"...)
+	}
+	if c.IsItalic() != 0 {
+		buf = append(buf, ";3"...)
+	}
+	if c.IsBlink() != 0 {
+		buf = append(buf, ";5"...)
+	}
+	if c.IsInverse() != 0 {
+		buf = append(buf, ";7"...)
+	}
+	if c.IsInvisible() != 0 {
+		buf = append(buf, ";8"...)
+	}
+	if c.IsStrikethrough() != 0 {
+		buf = append(buf, ";9"...)
+	}
+	if c.IsOverline() != 0 {
+		buf = append(buf, ";53"...)
 	}
 	if c.IsUnderline() != 0 {
-		codes = append(codes, fmt.Sprintf("4:%d", c.GetUnderlineStyle()))
+		buf = append(buf, ";4:"...)
+		buf = strconv.AppendInt(buf, int64(c.GetUnderlineStyle()), 10)
 	}
-	color := func(prefix string, value int, rgb, palette bool) {
-		if rgb {
-			codes = append(codes, fmt.Sprintf("%s;2;%d;%d;%d", prefix, (value>>16)&255, (value>>8)&255, value&255))
-		} else if palette {
-			codes = append(codes, fmt.Sprintf("%s;5;%d", prefix, value))
-		}
-	}
-	color("38", c.GetFgColor(), c.IsFgRGB(), c.IsFgPalette())
-	color("48", c.GetBgColor(), c.IsBgRGB(), c.IsBgPalette())
+	buf = appendStyleColor(buf, ";38", c.GetFgColor(), c.IsFgRGB(), c.IsFgPalette())
+	buf = appendStyleColor(buf, ";48", c.GetBgColor(), c.IsBgRGB(), c.IsBgPalette())
 	if c.IsUnderline() != 0 {
-		color("58", c.GetUnderlineColor(), c.IsUnderlineColorRGB(), c.IsUnderlineColorPalette())
+		buf = appendStyleColor(buf, ";58", c.GetUnderlineColor(), c.IsUnderlineColorRGB(), c.IsUnderlineColorPalette())
 	}
-	return "\x1b[" + strings.Join(codes, ";") + "m"
+	return append(buf, 'm')
+}
+
+func appendStyleColor(buf []byte, prefix string, value int, rgb, palette bool) []byte {
+	if rgb {
+		buf = append(buf, prefix...)
+		buf = append(buf, ";2;"...)
+		buf = strconv.AppendInt(buf, int64((value>>16)&255), 10)
+		buf = append(buf, ';')
+		buf = strconv.AppendInt(buf, int64((value>>8)&255), 10)
+		buf = append(buf, ';')
+		return strconv.AppendInt(buf, int64(value&255), 10)
+	}
+	if palette {
+		buf = append(buf, prefix...)
+		buf = append(buf, ";5;"...)
+		return strconv.AppendInt(buf, int64(value), 10)
+	}
+	return buf
 }
 
 // inputModes returns the sequences that give a view the input modes of the application.
@@ -634,7 +752,11 @@ func (v *View) Render(previous *View) (data []byte, full bool) {
 			full = true
 		} else {
 			overlap := int(oldEnd - v.Offset)
-			if !slices.Equal(previous.History[int(v.Offset-previous.Offset):], v.History[:overlap]) {
+			samePrefix := v.histGen != 0 && v.histGen == previous.histGen
+			if !samePrefix {
+				samePrefix = slices.Equal(previous.History[int(v.Offset-previous.Offset):], v.History[:overlap])
+			}
+			if !samePrefix {
 				full = true
 			} else {
 				added = v.History[overlap:]

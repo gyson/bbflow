@@ -1613,6 +1613,18 @@ includes the visible screen and omits the oldest rows that do not fit. A view na
 than the terminal keeps its own cache of cropped rows. Each of its frames renders only
 new rows.
 
+Each `View` shares a capped sub-slice of the rendered history cache instead of copying
+every row on each frame. Appends to a `View` allocate a new slice, and `Cache.dropTo`
+never clears elements in place, so earlier snapshots stay unchanged. When a full drop
+empties the cache, it releases the backing array immediately. On a partial drop, the
+cache compacts into a new slice when the discarded prefix reaches 1 MiB or
+`max(len, 512)` rows.
+
+Each cache reset assigns a new generation number. When two views share the same
+non-zero generation, delta rendering skips the comparison of overlapping history rows.
+Views that clip top screen rows into history clear the generation and compare those rows
+directly, because clipped screen rows can change in place.
+
 Between the old screen and a full frame, the browser paints no other state. It paints
 no empty view, and no old screen at the new size. xterm.js parses each write in a later
 task, and a reset empties the rows of the view at once. Thus a full frame is one write:
@@ -7070,6 +7082,10 @@ repository, and a folder outside Git, each with a shell session.
 - Terminal tests cover the row limit of each width, the allocation of a resize to more
   columns, the scrollback size budget, frames at the message limit, and the
   narrower-view row cache.
+- Terminal tests verify shared history snapshots across full and partial cache drops,
+  including garbage collection of dropped rows once no view references them.
+- Terminal tests also verify clipped top-row mutation detection in `ViewFor`, and
+  rendered SGR styles, combined runes, and cropped wide characters in `renderLine`.
 - Fixtures with the xterm.js engine check the rows of an ended terminal. A taller view
   shows history rows above the last row with text. Blank rows fill the bottom when the
   history has too few rows. Blank rows below the last row with text do not hide the
