@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"unicode"
-	"unicode/utf8"
 
 	"bbflow/internal/history"
 	"bbflow/internal/protocol"
@@ -39,6 +38,10 @@ const (
 	historyBudget = 8 << 20
 	// frameLimit keeps a base64 frame below the 16 MiB protocol message limit.
 	frameLimit = 11 << 20
+	// cacheCompactRows and cacheCompactBytes bound the dropped prefix that a Cache
+	// backing array retains before dropTo copies the remaining rows into a new slice.
+	cacheCompactRows  = 512
+	cacheCompactBytes = 1 << 20
 )
 
 func ValidSize(size protocol.Size) bool {
@@ -83,15 +86,17 @@ type shown struct {
 
 // Cache keeps rendered history rows for one width. Row numbers count from the start of
 // the buffer. They stay stable when the emulator trims old rows. A new epoch or width
-// discards the rows. Views share immutable sub-slices of rows, so dropTo never clears
+// discards the rows. Views share capped sub-slices of rows, so dropTo never clears
 // elements in place.
 type Cache struct {
-	cols  int
-	epoch int64
-	first int64
-	gen   uint64
-	rows  []string
-	bytes int
+	cols         int
+	epoch        int64
+	first        int64
+	gen          uint64
+	rows         []string
+	bytes        int
+	droppedRows  int
+	droppedBytes int
 }
 
 var nextCacheGen atomic.Uint64
@@ -104,26 +109,46 @@ func (c *Cache) reset(cols int, epoch, first int64) {
 
 func (c *Cache) dropTo(first int64) {
 	dropped := 0
+	droppedCost := 0
 	for dropped < len(c.rows) && c.first < first {
-		c.bytes -= rowCost(c.rows[dropped])
+		cost := rowCost(c.rows[dropped])
+		c.bytes -= cost
+		droppedCost += cost
 		dropped++
 		c.first++
 	}
 	if dropped > 0 {
-		c.rows = c.rows[dropped:]
-		// Copy the live tail when the dropped prefix grows large, so the garbage
-		// collector can reclaim old strings without mutating earlier View snapshots.
-		if cap(c.rows) > 2*len(c.rows)+512 {
-			fresh := make([]string, len(c.rows))
-			copy(fresh, c.rows)
-			c.rows = fresh
+		if dropped == len(c.rows) {
+			// Release the backing array when no live rows remain.
+			c.rows = nil
+			c.droppedRows = 0
+			c.droppedBytes = 0
+		} else {
+			c.rows = c.rows[dropped:]
+			c.droppedRows += dropped
+			c.droppedBytes += droppedCost
+			// Copy the live tail when the discarded prefix grows large, so the garbage
+			// collector can reclaim old strings once no View references the old array.
+			if c.droppedRows >= max(len(c.rows), cacheCompactRows) || c.droppedBytes >= cacheCompactBytes {
+				fresh := make([]string, len(c.rows))
+				copy(fresh, c.rows)
+				c.rows = fresh
+				c.droppedRows = 0
+				c.droppedBytes = 0
+			}
 		}
 	}
 	c.first = max(c.first, first)
 }
 
 func (c *Cache) add(row string) {
+	oldCap := cap(c.rows)
 	c.rows = append(c.rows, row)
+	if cap(c.rows) != oldCap {
+		// Append allocated a new backing array, so no dropped prefix remains attached.
+		c.droppedRows = 0
+		c.droppedBytes = 0
+	}
 	c.bytes += rowCost(row)
 }
 
@@ -403,7 +428,8 @@ type View struct {
 }
 
 // sharedHistory returns a capped sub-slice of rows. Setting the capacity to the length
-// prevents later appends from overwriting elements that another View references.
+// prevents appends to a View from overwriting Cache.rows. Appends to Cache.rows still
+// reuse spare capacity beyond the length of earlier views.
 func sharedHistory(rows []string) []string {
 	if len(rows) == 0 {
 		return nil
@@ -464,8 +490,12 @@ func (s *State) syncHistory() {
 	for _, row := range added {
 		c.add(row)
 	}
-	for c.bytes > historyBudget {
-		c.dropTo(c.first + 1)
+	drop := 0
+	for bytes := c.bytes; bytes > historyBudget && drop < len(c.rows); drop++ {
+		bytes -= rowCost(c.rows[drop])
+	}
+	if drop > 0 {
+		c.dropTo(c.first + int64(drop))
 	}
 }
 
@@ -546,7 +576,8 @@ func renderLine(line *xterm.BufferLine, cols int) string {
 		}
 		return "\x1b[0m"
 	}
-	out := make([]byte, 0, length+32)
+	var out strings.Builder
+	out.Grow(length + 32)
 	var styleBuf [64]byte
 	var lastStyleBuf [64]byte
 	var lastStyle []byte
@@ -572,38 +603,38 @@ func renderLine(line *xterm.BufferLine, cols int) string {
 			style := appendCellStyle(styleBuf[:0], cell)
 			if !bytes.Equal(style, lastStyle) {
 				lastStyle = append(lastStyleBuf[:0], style...)
-				out = append(out, style...)
+				out.Write(style)
 			}
 		}
 		// Untrusted text must not add a control sequence to a rendered row.
 		if cell.IsCombined() == 0 {
 			cp := cell.Content & xterm.ContentCodepointMask
 			if cp == 0 {
-				out = append(out, ' ')
+				out.WriteByte(' ')
 			} else if cp >= 0x20 && cp <= 0x7e {
-				out = append(out, byte(cp))
+				out.WriteByte(byte(cp))
 			} else if r := rune(cp); !unicode.IsControl(r) {
-				out = utf8.AppendRune(out, r)
+				out.WriteRune(r)
 			}
 		} else {
 			chars := cell.CombinedData
 			if chars == "" {
-				out = append(out, ' ')
+				out.WriteByte(' ')
 			} else {
 				for _, r := range chars {
 					if !unicode.IsControl(r) {
-						out = utf8.AppendRune(out, r)
+						out.WriteRune(r)
 					}
 				}
 			}
 		}
 		cell, previous = previous, cell
 	}
-	out = append(out, "\x1b[0m"...)
+	out.WriteString("\x1b[0m")
 	if length < cols {
-		out = append(out, "\x1b[K"...)
+		out.WriteString("\x1b[K")
 	}
-	return string(out)
+	return out.String()
 }
 
 func appendCellStyle(buf []byte, c *xterm.CellData) []byte {

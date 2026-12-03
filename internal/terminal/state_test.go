@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"unsafe"
+	"weak"
 
 	"bbflow/internal/history"
 	"bbflow/internal/protocol"
@@ -708,4 +709,90 @@ func TestRenderLineStylesCombinedAndWideChars(t *testing.T) {
 	if got := renderLine(empty, 20); got != "\x1b[0m\x1b[K" {
 		t.Fatalf("empty line: %q", got)
 	}
+}
+
+func TestCacheDropReleasesReclaimedRows(t *testing.T) {
+	waitCollected := func(ptrs []weak.Pointer[byte]) bool {
+		for range 12 {
+			runtime.GC()
+			alive := 0
+			for _, p := range ptrs {
+				if p.Value() != nil {
+					alive++
+				}
+			}
+			if alive == 0 {
+				return true
+			}
+		}
+		return false
+	}
+
+	writeStyled := func(state *State, from, to int) {
+		t.Helper()
+		var out strings.Builder
+		for i := from; i < to; i++ {
+			fmt.Fprintf(&out, "row %05d ", i)
+			for x := 0; x < 480; x++ {
+				fmt.Fprintf(&out, "\x1b[38;2;%d;%d;%dm%c", i%256, x%256, (i+x)%256, 'a'+x%26)
+			}
+			out.WriteString("\x1b[0m\r\n")
+		}
+		if _, err := state.Apply(history.Event{Kind: "output", Data: []byte(out.String())}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Full drop via CSI 3 J must release the backing array when no View holds it.
+	state := New(protocol.Size{Cols: 512, Rows: 4})
+	writeStyled(state, 0, 380)
+	var fullWeak []weak.Pointer[byte]
+	func() {
+		v := state.View()
+		if len(v.History) < 300 {
+			t.Fatalf("expected large styled history, got %d rows", len(v.History))
+		}
+		for _, row := range v.History {
+			fullWeak = append(fullWeak, weak.Make(unsafe.StringData(row)))
+		}
+	}()
+	if _, err := state.Apply(history.Event{Kind: "output", Data: []byte("\x1b[3J\x1b[2J\x1b[H")}); err != nil {
+		t.Fatal(err)
+	}
+	afterErase := state.View()
+	if len(afterErase.History) != 0 || state.history.rows != nil {
+		t.Fatalf("full drop kept len=%d cap=%d", len(state.history.rows), cap(state.history.rows))
+	}
+	if !waitCollected(fullWeak) {
+		t.Fatal("full drop via CSI 3 J kept erased history strings alive")
+	}
+
+	// Partial drop exceeding cacheCompactBytes must compact the cache while preserving
+	// an earlier View snapshot, and release the old strings once that View is dropped.
+	partial := New(protocol.Size{Cols: 512, Rows: 4})
+	writeStyled(partial, 0, 900)
+	var droppedWeak []weak.Pointer[byte]
+	var latest *View
+	func() {
+		held := partial.View()
+		heldCopy := slices.Clone(held.History)
+		// Keep weak pointers to the oldest 120 rows (~1.1 MiB) that will be dropped.
+		for _, row := range held.History[:120] {
+			droppedWeak = append(droppedWeak, weak.Make(unsafe.StringData(row)))
+		}
+		// Push enough new styled rows past the 8 MiB budget to drop more than cacheCompactBytes.
+		writeStyled(partial, 900, 1080)
+		latest = partial.View()
+		if latest.Offset < held.Offset+120 {
+			t.Fatalf("expected at least 120 rows dropped, offset %d -> %d", held.Offset, latest.Offset)
+		}
+		if !slices.Equal(held.History, heldCopy) {
+			t.Fatal("partial compaction mutated an earlier View snapshot")
+		}
+	}()
+	// After held goes out of scope, the compacted prefix is collected.
+	if !waitCollected(droppedWeak) {
+		t.Fatal("partial drop did not release compacted history strings after old View was dropped")
+	}
+	runtime.KeepAlive(latest)
 }
