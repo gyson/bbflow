@@ -571,3 +571,141 @@ func TestNarrowViewCacheMatchesFreshRender(t *testing.T) {
 		t.Fatalf("history after clear: %q", view.History)
 	}
 }
+
+func TestViewHistorySharingPreservesOlderSnapshots(t *testing.T) {
+	state := New(protocol.Size{Cols: 40, Rows: 4})
+	write := func(from, to int) {
+		t.Helper()
+		var out strings.Builder
+		for i := from; i < to; i++ {
+			fmt.Fprintf(&out, "line %05d\r\n", i)
+		}
+		if _, err := state.Apply(history.Event{Kind: "output", Data: []byte(out.String())}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	write(0, 20)
+	first := state.View()
+	if cap(first.History) != len(first.History) {
+		t.Fatalf("shared history cap=%d, want len=%d", cap(first.History), len(first.History))
+	}
+	if first.histGen == 0 {
+		t.Fatal("View from State has zero histGen")
+	}
+	savedCopy := slices.Clone(first.History)
+
+	// Appending to a snapshot must not overwrite State.history.
+	extended := append(first.History, "injected")
+	if len(extended) != len(savedCopy)+1 {
+		t.Fatalf("extended length=%d", len(extended))
+	}
+
+	// Scroll past the history limit to exercise Cache.dropTo and prefix compaction.
+	limit := ScrollbackRows(40)
+	write(20, limit+600)
+	afterDrop := state.View()
+	if !slices.Equal(first.History, savedCopy) {
+		t.Fatal("earlier View.History changed after Cache.dropTo")
+	}
+	if afterDrop.histGen != first.histGen {
+		t.Fatalf("histGen changed across normal scrolling: %d -> %d", first.histGen, afterDrop.histGen)
+	}
+
+	// One more line updates incrementally with the shared histGen.
+	write(limit+600, limit+601)
+	next := state.View()
+	if data, full := next.Render(afterDrop); full || !strings.Contains(string(data), fmt.Sprintf("line %05d", limit+597)) {
+		t.Fatalf("rolling incremental frame: full=%v", full)
+	}
+
+	// Clearing history empties the cache and forces a full frame.
+	if _, err := state.Apply(history.Event{Kind: "output", Data: []byte("\x1b[3J\x1b[2J\x1b[Hfresh\r\n")}); err != nil {
+		t.Fatal(err)
+	}
+	cleared := state.View()
+	if _, full := cleared.Render(next); !full {
+		t.Fatal("history clear must produce a full frame")
+	}
+
+	// Resizing starts a new cache generation and forces a full frame.
+	if _, err := state.Apply(history.Event{Kind: "resize", Data: []byte(`{"cols":30,"rows":4}`)}); err != nil {
+		t.Fatal(err)
+	}
+	resized := state.View()
+	if resized.histGen == cleared.histGen {
+		t.Fatal("histGen did not change after resize")
+	}
+	if _, full := resized.Render(cleared); !full {
+		t.Fatal("resize must produce a full frame")
+	}
+}
+
+func TestViewForClippedTopRowsDetectsChanges(t *testing.T) {
+	state := New(protocol.Size{Cols: 40, Rows: 6})
+	apply := func(data string) {
+		t.Helper()
+		if _, err := state.Apply(history.Event{Kind: "output", Data: []byte(data)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply("row0\r\nrow1\r\nrow2\r\nrow3\r\nrow4\r\nrow5")
+
+	// Shorter viewer puts rows 0 and 1 into History as clipped top rows.
+	short := protocol.Size{Cols: 40, Rows: 4}
+	prev := state.ViewFor(short, nil)
+	if prev.histGen != 0 {
+		t.Fatalf("clipped ViewFor must clear histGen, got %d", prev.histGen)
+	}
+	// Mutate row 0 in place without scrolling.
+	apply("\x1b[1;1HEDIT")
+	next := state.ViewFor(short, nil)
+	data, full := next.Render(prev)
+	if !full || !strings.Contains(string(data), "EDIT") {
+		t.Fatalf("mutated clipped top row: full=%v, data=%q", full, data)
+	}
+
+	// Narrow viewer with the same height keeps histGen and renders incrementally.
+	narrow := protocol.Size{Cols: 20, Rows: 6}
+	var cache Cache
+	apply("\r\nhist-a\r\nhist-b\r\n")
+	n1 := state.ViewFor(narrow, &cache)
+	if n1.histGen == 0 {
+		t.Fatal("narrow same-height ViewFor has zero histGen")
+	}
+	apply("hist-c\r\n")
+	n2 := state.ViewFor(narrow, &cache)
+	if n2.histGen != n1.histGen {
+		t.Fatalf("narrow cache histGen changed: %d -> %d", n1.histGen, n2.histGen)
+	}
+	if _, full := n2.Render(n1); full {
+		t.Fatal("narrow same-height update should be incremental")
+	}
+}
+
+func TestRenderLineStylesCombinedAndWideChars(t *testing.T) {
+	state := New(protocol.Size{Cols: 20, Rows: 4})
+	seq := strings.Join([]string{
+		"\x1b[1;2;3;5;7;8;9;53;4:3;38;2;1;2;3;48;5;42;58;2;9;8;7mA",
+		"\x1b[0;4:2;58;5;196me\u0301",
+		"\x1b[0m中B\r\n",
+	}, "")
+	if _, err := state.Apply(history.Event{Kind: "output", Data: []byte(seq)}); err != nil {
+		t.Fatal(err)
+	}
+	line := state.term.NormalBuffer().Lines.Get(0)
+	got := renderLine(line, 20)
+	want := "\x1b[0;1;2;3;5;7;8;9;53;4:3;38;2;1;2;3;48;5;42;58;2;9;8;7mA\x1b[0;4:2;58;5;196me\u0301\x1b[0m中B\x1b[0m\x1b[K"
+	if got != want {
+		t.Fatalf("renderLine:\n got %q\nwant %q", got, want)
+	}
+	// Cropping right before the second cell of the wide char drops the wide char.
+	if cropped := renderLine(line, 3); cropped != "\x1b[0;1;2;3;5;7;8;9;53;4:3;38;2;1;2;3;48;5;42;58;2;9;8;7mA\x1b[0;4:2;58;5;196me\u0301\x1b[0m\x1b[K" {
+		t.Fatalf("cropped wide char: %q", cropped)
+	}
+	// Empty line keeps reset and clear-to-end-of-line.
+	empty := state.term.NormalBuffer().Lines.Get(2)
+	if got := renderLine(empty, 20); got != "\x1b[0m\x1b[K" {
+		t.Fatalf("empty line: %q", got)
+	}
+}
