@@ -58,7 +58,7 @@ codes.
 ### Protocol version
 
 This is an early development protocol. The server greeting and first request verify
-version `bbflow/53`. The protocol needs no WebSocket subprotocol header. Session
+version `bbflow/54`. The protocol needs no WebSocket subprotocol header. Session
 operations and health checks reject unsupported versions. Shutdown uses the verified
 server's advertised version, so `server restart` can replace a server after a session
 protocol change. This requires the same greeting and shutdown envelope.
@@ -85,7 +85,7 @@ The server immediately sends a greeting:
 {
   "type": "server",
   "server": {
-    "protocol": "bbflow/53",
+    "protocol": "bbflow/54",
     "instance": "random-instance-id",
     "pid": 12345,
     "dataDir": "/Users/example/.bbflow",
@@ -124,7 +124,7 @@ seconds:
 {
   "type": "request",
   "request": {
-    "protocol": "bbflow/53",
+    "protocol": "bbflow/54",
     "operation": "session-list",
     "groups": [""],
     "limit": 10
@@ -1448,13 +1448,13 @@ const socket = new WebSocket(`ws://${location.host}/ws`);
 socket.onmessage = event => {
   const message = JSON.parse(event.data);
   if (message.type === "server") {
-    if (message.server.protocol !== "bbflow/53") {
+    if (message.server.protocol !== "bbflow/54") {
       socket.close();
       throw new Error("Unsupported bbflow protocol");
     }
     socket.send(JSON.stringify({
       type: "request",
-      request: { protocol: "bbflow/53", operation: "session-list", groups: [""], limit: 10 }
+      request: { protocol: "bbflow/54", operation: "session-list", groups: [""], limit: 10 }
     }));
   } else {
     console.log(message);
@@ -1627,6 +1627,11 @@ versions.
   `blocks`. The `query` operation adds the table function `terminal_events`, because an
   ended terminal keeps its recording events in compressed blocks. SQLite format 26 adds
   the `terminal_blocks` table and the `runs.blocks` column.
+- Protocol 54 removes built-in Code Puppy support from `tool-models`, `title-tools`,
+  `title-test`, `title-tool-set`, and `settings-save`. SQLite format 27 removes the
+  built-in `code-puppy` tool, resets a `code-puppy` title tool to `none`, converts
+  `code-puppy` preparations to `custom`, and normalizes the names of the remaining
+  built-in tools.
 
 ## Source files
 

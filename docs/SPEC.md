@@ -1989,19 +1989,19 @@ user is signed in.
 
 A built-in tool has an optional **CLI path**. The program of an agent type is this
 path, or the plain CLI name when the path is empty: `codex`, `claude`, or `agy`.
-bbflow runs the program in five places:
+bbflow runs the program in up to five places, depending on the agent type:
 
 - The sessions of the built-in tool. Its command is the program, then `--no-alt-screen`
   for Codex. The launch adds the model, effort, and permission options. In a managed
   worktree, it also adds the trust option of Antigravity. See
   [Tool types and models](#tool-types-and-models).
 
-- The [model list](#model-lists) of the type, for example
-  `/opt/homebrew/bin/codex debug models`.
+- The [model list](#model-lists) of Codex and Antigravity, for example
+  `/opt/homebrew/bin/codex debug models`. Claude Code uses a built-in list.
 - The check for the CLI: at the first start, and for the **NOT FOUND** mark. A plain
   name must be on the PATH of the server. A path must name an executable file.
-- The [title tool](#title-models) of the type. The start of its command is the
-  program.
+- The [title tool](#title-models) of Claude and Codex. The start of its command is the
+  program. Antigravity has no title tool.
 - The [usage check](#checks-of-each-cli) of Codex, Claude Code, and Antigravity.
 
 A session runs in the shell of the session, which reads the startup files of the user.
@@ -5138,13 +5138,15 @@ WAL is enabled after the schema transaction commits.
     that is on, or Shell turns on when none is on. Custom tools stay.
   - A saved `code-puppy` title tool resets to `none`, with empty `titleModel` and
     `titleEffort`.
-  - Each preparation with `toolType` `code-puppy` becomes `custom`, folds any saved
-    model and permission options into `command`, and clears `model`, `effort`, and
-    `permission`.
+  - Each preparation with `toolType` `code-puppy` becomes `custom`, clears `model`,
+    `effort`, and `permission`, and keeps `command` unchanged when no model or permission
+    option is saved. When options are saved, it trims only trailing ASCII spaces from
+    `command` before appending the options.
   - Each remaining built-in tool gets the standard name of its agent type: **Codex**,
     **Claude Code**, or **Antigravity**. If a custom tool uses that name, the built-in
-    tool gets the suffix ` (built-in)`, or keeps an existing random suffix, or gets a
-    new random suffix when that name is taken too.
+    tool gets the suffix ` (built-in)`, or keeps an existing free random suffix, or gets
+    the first free numbered suffix (` (built-in 2)`, ` (built-in 3)`, and so on) when
+    that name is taken too.
   - Tool IDs, commands, options, order, the settings revision, and preparation revisions
     stay.
 - Format 27 opens without running scripts or rewriting history, settings, or metadata.
@@ -7218,10 +7220,12 @@ The final display kept its recorded width. This check did not run a real agent C
   The format 26 fixture has promoted built-in tools named `claude` and `code-puppy`.
   Migration 27 removes the built-in `code-puppy` tool and renames `claude` to `Claude
   Code` while keeping IDs, options, order, and revision. Upgrade fixtures also verify
-  name-conflict suffixes, default-tool fallback when `code-puppy` was the default,
-  resetting a `code-puppy` title tool to `none`, converting `code-puppy` preparations to
-  `custom` with folded options, and keeping custom `code-puppy` tools. A blocked
-  settings or preparation update rolls back migration 27.
+  verified free name-conflict suffixes (including collisions on the first numbered
+  candidate and on an existing random suffix), default-tool fallback when `code-puppy`
+  was the default, resetting a `code-puppy` title tool to `none`, converting `code-puppy`
+  preparations to `custom` while preserving exact command bytes without options and
+  trimming only trailing spaces when folding options, and keeping custom `code-puppy`
+  tools. A blocked settings or preparation update rolls back migration 27.
   Four concurrent opens upgrade a format 19, 20, 21, 23, 24, or 26 archive once.
 - Fixtures compare original blobs, archive flags, metadata, and event allocation state.
   They test rollback of the entire upgrade after SQL, schema, or foreign-key failures.

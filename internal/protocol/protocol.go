@@ -13,7 +13,7 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-const Version = "bbflow/53"
+const Version = "bbflow/54"
 const Path = "/ws"
 const maxMessage = 16 << 20
 

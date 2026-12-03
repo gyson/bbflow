@@ -892,13 +892,20 @@ test('a built-in tool shows only its CLI path, model, effort, and permissions, a
 test('the editor of the built-in Claude Code tool shows Default Code Mode, and other types hide it', async () => {
   const claude = { id: 'builtin-claude', name: 'Claude Code', command: 'claude', type: 'claude', model: '', effort: '', permission: '', codeMode: false, builtin: true, enabled: true, path: '' };
   const codex = { id: 'builtin-codex', name: 'Codex', command: 'codex --no-alt-screen', type: 'codex', model: '', effort: '', permission: '', codeMode: false, builtin: true, enabled: true, path: '' };
+  const agy = { id: 'builtin-agy', name: 'Antigravity', command: 'agy', type: 'agy', model: '', effort: '', permission: '', codeMode: false, builtin: true, enabled: true, path: '' };
   const { nodes, reply, view } = await setup();
-  view.saves.update({ ...view.saves.saved, revision: 9, tools: [codex, claude, agent] });
+  view.saves.update({ ...view.saves.saved, revision: 9, tools: [codex, claude, agy, agent] });
   document.getElementById('tool-edit-builtin-codex').onclick();
   assert.ok(nodes['tool-code-mode-field'].hidden);
+  assert.equal(nodes['tool-path-help'].textContent, 'Leave it empty to run codex from the PATH of the server. bbflow runs this program for sessions, the model list, the check for the CLI, automatic titles, and the usage check.');
+  nodes['tool-cancel'].onclick();
+  document.getElementById('tool-edit-builtin-agy').onclick();
+  assert.ok(nodes['tool-code-mode-field'].hidden);
+  assert.equal(nodes['tool-path-help'].textContent, 'Leave it empty to run agy from the PATH of the server. bbflow runs this program for sessions, the model list, the check for the CLI, and the usage check.');
   nodes['tool-cancel'].onclick();
   document.getElementById('tool-edit-builtin-claude').onclick();
   assert.ok(!nodes['tool-code-mode-field'].hidden);
+  assert.equal(nodes['tool-path-help'].textContent, 'Leave it empty to run claude from the PATH of the server. bbflow runs this program for sessions, the check for the CLI, automatic titles, and the usage check.');
   const codeMode = nodes['tool-code-mode'];
   assert.deepEqual(codeMode.children.map(option => option.text), ['CLI default', 'On']);
   assert.equal(nodes['tool-preview'].textContent, 'claude');

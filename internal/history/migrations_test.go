@@ -970,14 +970,17 @@ func TestBuiltinToolNamesUpgrade(t *testing.T) {
 			"prompts": []any{}, "promptGroups": []any{},
 			"tools": []Tool{
 				{ID: "codex", Name: "codex", Command: "codex --no-alt-screen", Type: "codex", Builtin: true, Enabled: true},
-				{ID: "claude", Name: "claude", Command: "claude", Type: "claude", Builtin: true, Enabled: true},
-				{ID: "agy", Name: "Antigravity (built-in a1b2c3)", Command: "agy", Type: "agy", Builtin: true, Enabled: true},
+				{ID: "claude", Name: "Claude Code (built-in a1b2c3)", Command: "claude", Type: "claude", Builtin: true, Enabled: true},
+				{ID: "agy", Name: "Antigravity (built-in d4e5f6)", Command: "agy", Type: "agy", Builtin: true, Enabled: true},
 				{ID: "puppy", Name: "code-puppy", Command: "code-puppy", Type: "code-puppy", Builtin: true, Enabled: true},
 				{ID: "custom-codex", Name: "Codex", Command: "codex --search", Type: "custom", Enabled: true},
 				{ID: "custom-codex-builtin", Name: "Codex (built-in)", Command: "./codex.sh", Type: "custom", Enabled: true},
+				{ID: "custom-codex-2", Name: "Codex (built-in 2)", Command: "./codex2.sh", Type: "custom", Enabled: true},
 				{ID: "custom-claude", Name: "Claude Code", Command: "claude --model opus", Type: "custom", Enabled: true},
+				{ID: "custom-claude-builtin", Name: "Claude Code (built-in)", Command: "./claude.sh", Type: "custom", Enabled: true},
 				{ID: "custom-agy", Name: "Antigravity", Command: "agy --fast", Type: "custom", Enabled: true},
 				{ID: "custom-agy-builtin", Name: "Antigravity (built-in)", Command: "./agy.sh", Type: "custom", Enabled: true},
+				{ID: "custom-agy-hex", Name: "Antigravity (built-in d4e5f6)", Command: "./agy2.sh", Type: "custom", Enabled: true},
 				{ID: "custom-puppy", Name: "My Code Puppy", Command: "code-puppy --custom", Type: "custom", Enabled: true},
 			},
 		})
@@ -994,21 +997,24 @@ func TestBuiltinToolNamesUpgrade(t *testing.T) {
 		}
 		defer store.Close()
 		settings, err := store.Settings()
-		if err != nil || settings.DefaultTool != "claude" || len(settings.Tools) != 9 {
+		if err != nil || settings.DefaultTool != "claude" || len(settings.Tools) != 12 {
 			t.Fatal("wrong settings after the upgrade", settings, err)
 		}
-		if !strings.HasPrefix(settings.Tools[0].Name, "Codex (built-in ") || len(settings.Tools[0].Name) != len("Codex (built-in 000000)") {
-			t.Fatalf("expected a random suffix for Codex, got %q", settings.Tools[0].Name)
+		// Codex collides on canonical, " (built-in)", and first numbered candidate " (built-in 2)".
+		if settings.Tools[0].Name != "Codex (built-in 3)" {
+			t.Fatalf("expected Codex (built-in 3), got %q", settings.Tools[0].Name)
 		}
-		if settings.Tools[1].Name != "Claude Code (built-in)" {
-			t.Fatalf("expected Claude Code (built-in), got %q", settings.Tools[1].Name)
+		// Claude keeps its free existing random suffix.
+		if settings.Tools[1].Name != "Claude Code (built-in a1b2c3)" {
+			t.Fatalf("changed a free existing random suffix: got %q", settings.Tools[1].Name)
 		}
-		if settings.Tools[2].Name != "Antigravity (built-in a1b2c3)" {
-			t.Fatalf("changed an existing random suffix: got %q", settings.Tools[2].Name)
+		// Antigravity had a colliding random suffix, so it gets the first free numbered suffix.
+		if settings.Tools[2].Name != "Antigravity (built-in 2)" {
+			t.Fatalf("expected Antigravity (built-in 2), got %q", settings.Tools[2].Name)
 		}
 		// Custom code-puppy tool stays intact.
-		if settings.Tools[8].ID != "custom-puppy" || settings.Tools[8].Command != "code-puppy --custom" {
-			t.Fatalf("custom code-puppy tool did not stay: %+v", settings.Tools[8])
+		if settings.Tools[11].ID != "custom-puppy" || settings.Tools[11].Command != "code-puppy --custom" {
+			t.Fatalf("custom code-puppy tool did not stay: %+v", settings.Tools[11])
 		}
 		names := map[string]bool{}
 		for _, tool := range settings.Tools {
@@ -1068,8 +1074,12 @@ func TestBuiltinToolNamesUpgrade(t *testing.T) {
 				if _, err = db.Exec("UPDATE settings SET data=? WHERE id=1", string(data)); err != nil {
 					t.Fatal(err)
 				}
-				execSQL(t, db, `INSERT INTO sessions(id,title,workspace,created,project_id) VALUES('draft-puppy','Draft puppy','/missing/workspace','2026-10-01T03:00:00Z','project');
-INSERT INTO preparations VALUES('draft-puppy',4,'draft','{"toolId":"builtin-code-puppy","toolName":"Code Puppy","toolType":"code-puppy","command":"code-puppy","model":"codex-gpt-6-luna","effort":"","permission":"yolo","codeMode":false,"base":"HEAD","worktree":false}');`)
+				execSQL(t, db, `INSERT INTO sessions(id,title,workspace,created,project_id) VALUES
+  ('draft-puppy','Draft puppy','/missing/workspace','2026-10-01T03:00:00Z','project'),
+  ('draft-escaped','Draft escaped','/missing/workspace','2026-10-01T03:01:00Z','project');
+INSERT INTO preparations VALUES
+  ('draft-puppy',4,'draft','{"toolId":"builtin-code-puppy","toolName":"Code Puppy","toolType":"code-puppy","command":"  code-puppy  ","model":"codex-gpt-6-luna","effort":"","permission":"yolo","codeMode":false,"base":"HEAD","worktree":false}'),
+  ('draft-escaped',5,'draft','{"toolId":"builtin-code-puppy","toolName":"Code Puppy","toolType":"code-puppy","command":"  code-puppy --arg foo\\ ","model":"","effort":"","permission":"","codeMode":false,"base":"HEAD","worktree":false}');`)
 				db.Close()
 				store, err := Open(path)
 				if err != nil {
@@ -1091,27 +1101,60 @@ INSERT INTO preparations VALUES('draft-puppy',4,'draft','{"toolId":"builtin-code
 					t.Fatal(session, err)
 				}
 				p := session.Preparation
-				if p.Revision != 4 || p.ToolType != "custom" || p.Command != "code-puppy --model codex-gpt-6-luna --yolo true" || p.Model != "" || p.Effort != "" || p.Permission != "" {
+				// With options, only trailing ASCII spaces trim before appending.
+				if p.Revision != 4 || p.ToolType != "custom" || p.Command != "  code-puppy --model codex-gpt-6-luna --yolo true" || p.Model != "" || p.Effort != "" || p.Permission != "" {
 					t.Fatalf("wrong migrated code-puppy preparation: %+v", p)
 				}
 				if _, err = store.SavePreparation("draft-puppy", "Draft puppy", *p); err != nil {
 					t.Fatalf("migrated code-puppy draft does not save: %v", err)
+				}
+				// Without options, the original command bytes stay unchanged (including trailing escaped space).
+				escaped, err := store.Session("draft-escaped")
+				if err != nil || escaped.Preparation == nil {
+					t.Fatal(escaped, err)
+				}
+				if ep := escaped.Preparation; ep.Revision != 5 || ep.ToolType != "custom" || ep.Command != `  code-puppy --arg foo\ ` {
+					t.Fatalf("changed command bytes without options: %+v", ep)
 				}
 			})
 		}
 	})
 
 	t.Run("from-format-16", func(t *testing.T) {
-		store := upgradeTools(t, []map[string]string{
-			{"id": "my-claude", "name": "claude", "command": "claude"},
-			{"id": "my-puppy", "name": "code-puppy", "command": "code-puppy"},
-		})
+		path, db := oldDatabase(t, 16)
+		data, err := json.Marshal(map[string]any{"appearance": "system", "titleTool": "none", "titleCommand": "", "updateCheck": true, "port": 0,
+			"remoteHost": "", "remoteLogin": "", "defaultTool": "", "worktree": false, "base": "HEAD", "tools": []map[string]string{
+				{"id": "my-claude", "name": "claude", "command": "claude"},
+				{"id": "my-puppy", "name": "code-puppy", "command": "code-puppy"},
+			}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = db.Exec("UPDATE settings SET data=? WHERE id=1", string(data)); err != nil {
+			t.Fatal(err)
+		}
+		// A pre-17 draft referencing the promoted code-puppy tool keeps its own escaped-space command.
+		execSQL(t, db, `INSERT INTO sessions(id,title,workspace,created,project_id) VALUES('draft-16','Draft 16','/missing/workspace','2026-10-01T03:00:00Z','project');
+INSERT INTO preparations VALUES('draft-16',2,'draft','{"toolId":"my-puppy","toolName":"code-puppy","command":"code-puppy --arg foo\\ ","base":"HEAD","worktree":false}');`)
+		db.Close()
+		store, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer store.Close()
 		settings, err := store.Settings()
 		if err != nil || len(settings.Tools) != 3 {
 			t.Fatal("wrong settings after upgrading from format 16", settings, err)
 		}
 		if settings.Tools[0].ID != "my-claude" || settings.Tools[0].Name != "Claude Code" || !settings.Tools[0].Builtin {
 			t.Fatalf("wrong Claude tool: %+v", settings.Tools[0])
+		}
+		draft, err := store.Session("draft-16")
+		if err != nil || draft.Preparation == nil {
+			t.Fatal(draft, err)
+		}
+		if draft.Preparation.ToolType != "custom" || draft.Preparation.Command != `code-puppy --arg foo\ ` {
+			t.Fatalf("format 16 draft command changed: %+v", draft.Preparation)
 		}
 	})
 }
