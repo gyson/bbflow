@@ -12,15 +12,14 @@ import (
 
 // The tool types. Custom adds no options to its command.
 const (
-	Custom    = "custom"
-	Codex     = "codex"
-	Claude    = "claude"
-	Agy       = "agy"
-	CodePuppy = "code-puppy"
+	Custom = "custom"
+	Codex  = "codex"
+	Claude = "claude"
+	Agy    = "agy"
 )
 
 // Types lists the tool types in the order of the Type menu.
-var Types = []string{Codex, Claude, Agy, CodePuppy, Custom}
+var Types = []string{Codex, Claude, Agy, Custom}
 
 // Name returns the name of a tool type for messages.
 func Name(kind string) string {
@@ -31,15 +30,13 @@ func Name(kind string) string {
 		return "Claude Code"
 	case Agy:
 		return "Antigravity"
-	case CodePuppy:
-		return "Code Puppy"
 	}
 	return "Custom"
 }
 
 // Typed tells if bbflow adds model options for the type.
 func Typed(kind string) bool {
-	return kind == Codex || kind == Claude || kind == Agy || kind == CodePuppy
+	return kind == Codex || kind == Claude || kind == Agy
 }
 
 // programPattern accepts a program name or path that the shell does not interpret,
@@ -97,7 +94,7 @@ var (
 // Code has Code Mode. Code Mode off adds nothing, so the CLI uses its own setting.
 func Validate(kind, model, effort, permission string, codeMode bool) error {
 	if kind != "" && kind != Custom && !Typed(kind) {
-		return errors.New("tool type must be codex, claude, agy, code-puppy, or custom")
+		return errors.New("tool type must be codex, claude, agy, or custom")
 	}
 	if !Typed(kind) {
 		if model != "" || effort != "" || permission != "" || codeMode {
@@ -112,8 +109,6 @@ func Validate(kind, model, effort, permission string, codeMode bool) error {
 		return errors.New("an effort is one lowercase word")
 	}
 	switch {
-	case kind == CodePuppy && effort != "":
-		return errors.New("Code Puppy has no effort option")
 	case kind == Agy && effort != "" && model == "":
 		return errors.New("choose an Antigravity model before its effort")
 	case permission != "" && permissionOptions(kind, permission) == "":
@@ -166,10 +161,6 @@ var permissions = map[string][]Permission{
 		{"plan", "--mode plan"},
 		{"skip-permissions", "--dangerously-skip-permissions"},
 	},
-	CodePuppy: {
-		{"confirm", "--yolo false"},
-		{"yolo", "--yolo true"},
-	},
 }
 
 // permissionOptions returns the options of a permission mode, or an empty string when the
@@ -219,10 +210,6 @@ func withOptions(kind, command, model, effort, permission string) string {
 		if model != "" && effort != "" {
 			options = append(options, "--model "+model+"-"+effort)
 		} else if model != "" {
-			options = append(options, "--model "+model)
-		}
-	case CodePuppy:
-		if model != "" {
 			options = append(options, "--model "+model)
 		}
 	}

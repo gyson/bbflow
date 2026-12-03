@@ -21,17 +21,17 @@ const titleToolUsage = `Usage:
   bbflow [--dir DIR] title-tool set custom [COMMAND]
   bbflow [--dir DIR] title-tool test
 
-TOOL is none, claude, codex, code-puppy, apple, or custom.
+TOOL is none, claude, codex, apple, or custom.
 list prints the exact command of each built-in title tool.
 show prints the saved title tool and the command that the server runs for it.
 set tests the tool with a sample message, then saves it. A failed test saves nothing.
 A test can take up to 90 seconds. none saves without a test.
 set custom without COMMAND tests the saved custom command again.
---model and --effort select the model and the thinking effort of claude, codex, or
-code-puppy. Without them, set uses the default model and effort of the tool. An empty
-value adds no option, so the CLI uses its own default. code-puppy has no effort.
+--model and --effort select the model and the thinking effort of claude or codex.
+Without them, set uses the default model and effort of the tool. An empty value adds no
+option, so the CLI uses its own default.
 test runs the saved title tool again and saves nothing.
-Claude, Codex, and Code Puppy send the sample message to their provider.`
+Claude and Codex send the sample message to their provider.`
 
 // titleTestWait is the time that the CLI waits for a title test. The server stops a
 // title test after 90 seconds, so the CLI waits a little longer. See titleTimeout in

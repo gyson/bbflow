@@ -37,8 +37,7 @@ const (
 // custom. A release can change these commands. Settings save only the ID.
 // Each command reads the request on standard input and selects a small model. The Claude
 // and Codex commands turn off the agent tools, hooks, plugins, and MCP servers of their
-// CLI, so that the model gets only the request text. Code Puppy turns off its tools and
-// MCP servers, but it always loads the user plugins. Apple runs the on-device model of
+// CLI, so that the model gets only the request text. Apple runs the on-device model of
 // macOS, which has no tools in this command. The empty temporary folder is not a file
 // access limit. Tests replace the commands.
 var titleTools = withTitleCommands([]protocol.TitleTool{
@@ -54,11 +53,6 @@ var titleTools = withTitleCommands([]protocol.TitleTool{
 		"--sandbox read-only --disable shell_tool --disable unified_exec --disable view_image --disable code_mode_host " +
 		"--disable apps --disable plugins --disable hooks --disable multi_agent --disable browser_use --disable computer_use " +
 		"--disable image_generation --disable mentions_v2 -c web_search=disabled", Suffix: " -", Model: "gpt-6-luna", Effort: "low"},
-	// Code Puppy takes the prompt only as an argument. "$(cat)" reads standard input, and
-	// the shell does not parse the text again. --no-tools turns off its tools and MCP
-	// servers. It always attaches existing files whose paths are in the prompt, so
-	// titleRequest masks paths.
-	{ID: "code-puppy", Name: "Code Puppy", Type: models.CodePuppy, Prefix: "code-puppy --no-tools", Suffix: ` -p "$(cat)"`, Model: "codex-gpt-6-luna"},
 	// fm is the Apple Foundation Models CLI of macOS 27. The full system path makes sure
 	// that no other program named fm on the PATH gets the message. It also works when the
 	// PATH of the server does not include /usr/bin. Without a prompt argument, fm reads
@@ -126,7 +120,7 @@ func findTitleTool(choice history.TitleChoice) (protocol.TitleTool, error) {
 func findTitleToolWith(choice history.TitleChoice, programs map[string]string) (protocol.TitleTool, error) {
 	id, command := choice.Tool, choice.Command
 	if err := models.Validate(history.TitleType(id), choice.Model, choice.Effort, "", false); err != nil {
-		return protocol.TitleTool{}, fmt.Errorf("only the title tools of Claude, Codex, and Code Puppy take a model and an effort: %w", err)
+		return protocol.TitleTool{}, fmt.Errorf("only the title tools of Claude and Codex take a model and an effort: %w", err)
 	}
 	if id == "custom" {
 		if err := history.ValidateTitleCommand(command); err != nil {

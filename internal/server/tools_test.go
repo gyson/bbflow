@@ -155,7 +155,7 @@ func TestBuiltinToolPathIsTheProgram(t *testing.T) {
 		return err
 	}
 	// Without a path, each type has its plain CLI name.
-	if want := map[string]string{"codex": "codex", "claude": "claude", "agy": "agy", "code-puppy": "code-puppy"}; !maps.Equal(s.programs(), want) {
+	if want := map[string]string{"codex": "codex", "claude": "claude", "agy": "agy"}; !maps.Equal(s.programs(), want) {
 		t.Fatalf("programs %v", s.programs())
 	}
 	for _, invalid := range []string{"/a b/codex", "$HOME/codex", "codex; id"} {
@@ -178,7 +178,7 @@ func TestBuiltinToolPathIsTheProgram(t *testing.T) {
 	}
 	// The check finds a path of an executable file. The other names are not programs of
 	// this test.
-	programs["claude"], programs["agy"], programs["code-puppy"] = "bbflow-absent-claude", dir+"/absent", "bbflow-absent-puppy"
+	programs["claude"], programs["agy"] = "bbflow-absent-claude", dir+"/absent"
 	installed, err := InstalledTools(context.Background(), programs)
 	if err != nil || !maps.Equal(installed, map[string]bool{"codex": true}) {
 		t.Fatalf("installed %v %v", installed, err)

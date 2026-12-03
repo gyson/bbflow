@@ -39,7 +39,7 @@ export interface Release { version: string; canUpdate?: boolean; checking?: bool
 
 export interface Project { id: string; name: string; workspace: string; created: string }
 
-// type is codex, claude, agy, code-puppy, or custom. model, effort, permission, and
+// type is codex, claude, agy, or custom. model, effort, permission, and
 // codeMode are the defaults of new drafts and new terminals. An empty value or false
 // selects the default of the CLI. Only Claude Code has codeMode. builtin marks the preset of
 // an agent type, which the server owns. enabled is false for a built-in tool that is off.

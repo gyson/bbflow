@@ -13,13 +13,13 @@ import (
 
 func TestTitleToolCommandTestsBeforeItSaves(t *testing.T) {
 	directory := t.TempDir()
-	// Synthetic title CLIs on the PATH of the server. Code Puppy passes the title test,
+	// Synthetic title CLIs on the PATH of the server. Claude passes the title test,
 	// Codex fails it, and my-llm is a custom command that reads standard input.
 	bin := t.TempDir()
 	for name, script := range map[string]string{
-		"code-puppy": "echo 'bbflow-title: Fix login redirect'",
-		"codex":      "cat >/dev/null; echo 'not signed in' >&2; exit 1",
-		"my-llm":     "grep -q 'login page' && echo 'bbflow-title: Custom login title'",
+		"claude": "cat >/dev/null; echo 'bbflow-title: Fix login redirect'",
+		"codex":  "cat >/dev/null; echo 'not signed in' >&2; exit 1",
+		"my-llm": "grep -q 'login page' && echo 'bbflow-title: Custom login title'",
 	} {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil {
 			t.Fatal(err)
@@ -63,7 +63,7 @@ func TestTitleToolCommandTestsBeforeItSaves(t *testing.T) {
 	}
 
 	// list prints the exact command of each built-in tool.
-	if stdout, _ := passes("list"); !strings.Contains(stdout, "code-puppy  code-puppy --no-tools --model codex-gpt-6-luna -p \"$(cat)\"\n") ||
+	if stdout, _ := passes("list"); !strings.Contains(stdout, "claude      claude -p --model haiku --restricted --tools \"\" --strict-mcp-config\n") ||
 		!strings.Contains(stdout, "apple       /usr/bin/fm respond --model system ") || strings.Contains(stdout, "custom") {
 		t.Fatal(stdout)
 	}
@@ -71,39 +71,39 @@ func TestTitleToolCommandTestsBeforeItSaves(t *testing.T) {
 		t.Fatal(stdout)
 	}
 
-	stdout, stderr := passes("set", "code-puppy")
-	if !strings.Contains(stderr, "Testing Code Puppy with this command:\n  code-puppy --no-tools --model codex-gpt-6-luna -p \"$(cat)\"\nThis can take up to 90 seconds.\n") ||
-		stdout != "Code Puppy is configured. Its test made the title \"Fix login redirect\" from a sample message.\n" {
-		t.Fatalf("set code-puppy:\n%s%s", stdout, stderr)
+	stdout, stderr := passes("set", "claude")
+	if !strings.Contains(stderr, "Testing Claude with this command:\n  claude -p --model haiku --restricted --tools \"\" --strict-mcp-config\nThis can take up to 90 seconds.\n") ||
+		stdout != "Claude is configured. Its test made the title \"Fix login redirect\" from a sample message.\n" {
+		t.Fatalf("set claude:\n%s%s", stdout, stderr)
 	}
-	if stdout, _ = passes("show"); stdout != "Title tool: Code Puppy (built-in)\nModel: codex-gpt-6-luna\nEffort: CLI default\nCommand: code-puppy --no-tools --model codex-gpt-6-luna -p \"$(cat)\"\n" {
+	if stdout, _ = passes("show"); stdout != "Title tool: Claude (built-in)\nModel: haiku\nEffort: CLI default\nCommand: claude -p --model haiku --restricted --tools \"\" --strict-mcp-config\n" {
 		t.Fatal(stdout)
 	}
 	// --model selects another model. The test runs the command with it.
-	stdout, stderr = passes("set", "code-puppy", "--model", "codex-gpt-6-sol")
-	if !strings.Contains(stderr, "  code-puppy --no-tools --model codex-gpt-6-sol -p \"$(cat)\"\n") || !strings.HasPrefix(stdout, "Code Puppy is configured.") {
-		t.Fatalf("set code-puppy --model:\n%s%s", stdout, stderr)
+	stdout, stderr = passes("set", "claude", "--model", "sonnet")
+	if !strings.Contains(stderr, "  claude -p --model sonnet --restricted --tools \"\" --strict-mcp-config\n") || !strings.HasPrefix(stdout, "Claude is configured.") {
+		t.Fatalf("set claude --model:\n%s%s", stdout, stderr)
 	}
 	before := saved()
-	if before.TitleTool != "code-puppy" || before.TitleModel != "codex-gpt-6-sol" || before.TitleEffort != "" {
+	if before.TitleTool != "claude" || before.TitleModel != "sonnet" || before.TitleEffort != "" {
 		t.Fatalf("saved: %+v", before)
 	}
-	fails("Code Puppy has no effort option", "set", "code-puppy", "--effort", "high")
-	fails("after TOOL, give --model MODEL", "set", "code-puppy", "--model")
-	fails("after TOOL, give --model MODEL", "set", "code-puppy", "--model", "a", "--model", "b")
+	fails("only the title tools of Claude and Codex take a model and an effort", "set", "apple", "--effort", "high")
+	fails("after TOOL, give --model MODEL", "set", "claude", "--model")
+	fails("after TOOL, give --model MODEL", "set", "claude", "--model", "a", "--model", "b")
 
 	// A failed test, a wrong argument, and an unknown tool save nothing.
-	fails("bbflow: Codex is not configured. The title tool is still Code Puppy. The test failed: the command ended with exit status 1: not signed in", "set", "codex")
+	fails("bbflow: Codex is not configured. The title tool is still Claude. The test failed: the command ended with exit status 1: not signed in", "set", "codex")
 	fails("only the custom title tool takes a command", "set", "codex", "codex exec -")
 	fails("no custom command is saved; use bbflow title-tool set custom COMMAND", "set", "custom")
 	fails("enter a command for the custom title tool", "set", "custom", " ")
 	// An empty tool is an error. Only none turns automatic titles off.
 	fails("provide one title tool", "set", " ")
-	fails("title tool must be one of none, claude, codex, code-puppy, apple, custom", "set", "claude -p")
+	fails("title tool must be one of none, claude, codex, apple, custom", "set", "claude -p")
 	fails("provide one title tool", "set")
 	fails("title-tool list takes no arguments", "list", "all")
 	fails("unknown title-tool command", "use", "codex")
-	if after := saved(); after.Revision != before.Revision || after.TitleTool != "code-puppy" {
+	if after := saved(); after.Revision != before.Revision || after.TitleTool != "claude" {
 		t.Fatalf("a rejected change saved settings: %+v", after)
 	}
 

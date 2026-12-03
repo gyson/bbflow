@@ -201,7 +201,7 @@ var blockedPorts = []int{1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6
 
 // TitleTools lists the values of Settings.TitleTool. The server owns the command of each
 // CLI, except custom, which runs Settings.TitleCommand.
-var TitleTools = []string{"none", "claude", "codex", "code-puppy", "apple", "custom"}
+var TitleTools = []string{"none", "claude", "codex", "apple", "custom"}
 
 // Preparation stores a snapshot of the selected preset. Preset changes never rewrite a
 // prepared or launched session. The server owns this state. ToolType is the type of the
@@ -363,7 +363,7 @@ func (s *Store) SaveSettings(settings Settings) (Settings, error) {
 			tool.Enabled = true
 		}
 		if !slices.Contains(models.Types, tool.Type) {
-			return settings, errors.New("tool type must be codex, claude, agy, code-puppy, or custom")
+			return settings, errors.New("tool type must be codex, claude, agy, or custom")
 		}
 		if err = models.Validate(tool.Type, tool.Model, tool.Effort, tool.Permission, tool.CodeMode); err != nil {
 			return settings, err
@@ -577,7 +577,7 @@ func (s *Store) SetTitleTool(next, from TitleChoice) (Settings, error) {
 		return Settings{}, fmt.Errorf("title tool must be one of %s", strings.Join(TitleTools, ", "))
 	}
 	if err := models.Validate(TitleType(next.Tool), next.Model, next.Effort, "", false); err != nil {
-		return Settings{}, fmt.Errorf("only the title tools of Claude, Codex, and Code Puppy take a model and an effort: %w", err)
+		return Settings{}, fmt.Errorf("only the title tools of Claude and Codex take a model and an effort: %w", err)
 	}
 	var row *sql.Row
 	const program = " AND coalesce((SELECT json_extract(t.value,'$.path') FROM json_each(data,'$.tools') AS t" +

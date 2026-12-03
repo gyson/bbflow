@@ -191,6 +191,40 @@ func assertSnapshot(t *testing.T, db *sql.DB, snapshot map[string][][]any, inclu
 					tool.(map[string]any)["codeMode"] = false
 				}
 			}
+			// Migration 27 removes the built-in Code Puppy tool, resets a Code Puppy title
+			// tool to none, and normalizes the names of the remaining built-in tools.
+			kept := make([]any, 0, len(original["tools"].([]any)))
+			customNames := map[string]bool{}
+			for _, item := range original["tools"].([]any) {
+				tool := item.(map[string]any)
+				builtin, _ := tool["builtin"].(bool)
+				if builtin && tool["type"] == "code-puppy" {
+					continue
+				}
+				kept = append(kept, tool)
+				if !builtin {
+					customNames[tool["name"].(string)] = true
+				}
+			}
+			canonical := map[string]string{"codex": "Codex", "claude": "Claude Code", "agy": "Antigravity"}
+			for _, item := range kept {
+				tool := item.(map[string]any)
+				builtin, _ := tool["builtin"].(bool)
+				name := canonical[tool["type"].(string)]
+				if !builtin || name == "" {
+					continue
+				}
+				switch {
+				case !customNames[name]:
+					tool["name"] = name
+				case !customNames[name+" (built-in)"]:
+					tool["name"] = name + " (built-in)"
+				}
+			}
+			original["tools"] = kept
+			if original["titleTool"] == "code-puppy" {
+				original["titleTool"], original["titleModel"], original["titleEffort"] = "none", "", ""
+			}
 			if !reflect.DeepEqual(saved, original) {
 				t.Fatal("migration changed existing settings", saved, original)
 			}
@@ -236,7 +270,6 @@ func presetTools() []Tool {
 		{ID: "builtin-codex", Name: "Codex", Command: "codex --no-alt-screen", Type: "codex", Builtin: true},
 		{ID: "builtin-claude", Name: "Claude Code", Command: "claude", Type: "claude", Builtin: true},
 		{ID: "builtin-agy", Name: "Antigravity", Command: "agy", Type: "agy", Builtin: true},
-		{ID: "builtin-code-puppy", Name: "Code Puppy", Command: "code-puppy", Type: "code-puppy", Builtin: true},
 	}
 }
 
@@ -303,7 +336,7 @@ func inferredType(command string) string {
 }
 
 func TestMigrationsPreserveReleasedArchives(t *testing.T) {
-	for _, version := range []int{3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25} {
+	for _, version := range []int{3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) {
 			path, db := oldDatabase(t, version)
 			before := snapshotDatabase(t, db)
@@ -375,8 +408,8 @@ func TestMigrationsPreserveReleasedArchives(t *testing.T) {
 				t.Fatal("wrong tool type of an old preparation", session.Preparation)
 			}
 			if version == 16 {
-				// The saved Codex, Code Puppy, and Antigravity tools have the commands of
-				// the built-in tools, so they become those tools and stay on. The folder of
+				// The saved Codex and Antigravity tools become built-in tools and stay on.
+				// Migration 27 removes the promoted built-in Code Puppy tool. The folder of
 				// the Antigravity command becomes its CLI path. Tools with other options
 				// stay tools of the user, which are custom. The saved Claude Code tool has another option, so
 				// a new built-in tool that is off gets another name. The built-in tools
@@ -386,7 +419,6 @@ func TestMigrationsPreserveReleasedArchives(t *testing.T) {
 				claude.Name = "Claude Code (built-in)"
 				want := []Tool{
 					{ID: "codex", Name: "Codex", Command: "codex --no-alt-screen", Type: "codex", Builtin: true, Enabled: true},
-					{ID: "puppy", Name: "Code Puppy", Command: "code-puppy", Type: "code-puppy", Builtin: true, Enabled: true},
 					{ID: "agy", Name: "Antigravity", Command: "/opt/tools/bin/agy", Type: "agy", Builtin: true, Enabled: true, Path: "/opt/tools/bin/agy"},
 					claude,
 					{ID: "example", Name: "Example", Command: "example --interactive", Type: "custom", Enabled: true},
@@ -656,10 +688,10 @@ func TestPermissionUpgrade(t *testing.T) {
 	}
 	defer store.Close()
 	settings, err := store.Settings()
-	if err != nil || settings.Revision != 9 || len(settings.Tools) != 5 || settings.Tools[0].Model != "gpt-6-luna" || settings.Tools[4].ID != "example" {
+	if err != nil || settings.Revision != 9 || len(settings.Tools) != 4 || settings.Tools[0].Model != "gpt-6-luna" || settings.Tools[3].ID != "example" {
 		t.Fatal("wrong tools after the upgrade", settings, err)
 	}
-	if got := sqlRows(t, store.db, "SELECT json_extract(t.value, '$.id'), json_type(t.value, '$.permission') FROM settings, json_each(settings.data, '$.tools') AS t ORDER BY t.key"); len(got) != 5 || got[0][0] != "builtin-codex" || got[4][0] != "example" {
+	if got := sqlRows(t, store.db, "SELECT json_extract(t.value, '$.id'), json_type(t.value, '$.permission') FROM settings, json_each(settings.data, '$.tools') AS t ORDER BY t.key"); len(got) != 4 || got[0][0] != "builtin-codex" || got[3][0] != "example" {
 		t.Fatal("the upgrade changed the tool list", got)
 	} else {
 		for _, row := range got {
@@ -749,10 +781,10 @@ func TestCodeModeUpgrade(t *testing.T) {
 	}
 	defer store.Close()
 	settings, err := store.Settings()
-	if err != nil || settings.Revision != 9 || len(settings.Tools) != 5 || settings.Tools[1].Permission != "auto" || settings.Tools[1].Model != "opus" || settings.Tools[4].ID != "example" || len(settings.PromptGroups) != 1 || settings.Prompts[1].Group != "git" {
+	if err != nil || settings.Revision != 9 || len(settings.Tools) != 4 || settings.Tools[1].Permission != "auto" || settings.Tools[1].Model != "opus" || settings.Tools[3].ID != "example" || len(settings.PromptGroups) != 1 || settings.Prompts[1].Group != "git" {
 		t.Fatal("wrong settings after the upgrade", settings, err)
 	}
-	if got := sqlRows(t, store.db, "SELECT json_extract(t.value, '$.id'), json_type(t.value, '$.codeMode') FROM settings, json_each(settings.data, '$.tools') AS t ORDER BY t.key"); len(got) != 5 || got[0][0] != "builtin-codex" || got[4][0] != "example" {
+	if got := sqlRows(t, store.db, "SELECT json_extract(t.value, '$.id'), json_type(t.value, '$.codeMode') FROM settings, json_each(settings.data, '$.tools') AS t ORDER BY t.key"); len(got) != 4 || got[0][0] != "builtin-codex" || got[3][0] != "example" {
 		t.Fatal("the upgrade changed the tool list", got)
 	} else {
 		for _, row := range got {
@@ -876,6 +908,214 @@ func TestBlocksUpgrade(t *testing.T) {
 	}
 }
 
+// A blocked settings or preparation update rolls back migration 27 and keeps format 26.
+func TestBuiltinToolNamesUpgradeRollsBack(t *testing.T) {
+	for _, table := range []string{"settings", "preparations"} {
+		t.Run(table, func(t *testing.T) {
+			path, db := oldDatabase(t, 26)
+			if table == "preparations" {
+				execSQL(t, db, "UPDATE preparations SET data=json_set(data,'$.toolType','code-puppy') WHERE session_id='saved'")
+			}
+			execSQL(t, db, "CREATE TRIGGER reject_update BEFORE UPDATE ON "+table+" BEGIN SELECT RAISE(ABORT, 'fixture'); END")
+			before := snapshotDatabase(t, db)
+			db.Close()
+			if store, err := Open(path); err == nil {
+				store.Close()
+				t.Fatal("accepted a blocked migration 27 update")
+			} else if !strings.Contains(err.Error(), "apply history migration 27") {
+				t.Fatal(err)
+			}
+			assertSnapshot(t, rawDatabase(t, path), before, true)
+		})
+	}
+}
+
+// Migration 27 removes the built-in Code Puppy tool, resets a Code Puppy title tool to
+// none, converts Code Puppy preparations to custom preparations, and normalizes the
+// names of the remaining built-in tools.
+func TestBuiltinToolNamesUpgrade(t *testing.T) {
+	t.Run("fixture", func(t *testing.T) {
+		path, db := oldDatabase(t, 26)
+		db.Close()
+		store, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer store.Close()
+		settings, err := store.Settings()
+		if err != nil || settings.Revision != 9 || len(settings.Tools) != 4 {
+			t.Fatal("wrong settings after the upgrade", settings, err)
+		}
+		want := []Tool{
+			{ID: "builtin-codex", Name: "Codex", Command: "codex --no-alt-screen", Type: "codex", Model: "gpt-6-luna", Effort: "high", Permission: "approve-for-me", Builtin: true, Enabled: true},
+			{ID: "claude", Name: "Claude Code", Command: "/opt/tools/bin/claude", Type: "claude", Model: "opus", Permission: "auto", CodeMode: true, Builtin: true, Enabled: true, Path: "/opt/tools/bin/claude"},
+			{ID: "builtin-agy", Name: "Antigravity", Command: "agy", Type: "agy", Builtin: true},
+			{ID: "example", Name: "Example", Command: "example --interactive", Type: "custom", Enabled: true},
+		}
+		if !reflect.DeepEqual(settings.Tools, want) {
+			t.Fatalf("wrong tools after the upgrade:\ngot  %+v\nwant %+v", settings.Tools, want)
+		}
+		settings.DefaultTool = "claude"
+		if saved, err := store.SaveSettings(settings); err != nil || saved.Revision != 10 || saved.Tools[1].Name != "Claude Code" {
+			t.Fatal("cannot save settings after the upgrade", saved, err)
+		}
+	})
+
+	t.Run("conflicts", func(t *testing.T) {
+		path, db := oldDatabase(t, 26)
+		data, err := json.Marshal(map[string]any{
+			"appearance": "system", "titleTool": "none", "titleCommand": "", "titleModel": "", "titleEffort": "",
+			"updateCheck": true, "port": 0, "remoteHost": "", "remoteLogin": "", "remoteOn": false,
+			"defaultTool": "claude", "worktree": false, "base": "HEAD", "checkTools": false, "shellOff": false,
+			"prompts": []any{}, "promptGroups": []any{},
+			"tools": []Tool{
+				{ID: "codex", Name: "codex", Command: "codex --no-alt-screen", Type: "codex", Builtin: true, Enabled: true},
+				{ID: "claude", Name: "claude", Command: "claude", Type: "claude", Builtin: true, Enabled: true},
+				{ID: "agy", Name: "Antigravity (built-in a1b2c3)", Command: "agy", Type: "agy", Builtin: true, Enabled: true},
+				{ID: "puppy", Name: "code-puppy", Command: "code-puppy", Type: "code-puppy", Builtin: true, Enabled: true},
+				{ID: "custom-codex", Name: "Codex", Command: "codex --search", Type: "custom", Enabled: true},
+				{ID: "custom-codex-builtin", Name: "Codex (built-in)", Command: "./codex.sh", Type: "custom", Enabled: true},
+				{ID: "custom-claude", Name: "Claude Code", Command: "claude --model opus", Type: "custom", Enabled: true},
+				{ID: "custom-agy", Name: "Antigravity", Command: "agy --fast", Type: "custom", Enabled: true},
+				{ID: "custom-agy-builtin", Name: "Antigravity (built-in)", Command: "./agy.sh", Type: "custom", Enabled: true},
+				{ID: "custom-puppy", Name: "My Code Puppy", Command: "code-puppy --custom", Type: "custom", Enabled: true},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = db.Exec("UPDATE settings SET data=? WHERE id=1", string(data)); err != nil {
+			t.Fatal(err)
+		}
+		db.Close()
+		store, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer store.Close()
+		settings, err := store.Settings()
+		if err != nil || settings.DefaultTool != "claude" || len(settings.Tools) != 9 {
+			t.Fatal("wrong settings after the upgrade", settings, err)
+		}
+		if !strings.HasPrefix(settings.Tools[0].Name, "Codex (built-in ") || len(settings.Tools[0].Name) != len("Codex (built-in 000000)") {
+			t.Fatalf("expected a random suffix for Codex, got %q", settings.Tools[0].Name)
+		}
+		if settings.Tools[1].Name != "Claude Code (built-in)" {
+			t.Fatalf("expected Claude Code (built-in), got %q", settings.Tools[1].Name)
+		}
+		if settings.Tools[2].Name != "Antigravity (built-in a1b2c3)" {
+			t.Fatalf("changed an existing random suffix: got %q", settings.Tools[2].Name)
+		}
+		// Custom code-puppy tool stays intact.
+		if settings.Tools[8].ID != "custom-puppy" || settings.Tools[8].Command != "code-puppy --custom" {
+			t.Fatalf("custom code-puppy tool did not stay: %+v", settings.Tools[8])
+		}
+		names := map[string]bool{}
+		for _, tool := range settings.Tools {
+			if names[tool.Name] {
+				t.Fatalf("duplicate tool name %q in %+v", tool.Name, settings.Tools)
+			}
+			names[tool.Name] = true
+		}
+	})
+
+	t.Run("removes-suffix-when-free", func(t *testing.T) {
+		path, db := oldDatabase(t, 26)
+		if _, err := db.Exec(`UPDATE settings SET data=json_set(data,'$.tools[2].name','Antigravity (built-in)') WHERE id=1`); err != nil {
+			t.Fatal(err)
+		}
+		db.Close()
+		store, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer store.Close()
+		settings, err := store.Settings()
+		if err != nil || settings.Tools[2].Name != "Antigravity" {
+			t.Fatalf("expected Antigravity without a suffix, got %+v, %v", settings.Tools, err)
+		}
+	})
+
+	t.Run("code-puppy-defaults-title-and-draft", func(t *testing.T) {
+		for _, test := range []struct {
+			name         string
+			shellOff     bool
+			claudeOn     bool
+			wantDefault  string
+			wantShellOff bool
+		}{
+			{"fallback-to-shell", false, true, "", false},
+			{"fallback-to-enabled-tool", true, true, "builtin-claude", true},
+			{"fallback-turns-shell-on", true, false, "", false},
+		} {
+			t.Run(test.name, func(t *testing.T) {
+				path, db := oldDatabase(t, 26)
+				data, err := json.Marshal(map[string]any{
+					"appearance": "system", "titleTool": "code-puppy", "titleCommand": "keep-custom", "titleModel": "codex-gpt-6-luna", "titleEffort": "",
+					"updateCheck": true, "port": 0, "remoteHost": "", "remoteLogin": "", "remoteOn": false,
+					"defaultTool": "builtin-code-puppy", "worktree": false, "base": "HEAD", "checkTools": false, "shellOff": test.shellOff,
+					"prompts": []any{}, "promptGroups": []any{},
+					"tools": []Tool{
+						{ID: "builtin-codex", Name: "Codex", Command: "codex --no-alt-screen", Type: "codex", Builtin: true, Enabled: false},
+						{ID: "builtin-claude", Name: "claude", Command: "claude", Type: "claude", Builtin: true, Enabled: test.claudeOn},
+						{ID: "builtin-agy", Name: "Antigravity", Command: "agy", Type: "agy", Builtin: true, Enabled: false},
+						{ID: "builtin-code-puppy", Name: "code-puppy", Command: "code-puppy", Type: "code-puppy", Builtin: true, Enabled: true},
+					},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err = db.Exec("UPDATE settings SET data=? WHERE id=1", string(data)); err != nil {
+					t.Fatal(err)
+				}
+				execSQL(t, db, `INSERT INTO sessions(id,title,workspace,created,project_id) VALUES('draft-puppy','Draft puppy','/missing/workspace','2026-10-01T03:00:00Z','project');
+INSERT INTO preparations VALUES('draft-puppy',4,'draft','{"toolId":"builtin-code-puppy","toolName":"Code Puppy","toolType":"code-puppy","command":"code-puppy","model":"codex-gpt-6-luna","effort":"","permission":"yolo","codeMode":false,"base":"HEAD","worktree":false}');`)
+				db.Close()
+				store, err := Open(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer store.Close()
+				settings, err := store.Settings()
+				if err != nil || settings.DefaultTool != test.wantDefault || settings.ShellOff != test.wantShellOff {
+					t.Fatalf("wrong default fallback: %+v, %v", settings, err)
+				}
+				if settings.TitleTool != "none" || settings.TitleModel != "" || settings.TitleEffort != "" || settings.TitleCommand != "keep-custom" {
+					t.Fatalf("wrong title tool after removing code-puppy: %+v", settings)
+				}
+				if _, err = store.SaveSettings(settings); err != nil {
+					t.Fatalf("upgraded settings do not save: %v", err)
+				}
+				session, err := store.Session("draft-puppy")
+				if err != nil || session.Preparation == nil {
+					t.Fatal(session, err)
+				}
+				p := session.Preparation
+				if p.Revision != 4 || p.ToolType != "custom" || p.Command != "code-puppy --model codex-gpt-6-luna --yolo true" || p.Model != "" || p.Effort != "" || p.Permission != "" {
+					t.Fatalf("wrong migrated code-puppy preparation: %+v", p)
+				}
+				if _, err = store.SavePreparation("draft-puppy", "Draft puppy", *p); err != nil {
+					t.Fatalf("migrated code-puppy draft does not save: %v", err)
+				}
+			})
+		}
+	})
+
+	t.Run("from-format-16", func(t *testing.T) {
+		store := upgradeTools(t, []map[string]string{
+			{"id": "my-claude", "name": "claude", "command": "claude"},
+			{"id": "my-puppy", "name": "code-puppy", "command": "code-puppy"},
+		})
+		settings, err := store.Settings()
+		if err != nil || len(settings.Tools) != 3 {
+			t.Fatal("wrong settings after upgrading from format 16", settings, err)
+		}
+		if settings.Tools[0].ID != "my-claude" || settings.Tools[0].Name != "Claude Code" || !settings.Tools[0].Builtin {
+			t.Fatalf("wrong Claude tool: %+v", settings.Tools[0])
+		}
+	})
+}
+
 // Migration 18 turns the switch of remote access on only where both values are saved,
 // because only there remote access was on. It keeps the values and the revision.
 func TestRemoteSwitchUpgrade(t *testing.T) {
@@ -936,7 +1176,7 @@ func TestUnsupportedDatabasesRemainUnchanged(t *testing.T) {
 }
 
 func TestConcurrentUpgrade(t *testing.T) {
-	for _, version := range []int{3, 6, 7, 8, 9, 11, 12, 17, 18, 19, 20, 21, 23, 24} {
+	for _, version := range []int{3, 6, 7, 8, 9, 11, 12, 17, 18, 19, 20, 21, 23, 24, 26} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) { concurrentUpgrade(t, version) })
 	}
 }
@@ -1031,10 +1271,10 @@ func TestUpgradeKeepsAFullToolListSavable(t *testing.T) {
 	}
 	store := upgradeTools(t, tools)
 	settings, err := store.Settings()
-	if err != nil || len(settings.Tools) != 104 {
+	if err != nil || len(settings.Tools) != 103 {
 		t.Fatal(len(settings.Tools), err)
 	}
-	// The four new built-in tools do not count against the limit of custom tools.
+	// The three new built-in tools do not count against the limit of custom tools.
 	settings.Appearance = "dark"
 	if _, err = store.SaveSettings(settings); err != nil {
 		t.Fatal("a full tool list no longer saves after the upgrade:", err)

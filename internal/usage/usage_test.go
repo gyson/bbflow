@@ -208,7 +208,7 @@ func TestOnlyCodexClaudeAndAgyHaveAUsageCheck(t *testing.T) {
 	if check := Command(models.Agy, "~/bin/agy"); check.Command != "~/bin/agy -p /usage --output-format json" {
 		t.Fatalf("got %+v", check)
 	}
-	for _, kind := range []string{models.CodePuppy, models.Custom, ""} {
+	for _, kind := range []string{models.Custom, ""} {
 		if Checked(kind) || Command(kind, "x").Command != "" {
 			t.Fatalf("%q has a check", kind)
 		}

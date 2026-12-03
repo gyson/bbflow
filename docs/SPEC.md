@@ -1947,7 +1947,6 @@ Each instance has **Shell** and one built-in tool for each agent type:
 | **Codex** | `codex --no-alt-screen` | `codex` |
 | **Claude Code** | `claude` | `claude` |
 | **Antigravity** | `agy` | `agy` |
-| **Code Puppy** | `code-puppy` | `code-puppy` |
 
 Each tool is on or off, also a tool that the user added. A tool that is off stays
 saved. It is not a choice in the **Tool** menu of a draft, the **Continue in new
@@ -1989,8 +1988,8 @@ user is signed in.
 #### Tool program
 
 A built-in tool has an optional **CLI path**. The program of an agent type is this
-path, or the plain CLI name when the path is empty: `codex`, `claude`, `agy`, or
-`code-puppy`. bbflow runs the program in five places:
+path, or the plain CLI name when the path is empty: `codex`, `claude`, or `agy`.
+bbflow runs the program in five places:
 
 - The sessions of the built-in tool. Its command is the program, then `--no-alt-screen`
   for Codex. The launch adds the model, effort, and permission options. In a managed
@@ -2020,8 +2019,8 @@ the check, and the title commands again.
 #### Tool types and models
 
 Each tool has a type. A built-in tool has the type of its agent: **Codex**, **Claude
-Code**, **Antigravity**, or **Code Puppy**, saved as `codex`, `claude`, `agy`, and
-`code-puppy`. Each tool that the user adds is **Custom**, saved as `custom`, also when
+Code**, or **Antigravity**, saved as `codex`, `claude`, and `agy`. Each tool that the
+user adds is **Custom**, saved as `custom`, also when
 its command starts an agent. A save of a tool of the user with another type fails. A
 built-in tool also has a default model, a default thinking effort, and a default
 [permission mode](#permission-modes). An empty value selects the default of the CLI and
@@ -2036,7 +2035,6 @@ agent call:
 | Codex | `--model MODEL` | `-c model_reasoning_effort=EFFORT` |
 | Claude Code | `--model MODEL` | `--effort EFFORT` |
 | Antigravity | `--model MODEL-EFFORT`, or `--model MODEL` without an effort | Part of the model ID |
-| Code Puppy | `--model MODEL` | None |
 | Custom | None | None |
 
 The options of the [permission mode](#permission-modes) follow these options.
@@ -2044,8 +2042,7 @@ The options of the [permission mode](#permission-modes) follow these options.
 A model name has at most 200 characters. It starts with a letter or a digit and has only
 letters, digits, and `. _ : / @ + -`. An effort is one lowercase word. These rules keep
 the names safe in a shell line without quotes. The server rejects a model or an effort
-for a Custom tool or Shell, an effort for Code Puppy, and an Antigravity effort without
-a model.
+for a Custom tool or Shell, and an Antigravity effort without a model.
 
 Antigravity asks whether the user trusts each folder that its settings do not list.
 Each managed worktree is a new folder. Thus, when the workspace of an Antigravity tool
@@ -2079,7 +2076,6 @@ folder:
 | --- | --- | --- |
 | Codex | `codex debug models` | The models with `visibility` `list`, with the efforts of each model and its default effort. |
 | Antigravity | `agy models` | Lines of an ID, a tab, and a name. IDs such as `gemini-4-neon-high` join to the model `gemini-4-neon` with its efforts. |
-| Code Puppy | `code-puppy --setup model list` | The configured models of Code Puppy. |
 | Claude Code | None | A built-in list of the aliases `fable`, `opus`, `sonnet`, and `haiku`, and full model names. |
 
 The server keeps each list in memory until **Refresh list** or a server restart. A failed
@@ -2093,7 +2089,7 @@ The **Thinking effort** menus follow the type. For Codex, they list the efforts 
 chosen model and show its default, for example **Model default (Medium)**. Claude Code
 has **CLI default** and `low`, `medium`, `high`, `xhigh`, and `max`. For Antigravity,
 the menu lists the efforts of the chosen model and shows no default, because the
-effort is part of the model ID. Code Puppy has no effort.
+effort is part of the model ID.
 
 #### Limits of tool types and models
 
@@ -2154,8 +2150,6 @@ the value of the table. The launch adds the options after the model and effort o
 | Antigravity | **Auto** | `auto` | `--mode auto` |
 | Antigravity | **Plan** | `plan` | `--mode plan` |
 | Antigravity | **Skip permissions** | `skip-permissions` | `--dangerously-skip-permissions` |
-| Code Puppy | **YOLO off** | `confirm` | `--yolo false` |
-| Code Puppy | **YOLO on** | `yolo` | `--yolo true` |
 
 - The Codex choices are those of its `/permissions` menu. **Ask for approval** and
   **Read Only** also select the user as the reviewer. Thus a saved `approvals_reviewer
@@ -2173,18 +2167,16 @@ the value of the table. The launch adds the options after the model and effort o
 #### Limits of permission modes
 
 - The table is fixed in the bbflow release. The help of Codex CLI 0.172.0, Claude Code
-  2.1.332, Antigravity 1.5.18, and Code Puppy 0.0.969 lists these options. Another
+  2.1.332, and Antigravity 1.5.18 lists these options. Another
   version can rename or remove a mode. The CLI then shows its error in the terminal.
 - A mode change inside the agent, such as `/permissions` in Codex or Shift+Tab in Claude
   Code, is not recorded. The start event records only the startup command.
 - The CLI decides if a mode is available. For example, an account or a policy can turn
   off **Auto** or **Bypass Permissions** of Claude Code. A mode can also ask for a
   confirmation in the terminal.
-- The help of Code Puppy says that `/set yolo_mode` takes precedence over `--yolo`.
 - bbflow does not limit the choice of a mode. The help of each CLI says that **Full
-  Access**, **Bypass Permissions**, **Skip permissions**, and **YOLO on** skip its
-  approval or confirmation prompts. For Code Puppy, this is the `/help` text of YOLO
-  mode.
+  Access**, **Bypass Permissions**, and **Skip permissions** skip its
+  approval or confirmation prompts.
 
 #### Code Mode
 
@@ -2260,7 +2252,7 @@ are hidden for Shell and for a Custom tool. A change of the model, the effort, t
 permission mode, or Code Mode applies only to the draft. The draft shows no notes about the model list or the options. Only a failed
 model list shows its error in the draft, with **Refresh list**. In Settings, the model
 field also shows **Loading the model list…** and **Refresh list**, and the effort notes
-of Antigravity and Code Puppy stay. No form names the source of the model list or the
+of Antigravity stay. No form names the source of the model list or the
 options in a note. **bbflow submits** and **New sessions submit** show the options. At
 the end of the group, **bbflow submits** shows the command with its options. For a newly
 selected tool, it shows the command of that tool at once, also before the save. For
@@ -2377,8 +2369,8 @@ no history.
 #### Usage dialog
 
 - The dialog has one section for each built-in tool that has a check and is on:
-  **Codex**, **Claude Code**, and **Antigravity**, sorted by name. Shell, Code Puppy,
-  and custom tools have no check. Without such a tool, the dialog tells the user to turn
+  **Codex**, **Claude Code**, and **Antigravity**, sorted by name. Shell and custom
+  tools have no check. Without such a tool, the dialog tells the user to turn
   one on in Settings.
 - Without a tool that has a check, **Usage** is hidden. The page reads the settings
   when it loads. A read or a save of the settings in the tab, in Settings or in the
@@ -2695,14 +2687,14 @@ clears its title.
 
 #### Title tool setting
 
-**Automatic titles** in Settings selects the title tool: None, Claude, Codex, Code
-Puppy, Apple, or Custom. The settings JSON stores `titleTool` as `none`, `claude`,
-`codex`, `code-puppy`, `apple`, or `custom`. None turns automatic titles off. This is
+**Automatic titles** in Settings selects the title tool: None, Claude, Codex, Apple, or
+Custom. The settings JSON stores `titleTool` as `none`, `claude`, `codex`, `apple`, or
+`custom`. None turns automatic titles off. This is
 the default. `bbflow title-tool` selects and tests the title tool from the CLI. See
 [title tool commands](COMMANDS.md#title-tool).
 
-For a built-in tool, the settings JSON stores the choice, and for Claude, Codex, and
-Code Puppy also `titleModel` and `titleEffort`. The server supplies the command, so a
+For a built-in tool, the settings JSON stores the choice, and for Claude and Codex also
+`titleModel` and `titleEffort`. The server supplies the command, so a
 later release can change it. See [Title models](#title-models). Custom runs the command in `titleCommand`.
 This command stays saved when the user selects another tool, so a later selection of
 Custom can use it again. Only Custom has a saved command.
@@ -2765,8 +2757,8 @@ earlier revision fails.
 #### Title controls in Settings
 
 - In Settings, a selection of None, Apple, or Custom with a saved command in the tool
-  list starts the change. A selection of Claude, Codex, or Code Puppy waits for **Save
-  and test**. See [Title models](#title-models).
+  list starts the change. A selection of Claude or Codex waits for **Save and test**.
+  See [Title models](#title-models).
 - A spinner shows after **Test** until the change ends. It also shows during a test
   that **Test** starts. The spinner does not turn when the system asks for reduced
   motion.
@@ -2811,15 +2803,14 @@ A built-in tool and Custom have different controls:
 
 #### Title models
 
-Claude, Codex, and Code Puppy have **Model** and **Thinking effort** below the title
+Claude and Codex have **Model** and **Thinking effort** below the title
 tool list. They use the menus and model lists of
 [Tool types and models](#tool-types-and-models). Apple and Custom have no model choice.
 
 - A selection of one of these title tools shows its default model and effort, and
   **Save and test**. It saves nothing yet, and the status shows **Not saved: Title
   tool**. Thus the user can choose another model before the first test. The defaults
-  are Haiku for Claude, Luna with low effort for Codex, and `codex-gpt-6-luna` for Code
-  Puppy.
+  are Haiku for Claude and Luna with low effort for Codex.
 - A failed test of a selection keeps the selection, its model, and the error, so the
   user can choose another model and test again. The saved title tool stays. A selection
   or a model edit that is not saved goes when the user leaves Settings, also when its
@@ -2869,10 +2860,9 @@ model replaces the model and effort options. See [Title models](#title-models).
 | --- | --- |
 | Claude | `claude -p --model haiku --restricted --tools "" --strict-mcp-config` |
 | Codex | `codex exec --skip-git-repo-check --ephemeral --ignore-user-config --ignore-rules --sandbox read-only --disable shell_tool --disable unified_exec --disable view_image --disable code_mode_host --disable apps --disable plugins --disable hooks --disable multi_agent --disable browser_use --disable computer_use --disable image_generation --disable mentions_v2 -c web_search=disabled --model gpt-6-luna -c model_reasoning_effort=low -` |
-| Code Puppy | `code-puppy --no-tools --model codex-gpt-6-luna -p "$(cat)"` |
 | Apple | `/usr/bin/fm respond --model system --guardrails permissive-content-transformations --greedy --no-stream` |
 
-By default, Claude uses Haiku, and Codex and Code Puppy use Luna. Apple uses the on-device Apple
+By default, Claude uses Haiku and Codex uses Luna. Apple uses the on-device Apple
 Foundation Model. Settings shows the command of the selected tool. Each command gives
 the model only the request text:
 
@@ -2884,11 +2874,6 @@ the model only the request text:
   features remove the tools that read files or run code. `--ephemeral` saves no
   session. `--skip-git-repo-check` is necessary, because the temporary folder is not a
   Git repository. Codex sets low reasoning effort.
-- Code Puppy: `--no-tools` turns off its tools and MCP servers. Code Puppy always
-  attaches existing files whose paths are in the prompt, so bbflow masks paths in the
-  request. Code Puppy 0.0.969 also always loads the user plugins in
-  `~/.code_puppy/plugins`, and no option turns them off. So a title run can execute
-  plugin code that the user installed for Code Puppy.
 - Apple: `/usr/bin/fm` is the Apple Foundation Models CLI of macOS 27. It needs a Mac
   with Apple silicon and Apple Intelligence.
   - The command uses this full path, so no other program named `fm` on the PATH of the
@@ -2954,9 +2939,7 @@ no events for it.
 - It replaces each `/` with `∕` (U+2215) and each `~` with `∼` (U+223C). Thus no path,
   home reference, or link in the request names a file. The server changes these
   characters back in the title.
-- Message text never enters the command line that bbflow writes. Code Puppy takes the
-  prompt only as an argument, so its command reads standard input with `"$(cat)"`. The
-  shell does not parse the text again.
+- Message text never enters the command line that bbflow writes.
 - The request starts with plain text, so a CLI does not treat it as a `!` or `/`
   command.
 
@@ -3009,15 +2992,10 @@ reads the session list again.
 
 #### Data that leaves bbflow
 
-Claude, Codex, and Code Puppy send the first message to their provider. They use the
-installation and authentication of the user. Claude and Code Puppy can save each call in
-their own history. Codex saves none. Apple keeps the message on the Mac. `fm respond`
-saves a transcript only with `--save-transcript`, and the command does not use it.
-
-Code Puppy prints status lines and the request before the answer. It prints request
-errors on standard output with exit status 0. It also asks for `puppy_name` and
-`owner_name` at each start until `puppy.cfg` has values. Complete this setup before you
-select Code Puppy.
+Claude and Codex send the first message to their provider. They use the installation
+and authentication of the user. Claude can save each call in its own history. Codex
+saves none. Apple keeps the message on the Mac. `fm respond` saves a transcript only
+with `--save-transcript`, and the command does not use it.
 
 ### Message editor
 
@@ -5038,8 +5016,8 @@ compacted archive is much smaller.
 ### Database upgrades
 
 The server upgrades the database by itself at start, in one transaction. A failed
-upgrade changes nothing and stops the start. The current format is 26. Formats 3
-through 26 are supported. Format 3 shipped in v0.0.1.
+upgrade changes nothing and stops the start. The current format is 27. Formats 3
+through 27 are supported. Format 3 shipped in v0.0.1.
 
 #### Upgrade transaction
 
@@ -5055,7 +5033,7 @@ WAL is enabled after the schema transaction commits.
 
 #### Formats
 
-- Empty databases run the format 3 baseline, then migrations 4 through 26. In the same
+- Empty databases run the format 3 baseline, then migrations 4 through 27. In the same
   transaction, a new database sets `worktree` to true in the settings JSON, so new
   installations select **Use worktree** by default. Upgrades keep the saved value.
 - Format 3, shipped in v0.0.1, gains projects and a nullable session project reference.
@@ -5153,7 +5131,23 @@ WAL is enabled after the schema transaction commits.
   migration 26. Each earlier run gets `blocks` 0. The upgrade transaction moves no
   events. After the upgrade, the server start compacts each ended run, in its own
   transactions. Then it rewrites the file once. See [file size](#file-size).
-- Format 26 opens without running scripts or rewriting history, settings, or metadata.
+- Format 26 removes built-in Code Puppy support and normalizes built-in tool names
+  through migration 27:
+  - Any built-in tool with type `code-puppy` leaves the tool list. If it was the default
+    tool, Shell becomes the default tool when Shell is on, else the first remaining tool
+    that is on, or Shell turns on when none is on. Custom tools stay.
+  - A saved `code-puppy` title tool resets to `none`, with empty `titleModel` and
+    `titleEffort`.
+  - Each preparation with `toolType` `code-puppy` becomes `custom`, folds any saved
+    model and permission options into `command`, and clears `model`, `effort`, and
+    `permission`.
+  - Each remaining built-in tool gets the standard name of its agent type: **Codex**,
+    **Claude Code**, or **Antigravity**. If a custom tool uses that name, the built-in
+    tool gets the suffix ` (built-in)`, or keeps an existing random suffix, or gets a
+    new random suffix when that name is taken too.
+  - Tool IDs, commands, options, order, the settings revision, and preparation revisions
+    stay.
+- Format 27 opens without running scripts or rewriting history, settings, or metadata.
 
 #### Preserved data
 
@@ -5895,16 +5889,16 @@ path starts the check and the title commands again.
 
 Model fixtures cover the options of each tool type, the inferred type of a command, and
 the rejection of model and effort names that are not safe in a shell line. They parse
-synthetic output of `codex debug models`, `agy models`, and `code-puppy --setup model
-list`, including hidden Codex models, Antigravity efforts in model IDs, and progress
+synthetic output of `codex debug models` and `agy models`, including hidden Codex
+models, Antigravity efforts in model IDs, and progress
 lines. Server fixtures verify that a draft copies the defaults of its tool, saves its
 own model and effort, and launches with their options. They verify that a new terminal
 launches with the model and the effort of its request, and that it rejects the choices
 that a draft rejects and a model or an effort for Shell. They verify that a model list
 runs once until a refresh, and that a failed list command keeps no list. Web fixtures cover the model and effort menus of
 each type and the merge of a tool edit. The view and the server build the same command
-for the same cases. Interface inspection of Codex 0.171.0, Claude Code 2.1.330,
-Antigravity 1.5.15, and Code Puppy 0.0.969 found the list commands and the options. A
+for the same cases. Interface inspection of Codex 0.171.0, Claude Code 2.1.330, and
+Antigravity 1.5.15 found the list commands and the options. A
 live run of each list command confirmed the output formats. No fixture starts a real
 agent with a chosen model.
 
@@ -6219,8 +6213,7 @@ tab continued the session and stopped the new terminal. Both tabs then showed
   request.
 - A fixture reopens the archive after a request with a lost receipt, and a second send
   then runs no second request.
-- Live checks used Claude Code 2.1.312, Codex CLI 0.160.0, and Code Puppy 0.0.969 with
-  synthetic messages.
+- Live checks used Claude Code 2.1.312 and Codex CLI 0.160.0 with synthetic messages.
 - A message that named a local canary file did not give its content to the hardened
   Claude and Codex commands.
 - Fixtures verify that terminal escape sequences do not stay in a title or an error.
@@ -6249,7 +6242,7 @@ tab continued the session and stopped the new terminal. Both tabs then showed
   a change of another setting does not block the save.
 - Store fixtures reject a change from an earlier title choice and an empty title tool.
 
-- A CLI test runs a real test server with synthetic Code Puppy, Codex, and custom CLIs
+- A CLI test runs a real test server with synthetic Claude, Codex, and custom CLIs
   on its PATH. It verifies `bbflow title-tool list`, `show`, `set`, and `test`: the
   exact commands, the configured and not configured messages, exit status 1, argument
   errors, and unchanged settings after each failure.
@@ -6257,12 +6250,12 @@ tab continued the session and stopped the new terminal. Both tabs then showed
   `title-tool-set`. They also verify that a late reply of an earlier settings save, or a
   late settings read after a conflict, does not undo a title tool change. They verify
   that **Test** waits for an edit of the custom command to save.
-- A browser check of a demo instance used synthetic Code Puppy and Codex CLIs on the
+- A browser check of a demo instance used synthetic title CLIs on the
   PATH of the server, before the Custom choice.
 - A selection of Codex showed the test state, then the list showed None again with the
   error.
-- A selection of Code Puppy saved it with its title.
-- A later appearance save from the CLI and from the page kept Code Puppy.
+- A selection of a passing tool saved it with its title.
+- A later appearance save from the CLI and from the page kept the saved title tool.
 - No real agent CLI or model was used in these checks.
 
 - A later browser check of a new instance tried Custom.
@@ -7204,7 +7197,7 @@ The final display kept its recorded width. This check did not run a real agent C
 
 ### Checks of storage and upgrades
 
-- Frozen schemas from repository history test upgrades from formats 3–25 to format 26
+- Frozen schemas from repository history test upgrades from formats 3–26 to format 27
   and verify that reopen preserves the upgraded data. The format 16 fixture has Codex
   and Code Puppy tools, and the upgrade gives them their types. A blocked preparation
   update rolls back migration 17. The format 17 fixture has both values of remote
@@ -7222,7 +7215,14 @@ The final display kept its recorded width. This check did not run a real agent C
   index, and keeps the events. A table with the name of the row log rolls back migration
   25. Each upgrade adds the empty blocks table, leaves each earlier run not compacted,
   and keeps the events. A table with the name of the blocks rolls back migration 26.
-  Four concurrent opens upgrade a format 19, 20, 21, 23, or 24 archive once.
+  The format 26 fixture has promoted built-in tools named `claude` and `code-puppy`.
+  Migration 27 removes the built-in `code-puppy` tool and renames `claude` to `Claude
+  Code` while keeping IDs, options, order, and revision. Upgrade fixtures also verify
+  name-conflict suffixes, default-tool fallback when `code-puppy` was the default,
+  resetting a `code-puppy` title tool to `none`, converting `code-puppy` preparations to
+  `custom` with folded options, and keeping custom `code-puppy` tools. A blocked
+  settings or preparation update rolls back migration 27.
+  Four concurrent opens upgrade a format 19, 20, 21, 23, 24, or 26 archive once.
 - Fixtures compare original blobs, archive flags, metadata, and event allocation state.
   They test rollback of the entire upgrade after SQL, schema, or foreign-key failures.
   They also cover repeated opens, concurrent upgrades, and unsupported formats.

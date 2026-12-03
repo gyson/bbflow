@@ -21,7 +21,6 @@ test('the launch command adds the options of each type at the end', () => {
   assert.equal(launchCommand('claude', 'claude', '', 'max'), 'claude --effort max');
   assert.equal(launchCommand('agy', 'agy', 'gemini-4-neon', 'high'), 'agy --model gemini-4-neon-high');
   assert.equal(launchCommand('agy', 'agy', 'gemini-pro-orchestrator-neon', ''), 'agy --model gemini-pro-orchestrator-neon');
-  assert.equal(launchCommand('code-puppy', 'code-puppy', 'codex-gpt-6-luna', ''), 'code-puppy --model codex-gpt-6-luna');
   assert.equal(launchCommand('custom', './review.sh', '', ''), './review.sh');
   assert.equal(launchCommand('', '', '', ''), '');
   // The permission options follow the model and effort options.
@@ -35,11 +34,9 @@ test('the launch command adds the options of each type at the end', () => {
   assert.equal(launchCommand('claude', 'claude', '', '', 'bypass-permissions'), 'claude --permission-mode bypassPermissions');
   assert.equal(launchCommand('agy', 'agy', 'gemini-4-neon', 'high', 'plan'), 'agy --model gemini-4-neon-high --mode plan');
   assert.equal(launchCommand('agy', 'agy', '', '', 'skip-permissions'), 'agy --dangerously-skip-permissions');
-  assert.equal(launchCommand('code-puppy', 'code-puppy', '', '', 'yolo'), 'code-puppy --yolo true');
-  assert.equal(launchCommand('code-puppy', 'code-puppy', '', '', 'confirm'), 'code-puppy --yolo false');
   // A mode of another type adds nothing. The server rejects it.
   assert.equal(launchCommand('codex', 'codex', '', '', 'plan'), 'codex');
-  assert.equal(launchCommand('custom', './review.sh', '', '', 'yolo'), './review.sh');
+  assert.equal(launchCommand('custom', './review.sh', '', '', 'ask'), './review.sh');
 });
 
 test('Code Mode puts the variable before the command of Claude Code only', () => {
@@ -56,7 +53,6 @@ test('the Permissions menu lists the modes of the type after the CLI default', (
   assert.deepEqual(permissionChoices('codex').map(choice => choice.label), ['CLI default', 'Ask for approval', 'Approve for me', 'Read Only', 'Full Access']);
   assert.deepEqual(permissionChoices('claude').map(choice => choice.value), ['', 'manual', 'accept-edits', 'plan', 'auto', 'dont-ask', 'bypass-permissions']);
   assert.deepEqual(permissionChoices('agy').map(choice => choice.value), ['', 'accept-edits', 'auto', 'plan', 'skip-permissions']);
-  assert.deepEqual(permissionChoices('code-puppy').map(choice => choice.label), ['CLI default', 'YOLO off', 'YOLO on']);
   assert.deepEqual(permissionChoices('custom').map(choice => choice.value), ['']);
   // A saved mode that the list does not have stays a choice.
   assert.deepEqual(permissionChoices('codex', 'later-mode').map(choice => choice.value), ['', 'ask', 'approve-for-me', 'read-only', 'full-access', 'later-mode']);
@@ -88,9 +84,7 @@ test('Antigravity needs an effort for a model with efforts, and no effort for ot
   assert.equal(effortChoices('agy', agy, 'typed-model-high', '', true).show, false);
 });
 
-test('Code Puppy has no effort, and Claude Code has the CLI default first', () => {
-  assert.equal(effortChoices('code-puppy', null, 'codex-gpt-6-luna', '', false).show, false);
-  assert.equal(fitEffort('code-puppy', null, 'codex-gpt-6-luna', 'high'), '');
+test('Claude Code has the CLI default first', () => {
   assert.deepEqual(effortChoices('claude', null, 'opus', 'high', false).choices.map(choice => choice.value), ['', 'low', 'medium', 'high', 'xhigh', 'max']);
 });
 

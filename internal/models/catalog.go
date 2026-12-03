@@ -38,8 +38,6 @@ func ListCommand(kind, program string) string {
 		return program + " debug models"
 	case Agy:
 		return program + " models"
-	case CodePuppy:
-		return program + " --setup model list"
 	}
 	return ""
 }
@@ -84,8 +82,6 @@ func Parse(kind string, output []byte) (Catalog, error) {
 		catalog.Efforts = codexEfforts
 	case Agy:
 		catalog.Models = parseAgy(output)
-	case CodePuppy:
-		catalog.Models = parseCodePuppy(output)
 	default:
 		return catalog, fmt.Errorf("%s has no model list command", Name(kind))
 	}
@@ -181,24 +177,4 @@ func effortName(effort string) string {
 		return "XHigh"
 	}
 	return strings.ToUpper(effort[:1]) + effort[1:]
-}
-
-// parseCodePuppy reads the lines of `code-puppy --setup model list`. Each line has the
-// Code Puppy name of a model, its provider in brackets, and the model of the provider.
-// A star marks the default model of Code Puppy.
-func parseCodePuppy(output []byte) []Model {
-	models := []Model{}
-	scanner := bufio.NewScanner(strings.NewReader(string(output)))
-	for scanner.Scan() {
-		fields := strings.Fields(strings.TrimPrefix(strings.TrimSpace(scanner.Text()), "*"))
-		if len(fields) < 2 || !strings.HasPrefix(fields[1], "[") || !modelPattern.MatchString(fields[0]) {
-			continue
-		}
-		name := fields[0]
-		if len(fields) > 2 && fields[len(fields)-1] != fields[0] {
-			name += " → " + fields[len(fields)-1]
-		}
-		models = append(models, Model{ID: fields[0], Name: name, Efforts: []string{}})
-	}
-	return models
 }
