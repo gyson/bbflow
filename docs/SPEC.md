@@ -1621,9 +1621,9 @@ cache compacts into a new slice when the discarded prefix reaches 1 MiB or
 `max(len, 512)` rows.
 
 Each cache reset assigns a new generation number. When two views share the same
-non-zero generation, delta rendering skips byte-by-byte comparison of overlapping
-history rows. Views that clip top screen rows into history clear the generation and
-compare those rows directly, because clipped screen rows can change in place.
+non-zero generation, delta rendering skips the comparison of overlapping history rows.
+Views that clip top screen rows into history clear the generation and compare those rows
+directly, because clipped screen rows can change in place.
 
 Between the old screen and a full frame, the browser paints no other state. It paints
 no empty view, and no old screen at the new size. xterm.js parses each write in a later
