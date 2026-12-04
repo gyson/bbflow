@@ -43,8 +43,9 @@ type Launch struct {
 	After  func(error)
 }
 
-// recording commits terminal events and run states. A side terminal keeps nothing. A
-// quiet event is not session activity, see history.Store.AppendQuiet.
+// recording commits terminal events and run states. save also commits the run event of
+// the state. A side terminal keeps nothing. A quiet event is not session activity, see
+// history.Store.AppendQuiet.
 type recording struct {
 	append func(kind string, data []byte, text string, quiet bool) (history.Event, error)
 	save   func(*history.Run) error
@@ -116,12 +117,11 @@ func runPTY(ctx context.Context, record recording, run *history.Run, dataDir str
 		}
 		return err
 	}
+	// The run row and its run event are one commit. See history.Store.SaveRun.
 	status := func() error {
-		if err := record.save(run); err != nil {
-			return err
-		}
-		data, _ := json.Marshal(run)
-		return appendEvent("run", data, "", false)
+		eventMu.Lock()
+		defer eventMu.Unlock()
+		return record.save(run)
 	}
 	start := map[string]any{"command": command, "startupCommand": request.Command, "workspace": session.Workspace, "cols": size.Cols, "rows": size.Rows}
 	for key, value := range map[string]string{"tool": request.Tool, "continues": request.Continues, "handoff": request.Handoff} {

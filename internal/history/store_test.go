@@ -3,6 +3,7 @@ package history
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -73,10 +74,6 @@ func TestSQLiteReopenPreservesSessionRunAndEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run.Status, run.Ended, run.Detail = "exited", Now(), "exit status 7"
-	if err = store.SaveRun(run); err != nil {
-		t.Fatal(err)
-	}
 	output := []byte("\x1b[32msaved café\x1b[0m\r\n")
 	parser := &Text{}
 	for _, item := range []struct {
@@ -93,9 +90,19 @@ func TestSQLiteReopenPreservesSessionRunAndEvidence(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// The end of the run saves its row and appends its run event, a copy of the row, in
+	// one transaction.
+	run.Status, run.Ended, run.Detail = "exited", Now(), "exit status 7"
+	if err = store.SaveRun(run); err != nil {
+		t.Fatal(err)
+	}
 	before, err := recordedEvents(t, store, session.ID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	var copied Run
+	if last := before[len(before)-1]; len(before) != 5 || last.Kind != "run" || last.RunID != run.ID || json.Unmarshal(last.Data, &copied) != nil || copied != *run {
+		t.Fatalf("wrong run event: %+v", before)
 	}
 	if err = store.Close(); err != nil {
 		t.Fatal(err)
@@ -158,11 +165,12 @@ func TestStartupMarksUnfinishedRunsWithoutRepeatingNotices(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// The first event is the run event of the saved status.
 			if status == "exited" {
-				if len(events) != 0 {
+				if len(events) != 1 || events[0].Kind != "run" {
 					t.Fatal("added notice to finished run", events)
 				}
-			} else if len(events) != 1 || events[0].Kind != "notice" || events[0].RunID != run.ID {
+			} else if len(events) != 2 || events[1].Kind != "notice" || events[1].RunID != run.ID {
 				t.Fatal("wrong interruption notice", events)
 			}
 		})

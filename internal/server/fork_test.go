@@ -250,6 +250,32 @@ func TestForkAtSequenceZeroInheritsNothing(t *testing.T) {
 	}
 }
 
+// The end of a terminal and its run event are one commit. Thus a terminal that ends
+// after the fork never shows as ended in the folder of the fork, also when the end is
+// the only later event of the source.
+func TestForkHandoffHidesAnEndAfterTheCutoff(t *testing.T) {
+	s, source := handoffFixture(t)
+	live := recordRun(t, s, source.ID, map[string]any{"tool": "Fixture"}, "output at the fork\r\n", "running", false)
+	fork, err := s.forkSession(context.Background(), source.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live.Status, live.Ended, live.Detail = "exited", history.Now(), "exit status 17"
+	if err = s.store.SaveRun(live); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.writeHandoff(fork); err != nil {
+		t.Fatal(err)
+	}
+	readme := readHandoff(t, s, fork.ID, "README.md")
+	if !strings.Contains(readme, "### Inherited terminal 1 · live at the fork") || strings.Contains(readme, "exit status 17") || strings.Contains(readme, "exited") || strings.Contains(readme, "- Ended:") {
+		t.Fatalf("README has the end of a terminal from after the fork:\n%s", readme)
+	}
+	if text := readHandoff(t, s, fork.ID, "inherited/"+source.ID+"/terminals/1-"+live.ID+".txt"); !strings.Contains(text, "output at the fork") {
+		t.Fatalf("transcript: %q", text)
+	}
+}
+
 // A fork needs a source with a terminal, a project, and no archive. It starts in the
 // workspace of its source or in a new worktree, and the start writes the handoff folder.
 func TestForkDraftsAndWorkspaces(t *testing.T) {

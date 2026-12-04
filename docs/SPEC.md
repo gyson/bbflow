@@ -3902,7 +3902,9 @@ folder `inherited/<session-id>/` for each inherited session:
 A terminal that ended before the cutoff has the transcript of its saved final screen.
 A terminal that did not end before the cutoff shows as **live at the fork**, without an
 end time or an exit detail. Its transcript is a reconstruction of its recording up to
-the cutoff.
+the cutoff. A terminal ended before the cutoff when its run has an end status and no
+event after the cutoff. The end status and its event are one commit, so a later end
+never shows. See [SQLite access](#sqlite-access).
 
 `README.md` tells the reader that the session is a fork. It lists each inherited
 session, from the source to the oldest source. Each has its workspace, its cutoff, its
@@ -5105,6 +5107,9 @@ five seconds because SQLite can skip its busy handler during this lock upgrade. 
 server owns the live connection. Reading history does not reset active state. An
 exclusive archive lock prevents two servers from owning one data directory, even on
 different ports.
+
+Each status change of a run saves its `runs` row and appends its `run` event in one
+transaction. Thus a reader never sees an ended run without the event of its end.
 
 ### Crash recovery
 
@@ -7040,6 +7045,10 @@ agent versions, permission modes, and results.
   the fork does not have it. The message at the fork is newer than the last event of
   the live terminal. The first write of the folder puts it under that terminal, and the
   later write gives the same messages file.
+- A server fixture forks a session with a live terminal. The terminal then exits, with
+  no other later event. The README of the fork shows the terminal as **live at the
+  fork**, without the exit status. A store fixture verifies that the save of a run adds
+  one `run` event with a copy of the row.
 - A server fixture forks a session whose first terminal has a row but no event. The
   cutoff is 0. After the source records output and a message, the folder of the fork
   has no inherited terminal and no inherited message.
