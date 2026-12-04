@@ -501,9 +501,27 @@ func (s *Store) NewRun(sid string) (*Run, error) {
 	return r, err
 }
 
+// SaveRun saves the state of a run and appends its run event, a JSON copy of the row,
+// in one transaction. A reader then never sees an ended run without the event of its
+// end. The handoff folder of a fork compares the sequence of that event with the
+// cutoff, to learn whether the run ended before the fork.
 func (s *Store) SaveRun(r *Run) error {
-	_, err := s.db.Exec("UPDATE runs SET status=?,ended=?,pid=?,detail=? WHERE id=?", r.Status, r.Ended, r.PID, r.Detail, r.ID)
-	return err
+	data, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("UPDATE runs SET status=?,ended=?,pid=?,detail=? WHERE id=?", r.Status, r.Ended, r.PID, r.Detail, r.ID); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("INSERT INTO events(session_id,run_id,kind,data,text,created) VALUES(?,?,'run',?,'',?)", r.SessionID, r.ID, data, Now()); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // MarkInterrupted runs once at server startup, before the server accepts session

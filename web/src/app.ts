@@ -9,7 +9,7 @@ import { WorkspacePane } from './workspace-pane.js';
 import { fillToolMenu, toolGroups } from './tool-menu.js';
 import { UsageDialog, usageTools } from './usage.js';
 import { continueAction, continueDialogError, continueDialogProblem, defaultContinueTool } from './continue.js';
-import { endReasonText, exitReason, hasTerminal, listStatus, listStatusLabel, listStatusText, live, statusIcon, statusText, stopMembers, stopShows, stopText, terminalsChanged } from './session-status.js';
+import { endReasonText, exitReason, forkShows, hasTerminal, listStatus, listStatusLabel, listStatusText, live, statusIcon, statusText, stopMembers, stopShows, stopText, terminalsChanged } from './session-status.js';
 import type { EndReason } from './session-status.js';
 import { Watch } from './watch.js';
 import { Terminal } from '@xterm/xterm';
@@ -166,6 +166,8 @@ interface SessionView {
   projectId?: string;
   // The top-level session of a sub-session, or empty.
   parentId?: string;
+  // The source session of a fork, or empty.
+  forkSource?: string;
   id?: string;
   title: string;
   autoTitle?: string;
@@ -198,9 +200,10 @@ let renderedSidebar = '';
 // The status elements of each session row in the list. A status change updates them in
 // place, so the buttons and the keyboard focus stay. place tells where a sub-session
 // works. The archive item and the ⋯ button of the row menu follow the status too. fixed
-// is true when the menu has an item that applies in each status. Each stop item follows
+// is true when the menu has an item that applies in each status. fork is the Fork
+// session item, which a draft does not show. Each stop item follows
 // the statuses of the sessions that it stops. family is true for Stop family.
-const statusMarks: { session: SessionInfo; button: HTMLElement; icon: HTMLElement; label: HTMLElement; place: string; archive: HTMLButtonElement; menu: HTMLButtonElement; fixed: boolean; stops: { item: HTMLButtonElement; members: SessionInfo[]; family: boolean }[] }[] = [];
+const statusMarks: { session: SessionInfo; button: HTMLElement; icon: HTMLElement; label: HTMLElement; place: string; archive: HTMLButtonElement; fork: HTMLButtonElement | undefined; menu: HTMLButtonElement; fixed: boolean; stops: { item: HTMLButtonElement; members: SessionInfo[]; family: boolean }[] }[] = [];
 let selected: SessionView | null = null;
 let continueRun: string | undefined;
 // The reason that the open Continue dialog shows for a session change, or empty.
@@ -807,6 +810,11 @@ function sessionRow(session: SessionInfo, options: RowOptions): HTMLElement {
   // A sub-session draft needs a saved project. A family has one level.
   const canAdd = !parent && !context && !archivedList && projects.some(project => project.id === session.projectId);
   if (canAdd) actions.push({ label: 'New sub-session', run: () => void action(() => showSubLaunch(session.id), failed('add a sub-session to', session)) });
+  // A fork needs a saved project and a source with a terminal. It is a new top-level
+  // session, so a sub-session can be its source too.
+  const fork: RowAction = { label: 'Fork session', run: () => void action(() => showFork(session.id), failed('fork', session)) };
+  const canFork = !context && !archivedList && projects.some(project => project.id === session.projectId);
+  if (canFork) actions.push(fork);
   // Only a top-level session outside Archived can have a pin.
   const canPin = !parent && !context && !archivedList;
   if (canPin) actions.push({ label: session.pinned ? 'Unpin' : 'Pin', run: keyboard => void pinFromList(session, keyboard) });
@@ -830,7 +838,7 @@ function sessionRow(session: SessionInfo, options: RowOptions): HTMLElement {
     row.append(menu.box);
     if (!context) {
       statusMarks.push({
-        ...mark, archive: menu.items[actions.indexOf(archive)]!, menu: menu.button, fixed: canAdd || canPin,
+        ...mark, archive: menu.items[actions.indexOf(archive)]!, fork: canFork ? menu.items[actions.indexOf(fork)] : undefined, menu: menu.button, fixed: canAdd || canPin,
         stops: stops.map(stop => ({ item: menu.items[actions.indexOf(stop.action)]!, members: stop.members, family: stop.family })),
       });
     }
@@ -951,8 +959,10 @@ function showListStatuses() {
     // The server archives only drafts and ended sessions. See stopShows for the stop
     // items. A menu without items does not show its button.
     mark.archive.hidden = live(shown);
+    // A session without a terminal has no history, so it cannot be the source of a fork.
+    if (mark.fork) mark.fork.hidden = !forkShows({ ...mark.session, status: shown });
     for (const stop of mark.stops) stop.item.hidden = !stopShows(stop.members.map(member => ({ ...member, status: rowStatus(member) })), stop.family);
-    mark.menu.hidden = !mark.fixed && mark.archive.hidden && mark.stops.every(stop => stop.item.hidden);
+    mark.menu.hidden = !mark.fixed && mark.archive.hidden && (mark.fork?.hidden ?? true) && mark.stops.every(stop => stop.item.hidden);
   }
 }
 
@@ -1397,8 +1407,9 @@ function settleOpen(open: number): void {
   const session = selected;
   settled = (async () => {
     try {
-      // A draft has no terminal, so it has no handoff prompt.
-      if (session?.id) await Promise.all([terminalsLoad, loadDraft(session.id), preparation.visible ? undefined : loadHandoff(session.id)]);
+      // A draft has no terminal, so it has no handoff prompt. The draft of a fork has
+      // one, because its start writes the handoff folder.
+      if (session?.id) await Promise.all([terminalsLoad, loadDraft(session.id), preparation.visible && !session.forkSource ? undefined : loadHandoff(session.id)]);
     } catch (error) {
       if (open === opens) toasts.show(failed('load the draft of', session), errorMessage(error));
     } finally {
@@ -1710,6 +1721,18 @@ async function showSubLaunch(parent: string): Promise<void> {
   await refreshSessions();
   // The family can be in Pinned.
   revealFamily(session.id);
+}
+
+// Create the draft of a fork of a session and open it. The fork is a top-level session
+// in the project of its source.
+async function showFork(source: string): Promise<void> {
+  if (!server) return;
+  await leaveView();
+  const session = await call(server, { operation: 'session-fork', session: source });
+  archivedList = false; $('filter').value = '';
+  collapsedProjects.delete(session.projectId);
+  await openSession({ ...session, status: 'draft' });
+  await refreshSessions();
 }
 
 async function showHome(): Promise<void> {

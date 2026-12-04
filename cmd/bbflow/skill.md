@@ -75,6 +75,8 @@ One row for each session. A session has one workspace and one or more terminals.
 | `auto_title` | Derived title: the tool and folder at launch, then a summary from the title tool. It is empty for sessions from before automatic titles. |
 | `parent_id` | ID of the parent session of a sub-session, or NULL for a top-level session. It is set at creation and does not change. A parent has no parent. A sub-session inherits no history from its parent. |
 | `pinned_at` | Time of the pin when the user pinned the session to the top of the sidebar, else NULL. Only a top-level session that is not archived has a pin. |
+| `fork_source` | ID of the source session of a fork, or NULL for a session that is not a fork. It is set at creation and does not change. The source can be a fork too. |
+| `fork_cutoff` | For a fork, the last event `seq` of the history that it inherits from its source. It is 0 for a session that is not a fork. Events of the source with a larger `seq` are not part of the fork. |
 
 ### `runs`
 
@@ -118,7 +120,7 @@ Event kinds:
 | --- | --- | --- |
 | `output` | Bytes that the terminal wrote. | The output without terminal escapes. |
 | `input` | Bytes that a view sent to the terminal. | Empty. |
-| `start` | JSON with `command`, `startupCommand`, `workspace`, `cols`, `rows`, and optional `tool`, `toolId` (empty for Shell), `continues` (the previous run of a new terminal), and `handoff` (its handoff folder). | Empty. |
+| `start` | JSON with `command`, `startupCommand`, `workspace`, `cols`, `rows`, and optional `tool`, `toolId` (empty for Shell), `continues` (the previous run, for a new terminal in an ended session), and `handoff` (the handoff folder of that terminal, or of the first terminal of a fork). | Empty. |
 | `run` | JSON copy of the `runs` row after a status change. | Empty. |
 | `resize` | JSON with the new terminal size. | Empty. |
 | `notice` | Text that reports an interrupted terminal. | Empty. |
@@ -286,6 +288,15 @@ Read the messages that the user sent through the message editor of your session:
 bbflow query "SELECT seq,created,CAST(data AS TEXT)->>'text' AS message FROM events WHERE session_id='$BBFLOW_SESSION' AND kind='draft' AND CAST(data AS TEXT)->>'pending'=1 ORDER BY seq"
 ```
 
+If your session is a fork, read the messages that it inherits from its source. The
+events of the source stay in the source session, so the query reads them there, up to
+the cutoff. Use the same `seq` limit for each other read of the source. If the source
+is a fork too, read its source in the same way, with the cutoff of the source:
+
+```sh
+bbflow query "SELECT e.session_id,e.seq,e.created,CAST(e.data AS TEXT)->>'text' AS inherited FROM sessions s JOIN events e ON e.session_id=s.fork_source AND e.seq<=s.fork_cutoff WHERE s.id='$BBFLOW_SESSION' AND e.kind='draft' AND CAST(e.data AS TEXT)->>'pending'=1 ORDER BY e.seq"
+```
+
 Search the rows of all sessions for a word. Replace `WORD`. To read the rows around a
 result, use its `run_id` and `row` in the query for one terminal above:
 
@@ -329,10 +340,14 @@ bbflow query "SELECT id,title,created,archived FROM sessions WHERE workspace='PA
   It is not in `draft` events.
 - A `pending` draft shows that bbflow started to send a message. It does not prove that
   the agent received the message.
-- bbflow has no fork history, summaries, or semantic search. The archive holds only
-  what the terminals recorded.
+- bbflow has no summaries or semantic search. The archive holds only what the
+  terminals recorded.
+- A fork has no copy of the history that it inherits. Read that history in the source
+  session, up to `fork_cutoff`.
 - A session that continues in a new terminal also has a handoff folder with plain text
-  transcripts. The first message of that terminal gives the folder path.
+  transcripts. A fork has one from its first terminal. That folder also has the
+  inherited history in `inherited/`. The first message of the terminal gives the folder
+  path.
 
 ## Other commands
 

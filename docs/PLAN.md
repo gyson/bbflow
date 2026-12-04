@@ -36,21 +36,22 @@ The scope and the interface are still open.
 
 ## Session forks
 
-Status: future possibility. Let the user select a point in the middle of a session and
-continue from that point in a new session, while the original session stays available
-and can continue independently. For example, a user could fork after an early design
+Status: future possibility. A user can [fork a session](SPEC.md#session-forks) at the
+current time. Let the user also select an earlier point of a session and continue from
+that point in a new session. For example, a user could fork after an early design
 discussion to try another approach, without carrying the later implementation
 discussion into the fork.
 
 - The fork inherits history only up to the selected point. Later messages of the source
   session, and of other forks, never enter it.
-- A fork changes no files. It neither restores old workspace files nor creates a
-  worktree.
+- History search and a session-aware retrieval tool read the inherited history of a
+  fork, up to its cutoff. Today only the handoff folder and SQL read it.
 - A fork starts a new agent or uses a verified native agent capability. It never
   replays recorded input.
 
 How the user selects the point is still open. Terminal events are chunks, so they do
-not reliably identify message or turn boundaries.
+not reliably identify message or turn boundaries. Whether the sidebar shows the source
+of a fork is also open.
 
 ## Compaction of long-running terminals
 

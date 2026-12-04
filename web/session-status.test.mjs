@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { endReasonText, exitReason, hasTerminal, listStatus, listStatusLabel, listStatusText, live, statusIcon, statusText, stopMembers, stopShows, stopText, terminalsChanged } from './dist/session-status.js';
+import { endReasonText, exitReason, forkShows, hasTerminal, listStatus, listStatusLabel, listStatusText, live, statusIcon, statusText, stopMembers, stopShows, stopText, terminalsChanged } from './dist/session-status.js';
 
 test('only running and idle sessions are live', () => {
   for (const status of ['running', 'idle']) assert.equal(live(status), true, status);
@@ -140,6 +140,19 @@ test('Stop session shows while its session has a live terminal', () => {
   assert.equal(stopShows([session('ended')], false), false);
   assert.equal(stopShows([session('draft')], false), false);
   assert.equal(stopShows([{ ...session('running'), preparation: { state: 'creating' } }], false), false);
+});
+
+test('Fork session shows only for a session that has a terminal', () => {
+  assert.equal(forkShows({ status: 'running' }), true);
+  assert.equal(forkShows({ status: 'idle', runStatus: 'running', preparation: { state: 'launched' } }), true);
+  assert.equal(forkShows({ status: 'ended', runStatus: 'exited' }), true);
+  assert.equal(forkShows({ status: 'ended', runStatus: 'interrupted' }), true);
+  assert.equal(forkShows({ status: 'draft', preparation: { state: 'draft' } }), false);
+  // A session that creates its worktree is running, and it has no terminal yet.
+  assert.equal(forkShows({ status: 'running', preparation: { state: 'creating' } }), false);
+  // A launch that stopped before its first terminal is ended, and it has no run.
+  assert.equal(forkShows({ status: 'ended', preparation: { state: 'interrupted' } }), false);
+  assert.equal(forkShows({ status: 'ended', runStatus: '' }), false);
 });
 
 test('Stop family shows only while a sub-session has a live terminal', () => {

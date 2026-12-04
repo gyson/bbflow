@@ -2,7 +2,7 @@ import { replaces, restartedMessage, serverReplaced } from './restart.js';
 
 // The browser and Go CLI use the same protocol. A stream uses a connection of its own.
 // The other calls of a page share one connection. See SharedCalls.
-export const VERSION = 'bbflow/55';
+export const VERSION = 'bbflow/56';
 
 // After a lost connection, a view tries again with increasing delays up to this limit.
 // A short limit lets open tabs find a restarted server soon.
@@ -99,10 +99,12 @@ export interface TerminalInfo { number: number; run: string; tool: string; toolI
 // status is the session status that the server derives. run.status is the stored status
 // of the latest run.
 // title is the title that the user set, or empty. autoTitle is derived by the server.
-// parentId is the top-level session of a sub-session, or empty.
-export interface PreparedSession { archived: boolean; pinned: boolean; id: string; projectId: string; parentId?: string; title: string; autoTitle?: string; workspace: string; status: string; preparation?: Preparation; worktree?: Worktree; run?: Run }
-// bbflow writes the handoff folder before it starts a new terminal in an ended session.
-// available means that the folder has a README, so the prompt can be used now.
+// parentId is the top-level session of a sub-session, or empty. forkSource is the source
+// session of a fork, or empty. A fork inherits the history of its source up to the fork.
+export interface PreparedSession { archived: boolean; pinned: boolean; id: string; projectId: string; parentId?: string; forkSource?: string; title: string; autoTitle?: string; workspace: string; status: string; preparation?: Preparation; worktree?: Worktree; run?: Run }
+// bbflow writes the handoff folder before it starts a new terminal in an ended session,
+// and before the first terminal of a fork. available means that the prompt can be used
+// now: the folder has a README, or the session is the draft of a fork.
 export interface Handoff { folder: string; prompt: string; available: boolean }
 export interface RepositoryInfo { available: boolean; root: string; head: string; branch: string; reason: string }
 
@@ -242,13 +244,16 @@ type UpdateRequest = { operation: 'update-start'; version: string; revision: num
 type UpdateCheckRequest = { operation: 'update-check' };
 // A parent creates a sub-session draft in the family and project of that session.
 type PrepareRequest = { operation: 'project-draft'; project: string } | { operation: 'project-draft'; parent: string };
+// The server creates the draft of a fork of the session. The fork is a top-level session
+// in the same project.
+type ForkRequest = { operation: 'session-fork'; session: string };
 type ConfigRequest = { operation: 'session-config'; session: string; preparation?: Pick<Preparation, 'revision' | 'toolId' | 'model' | 'effort' | 'permission' | 'worktree' | 'base' | 'branch'>; name?: string };
 type RemoveWorktreeRequest = { operation: 'worktree-remove'; session: string };
 type HandoffRequest = { operation: 'session-handoff'; session: string };
 type TerminalsRequest = { operation: 'session-terminals'; session: string };
 // shell stops only that shell. Without shell, the request stops the live shell.
 type StopSideRequest = { operation: 'side-terminal-stop'; session: string; shell?: string };
-type RPCRequest = ToolCheckRequest | ToolModelsRequest | ToolUsageRequest | UpdateRequest | UpdateCheckRequest | DiffRPC | TitleTestRequest | TitleToolSetRequest | TitleToolsRequest | StopSideRequest | HistorySearchRequest | HistoryContextRequest | HandoffRequest | TerminalsRequest | ArchiveRequest | PinRequest | SettingsRequest | InspectRequest | PrepareRequest | ConfigRequest | RemoveWorktreeRequest | ListRequest | StopSessionRequest | DraftRequest | SentRequest | UploadRequest | ProjectListRequest | ProjectAddRequest | RenameRequest | ProjectRemoveRequest;
+type RPCRequest = ToolCheckRequest | ToolModelsRequest | ToolUsageRequest | UpdateRequest | UpdateCheckRequest | DiffRPC | TitleTestRequest | TitleToolSetRequest | TitleToolsRequest | StopSideRequest | HistorySearchRequest | HistoryContextRequest | HandoffRequest | TerminalsRequest | ArchiveRequest | PinRequest | SettingsRequest | InspectRequest | PrepareRequest | ForkRequest | ConfigRequest | RemoveWorktreeRequest | ListRequest | StopSessionRequest | DraftRequest | SentRequest | UploadRequest | ProjectListRequest | ProjectAddRequest | RenameRequest | ProjectRemoveRequest;
 export type StreamRequest =
   // message names the draft revision that the startup command passes to the agent.
   | { operation: 'session-start'; session: string; revision: number; message?: number; size: Size }
@@ -510,7 +515,7 @@ export function call(server: ServerInfo, request: ToolUsageRequest): Promise<Too
 export function call(server: ServerInfo, request: InspectRequest): Promise<RepositoryInfo>;
 export function call(server: ServerInfo, request: UpdateRequest): Promise<{ updating: boolean }>;
 export function call(server: ServerInfo, request: UpdateCheckRequest): Promise<{ checking: boolean }>;
-export function call(server: ServerInfo, request: PrepareRequest | ConfigRequest): Promise<PreparedSession>;
+export function call(server: ServerInfo, request: PrepareRequest | ForkRequest | ConfigRequest): Promise<PreparedSession>;
 export function call(server: ServerInfo, request: RemoveWorktreeRequest): Promise<{ removed: boolean }>;
 export function call(server: ServerInfo, request: HandoffRequest): Promise<Handoff>;
 export function call(server: ServerInfo, request: TerminalsRequest): Promise<TerminalInfo[]>;

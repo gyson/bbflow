@@ -3,6 +3,7 @@ package history
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"path/filepath"
 	"testing"
 )
@@ -127,7 +128,7 @@ func TestSentDraftsListsPendingRevisionsNewestFirst(t *testing.T) {
 		}
 		return draft.Text
 	}
-	if sent, more, err := s.SentDrafts(session.ID, 0, 2); err != nil || len(sent) != 0 || more {
+	if sent, more, err := s.SentDrafts(session.ID, 0, math.MaxInt64, 2); err != nil || len(sent) != 0 || more {
 		t.Fatalf("empty session: %v, %v, %v", sent, more, err)
 	}
 	save(session.ID, "one", false)
@@ -140,15 +141,30 @@ func TestSentDraftsListsPendingRevisionsNewestFirst(t *testing.T) {
 	save(session.ID, "two, edited", false)
 	third := save(session.ID, "three", true)
 
-	sent, more, err := s.SentDrafts(session.ID, 0, 2)
+	sent, more, err := s.SentDrafts(session.ID, 0, math.MaxInt64, 2)
 	if err != nil || !more || len(sent) != 2 || sent[0].Seq != third || sent[1].Seq != second {
 		t.Fatalf("first page: %+v, %v, %v", sent, more, err)
 	}
 	if text(sent[0].Data) != "three" || sent[0].Next != nil || text(sent[1].Next) != "two" {
 		t.Fatalf("first page next revisions: %q %q", text(sent[0].Next), text(sent[1].Next))
 	}
-	sent, more, err = s.SentDrafts(session.ID, second, 2)
+	sent, more, err = s.SentDrafts(session.ID, second, math.MaxInt64, 2)
 	if err != nil || more || len(sent) != 1 || sent[0].Seq != first || text(sent[0].Next) != "" {
 		t.Fatalf("second page: %+v, %v, %v", sent, more, err)
+	}
+	// A read through the second send knows no later revision. Thus the second send has
+	// no next revision, and the third send is not in the page.
+	sent, more, err = s.SentDrafts(session.ID, 0, second, 5)
+	if err != nil || more || len(sent) != 2 || sent[0].Seq != second || sent[0].Next != nil || sent[1].Seq != first || text(sent[1].Next) != "" {
+		t.Fatalf("page through the second send: %+v, %v, %v", sent, more, err)
+	}
+	// A bound of zero is a bound, not a read without a bound.
+	if sent, more, err = s.SentDrafts(session.ID, 0, 0, 5); err != nil || more || len(sent) != 0 {
+		t.Fatalf("page through sequence zero: %+v, %v, %v", sent, more, err)
+	}
+	// A page that starts before the bound keeps the bound.
+	sent, more, err = s.SentDrafts(session.ID, third, second, 1)
+	if err != nil || !more || len(sent) != 1 || sent[0].Seq != second || sent[0].Next != nil {
+		t.Fatalf("first page through the second send: %+v, %v, %v", sent, more, err)
 	}
 }

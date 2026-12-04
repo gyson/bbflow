@@ -202,8 +202,8 @@ it.
 ## Invariants to preserve
 
 These rules apply to the current code and to future features. Preserve them across
-database upgrades too. Some rules name features that do not exist yet, such as forks,
-imports, and cloud backup. See [docs/PLAN.md](docs/PLAN.md).
+database upgrades too. Some rules name features that do not exist yet, such as imports
+and cloud backup. See [docs/PLAN.md](docs/PLAN.md).
 
 ### History and forks
 

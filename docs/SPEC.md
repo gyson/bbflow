@@ -44,6 +44,7 @@ The Web client section has these features:
 | [Message editor](#message-editor) | Send, the ＋ menu, saved prompts and their groups, the shared draft, sent messages, and attachments. |
 | [Sent messages in the terminal](#sent-messages-in-the-terminal) | The positions of the sent messages in the terminal: the message bar, the marks, the steps, and the jump to another terminal. |
 | [Continue in a new terminal](#continue-in-a-new-terminal) | A new terminal in an ended session, with the handoff folder and prompt. |
+| [Session forks](#session-forks) | A new session that inherits the history of another session up to the time of the fork. |
 | [Earlier terminals](#earlier-terminals) | The terminal selector and the read-only view of an earlier terminal. |
 | [History search](#history-search) | Search of the rows that the terminals showed, and the jump to a result in its terminal. |
 | [Workspace pane](#workspace-pane) | The pane that shows Messages, Changes, Files, or Terminal. |
@@ -1486,7 +1487,9 @@ all recorded data. There is no permanent delete action.
   always shows.
 - The row menu has **New sub-session** for a top-level session, **Pin** or **Unpin** for
   a top-level session outside Archived, and **Archive**, or **Restore** in Archived. A
-  live session also has **Stop session**. A top-level session has **Stop family** while
+  session with a terminal and a saved project also has
+  [**Fork session**](#session-forks) outside Archived. A live session also has
+  **Stop session**. A top-level session has **Stop family** while
   one of its sub-sessions is live. See [Stop from the sidebar](#stop-from-the-sidebar).
   A row without such an item has no ⋯ button.
 - While a row menu is open, a list refresh keeps the buttons of the list. The list then
@@ -3236,7 +3239,7 @@ edge. It has these items, in this order:
 | Item | Effect |
 | --- | --- |
 | **Attach files…** | Opens the file selection of the browser. See [Attachments](#attachments). |
-| **Handoff prompt…** | Opens the dialog of the [handoff prompt](#handoff-prompt). The item shows only when the handoff folder of the session has its README. |
+| **Handoff prompt…** | Opens the dialog of the [handoff prompt](#handoff-prompt). The item shows only when the handoff folder of the session has its README, and in the draft of a [fork](#handoff-prompt-of-a-fork). |
 | Saved prompts | Below the label **Saved prompts**: one item for each [saved prompt](#saved-prompts) without a group, then one item for each [prompt group](#groups-in-the-add-to-message-menu) with prompts. A click on a prompt puts its text at the cursor. |
 | **Manage prompts…** | Opens Settings at the **Prompts** card. |
 
@@ -3767,6 +3770,9 @@ during this change. The folder contains these files:
   of each terminal that recorded output. The text comes from the saved final screen, or
   from a reconstruction of that run's own recording.
 
+The folder of a fork also has the history that the fork inherits. See
+[Handoff folder of a fork](#handoff-folder-of-a-fork).
+
 #### Handoff prompt
 
 The handoff prompt names the session ID and the README path. It says that the earlier
@@ -3783,13 +3789,15 @@ user can copy the handoff prompt from the dialog.
 
 The prompt stays available after the new terminal starts. When the handoff folder of the
 selected session has its README, **Handoff prompt…** appears in the
-[＋ menu](#add-to-message-menu) of the message editor. Its dialog shows the folder and the prompt,
-with **Copy prompt** and **Insert in message**. Insert in message closes the dialog,
-then puts the prompt at the cursor of the editor, or in place of the selected text. The
-editor then has the focus, and Undo removes the prompt. The rest of the draft and its
-files stay. While a send is pending, the dialog stays open and tells why. Insert in
-message sends nothing. The user sends
-the prompt with Send when the agent is ready.
+[＋ menu](#add-to-message-menu) of the message editor. The draft of a fork has the item
+before its folder exists. See [Handoff prompt of a fork](#handoff-prompt-of-a-fork).
+
+The dialog of the item shows the folder and the prompt, with **Copy prompt** and
+**Insert in message**. Insert in message closes the dialog, then puts the prompt at the
+cursor of the editor, or in place of the selected text. The editor then has the focus,
+and Undo removes the prompt. The rest of the draft and its files stay. While a send is
+pending, the dialog stays open and tells why. Insert in message sends nothing. The user
+sends the prompt with Send when the agent is ready.
 
 #### Limits
 
@@ -3801,6 +3809,151 @@ the prompt with Send when the agent is ready.
   such as Codex CLI 0.160.0 without `--no-alt-screen`.
 - The prompt gives the new agent a record of earlier work. It does not restore the
   internal state of the earlier agent.
+
+### Session forks
+
+**Fork session** creates a fork: a new top-level session that inherits the history of
+another session, its source, up to the time of the fork. The history stays in the
+source, and the fork reads it there. The start of the fork writes the inherited history
+to the handoff folder of the fork, so that a new agent can read it. The source continues
+independently. bbflow sends no prompt by itself.
+
+#### Fork action
+
+- **Fork session** is in the row menu of each session that has a terminal and a saved
+  project, outside Archived. A sub-session has the item too.
+- A session without a terminal does not have the item. Such a session is a draft, a
+  session that creates its worktree, or an ended session whose launch stopped before its
+  first terminal.
+- The action creates a draft in the project of the source and opens it. The draft is a
+  top-level session, also when the source is a sub-session. It is not in the family of
+  the source.
+- The name of the draft is **Fork of** and the title of the source. A source without a
+  title gives a draft without a name. The user can change the name.
+- The tool, the model, the effort, and the permission mode of the draft are the defaults
+  of Settings, as in each new [draft](#preparation).
+- The action starts no process and writes no files. The source can be live. The action
+  does not stop it or change it.
+
+#### Fork source and cutoff
+
+- `sessions.fork_source` keeps the source of a fork. `sessions.fork_cutoff` keeps its
+  cutoff. Both are set when the draft is created, and they do not change. A session that
+  is not a fork has no source and the cutoff 0.
+- The cutoff is the sequence of the latest event of the archive at that time. Event
+  sequences are shared by all sessions, and they only increase. Thus the inherited
+  history is each event of the source with a sequence up to the cutoff.
+- The cutoff of a fork can be 0. The row of the first terminal of an archive exists
+  before its first event. A fork at that time inherits no terminal and no message.
+- Later output, messages, message receipts, and terminals of the source are not part of
+  the fork, also when the handoff folder is written again.
+- The source can be a fork. The fork then also inherits the history that its source
+  inherits: each older source, up to the cutoff of the fork of that source.
+- A fork copies no events. It copies no process and no agent state, and it changes no
+  files.
+
+#### Workspace of a fork
+
+The draft of a fork has the two workspace choices of a
+[sub-session draft](#new-sub-session), with the source in place of the parent:
+
+- **Source workspace** starts the fork in the current workspace of the source. Both
+  sessions then change the same files. The fork gets no worktree record.
+- **New worktree** creates a managed worktree from the project folder. The default base
+  is the current branch of the managed worktree of the source, or its commit when that
+  checkout is detached. Without a source worktree, the default is the default Git base.
+  Uncommitted changes of the source are not copied.
+
+In a Git project, the Settings worktree default selects **New worktree**. Otherwise the
+draft selects **Source workspace**. If the workspace of the source no longer exists, a
+start in the source workspace fails, and the draft stays. The user can then choose a new
+worktree.
+
+#### Request rules
+
+`session-fork` names the source. The server holds the launch lock and rejects the
+request in these conditions:
+
+- The session does not exist, or it has no terminal yet.
+- The session is archived.
+- The session has no saved project. A draft needs the project folder.
+
+A rejected request creates no draft.
+
+#### Handoff folder of a fork
+
+The start of the draft writes the [handoff folder](#handoff-folder) of the fork before
+the process starts. The server reads the inherited history before it claims the launch,
+so a failed read keeps the draft. The start event of the first terminal records the
+folder. Each later [Continue in new terminal](#continue-in-a-new-terminal) writes the
+folder again, with the same inherited history and the earlier terminals of the fork.
+
+A failed write of the folder stops the start. Without a new worktree, the start changed
+nothing else, so the session returns to the draft. The user can then start it again
+with the same cutoff. With a new worktree, the checkout exists then, and the server
+marks the launch interrupted.
+
+The folder has the files of each handoff folder for the fork itself. It also has one
+folder `inherited/<session-id>/` for each inherited session:
+
+- `inherited/<session-id>/messages.md`: the messages of that session up to the cutoff.
+  A message whose receipt came after the cutoff shows as Not confirmed. A message that
+  was sent to a terminal that was live at the fork is under that terminal, also when it
+  is newer than the last output of that terminal before the cutoff.
+- `inherited/<session-id>/terminals/<number>-<run-id>.txt`: the transcript of each
+  terminal of that session that recorded output up to the cutoff. The number is the
+  number of the terminal in its own session.
+
+A terminal that ended before the cutoff has the transcript of its saved final screen.
+A terminal that did not end before the cutoff shows as **live at the fork**, without an
+end time or an exit detail. Its transcript is a reconstruction of its recording up to
+the cutoff. A terminal ended before the cutoff when its run has an end status and no
+event after the cutoff. The end status and its event are one commit, so a later end
+never shows. See [SQLite access](#sqlite-access).
+
+`README.md` tells the reader that the session is a fork. It lists each inherited
+session, from the source to the oldest source. Each has its workspace, its cutoff, its
+terminals, and whether the fork works in the same folder. The rules add that the fork
+has no process and no agent state of an inherited session. They also add that a
+terminal that was live at the fork can still run and change files. The `bbflow query`
+command adds the sequence limit for an inherited terminal.
+
+The README does not give the title of an inherited session. The archive keeps only the
+current title of a session, and an automatic title can summarize a message from after
+the fork.
+
+#### Handoff prompt of a fork
+
+The handoff prompt of a fork names the source, the fork, and the README path. It says
+that the session is a fork and has no agent state from the earlier terminals. It also
+says that the other session can still run, and that the fork can work in a different
+folder. Its other requests are those of the [handoff prompt](#handoff-prompt).
+
+**Handoff prompt…** is in the [＋ menu](#add-to-message-menu) of the draft of a fork,
+before the folder exists, because the start writes the folder. Thus the user can put the
+prompt in the message of the draft. **Start session** then passes it as the
+[message at the start](#message-at-the-start), for a tool that takes the message in its
+startup command. For another tool, the message stays in the editor. The user then sends
+it when the agent is ready.
+
+#### Limits
+
+- A fork starts at the time of the action. The user cannot select an earlier point of
+  the source.
+- The sidebar does not show the source of a fork. The name of the draft is the only
+  mark, and the user can change it.
+- The terminal selector, the **Messages** view, and history search of a fork show only
+  its own terminals and messages. The inherited history is in the handoff folder and in
+  the source session.
+- `bbflow query` adds no inherited history. SQL reads it from the source with
+  `fork_source` and `fork_cutoff`. `bbflow skill` has an example.
+- An inherited transcript has the limits of each handoff transcript. See the limits of
+  [Continue in a new terminal](#continue-in-a-new-terminal).
+- Each write of the folder reconstructs each terminal that was live at the fork, while
+  the server holds the launch lock. A long recording can delay other launches then.
+- A fork in a new worktree has only the committed files of its base. An inherited
+  transcript can show changes that are not in that worktree.
+- A session without a saved project cannot be the source of a fork.
 
 ### Earlier terminals
 
@@ -4960,6 +5113,9 @@ server owns the live connection. Reading history does not reset active state. An
 exclusive archive lock prevents two servers from owning one data directory, even on
 different ports.
 
+Each status change of a run saves its `runs` row and appends its `run` event in one
+transaction. Thus a reader never sees an ended run without the event of its end.
+
 ### Crash recovery
 
 After server SIGKILL or a host crash, startup marks saved `starting` and `running` runs
@@ -5008,7 +5164,9 @@ then have no stored text. `terminal_events` derives the text again from the byte
 
 In the text of an event, cursor movement can omit spaces. SQL predicates such as `LIKE`
 match individual event chunks, so phrases spanning chunks may be missed. There is no
-semantic message search, fork ancestry, or inherited history yet.
+semantic message search. A read of a fork does not add its inherited history. SQL reads
+that history from the source, with `fork_source` and `fork_cutoff` of the
+[fork](#session-forks).
 
 ### Row log
 
@@ -5217,8 +5375,8 @@ compacted archive is much smaller.
 ### Database upgrades
 
 The server upgrades the database by itself at start, in one transaction. A failed
-upgrade changes nothing and stops the start. The current format is 28. Formats 3
-through 28 are supported. Format 3 shipped in v0.0.1.
+upgrade changes nothing and stops the start. The current format is 29. Formats 3
+through 29 are supported. Format 3 shipped in v0.0.1.
 
 #### Upgrade transaction
 
@@ -5361,7 +5519,10 @@ WAL is enabled after the schema transaction commits.
     [message at the start](#message-at-the-start). A built-in tool gets `argument`, and
     a Custom tool gets `manual`.
   - The order of the tools, the settings revision, and the preparation revisions stay.
-- Format 28 opens without running scripts or rewriting history, settings, or metadata.
+- Format 28 gains `sessions.fork_source` and `sessions.fork_cutoff` through migration
+  29. Existing sessions are not [forks](#session-forks): they get no source and the
+  cutoff 0.
+- Format 29 opens without running scripts or rewriting history, settings, or metadata.
 
 #### Preserved data
 
@@ -5490,8 +5651,8 @@ integrations in this version.
 Each feature section has its own Limits sub-section. This section has only the limits
 that apply to bbflow as a whole.
 
-- Native session mapping/resume, forks, imports, native agent attachments, and Windows
-  support are absent.
+- Native session mapping/resume, a fork from an earlier point of a session, imports,
+  native agent attachments, and Windows support are absent.
 - Recording bytes does not preserve hidden agent state or guarantee complete semantic
   messages.
 - Host crashes and server SIGKILL can lose uncommitted bytes and prevent cleanup.
@@ -6878,6 +7039,66 @@ Earlier live checks verified that Codex CLI 0.160.0 and Claude Code 2.1.312 coul
 the handoff files. See the [v0.0.5 release notes](releases/0.0.5.md#validation) for the
 agent versions, permission modes, and results.
 
+### Checks of session forks
+
+- Store fixtures verify the rules of a fork draft: a source without a terminal, an
+  archived source, and a missing source are rejected. The cutoff is the latest event of
+  the archive, also an event of another session, and later events do not change it. A
+  fork of a sub-session is a top-level session.
+- A store fixture reads the sent drafts through a sequence. A later draft revision does
+  not count, also not as the receipt of the last message. A read through sequence 0
+  returns no draft.
+- A server fixture forks a session with one ended terminal and one live terminal. Then
+  the source gets more output, a receipt, a message, an exit, and a third terminal. The
+  handoff folder of the fork has the two terminals, and the transcript of the live
+  terminal ends at the fork. It has no later output, message, receipt, exit status, or
+  terminal. The same holds after a second write of the folder.
+- In the same fixture, the source gets a new title after the fork, and the README of
+  the fork does not have it. The message at the fork is newer than the last event of
+  the live terminal. The first write of the folder puts it under that terminal, and the
+  later write gives the same messages file.
+- A server fixture forks a session with a live terminal. The terminal then exits, with
+  no other later event. The README of the fork shows the terminal as **live at the
+  fork**, without the exit status. A store fixture verifies that the save of a run adds
+  one `run` event with a copy of the row.
+- A server fixture forks a session whose first terminal has a row but no event. The
+  cutoff is 0. After the source records output and a message, the folder of the fork
+  has no inherited terminal and no inherited message.
+- The same fixture forks the fork. The folder of the second fork lists the first fork,
+  then the first source. Each ends at the cutoff of its own fork. The handoff folder of
+  the source has no inherited history.
+- A server fixture with a Git repository starts a fork in the source workspace and in a
+  new worktree from the branch of the source. Each start writes the folder with its
+  launch workspace and records the folder in the launch. A start in a source workspace
+  that is gone fails, keeps the draft, and writes no folder. A session without a project
+  is rejected.
+- The same fixture blocks the handoff path with a regular file. A start in the source
+  workspace then fails and keeps the draft with its cutoff, and a second start works
+  after the file is gone. A start in a new worktree fails as an interrupted launch with
+  its worktree record.
+- The fixtures verify that the prompt is available in the draft of a fork before the
+  folder exists, and that it names the source, the fork, and the README path.
+- A web fixture opens the draft of a fork. The form shows **Source workspace** with the
+  workspace of the source, in place of the worktree checkbox. Another web fixture
+  verifies that **Fork session** shows for a session with a live terminal and for an
+  ended session with a run. It does not show for a draft, a session that creates its
+  worktree, or an ended session without a run.
+- A check with headless Chrome used a demo instance at a width of 1,280 pixels, with
+  the Demo agent. The row menu of an ended session had **Fork session**, and the menu
+  of a draft did not. The action opened the draft **Fork of Add orbit period endpoint**
+  with **Source workspace** and **New worktree**. **Handoff prompt…** put the prompt
+  in the message of the draft. No folder existed before the start. The start in the source
+  workspace wrote the folder with the terminal and the messages of the source. The
+  message stayed in the editor, because the Demo agent is a Custom tool, and Send
+  submitted it.
+- The same check then forked that live fork into a new worktree. The folder listed both
+  inherited sessions. The terminal of the first fork showed as **live at the fork**,
+  and the README said that the second fork works in another folder.
+- The demo instance had format 28 before these checks. The restart with the new build
+  upgraded it to format 29 and kept its sessions.
+- These checks ran no real agent CLI and no model. No agent has read the handoff folder
+  of a fork yet. Safari and the mobile layout were not checked.
+
 ### Checks of history search
 
 History search fixtures cover scope, archived sessions, older terminals, terminal
@@ -7546,7 +7767,7 @@ The final display kept its recorded width. This check did not run a real agent C
 
 ### Checks of storage and upgrades
 
-- Frozen schemas from repository history test upgrades from formats 3–27 to format 28
+- Frozen schemas from repository history test upgrades from formats 3–28 to format 29
   and verify that reopen preserves the upgraded data. The format 16 fixture has Codex
   and Code Puppy tools, and the upgrade gives them their types. A blocked preparation
   update rolls back migration 17. The format 17 fixture has both values of remote
@@ -7577,7 +7798,10 @@ The final display kept its recorded width. This check did not run a real agent C
   value that was on. It gives each built-in tool `argument` and each Custom tool
   `manual` for the first message, and it keeps the order of the tools, the other values,
   and the revisions. A blocked settings or preparation update rolls back migration 28.
-  Four concurrent opens upgrade a format 19, 20, 21, 23, 24, 26, or 27 archive once.
+  Migration 29 makes no old session a fork. After it, a fork of an old session keeps
+  its source and its cutoff when the archive opens again. A `fork_cutoff` column that
+  exists before the upgrade rolls back migration 29.
+  Four concurrent opens upgrade a format 19, 20, 21, 23, 24, 26, 27, or 28 archive once.
 - Fixtures compare original blobs, archive flags, metadata, and event allocation state.
   They test rollback of the entire upgrade after SQL, schema, or foreign-key failures.
   They also cover repeated opens, concurrent upgrades, and unsupported formats.

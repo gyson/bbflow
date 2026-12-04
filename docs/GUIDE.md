@@ -295,6 +295,36 @@ in the same dialog.
 The prompt gives the new agent a record of the earlier work. It does not restore the
 internal state of the earlier agent.
 
+## Fork a session
+
+A fork is a new session that starts with the history of another session. Use it to
+continue with a different agent while the first session stays as it is, or to try
+another approach in a different folder. The first session can be live.
+
+1. In the sidebar, point to the session and click its ⋯ button.
+2. Click **Fork session**. bbflow opens a draft with the name **Fork of** and the title
+   of the session.
+3. Select the **Tool**, as in a new session.
+4. Under **Workspace**, select where the fork works:
+   - **Source workspace** uses the folder of the first session. Both sessions then
+     change the same files.
+   - **New worktree** makes a new checkout. It has only committed files, so commit the
+     changes of the first session that the fork needs.
+5. Click **＋** in the message editor, then **Handoff prompt…**.
+6. Click **Insert in message**.
+7. Click **Start session**. bbflow writes a read-only handoff folder with the terminals
+   and the messages of the first session up to the fork. Then it starts the tool.
+
+A built-in tool gets the prompt when it starts. To change this, see
+**First message of a session** in [Add your tools](#add-your-tools). With
+**Keep in the message editor**, and for a custom tool or Shell, the prompt stays in the
+message editor. Wait until the agent is ready, then click **Send**.
+
+The fork has the history of the first session only up to the time of step 2. Later work
+of the first session is not part of the fork. The prompt gives the new agent a record of
+the earlier work. It does not copy the internal state of the first agent. See
+[Session forks](SPEC.md#session-forks) for the rules and the limits.
+
 ## Search the history
 
 Click the search icon to search the output of a session, a project, or all sessions.

@@ -3,8 +3,11 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
+	"strings"
 	"time"
+	"unicode"
 
 	"bbflow/internal/history"
 	"bbflow/internal/models"
@@ -19,8 +22,8 @@ func (s *Server) prepareProject(ctx context.Context, projectID, parentID string)
 	s.launchMu.Lock()
 	defer s.launchMu.Unlock()
 	var parent history.Session
+	var err error
 	if parentID != "" {
-		var err error
 		if parent, err = s.store.Session(parentID); err != nil {
 			return history.Session{}, err
 		}
@@ -35,13 +38,29 @@ func (s *Server) prepareProject(ctx context.Context, projectID, parentID string)
 		}
 		projectID = parent.ProjectID
 	}
-	project, err := s.store.Project(projectID)
+	p, workspace, err := s.draftDefaults(ctx, projectID)
 	if err != nil {
 		return history.Session{}, err
 	}
+	if parent.ID == "" {
+		return s.store.CreatePreparation("", workspace, projectID, p)
+	}
+	if base := parentBase(ctx, parent.Worktree); base != "" {
+		p.Base = base
+	}
+	return s.store.CreateSubPreparation(parent.ID, workspace, projectID, p)
+}
+
+// draftDefaults returns the preparation of a new draft in a project, with the defaults of
+// Settings, and the project folder.
+func (s *Server) draftDefaults(ctx context.Context, projectID string) (history.Preparation, string, error) {
+	project, err := s.store.Project(projectID)
+	if err != nil {
+		return history.Preparation{}, "", err
+	}
 	settings, err := s.store.Settings()
 	if err != nil {
-		return history.Session{}, err
+		return history.Preparation{}, "", err
 	}
 	p := history.Preparation{ToolID: settings.DefaultTool, ToolName: "Shell", Base: settings.Base}
 	for _, tool := range settings.Tools {
@@ -52,16 +71,53 @@ func (s *Server) prepareProject(ctx context.Context, projectID, parentID string)
 	}
 	workspace, err := agent.Canonical(project.Workspace)
 	if err != nil {
-		return history.Session{}, err
+		return history.Preparation{}, "", err
 	}
 	p.Worktree = settings.Worktree && inspectRepository(ctx, workspace).Available
-	if parent.ID == "" {
-		return s.store.CreatePreparation("", workspace, project.ID, p)
+	return p, workspace, nil
+}
+
+// forkSession creates the draft of a fork of a session, its source. The fork is a
+// top-level session in the project of the source. It inherits the history of the source
+// up to this time. See history.Session. The start of the draft writes that history to
+// the handoff folder of the fork. The draft has the workspace choices of a sub-session:
+// the workspace of the source, or a new worktree. The default Git base is the current
+// checkout of the managed worktree of the source. See parentBase.
+func (s *Server) forkSession(ctx context.Context, sourceID string) (history.Session, error) {
+	s.launchMu.Lock()
+	defer s.launchMu.Unlock()
+	source, err := s.store.Session(sourceID)
+	if err != nil {
+		return history.Session{}, err
 	}
-	if base := parentBase(ctx, parent.Worktree); base != "" {
+	if source.ProjectID == "" {
+		return history.Session{}, errors.New("this session has no project; add its project again before you fork it")
+	}
+	p, workspace, err := s.draftDefaults(ctx, source.ProjectID)
+	if err != nil {
+		return history.Session{}, err
+	}
+	if base := parentBase(ctx, source.Worktree); base != "" {
 		p.Base = base
 	}
-	return s.store.CreateSubPreparation(parent.ID, workspace, project.ID, p)
+	return s.store.CreateFork(source.ID, forkTitle(source.DisplayTitle()), workspace, source.ProjectID, p)
+}
+
+// forkTitle names a fork after the title of its source, inside the rules of a session
+// name: at most 200 characters, without control characters. A source without a title
+// gives a fork without a title.
+func forkTitle(source string) string {
+	source = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, source))
+	if source == "" {
+		return ""
+	}
+	title := []rune("Fork of " + source)
+	return strings.TrimSpace(string(title[:min(len(title), 200)]))
 }
 
 // parentBase returns the current branch of a managed worktree, or its commit when the
@@ -152,6 +208,25 @@ func (s *Server) launchPrepared(ctx context.Context, id string, revision, messag
 		}
 		workspace = parent.Workspace
 	}
+	// A fork without a worktree starts in the current workspace of its source.
+	if session.ForkSource != "" && !p.Worktree {
+		source, err := s.store.Session(session.ForkSource)
+		if err != nil {
+			return session, nil, err
+		}
+		if _, err = agent.Canonical(source.Workspace); err != nil {
+			return session, nil, fmt.Errorf("the workspace of the source session is not available: %w; choose a new worktree", err)
+		}
+		workspace = source.Workspace
+	}
+	// Read the inherited history of a fork before the claim. A failure then keeps the
+	// draft.
+	var histories []handoffHistory
+	if session.ForkSource != "" {
+		if histories, err = s.handoffHistories(session); err != nil {
+			return session, nil, fmt.Errorf("read the history of the fork: %w", err)
+		}
+	}
 	command := models.Command(p.ToolType, p.Command, p.Model, p.Effort, p.Permission)
 	// Check the message and the length of its command before the claim. A failure then
 	// keeps the draft.
@@ -195,6 +270,21 @@ func (s *Server) launchPrepared(ctx context.Context, id string, revision, messag
 	// The workspace is known only now. A sub-session without its own worktree can start
 	// in the managed worktree of its parent.
 	run.Command = s.trustWorktree(p.ToolType, run.Command, run.Workspace)
+	// The handoff folder of a fork names the launch workspace, so write it now. The new
+	// agent reads the inherited history there.
+	if histories != nil {
+		histories[0].Session.Workspace, histories[0].Session.Worktree = run.Workspace, session.Worktree
+		if err = s.replaceHandoff(id, handoffFiles(histories, s.info, time.Now().UTC())); err != nil {
+			// Without a new worktree, the start changed nothing else. Return to the draft,
+			// so that the user can start the fork again with the same cutoff.
+			state := "draft"
+			if p.Worktree {
+				state = "interrupted"
+			}
+			return session, nil, errors.Join(fmt.Errorf("write the handoff folder: %w", err), s.store.SetPreparationState(id, revision, "creating", state))
+		}
+		run.Handoff = s.handoff(session).Folder
+	}
 	if first != nil {
 		if err = s.sendAtStart(run, p.ToolType, command, first); err != nil {
 			return session, nil, errors.Join(err, s.store.SetPreparationState(id, revision, "creating", "interrupted"))

@@ -65,7 +65,8 @@ function fixture(t) {
   const editor = new PreparationEditor({ server: () => server, changed() {}, start() {}, controls() {} });
   nodes.preparation.hidden = true;
   return { editor, reads, parents, inspections, checks, saves, hold, name: nodes['launch-name'], placeTitle: nodes['launch-place-title'],
-    parentPath: nodes['launch-parent-path'], form: nodes['launch-form'] };
+    parentPath: nodes['launch-parent-path'], placeLabel: nodes['launch-place-parent-label'], placeHelp: nodes['launch-place-help'],
+    worktreeOption: nodes['launch-worktree-option'], form: nodes['launch-form'] };
 }
 
 test('an open of a draft shows the draft', async t => {
@@ -155,6 +156,34 @@ test('the open of a sub-session draft reads its parent before it changes the for
   parents.shift().reply();
   await opened;
   assert.deepEqual([name.value, placeTitle.hidden, parentPath.textContent], ['Sub draft', false, '/parent']);
+});
+
+test('the draft of a fork has the workspace choices, with the workspace of its source', async t => {
+  const { editor, reads, parents, name, placeTitle, parentPath, placeLabel, placeHelp, worktreeOption } = fixture(t);
+  // The form reads the source of the fork, as it reads the parent of a sub-session.
+  const opened = editor.open({ ...draft('f', 'Fork of a session'), forkSource: 's' });
+  await settle();
+  reads.shift()();
+  parents.shift().reply();
+  await opened;
+  assert.deepEqual([name.value, placeTitle.hidden, worktreeOption.hidden, parentPath.textContent], ['Fork of a session', false, true, '/parent']);
+  assert.deepEqual([placeLabel.textContent, placeHelp.textContent], ['Source workspace', 'In the source workspace, both sessions change the same files.']);
+  // The source has a terminal, so the draft can start in its workspace after the check.
+  await settle();
+  assert.equal(editor.canStart, true);
+  // A sub-session draft after it shows the parent label again.
+  const sub = editor.open({ ...draft('b', 'Sub draft'), parentId: 'p' });
+  await settle();
+  reads.shift()();
+  parents.shift().reply();
+  await sub;
+  assert.deepEqual([placeLabel.textContent, placeHelp.textContent], ['Parent workspace', 'In the parent workspace, both sessions change the same files.']);
+  // A draft that is neither has the worktree checkbox.
+  const plain = editor.open(draft('a', 'First draft'));
+  await settle();
+  reads.shift()();
+  await plain;
+  assert.deepEqual([placeTitle.hidden, worktreeOption.hidden], [true, false]);
 });
 
 test('the open ends when the form shows, and Start session waits for the workspace check', async t => {

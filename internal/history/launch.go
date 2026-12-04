@@ -635,7 +635,7 @@ func revisionChanged(result sql.Result, err error) error {
 }
 
 func (s *Store) CreatePreparation(title, workspace, project string, p Preparation) (Session, error) {
-	return s.createPreparation(title, workspace, project, "", p)
+	return s.createPreparation(Session{Title: title, Workspace: workspace, ProjectID: project}, p)
 }
 
 // CreateSubPreparation creates a sub-session draft of a top-level session. The draft has
@@ -645,10 +645,42 @@ func (s *Store) CreateSubPreparation(parent, workspace, project string, p Prepar
 	if parent == "" {
 		return Session{}, errors.New("choose a parent session")
 	}
-	return s.createPreparation("", workspace, project, parent, p)
+	return s.createPreparation(Session{Workspace: workspace, ProjectID: project, ParentID: parent}, p)
 }
 
-func (s *Store) createPreparation(title, workspace, project, parent string, p Preparation) (Session, error) {
+// CreateFork creates the draft of a fork of a session, its source. The fork is a
+// top-level session. It inherits the history of the source up to the latest event of
+// the archive at this time. See Session.ForkSource. The source must have a terminal,
+// and it must not be archived. Its workspace is the source of a new worktree. Without a
+// worktree, the launch uses the workspace of the source.
+func (s *Store) CreateFork(source, title, workspace, project string, p Preparation) (Session, error) {
+	if source == "" {
+		return Session{}, errors.New("choose a session to fork")
+	}
+	return s.createPreparation(Session{Title: title, Workspace: workspace, ProjectID: project, ForkSource: source}, p)
+}
+
+// checkForkSource accepts a source session that has a terminal and is not archived.
+func checkForkSource(tx *sql.Tx, source string) error {
+	var archived, started bool
+	err := tx.QueryRow("SELECT archived,EXISTS (SELECT 1 FROM runs WHERE session_id=sessions.id) FROM sessions WHERE id=?", source).Scan(&archived, &started)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return ErrNotFound
+	case err != nil:
+		return err
+	case archived:
+		return errors.New("restore this session before you fork it")
+	case !started:
+		return errors.New("start this session before you fork it")
+	}
+	return nil
+}
+
+// createPreparation creates a draft from the title, the workspace, the project, the
+// parent, and the fork source of session.
+func (s *Store) createPreparation(session Session, p Preparation) (Session, error) {
+	title, workspace, project, parent := session.Title, session.Workspace, session.ProjectID, session.ParentID
 	if project == "" {
 		return Session{}, errors.New("choose a project before preparing a session")
 	}
@@ -672,14 +704,24 @@ func (s *Store) createPreparation(title, workspace, project, parent string, p Pr
 			return Session{}, err
 		}
 	}
-	session := Session{ID: ID(), Title: title, Workspace: workspace, ProjectID: project, ParentID: parent, Created: Now()}
+	session = Session{ID: ID(), Title: title, Workspace: workspace, ProjectID: project, ParentID: parent, ForkSource: session.ForkSource, Created: Now()}
+	if session.ForkSource != "" {
+		if err = checkForkSource(tx, session.ForkSource); err != nil {
+			return Session{}, err
+		}
+		// The store has one connection, so no event can come between this read and the
+		// insert. Event sequences only grow, so the cutoff is after each earlier cutoff.
+		if err = tx.QueryRow("SELECT COALESCE(MAX(seq),0) FROM events").Scan(&session.ForkCutoff); err != nil {
+			return Session{}, err
+		}
+	}
 	p.Revision, p.State = 1, "draft"
 	data, err := json.Marshal(p)
 	if err != nil {
 		return session, err
 	}
-	_, err = tx.Exec("INSERT INTO sessions(id,title,workspace,created,project_id,parent_id) VALUES(?,?,?,?,NULLIF(?,''),NULLIF(?,''))",
-		session.ID, title, workspace, session.Created, project, parent)
+	_, err = tx.Exec("INSERT INTO sessions(id,title,workspace,created,project_id,parent_id,fork_source,fork_cutoff) VALUES(?,?,?,?,NULLIF(?,''),NULLIF(?,''),NULLIF(?,''),?)",
+		session.ID, title, workspace, session.Created, project, parent, session.ForkSource, session.ForkCutoff)
 	if err == nil {
 		_, err = tx.Exec("INSERT INTO preparations VALUES(?,1,'draft',?)", session.ID, string(data))
 	}

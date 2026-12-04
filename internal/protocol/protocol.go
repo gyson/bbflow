@@ -13,7 +13,7 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-const Version = "bbflow/55"
+const Version = "bbflow/56"
 const Path = "/ws"
 const maxMessage = 16 << 20
 
@@ -273,8 +273,9 @@ type SentPage struct {
 }
 
 // Handoff identifies the folder that bbflow writes before it starts a new terminal in
-// an ended session, and the prompt that points a new agent to it. Available reports
-// that the folder has a README, so the prompt can be used now.
+// an ended session, or the first terminal of a fork, and the prompt that points a new
+// agent to it. Available reports that the prompt can be used now: the folder has a
+// README, or the session is the draft of a fork, whose start writes the folder.
 type Handoff struct {
 	Folder    string `json:"folder"`
 	Prompt    string `json:"prompt"`

@@ -158,22 +158,28 @@ func TestHandoffFolderKeepsEveryEarlierTerminalAndMessage(t *testing.T) {
 		}
 	}
 
-	// A third terminal that failed before output gets no transcript. The rebuilt folder
-	// still has every earlier terminal, and no staging folders remain.
-	third, err := s.store.NewRun(session.ID)
+	// A third terminal that recorded no event gets no transcript. A fourth terminal
+	// that failed before output has its detail. The rebuilt folder still has every
+	// earlier terminal, and no staging folders remain.
+	if _, err = s.store.NewRun(session.ID); err != nil {
+		t.Fatal(err)
+	}
+	fourth, err := s.store.NewRun(session.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	third.Status, third.Detail = "failed", "shell missing"
-	if err = s.store.SaveRun(third); err != nil {
+	fourth.Status, fourth.Detail = "failed", "shell missing"
+	if err = s.store.SaveRun(fourth); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.writeHandoff(stored); err != nil {
 		t.Fatal(err)
 	}
 	readme = readHandoff(t, s, session.ID, "README.md")
-	if !strings.Contains(readme, "### Terminal 3 · failed") || !strings.Contains(readme, "Detail: shell missing") || !strings.Contains(readme, "Transcript: none.") || !strings.Contains(readme, "before it started terminal 4") {
-		t.Fatal(readme)
+	for _, want := range []string{"### Terminal 3 · starting", "Transcript: none.", "### Terminal 4 · failed", "Detail: shell missing", "before it started terminal 5"} {
+		if !strings.Contains(readme, want) {
+			t.Fatalf("README misses %q:\n%s", want, readme)
+		}
 	}
 	readHandoff(t, s, session.ID, "terminals/1-"+first.ID+".txt")
 	entries, err := os.ReadDir(filepath.Join(s.info.DataDir, "handoff"))
@@ -261,7 +267,7 @@ func TestPrepareContinueChecksSessionAndUsesStartupCommand(t *testing.T) {
 	if info, err := s.handoffInfo(session.ID); err != nil || info.Available {
 		t.Fatal("handoff is available before the first continue", info, err)
 	}
-	handoff := s.handoff(session.ID)
+	handoff := s.handoff(session)
 	// The request carries the model, the effort, and the permission mode into the
 	// command. The start event gets the tool name and the tool ID.
 	for _, c := range []struct{ tool, model, effort, permission, name, command string }{
