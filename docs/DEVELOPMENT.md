@@ -1,7 +1,7 @@
 # bbflow development
 
-This guide gives the procedures to build, check, and release bbflow. See
-[AGENTS.md](../AGENTS.md) for the contributor rules. See
+This guide gives the procedures to build, check, and release bbflow, and to write a
+pull request. See [AGENTS.md](../AGENTS.md) for the contributor rules. See
 [SPEC.md](SPEC.md#architecture-and-build) for the architecture and
 [COMMANDS.md](COMMANDS.md) for the `bbflow` commands.
 
@@ -29,6 +29,14 @@ Run the `npm` command after you clone the repository and after each lockfile cha
 `make build` and `make release` build the frontend before Go. Plain `go build` and
 `go run` also use `~/.bbflow-dev`. In a fresh checkout, run `make web-build` before
 direct `go build`, `go run`, `go test`, or `go vet` commands.
+
+Follow these rules for the build:
+
+- Prefer simple, standard tools. When you add a toolchain, document its setup,
+  development, and validation commands in this guide.
+- Commit the npm lockfile. Never commit generated files or copied vendor assets.
+- Keep deployment builds compatible with `CGO_ENABLED=0`. Keep the menu code in
+  macOS-specific Go files.
 
 A running server keeps its code and embedded UI. After a change, do these steps:
 
@@ -81,6 +89,11 @@ go test -race ./...
 - The race detector needs CGO for tests. Deployment builds do not need CGO.
 - Pseudo-terminal (PTY) tests launch interactive shells and synthetic commands. They
   need permission to create local processes and terminal devices.
+- Runtime tests turn off the native macOS menu with the link-time variable
+  `main.menuBar=off`, or in `TestMain`. A separate helper uses a pipe to test the
+  lifecycle of the menu companion.
+- Tests use temporary data directories. Stop each temporary server and agent process
+  that you start for a check.
 - See [validation](SPEC.md#validation) for the record of fixtures and manual checks.
 
 ## Logo
@@ -93,10 +106,16 @@ GitHub selects README images from its own theme, so the README uses fixed-color 
 and dark copies in `docs/images/`. `web/logo.test.mjs` checks that the copies keep the
 shape and colors of the source.
 
+- Keep the 16-unit pixel grid, so that the 16 px favicon, the 2x menu bar icon, and the
+  180 px home screen icon stay sharp.
+- When you change the shape or the colors, update the copies in `docs/images/` too.
+- Commit the SVG source, not the generated PNG images.
+
 ## Screenshots
 
 The README and `GUIDE.md` show screenshots of the web UI from `docs/images/`. The
-screenshots use only the dark appearance.
+screenshots use only the dark appearance. They are the only committed PNG files. When a
+change makes a screenshot incorrect, capture it again.
 
 | File | View | Viewport |
 | --- | --- | --- |
@@ -165,6 +184,51 @@ Scripts run inside the transaction of the migration runner. Do not include trans
 control, `VACUUM`, or version PRAGMAs. Fresh databases run the same chain from the
 format 3 baseline.
 
+## Pull requests
+
+Write the title and description of a pull request (PR) for reviewers and future
+maintainers who have not read the chat.
+
+- Before you write, inspect the complete diff against the target branch. Read the
+  related issues and documentation.
+- Describe the final change across the whole branch, including later fixes.
+- Give the PR a concrete title that names its purpose or resulting behavior.
+- Use the format below. Adjust the structure and detail to the change. A small change
+  can combine the first four sections into one short paragraph.
+- Keep the agent additions in their own section, even in a short description. See
+  [Implementation and validation](../AGENTS.md#implementation-and-validation).
+- Omit raw conversation transcripts, private data, routine tool chatter, and resolved
+  environment or authentication failures. Document an environment limitation only when
+  it leaves validation incomplete or affects reproducibility.
+- After a commit, an amendment, a rebase, or a scope change, review the full diff again.
+  Update the title and body of the existing PR. Preserve accurate additions from human
+  authors.
+- Before you report completion, verify the published description. Confirm that the PR
+  points to the expected pushed commit.
+
+```markdown
+<One or two sentences that describe the concrete change and its result.>
+
+## Why
+<The problem, its impact, and why this change is needed. Use a concrete failure or a
+before/after example when it helps.>
+
+## What changed
+<The resulting behavior and scope for users or contributors. A list of edited files
+alone is insufficient.>
+
+## How
+<The approach and the reasons for important choices: constraints, tradeoffs, and
+decisions for future work.>
+
+## Validation
+<The checks and their results, with useful commands. Distinguish automated tests from
+manual checks. Identify gaps and unverified behavior.>
+
+## Agent additions
+<Each addition that the user did not explicitly ask for, and its reason. Or "None".>
+```
+
 ## Publish a release
 
 A release has three parts: build and check the archives, publish them for a tag, and
@@ -225,6 +289,10 @@ Use either the workflow or manual publishing for a tag, not both. Never replace
 published release assets or retag a published version. Publish a new version for fixes.
 
 ### Check the installer
+
+The installer uses curl and built-in macOS tools, with optional GitHub API
+authentication. Never require GitHub CLI. Keep initial installation and `bbflow update`
+on the same embedded installer under `internal/install`.
 
 Installer fixtures run under `make test` with synthetic binaries and GitHub API
 responses. For a live installation check, use the installer `--dir` option with a
