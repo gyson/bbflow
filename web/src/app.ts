@@ -9,7 +9,7 @@ import { WorkspacePane } from './workspace-pane.js';
 import { fillToolMenu, toolGroups } from './tool-menu.js';
 import { UsageDialog, usageTools } from './usage.js';
 import { continueAction, continueDialogError, continueDialogProblem, defaultContinueTool } from './continue.js';
-import { endReasonText, exitReason, hasTerminal, listStatus, listStatusLabel, listStatusText, live, statusIcon, statusText, stopMembers, stopShows, stopText, terminalsChanged } from './session-status.js';
+import { endReasonText, exitReason, forkShows, hasTerminal, listStatus, listStatusLabel, listStatusText, live, statusIcon, statusText, stopMembers, stopShows, stopText, terminalsChanged } from './session-status.js';
 import type { EndReason } from './session-status.js';
 import { Watch } from './watch.js';
 import { Terminal } from '@xterm/xterm';
@@ -959,8 +959,8 @@ function showListStatuses() {
     // The server archives only drafts and ended sessions. See stopShows for the stop
     // items. A menu without items does not show its button.
     mark.archive.hidden = live(shown);
-    // A draft has no history, so it cannot be the source of a fork.
-    if (mark.fork) mark.fork.hidden = shown === 'draft';
+    // A session without a terminal has no history, so it cannot be the source of a fork.
+    if (mark.fork) mark.fork.hidden = !forkShows(shown, mark.session.runStatus);
     for (const stop of mark.stops) stop.item.hidden = !stopShows(stop.members.map(member => ({ ...member, status: rowStatus(member) })), stop.family);
     mark.menu.hidden = !mark.fixed && mark.archive.hidden && (mark.fork?.hidden ?? true) && mark.stops.every(stop => stop.item.hidden);
   }

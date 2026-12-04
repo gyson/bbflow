@@ -120,7 +120,7 @@ Event kinds:
 | --- | --- | --- |
 | `output` | Bytes that the terminal wrote. | The output without terminal escapes. |
 | `input` | Bytes that a view sent to the terminal. | Empty. |
-| `start` | JSON with `command`, `startupCommand`, `workspace`, `cols`, `rows`, and optional `tool`, `toolId` (empty for Shell), `continues` (the previous run of a new terminal), and `handoff` (its handoff folder). | Empty. |
+| `start` | JSON with `command`, `startupCommand`, `workspace`, `cols`, `rows`, and optional `tool`, `toolId` (empty for Shell), `continues` (the previous run, for a new terminal in an ended session), and `handoff` (the handoff folder of that terminal, or of the first terminal of a fork). | Empty. |
 | `run` | JSON copy of the `runs` row after a status change. | Empty. |
 | `resize` | JSON with the new terminal size. | Empty. |
 | `notice` | Text that reports an interrupted terminal. | Empty. |
@@ -340,10 +340,14 @@ bbflow query "SELECT id,title,created,archived FROM sessions WHERE workspace='PA
   It is not in `draft` events.
 - A `pending` draft shows that bbflow started to send a message. It does not prove that
   the agent received the message.
-- bbflow has no fork history, summaries, or semantic search. The archive holds only
-  what the terminals recorded.
+- bbflow has no summaries or semantic search. The archive holds only what the
+  terminals recorded.
+- A fork has no copy of the history that it inherits. Read that history in the source
+  session, up to `fork_cutoff`.
 - A session that continues in a new terminal also has a handoff folder with plain text
-  transcripts. The first message of that terminal gives the folder path.
+  transcripts. A fork has one from its first terminal. That folder also has the
+  inherited history in `inherited/`. The first message of the terminal gives the folder
+  path.
 
 ## Other commands
 

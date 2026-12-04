@@ -3234,7 +3234,7 @@ edge. It has these items, in this order:
 | Item | Effect |
 | --- | --- |
 | **Attach files…** | Opens the file selection of the browser. See [Attachments](#attachments). |
-| **Handoff prompt…** | Opens the dialog of the [handoff prompt](#handoff-prompt). The item shows only when the handoff folder of the session has its README. |
+| **Handoff prompt…** | Opens the dialog of the [handoff prompt](#handoff-prompt). The item shows only when the handoff folder of the session has its README, and in the draft of a [fork](#handoff-prompt-of-a-fork). |
 | Saved prompts | Below the label **Saved prompts**: one item for each [saved prompt](#saved-prompts) without a group, then one item for each [prompt group](#groups-in-the-add-to-message-menu) with prompts. A click on a prompt puts its text at the cursor. |
 | **Manage prompts…** | Opens Settings at the **Prompts** card. |
 
@@ -3816,7 +3816,8 @@ independently. bbflow sends no prompt by itself.
 #### Fork action
 
 - **Fork session** is in the row menu of each session that has a terminal and a saved
-  project, outside Archived. A sub-session has the item too. A draft does not.
+  project, outside Archived. A sub-session has the item too. A draft does not. An ended
+  session whose launch stopped before its first terminal does not.
 - The action creates a draft in the project of the source and opens it. The draft is a
   top-level session, also when the source is a sub-session. It is not in the family of
   the source.
@@ -7030,7 +7031,9 @@ agent versions, permission modes, and results.
 - The fixtures verify that the prompt is available in the draft of a fork before the
   folder exists, and that it names the source, the fork, and the README path.
 - A web fixture opens the draft of a fork. The form shows **Source workspace** with the
-  workspace of the source, in place of the worktree checkbox.
+  workspace of the source, in place of the worktree checkbox. Another web fixture
+  verifies that **Fork session** shows for a live session and for an ended session with
+  a run, and not for a draft or an ended session without a run.
 - A check with headless Chrome used a demo instance at a width of 1,280 pixels, with
   the Demo agent. The row menu of an ended session had **Fork session**, and the menu
   of a draft did not. The action opened the draft **Fork of Add orbit period endpoint**

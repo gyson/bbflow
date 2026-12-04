@@ -91,6 +91,14 @@ export function stopMembers<T extends Member>(members: T[]): { stop: T[]; starti
   };
 }
 
+// Tell whether Fork session shows in the row menu of a session. A fork needs a source
+// with a terminal. A live session has one. An ended session has one only with a latest
+// run: a launch that stopped before its first terminal is ended without a run. A draft
+// has none.
+export function forkShows(status: string, runStatus?: string): boolean {
+  return live(status) || (status === 'ended' && !!runStatus);
+}
+
 // Tell whether a stop item of the sidebar shows. members holds the sessions that the item
 // can stop. For Stop family, family is true and members holds the top-level session first.
 // Stop session shows while its session has a live terminal. Stop family shows while a

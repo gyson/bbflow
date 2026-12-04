@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { endReasonText, exitReason, hasTerminal, listStatus, listStatusLabel, listStatusText, live, statusIcon, statusText, stopMembers, stopShows, stopText, terminalsChanged } from './dist/session-status.js';
+import { endReasonText, exitReason, forkShows, hasTerminal, listStatus, listStatusLabel, listStatusText, live, statusIcon, statusText, stopMembers, stopShows, stopText, terminalsChanged } from './dist/session-status.js';
 
 test('only running and idle sessions are live', () => {
   for (const status of ['running', 'idle']) assert.equal(live(status), true, status);
@@ -140,6 +140,17 @@ test('Stop session shows while its session has a live terminal', () => {
   assert.equal(stopShows([session('ended')], false), false);
   assert.equal(stopShows([session('draft')], false), false);
   assert.equal(stopShows([{ ...session('running'), preparation: { state: 'creating' } }], false), false);
+});
+
+test('Fork session shows only for a session that has a terminal', () => {
+  assert.equal(forkShows('running'), true);
+  assert.equal(forkShows('idle', 'running'), true);
+  assert.equal(forkShows('ended', 'exited'), true);
+  assert.equal(forkShows('ended', 'interrupted'), true);
+  assert.equal(forkShows('draft'), false);
+  // A launch that stopped before its first terminal is ended, and it has no run.
+  assert.equal(forkShows('ended'), false);
+  assert.equal(forkShows('ended', ''), false);
 });
 
 test('Stop family shows only while a sub-session has a live terminal', () => {

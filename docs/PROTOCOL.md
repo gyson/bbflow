@@ -12,7 +12,7 @@ each operation, and each stream. See [COMMANDS.md](COMMANDS.md) for user command
 | [Transport](#transport) | The endpoint, the message format, and the protocol version. |
 | [Connections and requests](#connections-and-requests) | The greeting, its verification, shutdown, the request message, replies, and the shared connection. |
 | [Operations](#operations) | Each operation, with its request fields and its reply. |
-| [Sessions and projects](#sessions-and-projects) | New sessions, session fields, projects, the session list, archive, stop, and pins. |
+| [Sessions and projects](#sessions-and-projects) | New sessions, forks, session fields, projects, the session list, archive, stop, and pins. |
 | [Recorded-output search](#recorded-output-search) | `history-search` and `history-context`. |
 | [Workspace changes](#workspace-changes) | The operations of the Changes and Files views. |
 | [Settings and prepared launches](#settings-and-prepared-launches) | Settings, model lists, usage limits, the preparation of a session, and managed worktrees. |
@@ -328,6 +328,11 @@ New sessions start with project-draft, session-config, then session-start.
   Its start fails until the first terminal of the parent started.
 - The parent of a sub-session does not change.
 
+The server resolves its `$SHELL` from PATH or an absolute path. If `$SHELL` is unset, it
+uses `/bin/sh`. It rejects relative shell paths. It starts the shell with `-i`, using
+its startup environment and `TERM=xterm-256color`. Clients do not supply shell settings
+or environment.
+
 ### Forks
 
 `session-fork` makes the draft of a fork of a session, its source. The client then
@@ -349,11 +354,6 @@ configures and starts the draft as each other draft, with `session-config` and
   process starts. The start event of the run records `handoff`, without `continues`.
 - Each request creates a new draft. Do not send it again only because a response was
   lost.
-
-The server resolves its `$SHELL` from PATH or an absolute path. If `$SHELL` is unset, it
-uses `/bin/sh`. It rejects relative shell paths. It starts the shell with `-i`, using
-its startup environment and `TERM=xterm-256color`. Clients do not supply shell settings
-or environment.
 
 ### Session fields
 
