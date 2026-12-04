@@ -971,7 +971,8 @@ agent. See [Message at the start](SPEC.md#message-at-the-start) for the command 
   and `composer-sent` lists the message as a confirmed send of that terminal.
 - If another view saved a later draft after the server accepted the start, the pending
   draft follows it. After the clear draft, the server saves that later draft again, and
-  `composer-watch` pushes it.
+  `composer-watch` pushes it. The server saves neither draft over a draft that a view
+  saved after the pending draft.
 - Without `message`, the start sends nothing. The client then keeps the message in the
   editor, and the user sends it as terminal input.
 

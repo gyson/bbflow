@@ -2262,6 +2262,10 @@ The archive records this start as a send of the message editor:
   during the checkout of a worktree. The agent still gets the message of the start. The
   pending revision follows that later draft, and no save can come between them. After
   the draft clears, the server saves the later draft again, so the editor keeps it.
+- The server saves the clear draft and the later draft only directly after the revision
+  before them. When a view unlocks the pending draft and saves its own draft in that
+  time, or saves a draft after the clear, that newest draft stays. The message is then
+  **Not confirmed** in the sent messages, as after a send that another view changed.
 - During the start, the editor shows **Starting the session with this message…**.
 - The server removes the message file when the terminal ends. At its start, the server
   removes all message files, because no terminal runs then.
@@ -6030,8 +6034,11 @@ keeps the message in the editor, and that the draft stays. A message with an esc
 character, a delete character, or a C1 control character also fails before the launch
 claim. A fixture saves a draft from a second view after the server accepted the start.
 The stand-in program then gets the message of the start, the sent messages have it as
-confirmed, and the latest draft is the draft of the second view. A store fixture
-verifies that a save after the latest draft fails when the draft has a later revision.
+confirmed, and the latest draft is the draft of the second view. Another fixture
+unlocks the pending draft and saves a newer draft before the write of the command
+ends. That newest draft stays, and the session still has its title event. A store
+fixture verifies that a save after the latest draft fails when the draft has a later
+revision.
 
 Web fixtures of the message editor verify a start. The button and the description of
 the text name the start on a draft. The text is off from the click, and a draft of

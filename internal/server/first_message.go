@@ -98,6 +98,11 @@ func (s *Server) firstMessage(session history.Session, revision int64) (*firstMe
 // the checkout of a worktree. The start still passes the message that it named. The
 // pending revision follows that later draft, and no save can come between them. After
 // the draft clears, the server saves the later draft again, so the editor keeps it.
+//
+// The clear draft and the later draft are saved only directly after the revision before
+// them. A view can unlock the pending draft and save its own draft while the command
+// goes to the PTY, or it can save a draft after the clear. That newest draft then stays,
+// and the server saves nothing over it.
 func (s *Server) sendAtStart(run *agent.Launch, kind, command string, first *firstMessage) error {
 	if err := s.writeFirstMessage(first); err != nil {
 		return fmt.Errorf("write the first message: %w", err)
@@ -141,18 +146,23 @@ func (s *Server) sendAtStart(run *agent.Launch, kind, command string, first *fir
 		if err != nil {
 			return
 		}
-		cleared, err := s.composer(sid, &protocol.Draft{Revision: pending, Attachments: []int64{}})
+		// The agent got the message, so it is the first message for the title, also when
+		// a view changed the draft in the meantime.
+		defer s.titleAfterStart(sid, pending, first.draft.Text)
+		cleared, err := s.saveComposer(sid, &protocol.Draft{Revision: pending, Attachments: []int64{}}, s.store.SaveLatestDraft)
+		if errors.Is(err, history.ErrDraftChanged) {
+			return
+		}
 		if err != nil {
 			log.Printf("session %s: clear the draft after the first message: %v", sid, err)
 			return
 		}
-		s.titleAfterStart(sid, pending, first.draft.Text)
 		if later == nil {
 			return
 		}
 		draft := *later
 		draft.Revision = cleared.Draft.Revision
-		if _, err = s.composer(sid, &draft); err != nil {
+		if _, err = s.saveComposer(sid, &draft, s.store.SaveLatestDraft); err != nil && !errors.Is(err, history.ErrDraftChanged) {
 			log.Printf("session %s: keep the later draft after the first message: %v", sid, err)
 		}
 	}

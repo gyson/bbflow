@@ -286,3 +286,83 @@ func TestStartRefusesAControlCharacterInTheMessage(t *testing.T) {
 		t.Fatalf("the draft after the rejected starts: %+v, %v", current.Preparation, err)
 	}
 }
+
+// A view unlocks the pending draft of a start and saves its own draft while the command
+// goes to the PTY. That newest draft stays. The server does not clear it, and it does
+// not save an earlier draft of another view over it.
+func TestStartKeepsTheNewestDraftOfAView(t *testing.T) {
+	s, _ := composerServer(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	s.ctx = ctx
+	t.Cleanup(func() { cancel(); s.jobs.Wait() })
+	project, err := s.addProject("Unlock project", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	standInClaude(t, s)
+	save := func(sid string, draft protocol.Draft) protocol.Draft {
+		t.Helper()
+		draft.Attachments = []int64{}
+		state, err := s.composer(sid, &draft)
+		if err != nil || state.Rejected {
+			t.Fatalf("the save of %q: %+v, %v", draft.Text, state, err)
+		}
+		return state.Draft
+	}
+	launch := func() (history.Session, *agent.Launch) {
+		t.Helper()
+		draft, err := s.prepareProject(ctx, project.ID, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		message := save(draft.ID, protocol.Draft{Text: "Message of the start"})
+		session, run, err := s.launchPrepared(ctx, draft.ID, draft.Preparation.Revision, message.Revision, protocol.Size{Rows: 24, Cols: 80})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// A second view saves its draft before the terminal starts.
+		save(draft.ID, protocol.Draft{Revision: message.Revision, Text: "Draft of the second view"})
+		return session, run
+	}
+	latest := func(sid string) protocol.Draft {
+		t.Helper()
+		state, err := s.composer(sid, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state.Draft
+	}
+
+	// The view unlocks and edits between the pending draft and the end of the write.
+	session, run := launch()
+	if err = run.Before(); err != nil {
+		t.Fatal(err)
+	}
+	pending := latest(session.ID)
+	if !pending.Pending || pending.Text != "Message of the start" {
+		t.Fatalf("the pending draft: %+v", pending)
+	}
+	unlocked := save(session.ID, protocol.Draft{Revision: pending.Revision, Text: pending.Text})
+	save(session.ID, protocol.Draft{Revision: unlocked.Revision, Text: "Newest edit"})
+	run.After(nil)
+	if got := latest(session.ID); got.Text != "Newest edit" || got.Pending {
+		t.Fatalf("the draft after an unlock during the write: %+v", got)
+	}
+	// The agent got the message, so the session has its title event.
+	if claimed, err := s.store.ClaimTitle(session.ID, pending.Revision, "", false); err != nil || claimed {
+		t.Fatalf("the start did not record the title event: %v, %v", claimed, err)
+	}
+
+	// Without such an edit, the draft of the second view is the latest draft again.
+	session, run = launch()
+	if err = run.Before(); err != nil {
+		t.Fatal(err)
+	}
+	run.After(nil)
+	if got := latest(session.ID); got.Text != "Draft of the second view" || got.Pending {
+		t.Fatalf("the draft after the start: %+v", got)
+	}
+	if page, err := s.sentMessages(session.ID, 0); err != nil || len(page.Messages) != 1 || !page.Messages[0].Confirmed {
+		t.Fatalf("sent messages: %+v, %v", page, err)
+	}
+}
