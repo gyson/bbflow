@@ -354,6 +354,12 @@ body.resizing-session, body.resizing-session * { cursor: row-resize !important; 
 /* The border of the editor card shows the focus, in place of an outline inside the card. */
 #composer-text:focus-visible { outline: none; }
 #composer:has(#composer-text:focus-visible) { border-color: var(--accent); }
+/* Forced colors replace the accent border of the card and the accent grip of the divider.
+   In that mode, a system color shows the focus. */
+@media (forced-colors: active) {
+  #session-divider:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
+  #composer:has(#composer-text:focus-visible) { border-color: Highlight; outline: 1px solid Highlight; }
+}
 /* The action row wraps to the width of the editor, also when the workspace pane makes the
    editor narrow. Send stays at the right end of its line. */
 .composer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 8px; }
