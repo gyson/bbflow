@@ -1493,7 +1493,9 @@ its terminal:
 - The tool box and the workspace box are directly above the editor. See
   [Preparation](#preparation). The space above the boxes is empty.
 - The name of the draft is a field in the toolbar, in the place of the session title.
-  Its placeholder is **Untitled draft**. Enter in the field completes the edit.
+  Its placeholder is **Untitled draft**. Enter in the field completes the edit. The
+  field shows only with the boxes of the draft. Settings and Home show their own
+  heading.
 
 **Start session** replaces the boxes with the terminal and adds the session to the
 project's list. The editor does not move, and its button becomes **Send**. The start
@@ -2220,7 +2222,7 @@ command:
 | Type | Text at the end of the command |
 | --- | --- |
 | Codex, Claude Code | `-- "$(cat 'FILE')"` |
-| Antigravity | `--prompt-interactive "$(cat 'FILE')"` |
+| Antigravity | `--prompt-interactive="$(cat 'FILE')"` |
 
 ```sh
 claude --model opus -- "$(cat '/Users/me/.bbflow/start-message/SESSION.txt')"
@@ -2229,7 +2231,9 @@ claude --model opus -- "$(cat '/Users/me/.bbflow/start-message/SESSION.txt')"
 - The shell reads the file and gives its contents to the agent as one argument. The
   shell does not parse the contents again, so quotes, `$`, backticks, and line breaks
   in the message stay as they are. The `--` keeps a message that starts with `-` from
-  the options.
+  the options. Antigravity has no `--`, so the message is attached to the option with
+  `=`. As a separate argument, a message such as `--help` would be an option of
+  Antigravity.
 - The command has only the path of the file. Thus it stays one short line, and the
   message is not in the history of the shell.
 - The agent shows its own startup questions first. It takes the message when it is
@@ -2246,7 +2250,8 @@ The archive records this start as a send of the message editor:
   only when that revision is the latest draft, has text or a file, is not pending, and
   has no terminal control character. These are the characters that **Send** refuses:
   the C0 controls except the tab and the line breaks, the delete character, and the C1
-  controls. A failed check keeps the draft, and the form shows the error.
+  controls. A failed check keeps the draft, and the form shows the error. The editor
+  then shows the status of its saved draft again.
 - The text of the editor is off from the click, as during a send. A draft that another
   view saves in that time does not replace the message of the start. A send from
   another view stops the start.
@@ -2292,6 +2297,8 @@ the handoff prompt after the agent is ready.
   128 KiB for one argument.
 - The agent reads the message as typed input. A message that starts with `/` is thus a
   command of the agent, as with **Send**.
+- Antigravity 1.5.24 refuses a message that is exactly one of its options, such as
+  `--version`. It prints an error in the terminal and starts no session.
 - The message is an argument of the agent process. The file keeps it out of the typed
   command and out of the history of the shell. A program that lists the processes of
   the computer with their arguments, such as `ps`, can still show the message while the
@@ -6021,7 +6028,8 @@ agent from a bbflow session with a mode.
 
 Fixtures of the [message at the start](#message-at-the-start) verify the choice of each
 tool: the default of each type, a save without a value, a Custom tool with `argument`,
-and an unknown value. A server fixture starts a draft with a message through `/bin/sh`
+and an unknown value. They verify the text that each type adds to the command, and
+that a Custom tool and Shell add none. A server fixture starts a draft with a message through `/bin/sh`
 and a PTY, with a stand-in program as the Claude Code CLI. The message starts with
 `-` and has single quotes, double quotes, `$HOME`, backticks, `$(id)`, and two lines.
 The program gets `--` and the unchanged message as its two arguments. The fixture also
@@ -6049,6 +6057,8 @@ the text name the start on a draft. The text is off from the click, and a draft 
 another view during the save does not replace the message. The start passes the saved
 revision of the message. A send from another view during the save stops the start. For
 a tool that keeps the message, the start names no message, and the message stays. A
+start that fails, with the form open again or with an error before its request, turns
+the text on again and shows the status of the saved draft. A
 fixture of the draft form verifies that the choice of a tool that is off applies, and
 the default for a tool that Settings removed. Web fixtures verify the
 field of the tool editor, that a custom tool has none, the saved value, and an edit of
@@ -6064,6 +6074,11 @@ passed the message `"hello, world"` in the startup command. No live start of Cla
 or Antigravity with a message was run. Their prompt arguments come from the help text
 of Claude Code 2.1.336 and Antigravity 1.5.24. fish was not available for a check.
 
+A manual check of Antigravity 1.5.24 without a terminal verified its option. With
+`--prompt-interactive --version`, it printed its version and ended. With
+`--prompt-interactive=--version`, it reported that it took `--version` as the prompt,
+and it refused that prompt.
+
 Headless Chrome checks on a demo instance, at 1400 by 1000 pixels and at 390 by 800
 pixels, verified the layout of a draft:
 
@@ -6076,7 +6091,12 @@ pixels, verified the layout of a draft:
 - The tool box and the workspace box were side by side above the editor on the desktop,
   and their borders and fields were at the same height. They were one column on the
   phone, without horizontal scroll of the page.
-- An edit of the name field in the toolbar saved the title of the draft.
+- An edit of the name field in the toolbar saved the title of the draft. Settings,
+  opened from that draft, showed its **Settings** heading and no name field. The return
+  from Settings showed the draft with its name again.
+- A start of Claude Code with an escape character in the message failed before any
+  process started. The form showed the error, the editor showed **Draft saved**, and
+  its text was on.
 - A sub-session draft showed **Workspace** and its two choices in the workspace box.
 - A draft with the simulated agent, a Custom tool, started with its message still in
   the editor and not in the terminal. **Send** then delivered the message.

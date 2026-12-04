@@ -229,14 +229,16 @@ func FirstMessage(kind, value string) (string, error) {
 // command stays one short line, and the message is not in the shell history. The agent
 // stays interactive: Claude Code and Codex take the message as their prompt argument,
 // and Antigravity takes it with --prompt-interactive. The "--" keeps a message that
-// starts with "-" from the options. ok is false for a type that takes no message.
+// starts with "-" from the options. Antigravity has no "--", so the message is attached
+// to its option with "=". As a separate argument, a message such as "--help" would be
+// an option of Antigravity. ok is false for a type that takes no message.
 func WithMessage(kind, command, file string) (result string, ok bool) {
 	argument := `"$(cat ` + file + `)"`
 	switch kind {
 	case Codex, Claude:
 		return strings.TrimRight(command, " ") + " -- " + argument, true
 	case Agy:
-		return strings.TrimRight(command, " ") + " --prompt-interactive " + argument, true
+		return strings.TrimRight(command, " ") + " --prompt-interactive=" + argument, true
 	}
 	return command, false
 }

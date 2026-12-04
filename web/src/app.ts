@@ -1673,6 +1673,10 @@ async function showHome(): Promise<void> {
 
 async function showSettings(): Promise<void> {
   await leaveView();
+  // The name field of a draft is in the toolbar, outside the session view. Close the
+  // draft form, so that the toolbar shows the Settings heading. The return from
+  // Settings opens the draft again.
+  await preparation.close();
   await settingsView.open();
   sidebar.setDrawer(false);
   showingSettings = true;

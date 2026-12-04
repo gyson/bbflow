@@ -185,6 +185,27 @@ func TestBuiltinCommand(t *testing.T) {
 	}
 }
 
+// The first message goes to the end of the command, after the options of the launch.
+// Codex and Claude Code get it after "--". Antigravity gets it attached to its option.
+func TestWithMessage(t *testing.T) {
+	file := "'/data/start-message/session.txt'"
+	for _, test := range []struct{ kind, command, want string }{
+		{Claude, "claude --model opus", `claude --model opus -- "$(cat '/data/start-message/session.txt')"`},
+		{Codex, "codex --no-alt-screen ", `codex --no-alt-screen -- "$(cat '/data/start-message/session.txt')"`},
+		{Agy, "agy --mode plan", `agy --mode plan --prompt-interactive="$(cat '/data/start-message/session.txt')"`},
+	} {
+		if got, ok := WithMessage(test.kind, test.command, file); !ok || got != test.want {
+			t.Errorf("WithMessage(%q, %q) = %q, %v; want %q", test.kind, test.command, got, ok, test.want)
+		}
+	}
+	// A Custom tool and Shell have no known prompt argument. Their command stays.
+	for _, kind := range []string{Custom, ""} {
+		if got, ok := WithMessage(kind, "./run.sh", file); ok || got != "./run.sh" {
+			t.Errorf("WithMessage(%q) = %q, %v; want the command and false", kind, got, ok)
+		}
+	}
+}
+
 func TestFirstMessage(t *testing.T) {
 	for _, test := range []struct{ kind, value, want string }{
 		{Claude, "", FirstArgument},

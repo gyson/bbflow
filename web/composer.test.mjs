@@ -487,3 +487,29 @@ test('a start keeps the message in the editor for a tool that takes none in its 
   assert.equal(text.disabled, false);
   assert.equal(nodes['composer-status'].textContent, 'The message stays in the editor. Send it when the terminal is ready.');
 });
+
+test('a start with a message that fails turns the text on again, with its saved draft', async t => {
+  const starts = [];
+  let failure = null;
+  // The draft form stays open, because the start fails. The app shows the error there.
+  const host = {
+    draft: () => ({ ready: true, delivery: 'argument', label: 'Start session' }),
+    start: async message => { starts.push(message); if (failure) throw failure; },
+  };
+  const { composer, nodes, saved, reports } = await fixture(t, () => Promise.resolve(), host);
+  composer.controls(false, false);
+  const text = nodes['composer-text'];
+  text.value = 'Message with a problem';
+  text.oninput();
+  await nodes['composer-submit'].onclick();
+  await settle();
+  assert.deepEqual(starts, [saved.at(-1).revision]);
+  assert.equal(nodes['composer-status'].textContent, 'Draft saved');
+  assert.deepEqual([text.disabled, text.value, reports()], [false, 'Message with a problem', 0]);
+  // The start can also fail before its request, for example when the form cannot save.
+  failure = new Error('This draft cannot start now.');
+  await assert.rejects(nodes['composer-submit'].onclick(), /cannot start now/);
+  await settle();
+  assert.equal(nodes['composer-status'].textContent, 'Draft saved');
+  assert.deepEqual([text.disabled, text.value, reports()], [false, 'Message with a problem', 0]);
+});

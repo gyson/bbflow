@@ -203,18 +203,23 @@ export class Composer {
     // draft is newer than the revision of this start, so the server refuses the start.
     // A send from another view replaces the draft, and the start then stops here.
     const generation = this.generation;
+    const progress = 'Starting the session with this message…';
     this.starting = true;
     this.controls();
     let started = false;
     try {
       await this.flush();
       if (generation !== this.generation) return;
-      this.message('Starting the session with this message…');
-      started = this.launching = true;
+      this.message(progress);
+      this.launching = true;
       await this.host.start(this.state.draft.revision);
+      // The draft form shows again after a start that failed. The form has the error.
+      started = !this.host.draft?.();
     } finally {
       this.starting = this.launching = false;
       this.reconcile();
+      // A start that failed sent nothing. The message is the saved draft again.
+      if (!started && this.status.textContent === progress) this.message(this.savedMessage());
       this.controls();
       // The server recorded the send. Read the sent messages again.
       if (started) this.host.sent();
