@@ -3,39 +3,66 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 const read = (path) => readFile(new URL(path, import.meta.url), 'utf8');
-const attribute = (svg, name) => svg.match(new RegExp(`\\s${name}="([^"]*)"`))?.[1];
-const shape = (svg) => ({ viewBox: attribute(svg, 'viewBox'), path: attribute(svg, 'd'), rule: attribute(svg, 'clip-rule') });
-const bands = (svg) => [...svg.matchAll(/<rect\b[^>]*>/g)].map(([rect]) => ({
-  y: Number(attribute(rect, 'y')), height: Number(attribute(rect, 'height')), width: Number(attribute(rect, 'width')),
-  fill: attribute(rect, 'fill'),
-}));
-// The style element holds only the dark-appearance band colors.
-const darkFills = (svg) => {
-  const style = svg.match(/<style>([\s\S]*?)<\/style>/)?.[1] ?? '';
-  assert.match(style, /^\s*@media \(prefers-color-scheme: dark\) \{/);
-  return [...style.matchAll(/\.band(\d) \{ fill: (#[0-9a-f]{6}) \}/g)].map(([, n, fill]) => [Number(n), fill]);
+const attribute = (tag, name) => tag.match(new RegExp(`\\s${name}="([^"]*)"`))?.[1];
+const pathByClass = (svg, name) => svg.match(new RegExp(`<path\\b[^>]*class="${name}"[^>]*>`))?.[0] ?? '';
+
+const shapes = (svg) => {
+  const letter = pathByClass(svg, 'letter');
+  const prompt = pathByClass(svg, 'prompt');
+  return {
+    viewBox: attribute(svg, 'viewBox'),
+    letter: { d: attribute(letter, 'd'), rule: attribute(letter, 'fill-rule') },
+    prompt: {
+      d: attribute(prompt, 'd'),
+      fill: attribute(prompt, 'fill'),
+      width: attribute(prompt, 'stroke-width'),
+      cap: attribute(prompt, 'stroke-linecap'),
+      join: attribute(prompt, 'stroke-linejoin'),
+    },
+  };
 };
 
-test('the logo has six rainbow bands on whole pixel rows', async () => {
+const lightColors = (svg) => ({
+  letter: attribute(pathByClass(svg, 'letter'), 'fill'),
+  prompt: attribute(pathByClass(svg, 'prompt'), 'stroke'),
+});
+
+// The style element holds only the dark-appearance colors.
+const darkColors = (svg) => {
+  const style = svg.match(/<style>([\s\S]*?)<\/style>/)?.[1] ?? '';
+  assert.match(style, /^\s*@media \(prefers-color-scheme: dark\) \{/);
+  return {
+    letter: style.match(/\.letter \{ fill: (#[0-9a-f]{6}) \}/)?.[1],
+    prompt: style.match(/\.prompt \{ stroke: (#[0-9a-f]{6}) \}/)?.[1],
+  };
+};
+
+test('the logo draws the b> monogram with light and dark colors', async () => {
   const logo = await read('src/bbflow.svg');
-  assert.deepEqual(shape(logo).viewBox, '0 0 16 16');
-  assert.equal(shape(logo).rule, 'evenodd');
+  const parsed = shapes(logo);
+  assert.equal(parsed.viewBox, '0 0 32 32');
+  assert.equal(parsed.letter.rule, 'evenodd');
+  assert.ok(parsed.letter.d);
+  assert.equal(parsed.prompt.fill, 'none');
+  assert.equal(parsed.prompt.width, '4');
+  assert.equal(parsed.prompt.cap, 'round');
+  assert.equal(parsed.prompt.join, 'round');
+  assert.ok(parsed.prompt.d);
   assert.ok(!logo.includes('currentColor'));
-  const rows = bands(logo);
-  assert.deepEqual(rows.map(({ y, height, width }) => [y, height, width]), [2, 4, 6, 8, 10, 12].map((y) => [y, 2, 16]));
-  assert.deepEqual(darkFills(logo).map(([n]) => n), [1, 2, 3, 4, 5, 6]);
+  assert.match(lightColors(logo).letter ?? '', /^#[0-9a-f]{6}$/);
+  assert.match(lightColors(logo).prompt ?? '', /^#[0-9a-f]{6}$/);
+  assert.match(darkColors(logo).letter ?? '', /^#[0-9a-f]{6}$/);
+  assert.match(darkColors(logo).prompt ?? '', /^#[0-9a-f]{6}$/);
 });
 
 // GitHub shows the README logo with <img> and selects a <picture> source from its own
 // theme, so the README uses fixed-color copies of the light and dark logo.
 test('the README logos keep the shape and colors of the main logo', async () => {
   const logo = await read('src/bbflow.svg');
-  const light = bands(logo).map(({ fill }) => fill);
-  const dark = darkFills(logo).map(([, fill]) => fill);
-  for (const [name, fills] of [['light', light], ['dark', dark]]) {
+  for (const [name, colors] of [['light', lightColors(logo)], ['dark', darkColors(logo)]]) {
     const copy = await read(`../docs/images/bbflow-${name}.svg`);
-    assert.deepEqual(shape(copy), shape(logo), `docs/images/bbflow-${name}.svg shape`);
-    assert.deepEqual(bands(copy).map(({ y, height, width }) => [y, height, width]), bands(logo).map(({ y, height, width }) => [y, height, width]));
-    assert.deepEqual(bands(copy).map(({ fill }) => fill), fills, `docs/images/bbflow-${name}.svg colors`);
+    assert.ok(!copy.includes('<style>'), `docs/images/bbflow-${name}.svg should have fixed colors`);
+    assert.deepEqual(shapes(copy), shapes(logo), `docs/images/bbflow-${name}.svg shape`);
+    assert.deepEqual(lightColors(copy), colors, `docs/images/bbflow-${name}.svg colors`);
   }
 });

@@ -93,21 +93,29 @@ func TestPageLinksOpaqueAppleTouchIcon(t *testing.T) {
 			t.Fatalf("apple-touch-icon tile color %v is not a neutral mid gray", pixel)
 		}
 	}
-	// The stem of the first letter shows each band in its dark-appearance color.
-	// Each grid unit is 9 pixels, and the 2-unit margin moves the logo by 18 pixels.
+	// The letter stem and prompt chevron show the dark-appearance logo colors.
+	// The 32-unit logo renders inside a 40-unit viewBox (4.5 pixels per unit, 18-pixel margin).
 	logo, err := os.ReadFile("../../web/src/bbflow.svg")
 	if err != nil {
 		t.Fatal(err)
 	}
-	fills := regexp.MustCompile(`\.band\d \{ fill: #([0-9a-f]{6}) \}`).FindAllStringSubmatch(string(logo), -1)
-	if len(fills) != 6 {
-		t.Fatalf("found %d dark band colors in the logo, want 6", len(fills))
+	letterFill := regexp.MustCompile(`\.letter \{ fill: #([0-9a-f]{6}) \}`).FindStringSubmatch(string(logo))
+	promptStroke := regexp.MustCompile(`\.prompt \{ stroke: #([0-9a-f]{6}) \}`).FindStringSubmatch(string(logo))
+	if letterFill == nil || promptStroke == nil {
+		t.Fatal("cannot find dark letter and prompt colors in the logo")
 	}
-	for i, fill := range fills {
-		pixel := at(22, 40+18*i)
+	for _, sample := range []struct {
+		name string
+		x, y int
+		want string
+	}{
+		{name: "letter", x: 38, y: 90, want: letterFill[1]},
+		{name: "prompt", x: 130, y: 91, want: promptStroke[1]},
+	} {
+		pixel := at(sample.x, sample.y)
 		got := fmt.Sprintf("%02x%02x%02x", pixel.R, pixel.G, pixel.B)
-		if got != fill[1] {
-			t.Errorf("apple-touch-icon band %d is #%s, want #%s", i+1, got, fill[1])
+		if got != sample.want {
+			t.Errorf("apple-touch-icon %s is #%s, want #%s", sample.name, got, sample.want)
 		}
 	}
 }

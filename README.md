@@ -2,7 +2,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/bbflow-dark.svg">
-  <img src="docs/images/bbflow-light.svg" width="64" alt="bbflow logo: the letters bb on a 16-pixel grid in rainbow bands">
+  <img src="docs/images/bbflow-light.svg" width="64" alt="bbflow logo: a lowercase b beside a green prompt chevron">
 </picture>
 
 bbflow runs the agent command-line interface (CLI) tools that you already use, such as

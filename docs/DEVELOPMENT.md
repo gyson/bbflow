@@ -98,16 +98,16 @@ go test -race ./...
 
 ## Logo
 
-The logo source is `web/src/bbflow.svg`. It draws the letters "bb" on a 16-unit pixel
-grid in six rainbow bands. Each band is two grid rows. The frontend build renders the
-menu bar PNG from this source at 2 pixels per grid unit.
+The logo source is `web/src/bbflow.svg`. It draws a lowercase "b" beside a prompt chevron
+on a 32-unit viewBox, with light and dark colors. The frontend build renders the 44-pixel
+menu bar PNG and the 180-pixel home screen PNG from this source.
 
 GitHub selects README images from its own theme, so the README uses fixed-color light
 and dark copies in `docs/images/`. `web/logo.test.mjs` checks that the copies keep the
 shape and colors of the source.
 
-- Keep the 16-unit pixel grid, so that the 16 px favicon, the 2x menu bar icon, and the
-  180 px home screen icon stay sharp.
+- Keep the 32-unit viewBox, so that the favicon, the 2x menu bar icon, and the 180 px
+  home screen icon stay aligned.
 - When you change the shape or the colors, update the copies in `docs/images/` too.
 - Commit the SVG source, not the generated PNG images.
 
