@@ -3209,6 +3209,11 @@ Use Home/End to reach the limits. Both panes keep a minimum height. Editor conte
 scroll when needed. The editor size stays with the browser view across session switches
 and resets on reload. Size changes use the existing terminal viewport updates.
 
+When the text of the editor has the focus, the border of the editor uses the accent
+color. The divider shows its focus with the accent color of its grip. Neither has a
+focus outline. In forced colors mode, both show their focus with the system highlight
+color.
+
 The [mobile layout](#mobile-layout) has no divider. Its editor has the height of its
 text. See [message editor in the mobile layout](#message-editor-in-the-mobile-layout).
 
@@ -6561,6 +6566,13 @@ text across a project draft change. A narrow layout at 250% zoom kept the editor
 controls reachable. Reloading a stopped session restored its draft and reset the divider
 size. Touch devices and real agent CLIs were not used for this check. The temporary
 shell and server were stopped.
+
+A headless Chrome check of the focus indicators used a demo instance, with and without
+emulated forced colors. A click in the editor text gave the border of the editor the
+accent color, or the highlight color with forced colors. Shift+Tab then moved the focus
+to the divider. Its grip had the accent color, or it had a highlight outline with forced
+colors. The text and the divider had no other outline. The browser console had no
+errors.
 
 A browser check of live draft sync used a temporary instance and two tabs on one draft.
 Text typed in either tab appeared in the other tab within two seconds, with no reload.

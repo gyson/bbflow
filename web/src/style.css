@@ -343,14 +343,23 @@ h1 { margin: 0; font-size: 18px; font-weight: 600; overflow: hidden; text-overfl
 #terminal-hint { flex: 1; }
 #terminal-hint.error { color: var(--danger); }
 #terminal-hint.info { color: var(--info); }
-#session-divider { flex: 0 0 20px; display: flex; align-items: center; justify-content: center; border-radius: 4px; cursor: row-resize; touch-action: none; user-select: none; }
+#session-divider { flex: 0 0 20px; display: flex; align-items: center; justify-content: center; cursor: row-resize; touch-action: none; user-select: none; }
 #session-divider > span { width: 40px; height: 4px; border-radius: 2px; background: var(--inactive); }
 #session-divider:hover > span, #session-divider:focus-visible > span, .resizing-session #session-divider > span { background: var(--accent); }
+#session-divider:focus-visible { outline: none; }
 body.resizing-session, body.resizing-session * { cursor: row-resize !important; user-select: none !important; }
 #composer { flex: 0 0 var(--editor-height, 240px); min-height: 220px; display: flex; flex-direction: column; overflow: auto; border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px 10px; background: var(--surface); box-shadow: 0 3px 12px var(--shadow-soft); }
 #composer > :not(textarea) { flex-shrink: 0; }
 #composer-text { flex: 1; border: 0; border-radius: 0; padding: 2px 0 10px; resize: none; min-height: 60px; line-height: 1.6; background: transparent; }
-#composer-text:focus-visible { outline-offset: 5px; }
+/* The border of the editor card shows the focus, in place of an outline inside the card. */
+#composer-text:focus-visible { outline: none; }
+#composer:has(#composer-text:focus-visible) { border-color: var(--accent); }
+/* Forced colors replace the accent border of the card and the accent grip of the divider.
+   In that mode, a system color shows the focus. */
+@media (forced-colors: active) {
+  #session-divider:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
+  #composer:has(#composer-text:focus-visible) { border-color: Highlight; outline: 1px solid Highlight; }
+}
 /* The action row wraps to the width of the editor, also when the workspace pane makes the
    editor narrow. Send stays at the right end of its line. */
 .composer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 8px; }
@@ -1014,7 +1023,6 @@ body.resizing-file-list, body.resizing-file-list * { cursor: col-resize !importa
   #session-row > #session-view { min-height: 0; padding: 10px 12px 12px; }
   #composer { padding: 10px 12px 8px; }
   #composer-text { padding: 2px 0 6px; }
-  #composer-text:focus-visible { outline-offset: 2px; }
   .composer-actions { margin-top: 4px; }
   /* iOS zooms the page when a text field with a smaller font gets the focus. The ID
      gives this rule the specificity of the rule of that field. */
