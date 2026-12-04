@@ -314,7 +314,8 @@ const editorKey = terminalKeys.add('✎', 'Message editor', () => {
   if (!composer.focused && document.activeElement instanceof HTMLElement) document.activeElement.blur();
 });
 // Close the pop-up editor of a phone. The draft stays. The focus leaves the editor, so
-// the on-screen keyboard goes away and the terminal shows all of its rows.
+// the on-screen keyboard goes away and the terminal shows all of its rows. Each action
+// that shows a terminal or leaves the session view closes the pop-up.
 function closeEditor(): void {
   const active = document.activeElement;
   if (active instanceof HTMLElement && $('composer').contains(active)) active.blur();
@@ -330,12 +331,18 @@ function markEditorKey(): void {
   editorKey.classList.toggle('marked', waiting);
   editorKey.setAttribute('aria-label', waiting ? 'Message editor, with a draft' : 'Message editor');
 }
+// Show the session terminal for a jump to one of its rows. A narrow main area shows
+// the workspace pane in place of the session, and the pop-up editor of a phone covers
+// the terminal.
+function showTerminal(): void {
+  closeEditor();
+  if (!terminalShown()) workspacePane.close();
+}
 // The bar above the session terminal and the Messages view show the same positions.
 const messageNav: MessageNav = new MessageNav({
   server: () => server,
   color: markColor,
-  // A narrow main area shows the workspace pane in place of the session.
-  reveal: () => { if (!terminalShown()) workspacePane.close(); },
+  reveal: () => showTerminal(),
   list: () => workspacePane.show('messages'),
   // A move in the shown terminal stops a jump to another terminal that did not seek yet.
   moved: () => { messageJump.cancel(); rowJump.cancel(); },
@@ -350,7 +357,7 @@ const messageJump = new MessageJump({
   loadTerminals: id => loadTerminals(id),
   terminals: () => terminalPicker.all,
   shownRun: () => terminalPicker.shown()?.run ?? '',
-  reveal: () => { if (!terminalShown()) workspacePane.close(); },
+  reveal: () => showTerminal(),
   async open(id, run) {
     let open = null as number | null;
     await action(async () => {
@@ -370,7 +377,7 @@ const rowJump = new RowJump({
   shownRun: () => terminalPicker.shown()?.run ?? '',
   drawn: () => !!connection?.ready,
   opens: () => opens,
-  reveal: () => { if (!terminalShown()) workspacePane.close(); },
+  reveal: () => showTerminal(),
   async open(target) {
     let open = null as number | null;
     const session: SessionView = sessions.find(item => item.id === target.session) ?? { id: target.session, title: target.title, workspace: target.workspace, status: 'unknown' };
@@ -1338,6 +1345,9 @@ function makeTerminal(): Terminal {
 // An open passes check, which stops the open after a later open replaced it. Thus an
 // earlier open cannot close the connection of the later open.
 async function leaveView(check: () => void = () => {}) {
+  // The next view shows a terminal, a draft form, or another page. The pop-up editor of
+  // a phone would cover it.
+  closeEditor();
   // An open that a later open replaced can still wait for the data of its draft form.
   preparation.stopOpen();
   await preparation.flush();
@@ -1366,6 +1376,7 @@ async function openSession(session: SessionView, launch?: Launch, run = ''): Pro
   // the other parts of the view continue to load. See settled.
   if (!launch && !run && !showingSettings && selected?.id === session.id && connection?.peer?.active) {
     sidebar.setDrawer(false);
+    closeEditor();
     terminal?.focus();
     return opens;
   }
@@ -1566,7 +1577,6 @@ async function showSession(session: SessionView, open: number, launch?: Launch, 
 // Load the draft of the session into the message editor, unless the editor has it.
 async function loadDraft(id: string): Promise<void> {
   if (composer.holds(id)) return;
-  closeEditor();
   await composer.select(id);
 }
 

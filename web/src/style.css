@@ -1044,12 +1044,18 @@ body.resizing-file-list, body.resizing-file-list * { cursor: col-resize !importa
    and app.ts sets editor-open. The pop-up has the size of the session view, so it ends
    above the on-screen keyboard. That button has a mark while the closed editor holds a
    draft. A draft session has no terminal and keeps its editor below the form. The
-   pop-up is above the parts of xterm.js, such as its scroll bar, and below the menus. */
+   pop-up is above the parts of xterm.js, such as its scroll bar, and below the toolbar.
+   The pop-up has a position, so it contains the ＋ menu. Thus it does not clip its
+   contents: a low pop-up is lower than the menu. The text and the files scroll in
+   their own boxes. While the menu is open, the pop-up is above the toolbar, so the
+   toolbar does not cover the top of a menu that is higher than the pop-up. */
 #composer-close { display: none; }
 @media (pointer: coarse) and (max-width: 700px) {
   #session-view:has(#terminal-pane:not([hidden])) { position: relative; }
   #session-view:not(.editor-open):has(#terminal-pane:not([hidden])) #composer { display: none; }
-  #session-view.editor-open:has(#terminal-pane:not([hidden])) #composer { position: absolute; inset: 10px 12px 12px; z-index: 15; margin: 0; }
+  #session-view.editor-open:has(#terminal-pane:not([hidden])) #composer { position: absolute; inset: 10px 12px 12px; z-index: 15; margin: 0; overflow: visible; }
+  #session-view.editor-open:has(#terminal-pane:not([hidden])) #composer:has(#composer-menu:not([hidden])) { z-index: 26; }
+  #session-view.editor-open:has(#terminal-pane:not([hidden])) #composer-files { max-height: 30%; overflow-y: auto; }
   #session-view.editor-open:has(#terminal-pane:not([hidden])) #composer-text { flex: 1; height: auto; min-height: 3.2em; max-height: none; field-sizing: fixed; }
   #session-view.editor-open:has(#terminal-pane:not([hidden])) #composer-close { display: block; align-self: flex-end; margin: -6px -8px 0 0; }
   .key-bar button.marked { position: relative; }

@@ -913,7 +913,13 @@ in the mobile layout. These rules apply there to a session with a terminal:
   editor, so the on-screen keyboard goes away.
 - After a send that reached the terminal, the pop-up closes. After a send with a
   problem, it stays open and shows the problem.
-- The pop-up closes when the view opens another session.
+- The pop-up closes when an action shows a terminal or leaves the session view. These
+  actions are an open of a session, also of the session that the view shows,
+  **Continue in new terminal**, a change of the shown terminal, **Show in terminal**
+  of the Messages view, a result of Search history, and an open of Settings.
+- The **＋** menu of the pop-up can be higher than a low pop-up. It then shows above
+  the top of the pop-up and above the toolbar. The attached files scroll in a box of
+  30% of the height of the pop-up.
 - The **✎** button has a mark while the editor holds text, a file, or a draft that
   waits for a check of the terminal.
 - A draft session has no terminal. Its editor stays below the form.
@@ -1046,6 +1052,9 @@ computer with a mouse or a trackpad does not show it.
   pop-up does not open by itself for it.
 - On a phone, the status of a start that keeps the message in the editor shows only
   in the pop-up.
+- The **＋** menu of the pop-up was not checked with a viewport lower than 260 pixels,
+  and a result of Search history was not checked in a browser. It uses the function of
+  **Show in terminal**.
 - A pinch zoom while the keyboard shows gives the page the full window height again.
 - The keyboard rules were checked only in Safari on an iPhone simulator. See
   [Checks of the side terminal and the workspace pane](#checks-of-the-side-terminal-and-the-workspace-pane).
@@ -7263,7 +7272,16 @@ repository, and a folder outside Git, each with a shell session.
     editor.
   - A touch on **Send** sent the draft to the terminal, closed the pop-up, and removed
     the mark. New text in the pop-up set the mark again after a close.
-  - With the pop-up open, a click on another session in the sidebar closed it.
+  - With the pop-up open, a click on another session in the sidebar closed it at once.
+    A click on the session of the view, **Continue in new terminal** in an ended
+    session, and **Show in terminal 1** of the Messages view also closed it. Each time,
+    the terminal pane was not inert, and the terminal had the focus.
+  - With a viewport height of 380 pixels and the button of a pending draft, the **＋**
+    menu started 1 pixel below the top of the pop-up, and a hit test found **Attach
+    files…**. With 260 pixels, the menu started 9 pixels above the pop-up, below the
+    toolbar, and the hit test found the item. At 320 by 568 pixels without the
+    keyboard, the right edge of the menu was inside the window, and the hit test found
+    its right end.
   - With the pop-up open, Shift+Tab from the text went to **✕** and then to the view
     switch, not to a control of the terminal pane. A focus call on the terminal kept
     the focus in the editor. After **✕**, a focus call gave the focus to the terminal
