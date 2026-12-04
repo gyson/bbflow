@@ -143,14 +143,16 @@ test('Stop session shows while its session has a live terminal', () => {
 });
 
 test('Fork session shows only for a session that has a terminal', () => {
-  assert.equal(forkShows('running'), true);
-  assert.equal(forkShows('idle', 'running'), true);
-  assert.equal(forkShows('ended', 'exited'), true);
-  assert.equal(forkShows('ended', 'interrupted'), true);
-  assert.equal(forkShows('draft'), false);
+  assert.equal(forkShows({ status: 'running' }), true);
+  assert.equal(forkShows({ status: 'idle', runStatus: 'running', preparation: { state: 'launched' } }), true);
+  assert.equal(forkShows({ status: 'ended', runStatus: 'exited' }), true);
+  assert.equal(forkShows({ status: 'ended', runStatus: 'interrupted' }), true);
+  assert.equal(forkShows({ status: 'draft', preparation: { state: 'draft' } }), false);
+  // A session that creates its worktree is running, and it has no terminal yet.
+  assert.equal(forkShows({ status: 'running', preparation: { state: 'creating' } }), false);
   // A launch that stopped before its first terminal is ended, and it has no run.
-  assert.equal(forkShows('ended'), false);
-  assert.equal(forkShows('ended', ''), false);
+  assert.equal(forkShows({ status: 'ended', preparation: { state: 'interrupted' } }), false);
+  assert.equal(forkShows({ status: 'ended', runStatus: '' }), false);
 });
 
 test('Stop family shows only while a sub-session has a live terminal', () => {

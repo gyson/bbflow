@@ -3816,8 +3816,10 @@ independently. bbflow sends no prompt by itself.
 #### Fork action
 
 - **Fork session** is in the row menu of each session that has a terminal and a saved
-  project, outside Archived. A sub-session has the item too. A draft does not. An ended
-  session whose launch stopped before its first terminal does not.
+  project, outside Archived. A sub-session has the item too.
+- A session without a terminal does not have the item. Such a session is a draft, a
+  session that creates its worktree, or an ended session whose launch stopped before its
+  first terminal.
 - The action creates a draft in the project of the source and opens it. The draft is a
   top-level session, also when the source is a sub-session. It is not in the family of
   the source.
@@ -7032,8 +7034,9 @@ agent versions, permission modes, and results.
   folder exists, and that it names the source, the fork, and the README path.
 - A web fixture opens the draft of a fork. The form shows **Source workspace** with the
   workspace of the source, in place of the worktree checkbox. Another web fixture
-  verifies that **Fork session** shows for a live session and for an ended session with
-  a run, and not for a draft or an ended session without a run.
+  verifies that **Fork session** shows for a session with a live terminal and for an
+  ended session with a run. It does not show for a draft, a session that creates its
+  worktree, or an ended session without a run.
 - A check with headless Chrome used a demo instance at a width of 1,280 pixels, with
   the Demo agent. The row menu of an ended session had **Fork session**, and the menu
   of a draft did not. The action opened the draft **Fork of Add orbit period endpoint**

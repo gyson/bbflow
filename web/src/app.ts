@@ -960,7 +960,7 @@ function showListStatuses() {
     // items. A menu without items does not show its button.
     mark.archive.hidden = live(shown);
     // A session without a terminal has no history, so it cannot be the source of a fork.
-    if (mark.fork) mark.fork.hidden = !forkShows(shown, mark.session.runStatus);
+    if (mark.fork) mark.fork.hidden = !forkShows({ ...mark.session, status: shown });
     for (const stop of mark.stops) stop.item.hidden = !stopShows(stop.members.map(member => ({ ...member, status: rowStatus(member) })), stop.family);
     mark.menu.hidden = !mark.fixed && mark.archive.hidden && (mark.fork?.hidden ?? true) && mark.stops.every(stop => stop.item.hidden);
   }

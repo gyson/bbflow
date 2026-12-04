@@ -92,11 +92,12 @@ export function stopMembers<T extends Member>(members: T[]): { stop: T[]; starti
 }
 
 // Tell whether Fork session shows in the row menu of a session. A fork needs a source
-// with a terminal. A live session has one. An ended session has one only with a latest
-// run: a launch that stopped before its first terminal is ended without a run. A draft
-// has none.
-export function forkShows(status: string, runStatus?: string): boolean {
-  return live(status) || (status === 'ended' && !!runStatus);
+// with a terminal. A session with a live terminal has one. A session that creates its
+// worktree is running without one. An ended session has one only with a latest run: a
+// launch that stopped before its first terminal is ended without a run. A draft has
+// none.
+export function forkShows(session: { status: string; runStatus?: string; preparation?: { state: string } }): boolean {
+  return hasTerminal(session) || (session.status === 'ended' && !!session.runStatus);
 }
 
 // Tell whether a stop item of the sidebar shows. members holds the sessions that the item
