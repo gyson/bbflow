@@ -131,6 +131,9 @@ The Demo agent accepts these commands in its terminal:
 
 - `/work` prints six progress lines in three seconds.
 - `/edit` adds one line to `demo-agent-notes.md` in the workspace.
+- `/choose` shows a list of three choices. Up and Down move the mark, Enter selects,
+  and Escape or Ctrl+C cancels. The line below the list names the last key. Use it to
+  try the [terminal keys](../../../docs/SPEC.md#terminal-keys) of a touch device.
 - `/exit` ends the tool. The shell stays open.
 
 ## Use the demo after a code change

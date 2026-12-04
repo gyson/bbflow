@@ -61,7 +61,10 @@ function isReport(data: string, modes: Terminal['modes']): boolean {
 // the server contains that sequence while the application uses focus reporting. Such a
 // report is not a focus change. As input, it would give the application a false focus
 // event after each frame. The report of a real focus change is sent.
-export function onTerminalInput(view: View, send: (input: Input) => boolean): void {
+//
+// typed changes typed data before it is sent, for the Ctrl key of the key bar. A report
+// does not pass through it.
+export function onTerminalInput(view: View, send: (input: Input) => boolean, typed: (data: string) => string = data => data): void {
   let modeParsed = false;
   view.parser.registerCsiHandler({ prefix: '?', final: 'h' }, params => {
     if (params.includes(1004) && !modeParsed) {
@@ -78,7 +81,7 @@ export function onTerminalInput(view: View, send: (input: Input) => boolean): vo
     const focus = data === '\x1b[I' || data === '\x1b[O';
     if (modeParsed && focus) return;
     const report = inReportEvent() && isReport(data, view.modes);
-    const bytes = new TextEncoder().encode(data);
+    const bytes = new TextEncoder().encode(report ? data : typed(data));
     for (let start = 0; start < bytes.length; start += 16384) {
       const input: Input = { type: 'input', data: encodeBytes(bytes.subarray(start, start + 16384)) };
       if (report) input.report = true;

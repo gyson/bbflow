@@ -10,6 +10,7 @@ import { onTerminalInput } from './terminal-input.js';
 import { keyboardShown } from './keyboard.js';
 import { followCursor, showCursor } from './terminal-clip.js';
 import { touchScroll } from './terminal-touch.js';
+import { KeyBar } from './key-bar.js';
 
 // SideTerminal is the Terminal view of the workspace pane. It shows an interactive
 // shell in the workspace of the selected session, for ad hoc commands. The server owns
@@ -29,6 +30,7 @@ export class SideTerminal {
   private view: Terminal | null = null;
   private connection: SessionConnection | null = null;
   private readonly stopGlide: () => void; // Stop the glide of a finger drag.
+  private readonly keys = new KeyBar(element('side-keys', HTMLElement), () => this.view);
 
   constructor(private readonly server: () => ServerInfo | null, private readonly theme: () => ITheme) {
     this.startButton.onclick = () => this.connect(true);
@@ -69,6 +71,7 @@ export class SideTerminal {
   private show(): void {
     this.startButton.hidden = !this.session || this.live || this.pending;
     this.stopButton.hidden = !this.live;
+    this.keys.setEnabled(!!this.view && !this.view.options.disableStdin);
   }
 
   private setStatus(text: string): void {
@@ -190,7 +193,7 @@ export class SideTerminal {
       }
       const peer = this.connection?.ready ? this.connection.peer : null;
       return !!peer?.active && peer.send(input);
-    });
+    }, data => this.keys.typed(data));
     return view;
   }
 
