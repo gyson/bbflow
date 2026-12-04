@@ -106,8 +106,9 @@ GitHub selects README images from its own theme, so the README uses fixed-color 
 and dark copies in `docs/images/`. `web/logo.test.mjs` checks that the copies keep the
 shape and colors of the source.
 
-- Keep the 32-unit viewBox, so that the favicon, the 2x menu bar icon, and the 180 px
-  home screen icon stay aligned.
+- Keep `viewBox="0 0 32 32"`. `web/build.mjs` requires this viewBox and adds a 4-unit
+  margin around it for the menu bar and home screen PNGs. `internal/webui/webui_test.go`
+  samples fixed pixels that assume this viewBox.
 - When you change the shape or the colors, update the copies in `docs/images/` too.
 - Commit the SVG source, not the generated PNG images.
 
