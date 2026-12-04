@@ -2263,9 +2263,13 @@ The archive records this start as a send of the message editor:
   pending revision follows that later draft, and no save can come between them. After
   the draft clears, the server saves the later draft again, so the editor keeps it.
 - The server saves the clear draft and the later draft only directly after the revision
-  before them. When a view unlocks the pending draft and saves its own draft in that
-  time, or saves a draft after the clear, that newest draft stays. The message is then
-  **Not confirmed** in the sent messages, as after a send that another view changed.
+  before them. Thus the newest draft of a view stays in these two cases:
+  - A view unlocks the pending draft and saves its own draft before the write of the
+    command ends. The server then saves no clear draft. The message is **Not
+    confirmed** in the sent messages, as after a send that another view changed.
+  - A view saves a draft after the clear draft. The server then does not save the
+    later draft again. The message stays confirmed, because the clear draft follows
+    its pending revision.
 - During the start, the editor shows **Starting the session with this message…**.
 - The server removes the message file when the terminal ends. At its start, the server
   removes all message files, because no terminal runs then.
