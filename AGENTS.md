@@ -101,7 +101,9 @@ remain usable after every upgrade.
 
 - Prefer clean, readable code for the current web workflow. Keep abstractions small and
   tied to current behavior.
-- Do not add a framework, a broad plugin system, or code for a planned feature.
+- Implement a planned feature only when the current work needs it. Do not keep unused
+  code for it.
+- Do not add a framework or a broad plugin system for a possible future need.
 - When the design changes, remove the obsolete code, fields, tests, dependencies, and
   documentation. Also remove each reference to a removed feature in comments, examples,
   fixtures, and UI text.
@@ -224,9 +226,11 @@ imports, and cloud backup. See [docs/PLAN.md](docs/PLAN.md).
 - Make repeated imports idempotent. Preserve revisions.
 - Report absent attachments, unsupported records, ambiguous message boundaries, and
   unknown metadata. Do not invent missing information.
-- As the history handoff, inject only the session inheritance reference and the
-  retrieval instructions. Consider summary injection only after you evaluate
-  continuation results.
+- The history handoff has only the session inheritance reference and the retrieval
+  instructions. The user sends it. bbflow sends no prompt by itself.
+- Keep the current request of the user available during a handoff. Evaluate retrieval
+  of earlier goals and constraints.
+- Add a summary to the handoff only after you evaluate continuation results.
 - Respect the actual capabilities and input limits of the destination. A complete
   archive does not guarantee a complete model context.
 
@@ -254,8 +258,11 @@ imports, and cloud backup. See [docs/PLAN.md](docs/PLAN.md).
 - Keep all durable bbflow data in SQLite. Logs, locks, and caches must not hold the only
   copy of product data.
 - Keep data local by default. Cloud replication requires user selection.
-- Design durable storage for consistent backup and portable restoration. Verify
-  consistency before you accept a copy of live storage.
+- Design durable storage for consistent backup and portable restoration. Include the
+  backend records that recovery needs. Preserve original evidence and fork boundaries.
+- Document what a backup excludes. Distinguish rebuildable indexes from authoritative
+  data.
+- Verify consistency before you accept a copy of live storage.
 - When cloud backup exists, verify recovery from the cloud replica with synthetic data.
   Include original bytes, stable references, attachments, and fork cutoffs.
 - Treat imported transcripts, terminal output, and rendered agent content as untrusted
