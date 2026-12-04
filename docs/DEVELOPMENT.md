@@ -87,6 +87,17 @@ go test -race ./...
 
 - `make test` and `make check` build the frontend first.
 - The race detector needs CGO for tests. Deployment builds do not need CGO.
+- The `cmd/bbflow` tests run the server and the CLI in subprocesses. With the race
+  detector, each subprocess writes its race reports to a file. A report fails the
+  package.
+- The `cmd/bbflow` tests set `GORACE` for these reports. The value also removes the
+  one-second sleep at the exit of each subprocess. A `GORACE` value that you set
+  replaces both options.
+- A test server of `cmd/bbflow` stops after its test process is gone, as after an
+  interrupt or a test timeout. Its temporary folder stays.
+- A test server of `cmd/bbflow` shows `idle` after 3 seconds without application
+  output. The fixtures of `internal/server` check the real delay with a simulated
+  clock.
 - Pseudo-terminal (PTY) tests launch interactive shells and synthetic commands. They
   need permission to create local processes and terminal devices.
 - Runtime tests turn off the native macOS menu with the link-time variable

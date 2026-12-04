@@ -3,10 +3,14 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"bbflow/internal/history"
 	"bbflow/internal/server"
@@ -121,13 +125,67 @@ func TestMain(m *testing.M) {
 		if path := os.Getenv("BBFLOW_TEST_EXECUTABLE"); path != "" {
 			executablePath = func() (string, error) { return path, nil }
 		}
+		// A short idle delay keeps the status tests short. The server fixtures check the
+		// real delay with a simulated clock.
+		server.IdleAfter = testIdleAfter
+		if os.Getenv("BBFLOW_SERVER_CHILD") == "1" {
+			go stopWithTestProcess()
+		}
 		main()
 		return
 	}
 	os.Setenv("SHELL", "/bin/sh")
 	os.Setenv("ENV", "")
 	os.Setenv("PS1", "BBFLOW_SHELL_PROMPT> ")
-	os.Exit(m.Run())
+	os.Exit(runTests(m))
+}
+
+// testIdleAfter is the idle delay of a test server.
+const testIdleAfter = 3 * time.Second
+
+// runTests runs the tests and returns the exit code. It prepares the environment of the
+// subprocesses for the race detector. Each subprocess writes its race reports to a
+// file, because a test does not see the output or the exit code of a detached server.
+// A report fails the run. A subprocess also does not sleep for one second at its exit.
+// A GORACE value of the user replaces these options.
+func runTests(m *testing.M) int {
+	os.Setenv("BBFLOW_TEST_PROCESS", strconv.Itoa(os.Getpid()))
+	reports, err := os.MkdirTemp("", "bbflow-race")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer os.RemoveAll(reports)
+	if os.Getenv("GORACE") == "" {
+		os.Setenv("GORACE", "atexit_sleep_ms=0 log_path="+filepath.Join(reports, "report"))
+	}
+	code := m.Run()
+	files, _ := filepath.Glob(filepath.Join(reports, "report.*"))
+	for _, file := range files {
+		data, _ := os.ReadFile(file)
+		os.Stderr.Write(data)
+	}
+	if len(files) > 0 {
+		fmt.Fprintf(os.Stderr, "%d subprocesses reported a data race.\n", len(files))
+		if code == 0 {
+			code = 1
+		}
+	}
+	return code
+}
+
+// stopWithTestProcess stops a test server after the test process is gone. An interrupt,
+// a test timeout, or a kill ends the test process without the cleanup that stops the
+// server. The signal starts the usual shutdown.
+func stopWithTestProcess() {
+	process, err := strconv.Atoi(os.Getenv("BBFLOW_TEST_PROCESS"))
+	if err != nil {
+		return
+	}
+	for syscall.Kill(process, 0) == nil {
+		time.Sleep(500 * time.Millisecond)
+	}
+	syscall.Kill(os.Getpid(), syscall.SIGTERM)
 }
 
 func queryCLI(t *testing.T, global ...string) history.QueryResult {
