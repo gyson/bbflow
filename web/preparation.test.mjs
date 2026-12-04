@@ -7,7 +7,7 @@ let ports = 1234;
 const settle = async () => { for (let turn = 0; turn < 4; turn++) await new Promise(resolve => setTimeout(resolve, 2)); };
 const draft = (id, title) => ({
   id, title, workspace: '/w', projectId: 'repo', status: 'draft', archived: false, pinned: false,
-  preparation: { revision: 1, toolId: '', toolName: '', toolType: '', model: '', effort: '', permission: '', codeMode: false, worktree: false, base: '', branch: '' },
+  preparation: { revision: 1, toolId: '', toolName: '', toolType: '', model: '', effort: '', permission: '', worktree: false, base: '', branch: '' },
 });
 
 // A small fake DOM and a fake server. The server keeps each settings read and each
@@ -60,10 +60,10 @@ function fixture(t) {
       else delete globalThis[name];
     });
   }
-  const editor = new PreparationEditor({ server: () => server, changed() {}, start: async () => {} });
+  const editor = new PreparationEditor({ server: () => server, changed() {}, start() {}, controls() {} });
   nodes.preparation.hidden = true;
-  return { editor, reads, parents, inspections, checks, saves, hold, name: nodes['launch-name'], heading: nodes['launch-heading'],
-    parentPath: nodes['launch-parent-path'], submit: nodes['launch-submit'], form: nodes['launch-form'] };
+  return { editor, reads, parents, inspections, checks, saves, hold, name: nodes['launch-name'], placeTitle: nodes['launch-place-title'],
+    parentPath: nodes['launch-parent-path'], form: nodes['launch-form'] };
 }
 
 test('an open of a draft shows the draft', async t => {
@@ -131,7 +131,7 @@ test('a stopped open of a new form shows no form', async t => {
 });
 
 test('the open of a sub-session draft reads its parent before it changes the form', async t => {
-  const { editor, reads, parents, name, heading, parentPath } = fixture(t);
+  const { editor, reads, parents, name, placeTitle, parentPath } = fixture(t);
   const first = editor.open(draft('a', 'First draft'));
   await settle();
   reads.shift()();
@@ -142,33 +142,33 @@ test('the open of a sub-session draft reads its parent before it changes the for
   await settle();
   reads.shift()();
   await settle();
-  assert.deepEqual([name.value, heading.textContent], ['First draft', 'Prepare a session.']);
+  assert.deepEqual([name.value, name.hidden, placeTitle.hidden], ['First draft', false, true]);
   parents.shift().fail();
   await failed;
-  assert.deepEqual([name.value, heading.textContent], ['First draft', 'Prepare a session.']);
+  assert.deepEqual([name.value, name.hidden, placeTitle.hidden], ['First draft', false, true]);
   // With both replies, the form shows the sub-session draft and the workspace of its parent.
   const opened = editor.open(sub);
   await settle();
   reads.shift()();
   parents.shift().reply();
   await opened;
-  assert.deepEqual([name.value, heading.textContent, parentPath.textContent], ['Sub draft', 'Prepare a sub-session.', '/parent']);
+  assert.deepEqual([name.value, placeTitle.hidden, parentPath.textContent], ['Sub draft', false, '/parent']);
 });
 
 test('the open ends when the form shows, and Start session waits for the workspace check', async t => {
-  const { editor, reads, checks, hold, submit } = fixture(t);
+  const { editor, reads, checks, hold } = fixture(t);
   hold.checks = true;
   const opened = editor.open(draft('a', 'First draft'));
   await settle();
   reads.shift()();
   await opened;
   assert.equal(editor.visible, true);
-  assert.equal(submit.disabled, true);
+  assert.equal(editor.canStart, false);
   // The view leaves a draft without an edit during the check.
   await editor.flush();
   checks.shift()();
   await settle();
-  assert.equal(submit.disabled, false);
+  assert.deepEqual([editor.canStart, editor.startLabel], [true, 'Start session']);
 });
 
 test('a save of an edit waits for the workspace check', async t => {
@@ -179,7 +179,7 @@ test('a save of an edit waits for the workspace check', async t => {
   reads.shift()();
   await opened;
   name.value = 'Renamed draft';
-  form.oninput();
+  name.oninput();
   const flushed = editor.flush();
   await settle();
   assert.deepEqual(saves, []);

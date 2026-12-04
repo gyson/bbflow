@@ -26,7 +26,7 @@
     <div id="page-bar" role="status" hidden><span id="page-bar-text"></span><button id="page-bar-reload" hidden>Reload page</button></div>
     <header class="toolbar">
       <div class="toolbar-title"><button id="sidebar-toggle" class="toolbar-icon" aria-controls="sidebar" aria-expanded="true" aria-label="Hide sidebar" aria-keyshortcuts="Meta+B" data-tip="Hide sidebar (⌘B)"><svg viewBox="0 0 20 20" aria-hidden="true"><path class="panel" d="M5.25 3.75h2.5v12.5h-2.5a2.5 2.5 0 0 1-2.5-2.5v-7.5a2.5 2.5 0 0 1 2.5-2.5z"/><rect x="2.75" y="3.75" width="14.5" height="12.5" rx="2.5"/><path d="M7.75 3.75v12.5"/></svg></button>
-        <div class="session-heading"><div class="session-title-row"><h1 id="session-title">Home</h1><span id="status" class="badge" hidden></span></div><p id="workspace" hidden><span id="workspace-path"></span> <span id="workspace-removed" hidden>(worktree removed)</span><button id="workspace-warning" type="button" title="" hidden>⚠ Start warning</button></p></div></div>
+        <div class="session-heading"><div class="session-title-row"><h1 id="session-title">Home</h1><input id="launch-name" maxlength="200" placeholder="Untitled draft" aria-label="Session name" autocomplete="off" hidden><span id="status" class="badge" hidden></span></div><p id="workspace" hidden><span id="workspace-path"></span> <span id="workspace-removed" hidden>(worktree removed)</span><button id="workspace-warning" type="button" title="" hidden>⚠ Start warning</button></p></div></div>
       <div class="actions">
         <div id="continue-action" role="group" aria-describedby="continue-unavailable" hidden>
           <button id="continue-session" aria-describedby="continue-unavailable" data-tip="Start a new terminal in this session. The new agent can read the earlier terminals.">Continue in new terminal</button>
@@ -53,41 +53,6 @@
     </section>
     <div id="session-row">
     <section id="session-view" hidden>
-      <section id="preparation" aria-label="Prepare session" hidden>
-        <form id="launch-form">
-          <div class="preparation-heading"><h2 id="launch-heading">Prepare a session.</h2><span id="launch-saved" role="status"></span></div>
-          <div class="launch-grid">
-            <label class="wide">Session name<input id="launch-name" maxlength="200" placeholder="What are you working on?"></label>
-            <fieldset id="launch-tool-group" class="wide launch-tool-group">
-              <legend class="sr-only">Tool, model, permissions, and Code Mode</legend>
-              <label>Tool<select id="launch-tool"></select></label>
-              <div id="launch-models" class="model-fields" hidden>
-                <div class="model-field"><label for="launch-model">Model</label><select id="launch-model"></select>
-                  <input id="launch-model-other" maxlength="200" spellcheck="false" autocomplete="off" placeholder="Type the full model name" aria-label="Model name" hidden>
-                  <p class="model-help"><span id="launch-model-help"></span> <button type="button" id="launch-model-refresh" class="link-button">Refresh list</button></p></div>
-                <div class="model-field"><label for="launch-effort">Thinking effort</label><select id="launch-effort"></select><p id="launch-effort-help" class="model-help"></p></div>
-                <div class="model-field"><label for="launch-permission">Permissions</label><select id="launch-permission"></select></div>
-                <div id="launch-code-mode-field" class="model-field" hidden><label for="launch-code-mode">Code Mode</label><select id="launch-code-mode"></select></div>
-              </div>
-              <p class="form-help launch-command">bbflow submits <code id="launch-command"></code></p>
-            </fieldset>
-            <label id="launch-worktree-option" class="checkbox wide"><input id="launch-worktree" type="checkbox">Use worktree</label>
-            <fieldset id="launch-place" class="wide place-group" hidden>
-              <legend>Workspace</legend>
-              <label class="place"><input id="launch-place-parent" type="radio" name="launch-place"><span class="place-text"><strong>Parent workspace</strong><small id="launch-parent-path"></small></span></label>
-              <label class="place"><input id="launch-place-worktree" type="radio" name="launch-place"><span class="place-text"><strong>New worktree</strong></span></label>
-              <p class="form-help place-help">In the parent workspace, both sessions change the same files.</p>
-            </fieldset>
-            <div id="worktree-options" class="wide launch-grid" hidden>
-              <label>Starting branch or commit<input id="launch-base" placeholder="HEAD" maxlength="250"></label>
-              <label>New branch<input id="launch-branch" placeholder="Generated automatically" maxlength="250"></label>
-            </div>
-          </div>
-          <p id="launch-repository" class="form-help"></p>
-          <p id="launch-error" class="form-error" role="alert" hidden></p>
-          <div class="launch-actions"><button id="launch-submit" class="primary" type="submit">Start session ↗</button></div>
-        </form>
-      </section>
       <div id="terminal-pane">
         <div class="view-heading">
           <span id="terminal-picker" hidden><button id="terminal-previous" aria-label="Earlier terminal" title="Earlier terminal">‹</button><button id="terminal-menu" aria-haspopup="true" aria-expanded="false" aria-controls="terminal-list"><span id="terminal-label">Terminal</span><span aria-hidden="true">▾</span></button><button id="terminal-next" aria-label="Later terminal" title="Later terminal">›</button></span>
@@ -104,12 +69,41 @@
         <div class="terminal-footer"><span id="terminal-hint" hidden></span><button id="reconnect" hidden data-tip="Connect this view to the live terminal again.">Reconnect</button><button id="terminal-latest" hidden>Back to live terminal</button></div>
       </div>
       <div id="session-divider" role="separator" tabindex="0" aria-label="Terminal size" aria-orientation="horizontal" aria-controls="terminal-pane" aria-valuemin="0" aria-valuemax="100" aria-valuenow="65" title="Drag to resize. Use Up and Down arrow keys when focused." hidden><span aria-hidden="true"></span></div>
+      <section id="preparation" aria-label="Session options" hidden>
+        <form id="launch-form">
+          <fieldset id="launch-tool-group" class="launch-box launch-tool-group">
+            <legend><select id="launch-tool" aria-label="Tool"></select></legend>
+            <div id="launch-models" class="model-fields" hidden>
+              <div class="model-field"><label for="launch-model">Model</label><select id="launch-model"></select>
+                <input id="launch-model-other" maxlength="200" spellcheck="false" autocomplete="off" placeholder="Type the full model name" aria-label="Model name" hidden>
+                <p class="model-help"><span id="launch-model-help"></span> <button type="button" id="launch-model-refresh" class="link-button">Refresh list</button></p></div>
+              <div class="model-field"><label for="launch-effort">Thinking effort</label><select id="launch-effort"></select><p id="launch-effort-help" class="model-help"></p></div>
+              <div class="model-field"><label for="launch-permission">Permissions</label><select id="launch-permission"></select></div>
+            </div>
+            <p class="form-help launch-command">bbflow submits <code id="launch-command"></code></p>
+          </fieldset>
+          <fieldset id="launch-workspace" class="launch-box">
+            <legend><label id="launch-worktree-option" class="checkbox"><input id="launch-worktree" type="checkbox">Use worktree</label><span id="launch-place-title" class="launch-box-title" hidden>Workspace</span></legend>
+            <div id="launch-place" class="place-group" role="radiogroup" aria-labelledby="launch-place-title" hidden>
+              <label class="place"><input id="launch-place-parent" type="radio" name="launch-place"><span class="place-text"><strong>Parent workspace</strong><small id="launch-parent-path"></small></span></label>
+              <label class="place"><input id="launch-place-worktree" type="radio" name="launch-place"><span class="place-text"><strong>New worktree</strong></span></label>
+              <p class="form-help place-help">In the parent workspace, both sessions change the same files.</p>
+            </div>
+            <div id="worktree-options" class="worktree-fields" hidden>
+              <label>Starting branch or commit<input id="launch-base" placeholder="HEAD" maxlength="250"></label>
+              <label>New branch<input id="launch-branch" placeholder="Generated automatically" maxlength="250"></label>
+            </div>
+            <p id="launch-repository" class="form-help"></p>
+          </fieldset>
+          <p id="launch-error" class="form-error" role="alert" hidden></p>
+        </form>
+      </section>
       <section id="composer" aria-label="Message editor">
         <textarea id="composer-text" rows="4" placeholder="Write a message…" spellcheck="true" aria-label="Message" aria-describedby="composer-help" disabled></textarea>
         <p id="composer-help" class="sr-only">Enter adds a line. Command+Enter or Ctrl+Enter sends the message.</p>
         <div id="composer-files" aria-label="Attached files"></div>
         <div class="composer-actions"><span id="composer-menu-box" class="action-menu-box"><span id="composer-menu-status" class="sr-only" role="status"></span><button id="composer-menu-open" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="composer-menu" aria-label="Add to message" title="Attach files, or insert a prompt at the cursor">＋</button>
-          <div id="composer-menu" class="action-menu" role="menu" aria-label="Add to message" hidden><div id="composer-menu-actions"><button id="composer-attach" type="button" role="menuitem" disabled title="You can also paste or drop files in the message editor.">Attach files…</button><button id="handoff-open" type="button" role="menuitem" hidden title="Show the prompt that points an agent to the earlier terminals of this session.">Handoff prompt…</button><div role="separator"></div></div><p class="menu-label" id="composer-prompts-label">Saved prompts</p><div id="composer-prompts" role="group" aria-labelledby="composer-prompts-label"></div><p id="composer-prompts-note" class="menu-note" hidden></p><div role="separator"></div><button id="composer-prompts-manage" type="button" role="menuitem">Manage prompts…</button><div id="composer-flyout" class="action-menu" role="menu" aria-label="Prompts of the group" hidden></div></div></span><input id="composer-picker" type="file" multiple hidden><span id="composer-status" role="status"></span><button id="composer-review" hidden>I checked the terminal · edit draft</button><button id="composer-submit" class="primary" disabled title="Paste the message into the terminal prompt and press Enter (⌘Enter or Ctrl+Enter)">Send<span class="send-keys"> ⌘↵</span></button></div>
+          <div id="composer-menu" class="action-menu" role="menu" aria-label="Add to message" hidden><div id="composer-menu-actions"><button id="composer-attach" type="button" role="menuitem" disabled title="You can also paste or drop files in the message editor.">Attach files…</button><button id="handoff-open" type="button" role="menuitem" hidden title="Show the prompt that points an agent to the earlier terminals of this session.">Handoff prompt…</button><div role="separator"></div></div><p class="menu-label" id="composer-prompts-label">Saved prompts</p><div id="composer-prompts" role="group" aria-labelledby="composer-prompts-label"></div><p id="composer-prompts-note" class="menu-note" hidden></p><div role="separator"></div><button id="composer-prompts-manage" type="button" role="menuitem">Manage prompts…</button><div id="composer-flyout" class="action-menu" role="menu" aria-label="Prompts of the group" hidden></div></div></span><input id="composer-picker" type="file" multiple hidden><span id="composer-status" role="status"></span><button id="composer-review" hidden>I checked the terminal · edit draft</button><button id="composer-submit" class="primary" disabled title="Paste the message into the terminal prompt and press Enter (⌘Enter or Ctrl+Enter)"><span id="composer-submit-label">Send</span><span class="send-keys"> ⌘↵</span></button></div>
       </section>
     </section>
     <div id="workspace-divider" role="separator" tabindex="0" aria-label="Workspace pane width" aria-orientation="vertical" aria-controls="workspace-pane" title="Drag to resize. Use Left and Right arrow keys when focused." hidden></div>
@@ -319,7 +313,10 @@
           <p class="model-help"><span id="tool-model-help"></span> <button type="button" id="tool-model-refresh" class="link-button">Refresh list</button></p></div>
         <div class="model-field"><label for="tool-effort">Default thinking effort</label><select id="tool-effort"></select><p id="tool-effort-help" class="model-help"></p></div>
         <div class="model-field"><label for="tool-permission">Default permissions</label><select id="tool-permission"></select></div>
-        <div id="tool-code-mode-field" class="model-field" hidden><label for="tool-code-mode">Default Code Mode</label><select id="tool-code-mode"></select></div>
+      </div>
+      <div id="tool-first-message-field" class="model-field" hidden>
+        <label for="tool-first-message">First message of a session</label>
+        <select id="tool-first-message"><option value="argument">Pass in the startup command</option><option value="manual">Keep in the message editor</option></select>
       </div>
       <p class="tool-preview">New sessions submit <code id="tool-preview"></code></p>
       <p id="tool-editor-error" class="form-error" role="alert" hidden></p>
@@ -389,24 +386,22 @@
       <div class="dialog-heading"><h2 id="continue-title">Continue in a new terminal</h2><button type="button" id="cancel-continue" class="text-button" aria-label="Close new terminal">✕</button></div>
       <p class="form-help">The new terminal gets a read-only handoff folder with the earlier terminals and your sent messages.</p>
       <p id="continue-workspace" class="continue-path"></p>
-      <fieldset class="launch-tool-group">
-        <legend class="sr-only">Tool, model, permissions, and Code Mode</legend>
-        <label>Tool<select id="continue-tool"></select></label>
+      <label>Handoff prompt<textarea id="continue-prompt" class="prompt-text" rows="6" readonly></textarea></label>
+      <p class="form-help">Send the handoff prompt when the agent is ready.</p>
+      <fieldset class="launch-box launch-tool-group">
+        <legend><select id="continue-tool" aria-label="Tool"></select></legend>
         <div id="continue-models" class="model-fields" hidden>
           <div class="model-field"><label for="continue-model">Model</label><select id="continue-model"></select>
             <input id="continue-model-other" maxlength="200" spellcheck="false" autocomplete="off" placeholder="Type the full model name" aria-label="Model name" hidden>
             <p class="model-help"><span id="continue-model-help"></span> <button type="button" id="continue-model-refresh" class="link-button">Refresh list</button></p></div>
           <div class="model-field"><label for="continue-effort">Thinking effort</label><select id="continue-effort"></select><p id="continue-effort-help" class="model-help"></p></div>
           <div class="model-field"><label for="continue-permission">Permissions</label><select id="continue-permission"></select></div>
-          <div id="continue-code-mode-field" class="model-field" hidden><label for="continue-code-mode">Code Mode</label><select id="continue-code-mode"></select></div>
         </div>
         <p class="form-help launch-command">bbflow submits <code id="continue-command"></code></p>
       </fieldset>
-      <p class="form-help">Send the handoff prompt when the agent is ready.</p>
-      <label>Handoff prompt<textarea id="continue-prompt" class="prompt-text" rows="6" readonly></textarea></label>
       <p id="continue-warning" class="form-warning" role="alert" hidden>The latest terminal was interrupted. If the server stopped unexpectedly, its agent can still run and change files in this workspace. Check this before you continue.</p>
       <p id="continue-error" class="form-error" role="alert" hidden></p>
-      <div class="dialog-actions"><button id="continue-copy" type="button">Copy prompt</button><button id="continue-submit" type="submit" class="primary">Start new terminal ↗</button></div>
+      <div class="dialog-actions"><button id="continue-copy" type="button">Copy prompt</button><button id="continue-submit" type="submit" class="primary">Start new terminal</button></div>
     </form>
   </dialog>
   <dialog id="update-dialog" class="update-dialog" aria-labelledby="update-title">

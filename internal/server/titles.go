@@ -97,7 +97,7 @@ func titleCommand(tool protocol.TitleTool, model, effort string) string {
 	if tool.Type == "" {
 		return tool.Command
 	}
-	return models.Command(tool.Type, tool.Prefix, model, effort, "", false) + tool.Suffix
+	return models.Command(tool.Type, tool.Prefix, model, effort, "") + tool.Suffix
 }
 
 // pathMask replaces the characters that start or separate a local path in the message.
@@ -119,7 +119,7 @@ func findTitleTool(choice history.TitleChoice) (protocol.TitleTool, error) {
 // findTitleToolWith is findTitleTool with the programs of the agent types.
 func findTitleToolWith(choice history.TitleChoice, programs map[string]string) (protocol.TitleTool, error) {
 	id, command := choice.Tool, choice.Command
-	if err := models.Validate(history.TitleType(id), choice.Model, choice.Effort, "", false); err != nil {
+	if err := models.Validate(history.TitleType(id), choice.Model, choice.Effort, ""); err != nil {
 		return protocol.TitleTool{}, fmt.Errorf("only the title tools of Claude and Codex take a model and an effort: %w", err)
 	}
 	if id == "custom" {
@@ -473,6 +473,13 @@ func (s *Server) titleAfterReceipt(sid, inputID string, data []byte) {
 // Attachment paths follow the text in single quotes, one on each line. Line breaks
 // become carriage returns, and a carriage return ends the input.
 func editorBytes(text string, paths []string) (bracketed, plain string) {
+	paste := strings.ReplaceAll(editorMessage(text, paths), "\n", "\r")
+	return "\x1b[200~" + paste + "\x1b[201~\r", paste + "\r"
+}
+
+// editorMessage returns the message that the message editor sends: the text, then each
+// attachment path in single quotes on its own line. Each line break is a line feed.
+func editorMessage(text string, paths []string) string {
 	quoted := make([]string, len(paths))
 	for i, path := range paths {
 		quoted[i] = "'" + strings.ReplaceAll(path, "'", `'\''`) + "'"
@@ -482,9 +489,7 @@ func editorBytes(text string, paths []string) (bracketed, plain string) {
 		message += "\n\n"
 	}
 	message += strings.Join(quoted, "\n")
-	message = strings.ReplaceAll(strings.ReplaceAll(message, "\r\n", "\n"), "\r", "\n")
-	paste := strings.ReplaceAll(message, "\n", "\r")
-	return "\x1b[200~" + paste + "\x1b[201~\r", paste + "\r"
+	return strings.ReplaceAll(strings.ReplaceAll(message, "\r\n", "\n"), "\r", "\n")
 }
 
 // claimTitle checks a receipt and records the first verified send with text. The input
@@ -508,6 +513,29 @@ func (s *Server) claimTitle(sid string, revision int64, data []byte) (text, comm
 	if bracketed, plain := editorBytes(send.Text, paths); string(data) != bracketed && string(data) != plain {
 		return "", "", false
 	}
+	return s.claimFirstSend(sid, revision, send.Text)
+}
+
+// titleAfterStart claims the title of a session for the first message that its startup
+// command passed to the agent. The server made this send from the pending draft
+// revision, so there are no input bytes to check. It runs on the PTY goroutine.
+func (s *Server) titleAfterStart(sid string, revision int64, text string) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	text, command, ok := s.claimFirstSend(sid, revision, text)
+	if !ok {
+		return
+	}
+	s.jobs.Add(1)
+	go func() {
+		defer s.jobs.Done()
+		s.generateTitle(sid, command, text)
+	}()
+}
+
+// claimFirstSend records the title event for a verified send with text. See claimTitle.
+func (s *Server) claimFirstSend(sid string, revision int64, sent string) (text, command string, ok bool) {
 	settings, err := s.store.Settings()
 	if err != nil {
 		return "", "", false
@@ -523,7 +551,7 @@ func (s *Server) claimTitle(sid string, revision int64, data []byte) (text, comm
 	if claimed, err := s.store.ClaimTitle(sid, revision, settings.TitleTool, requested); err != nil || !claimed || !requested {
 		return "", "", false
 	}
-	return send.Text, tool.Command, true
+	return sent, tool.Command, true
 }
 
 // generateTitle replaces the derived title of a session with a summary of its first

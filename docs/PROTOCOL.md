@@ -58,7 +58,7 @@ codes.
 ### Protocol version
 
 This is an early development protocol. The server greeting and first request verify
-version `bbflow/54`. The protocol needs no WebSocket subprotocol header. Session
+version `bbflow/55`. The protocol needs no WebSocket subprotocol header. Session
 operations and health checks reject unsupported versions. Shutdown uses the verified
 server's advertised version, so `server restart` can replace a server after a session
 protocol change. This requires the same greeting and shutdown envelope.
@@ -85,7 +85,7 @@ The server immediately sends a greeting:
 {
   "type": "server",
   "server": {
-    "protocol": "bbflow/54",
+    "protocol": "bbflow/55",
     "instance": "random-instance-id",
     "pid": 12345,
     "dataDir": "/Users/example/.bbflow",
@@ -124,7 +124,7 @@ seconds:
 {
   "type": "request",
   "request": {
-    "protocol": "bbflow/54",
+    "protocol": "bbflow/55",
     "operation": "session-list",
     "groups": [""],
     "limit": 10
@@ -240,7 +240,7 @@ replies.
 | --- | --- | --- |
 | `project-draft` | `project` ID, or `parent` session ID for a sub-session draft | `result`, a new independent draft with saved defaults and `status`. Starts no process. See [New sessions](#new-sessions). |
 | `session-config` | `session`, optional `preparation` plus `name` | `result`, session with its derived [`status`](#session-status). Configuration saves require the current revision. |
-| `session-start` | `session`, preparation `revision`, terminal `size` | `session`, then terminal stream. Claims launch once. Before `session`, a `status` of `running` comes every 5 seconds while the server fetches the base and creates the worktree. |
+| `session-start` | `session`, preparation `revision`, optional `message` (a draft revision), terminal `size` | `session`, then terminal stream. Claims launch once. With `message`, the startup command passes that draft to the agent as its [first message](#first-message). Before `session`, a `status` of `running` comes every 5 seconds while the server fetches the base and creates the worktree. |
 | `session-resume` | `session` ID, `size`, and optional `run` (an earlier run of the session) | `session`, then a terminal stream or recorded history. With `run`, the recorded history of that run. |
 | `session-stop` | `session` ID, optional `members` (the sessions of the family of `session` to stop) | `result`, containing `stopped`. `stopped` is false when no session to stop has a live terminal, for example during worktree creation. See [Session stop](#session-stop). |
 | `session-rename` | `session` ID, `name` | `result`, containing `renamed`. An empty `name` removes the user title. |
@@ -250,7 +250,7 @@ replies.
 | `worktree-remove` | `session` | `result`, containing `removed`. Preserves branch and history. |
 | `session-terminals` | `session` ID | `result`, containing the terminals of the session in start order. Each has `number`, `run`, `tool`, an optional `toolId`, `status`, `started`, and `ended`. |
 | `session-handoff` | `session` ID | `result`, containing the handoff `folder`, `prompt`, and `available` (true when the folder has its README). Writes no files and starts no process. |
-| `session-continue` | `session`, `latestRun` (the latest run ID that the view saw), `tool` (a tool ID, or empty for Shell), optional `model`, `effort`, `permission`, and `codeMode`, terminal `size` | `session`, then a terminal stream. Writes the handoff folder and starts one new terminal. |
+| `session-continue` | `session`, `latestRun` (the latest run ID that the view saw), `tool` (a tool ID, or empty for Shell), optional `model`, `effort`, and `permission`, terminal `size` | `session`, then a terminal stream. Writes the handoff folder and starts one new terminal. |
 
 ### History operations
 
@@ -810,7 +810,7 @@ current revision.
 
 - Settings contain revision, defaultTool (empty means Shell), worktree, base (default
   HEAD), and an ordered tools array. Each tool has a stable client-generated id, name,
-  command, type, model, effort, permission, codeMode, builtin, enabled, and path.
+  command, type, model, effort, permission, builtin, enabled, path, and firstMessage.
 - path is the optional [CLI path](SPEC.md#tool-program) of a built-in tool. A save with
   a path for another tool fails.
 - A save holds at most 100 custom tools. The built-in tools do not count.
@@ -830,9 +830,12 @@ current revision.
   [Tool types and models](SPEC.md#tool-types-and-models) for the options that each type
   adds and for the accepted names. permission is a value of the table in
   [Permission modes](SPEC.md#permission-modes), such as `approve-for-me` for Codex. A
-  save with a mode of another type, or with a mode for a Custom tool, fails. codeMode
-  is the default [Code Mode](SPEC.md#code-mode) of the Claude Code tool. A save with a
-  true codeMode for another tool fails.
+  save with a mode of another type, or with a mode for a Custom tool, fails.
+- firstMessage tells what a session start does with the message of the message editor.
+  `argument` passes it in the startup command, and `manual` keeps it in the editor. See
+  [Message at the start](SPEC.md#message-at-the-start). A save without a value saves `argument` for a
+  built-in tool and `manual` for a Custom tool. A save with `argument` for a Custom tool
+  fails.
 - A startup command is one shell line of at most 1,000 bytes, without control
   characters. The server submits it once after the PTY opens. It records the command as
   input, separate from the composer draft.
@@ -938,19 +941,35 @@ server](SPEC.md#cache-of-the-server).
 ### Preparation
 
 A prepared session includes preparation with revision, state, toolId, toolName,
-toolType, command, model, effort, permission, codeMode, worktree, base, and branch.
+toolType, command, model, effort, permission, worktree, base, and branch.
 Configuration saves send the current preparation revision with toolId, model, effort,
-permission, codeMode, worktree, base, and branch, plus name for the session title. Project, workspace,
-toolName, toolType, command, and state are not writable configuration fields. A change
-to toolId copies the name, type, and command of the selected tool from Settings. The
-save takes model, effort, permission, and codeMode from the request, also for a new
+permission, worktree, base, and branch, plus name for the session title. Project,
+workspace, toolName, toolType, command, and state are not writable configuration fields.
+A change to toolId copies the name, type, and command of the selected tool from
+Settings. The save takes model, effort, and permission from the request, also for a new
 toolId, so the client sends the defaults of a newly selected tool. An omitted model,
-effort, or permission is empty, and an omitted codeMode is false. The server rejects a
-model, an effort, a permission mode, or Code Mode that the type does not accept. Start
-adds their options to the end of the command. For Claude Code, Code Mode puts an
-environment variable before the command. See [Code Mode](SPEC.md#code-mode). In a managed
-worktree, an Antigravity start also adds an option that trusts the workspace. See
-[Tool types and models](SPEC.md#tool-types-and-models).
+effort, or permission is empty. The server rejects a model, an effort, or a permission
+mode that the type does not accept. Start adds their options to the end of the command.
+In a managed worktree, an Antigravity start also adds an option that trusts the
+workspace. See [Tool types and models](SPEC.md#tool-types-and-models).
+
+### First message
+
+`session-start` can name a draft revision of the message editor in `message`. The
+server then adds that message to the startup command, as the prompt argument of the
+agent. See [Message at the start](SPEC.md#message-at-the-start) for the command and its limits.
+
+- `message` must be the latest draft revision of the session. The draft must have text
+  or a file, and it must not be pending. A message with a terminal control character
+  fails.
+- The tool of the draft must be a built-in tool whose firstMessage is `argument`. A
+  Custom tool and Shell take no `message`.
+- A rejected `message` keeps the draft, and the session does not start.
+- After the run starts, the server saves the draft as pending. After the PTY accepts
+  the command, the server saves the clear draft. `composer-watch` pushes both drafts,
+  and `composer-sent` lists the message as a confirmed send of that terminal.
+- Without `message`, the start sends nothing. The client then keeps the message in the
+  editor, and the user sends it as terminal input.
 
 An empty ID selects Shell and clears the command. Keeping the same tool preserves the
 existing snapshot, including a removed preset. Start uses that snapshot without
@@ -993,11 +1012,10 @@ when a terminal is live, when `latestRun` is not the latest run, or when that ru
 not ended. It also rejects archived sessions, sessions without a run, a managed worktree
 that is not `ready`, a missing workspace, and an unknown tool.
 
-`model`, `effort`, `permission`, and `codeMode` are the choices of the new terminal. An
-empty value or a false `codeMode` selects the default of the CLI, as in the
-`preparation` of a draft. The server checks them with the rules of a draft. It rejects
-a model, an effort, a permission mode, or Code Mode for Shell and for a Custom tool, and
-Code Mode for a type other than Claude Code. The web UI sends the defaults of the selected tool, unless
+`model`, `effort`, and `permission` are the choices of the new terminal. An empty value
+selects the default of the CLI, as in the `preparation` of a draft. The server checks
+them with the rules of a draft. It rejects a model, an effort, or a permission mode for
+Shell and for a Custom tool. The web UI sends the defaults of the selected tool, unless
 the user changes them.
 
 A rejected request writes no files and starts no process. A repeated request with the
@@ -1448,13 +1466,13 @@ const socket = new WebSocket(`ws://${location.host}/ws`);
 socket.onmessage = event => {
   const message = JSON.parse(event.data);
   if (message.type === "server") {
-    if (message.server.protocol !== "bbflow/54") {
+    if (message.server.protocol !== "bbflow/55") {
       socket.close();
       throw new Error("Unsupported bbflow protocol");
     }
     socket.send(JSON.stringify({
       type: "request",
-      request: { protocol: "bbflow/54", operation: "session-list", groups: [""], limit: 10 }
+      request: { protocol: "bbflow/55", operation: "session-list", groups: [""], limit: 10 }
     }));
   } else {
     console.log(message);
@@ -1603,7 +1621,7 @@ versions.
   [saved prompts](SPEC.md#saved-prompts), to settings, and `group` to each prompt. No
   operation is new. SQLite format 23 adds an empty group list and puts each prompt at
   the top level.
-- Protocol 50 adds `codeMode`, the [Code Mode](SPEC.md#code-mode) of Claude Code, to
+- Protocol 50 adds `codeMode`, the Code Mode of Claude Code, to
   each tool, to the preparation, to the configuration save of `session-config`, and to
   [`session-continue`](#session-continue). No operation is new. SQLite format 24 turns
   Code Mode off in each tool and each preparation, which adds nothing to the command.
@@ -1632,6 +1650,14 @@ versions.
   built-in `code-puppy` tool, resets a `code-puppy` title tool to `none`, converts
   `code-puppy` preparations to `custom`, and normalizes the names of the remaining
   built-in tools.
+- Protocol 55 adds the optional `message` to `session-start`, which passes a draft of
+  the message editor to the agent in the startup command. See
+  [First message](#first-message). Each tool gets `firstMessage`. The protocol removes
+  `codeMode` from each tool, from the preparation, from the configuration save of
+  `session-config`, and from [`session-continue`](#session-continue). No operation is
+  new. SQLite format 28 removes the Code Mode value from each tool and each
+  preparation, and it gives each built-in tool `argument` and each Custom tool
+  `manual`.
 
 ## Source files
 

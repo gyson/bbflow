@@ -2,7 +2,7 @@ import { replaces, restartedMessage, serverReplaced } from './restart.js';
 
 // The browser and Go CLI use the same protocol. A stream uses a connection of its own.
 // The other calls of a page share one connection. See SharedCalls.
-export const VERSION = 'bbflow/54';
+export const VERSION = 'bbflow/55';
 
 // After a lost connection, a view tries again with increasing delays up to this limit.
 // A short limit lets open tabs find a restarted server soon.
@@ -39,9 +39,9 @@ export interface Release { version: string; canUpdate?: boolean; checking?: bool
 
 export interface Project { id: string; name: string; workspace: string; created: string }
 
-// type is codex, claude, agy, or custom. model, effort, permission, and
-// codeMode are the defaults of new drafts and new terminals. An empty value or false
-// selects the default of the CLI. Only Claude Code has codeMode. builtin marks the preset of
+// type is codex, claude, agy, or custom. model, effort, and permission are the defaults
+// of new drafts and new terminals. An empty value selects the default of the CLI.
+// builtin marks the preset of
 // an agent type, which the server owns. enabled is false for a built-in tool that is off.
 // A tool that is off is not a choice for new sessions. path is the optional CLI path of a
 // built-in tool. The server runs it for the model list, the check for the CLI, and the
@@ -51,7 +51,10 @@ export interface Project { id: string; name: string; workspace: string; created:
 export interface Prompt { id: string; name: string; text: string; group: string }
 // A named group of saved prompts. The ＋ menu shows its prompts in a submenu.
 export interface PromptGroup { id: string; name: string }
-export interface Tool { id: string; name: string; command: string; type: string; model: string; effort: string; permission: string; codeMode: boolean; builtin: boolean; enabled: boolean; path: string }
+// firstMessage tells what a session start does with the message of the message editor.
+// argument passes it in the startup command of the tool. manual keeps it in the editor,
+// and the user sends it.
+export interface Tool { id: string; name: string; command: string; type: string; model: string; effort: string; permission: string; builtin: boolean; enabled: boolean; path: string; firstMessage: 'argument' | 'manual' }
 // One choice of a model list. efforts lists its thinking efforts. default is the effort of
 // the CLI when bbflow adds no effort option.
 export interface ToolModel { id: string; name: string; efforts: string[]; default?: string }
@@ -84,8 +87,8 @@ export interface TitleTool { id: string; name: string; command: string; type?: s
 // sample is the message that a title test sends to the title tool.
 export interface TitleTools { tools: TitleTool[]; sample: string }
 // toolType is empty for Shell. The launch adds the options of model, effort, and
-// permission to the end of command. codeMode puts an environment variable before it.
-export interface Preparation { revision: number; state: string; toolId: string; toolName: string; toolType: string; command: string; model: string; effort: string; permission: string; codeMode: boolean; worktree: boolean; base: string; branch: string }
+// permission to the end of command.
+export interface Preparation { revision: number; state: string; toolId: string; toolName: string; toolType: string; command: string; model: string; effort: string; permission: string; worktree: boolean; base: string; branch: string }
 export interface Worktree { path: string; repository: string; base: string; commit: string; branch: string; state: string }
 export interface Run { id: string; status: string }
 // One terminal of a session. number counts from 1 in start order. A new terminal has an
@@ -239,7 +242,7 @@ type UpdateRequest = { operation: 'update-start'; version: string; revision: num
 type UpdateCheckRequest = { operation: 'update-check' };
 // A parent creates a sub-session draft in the family and project of that session.
 type PrepareRequest = { operation: 'project-draft'; project: string } | { operation: 'project-draft'; parent: string };
-type ConfigRequest = { operation: 'session-config'; session: string; preparation?: Pick<Preparation, 'revision' | 'toolId' | 'model' | 'effort' | 'permission' | 'codeMode' | 'worktree' | 'base' | 'branch'>; name?: string };
+type ConfigRequest = { operation: 'session-config'; session: string; preparation?: Pick<Preparation, 'revision' | 'toolId' | 'model' | 'effort' | 'permission' | 'worktree' | 'base' | 'branch'>; name?: string };
 type RemoveWorktreeRequest = { operation: 'worktree-remove'; session: string };
 type HandoffRequest = { operation: 'session-handoff'; session: string };
 type TerminalsRequest = { operation: 'session-terminals'; session: string };
@@ -247,12 +250,13 @@ type TerminalsRequest = { operation: 'session-terminals'; session: string };
 type StopSideRequest = { operation: 'side-terminal-stop'; session: string; shell?: string };
 type RPCRequest = ToolCheckRequest | ToolModelsRequest | ToolUsageRequest | UpdateRequest | UpdateCheckRequest | DiffRPC | TitleTestRequest | TitleToolSetRequest | TitleToolsRequest | StopSideRequest | HistorySearchRequest | HistoryContextRequest | HandoffRequest | TerminalsRequest | ArchiveRequest | PinRequest | SettingsRequest | InspectRequest | PrepareRequest | ConfigRequest | RemoveWorktreeRequest | ListRequest | StopSessionRequest | DraftRequest | SentRequest | UploadRequest | ProjectListRequest | ProjectAddRequest | RenameRequest | ProjectRemoveRequest;
 export type StreamRequest =
-  | { operation: 'session-start'; session: string; revision: number; size: Size }
+  // message names the draft revision that the startup command passes to the agent.
+  | { operation: 'session-start'; session: string; revision: number; message?: number; size: Size }
   // run shows an earlier terminal. Without run, the view shows the latest terminal.
   | { operation: 'session-resume'; session: string; size: Size; run?: string }
   // latestRun is the latest run that this view saw. An empty tool selects Shell. An empty
-  // model, effort, or permission, or a false codeMode, selects the default of the CLI.
-  | { operation: 'session-continue'; session: string; latestRun: string; tool: string; model: string; effort: string; permission: string; codeMode: boolean; size: Size }
+  // model, effort, or permission selects the default of the CLI.
+  | { operation: 'session-continue'; session: string; latestRun: string; tool: string; model: string; effort: string; permission: string; size: Size }
   // A side terminal is an unrecorded shell in the session workspace. Open starts a shell
   // when none runs. Resume only joins a live shell.
   | { operation: 'side-terminal-open'; session: string; size: Size }

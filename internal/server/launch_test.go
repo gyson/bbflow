@@ -172,7 +172,7 @@ func TestPreparedSessionDefaultsAndWorktreeLifecycle(t *testing.T) {
 	if session, err = s.store.SavePreparation(session.ID, "Named by user", *session.Preparation); err != nil {
 		t.Fatal(err)
 	}
-	launched, run, err := s.launchPrepared(ctx, session.ID, session.Preparation.Revision, protocol.Size{Rows: 24, Cols: 80})
+	launched, run, err := s.launchPrepared(ctx, session.ID, session.Preparation.Revision, 0, protocol.Size{Rows: 24, Cols: 80})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +190,7 @@ func TestPreparedSessionDefaultsAndWorktreeLifecycle(t *testing.T) {
 	if _, err = os.Stat(filepath.Join(run.Workspace, "untracked.txt")); !os.IsNotExist(err) {
 		t.Fatal("copied uncommitted file")
 	}
-	if _, _, err = s.launchPrepared(ctx, session.ID, session.Preparation.Revision, run.Size); err == nil {
+	if _, _, err = s.launchPrepared(ctx, session.ID, session.Preparation.Revision, 0, run.Size); err == nil {
 		t.Fatal("started twice")
 	}
 	state, err := s.composer(session.ID, nil)
@@ -272,7 +272,7 @@ func TestPreparationConflictsAndInterruptedCreation(t *testing.T) {
 	if _, err = s.savePreparation(request); err == nil {
 		t.Fatal("overwrote concurrent edit")
 	}
-	if _, _, err = s.launchPrepared(ctx, session.ID, original.Revision, protocol.Size{Rows: 24, Cols: 80}); err == nil {
+	if _, _, err = s.launchPrepared(ctx, session.ID, original.Revision, 0, protocol.Size{Rows: 24, Cols: 80}); err == nil {
 		t.Fatal("launched stale config")
 	}
 	if err = s.store.SetPreparationState(session.ID, saved.Preparation.Revision, "draft", "creating"); err != nil {
@@ -285,7 +285,7 @@ func TestPreparationConflictsAndInterruptedCreation(t *testing.T) {
 	if err != nil || recovered.Preparation.State != "interrupted" {
 		t.Fatal(recovered, err)
 	}
-	if _, _, err = s.launchPrepared(ctx, session.ID, saved.Preparation.Revision, protocol.Size{Rows: 24, Cols: 80}); err == nil {
+	if _, _, err = s.launchPrepared(ctx, session.ID, saved.Preparation.Revision, 0, protocol.Size{Rows: 24, Cols: 80}); err == nil {
 		t.Fatal("replayed uncertain launch")
 	}
 }
@@ -310,7 +310,7 @@ func TestGitCapabilityLinkedCheckoutAndInvalidBase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err = s.launchPrepared(ctx, session.ID, session.Preparation.Revision, protocol.Size{Rows: 24, Cols: 80}); err == nil {
+	if _, _, err = s.launchPrepared(ctx, session.ID, session.Preparation.Revision, 0, protocol.Size{Rows: 24, Cols: 80}); err == nil {
 		t.Fatal("accepted invalid base")
 	}
 	current, err := s.store.Session(session.ID)
@@ -323,7 +323,7 @@ func TestGitCapabilityLinkedCheckoutAndInvalidBase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	launched, _, err := s.launchPrepared(ctx, session.ID, session.Preparation.Revision, protocol.Size{Rows: 24, Cols: 80})
+	launched, _, err := s.launchPrepared(ctx, session.ID, session.Preparation.Revision, 0, protocol.Size{Rows: 24, Cols: 80})
 	if err != nil {
 		t.Fatal(err)
 	}

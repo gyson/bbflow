@@ -61,20 +61,14 @@ func TestSettingsPersistAndRejectStaleEdits(t *testing.T) {
 	if err != nil || agent.Preparation.Permission != "approve-for-me" {
 		t.Fatal("lost the permission mode of a draft", agent.Preparation, err)
 	}
-	// Code Mode saves only for Claude Code.
-	for _, p := range []Preparation{{ToolID: "builtin-codex", ToolType: "codex", Command: "codex", Permission: "plan"}, {Permission: "approve-for-me"},
-		{ToolID: "builtin-codex", ToolType: "codex", Command: "codex", CodeMode: true}, {CodeMode: true}} {
+	for _, p := range []Preparation{{ToolID: "builtin-codex", ToolType: "codex", Command: "codex", Permission: "plan"}, {Permission: "approve-for-me"}} {
 		if _, err := store.CreatePreparation("Invalid", project.Workspace, project.ID, p); err == nil {
-			t.Fatal("accepted a permission mode or Code Mode", p)
+			t.Fatal("accepted a permission mode", p)
 		}
 		p.Revision = agent.Preparation.Revision
 		if _, err := store.SavePreparation(agent.ID, "", p); err == nil {
-			t.Fatal("saved a permission mode or Code Mode", p)
+			t.Fatal("saved a permission mode", p)
 		}
-	}
-	claude := Preparation{ToolID: "builtin-claude", ToolName: "Claude Code", ToolType: "claude", Command: "claude", CodeMode: true}
-	if code, err := store.CreatePreparation("Claude draft", project.Workspace, project.ID, claude); err != nil || !code.Preparation.CodeMode {
-		t.Fatal("lost Code Mode of a draft", code.Preparation, err)
 	}
 	if err = store.Close(); err != nil {
 		t.Fatal(err)
@@ -415,7 +409,6 @@ func TestToolTypesModelsAndEfforts(t *testing.T) {
 	settings.Tools = append(settings.Tools, Tool{ID: "search", Name: "Codex search", Command: "codex --search"}, Tool{ID: "script", Name: "Script", Command: "./run.sh"})
 	settings.Tools[1].Model, settings.Tools[1].Effort = "opus", "high"
 	settings.Tools[0].Permission, settings.Tools[1].Permission = "approve-for-me", "accept-edits"
-	settings.Tools[1].CodeMode = true
 	if settings, err = store.SaveSettings(settings); err != nil {
 		t.Fatal(err)
 	}
@@ -427,8 +420,6 @@ func TestToolTypesModelsAndEfforts(t *testing.T) {
 	}
 	if saved, err := store.Settings(); err != nil || saved.Tools[0].Permission != "approve-for-me" || saved.Tools[1].Permission != "accept-edits" || saved.Tools[2].Permission != "" {
 		t.Fatal("the built-in tools lost their permission modes", saved.Tools, err)
-	} else if !saved.Tools[1].CodeMode || saved.Tools[0].CodeMode {
-		t.Fatal("the Claude Code tool lost Code Mode", saved.Tools)
 	}
 	for _, change := range []func(*Settings){
 		func(s *Settings) { s.Tools[3].Type = "codex" },
@@ -439,9 +430,6 @@ func TestToolTypesModelsAndEfforts(t *testing.T) {
 		func(s *Settings) { s.Tools[0].Permission = "accept-edits" },
 		func(s *Settings) { s.Tools[3].Permission = "approve-for-me" },
 		func(s *Settings) { s.Tools[1].Permission = "bypassPermissions" },
-		// Only Claude Code has Code Mode.
-		func(s *Settings) { s.Tools[0].CodeMode = true },
-		func(s *Settings) { s.Tools[3].CodeMode = true },
 	} {
 		changed := settings
 		changed.Tools = slices.Clone(settings.Tools)
@@ -578,5 +566,45 @@ func TestTitleSaveNeedsTheTestedCLIPath(t *testing.T) {
 	// A title tool without an agent type has no CLI path.
 	if _, err = store.SetTitleTool(TitleChoice{Tool: "apple"}, TitleChoice{Tool: "claude", Model: "haiku"}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Each tool has the delivery of the first message of a session. A built-in tool can
+// take the message in its startup command or after a wait. A Custom tool always waits.
+func TestToolFirstMessage(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "history.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	settings, err := store.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range settings.Tools {
+		if tool.FirstMessage != "argument" {
+			t.Fatalf("the default of the built-in tool %s: %q", tool.Name, tool.FirstMessage)
+		}
+	}
+	// A save without a value gives the default of the type.
+	settings.Tools = append(settings.Tools, Tool{ID: "script", Name: "Script", Command: "./run.sh"})
+	settings.Tools[0].FirstMessage, settings.Tools[1].FirstMessage = "manual", ""
+	if settings, err = store.SaveSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	if got := []string{settings.Tools[0].FirstMessage, settings.Tools[1].FirstMessage, settings.Tools[3].FirstMessage}; !slices.Equal(got, []string{"manual", "argument", "manual"}) {
+		t.Fatalf("the saved choices: %v", got)
+	}
+	if saved, err := store.Settings(); err != nil || saved.Tools[0].FirstMessage != "manual" || saved.Tools[3].FirstMessage != "manual" {
+		t.Fatalf("the choices after a read: %+v, %v", saved.Tools, err)
+	}
+	// A Custom tool has no known prompt argument.
+	settings.Tools[3].FirstMessage = "argument"
+	if _, err = store.SaveSettings(settings); err == nil || !strings.Contains(err.Error(), "only a built-in tool") {
+		t.Fatalf("a Custom tool with the startup command: %v", err)
+	}
+	settings.Tools[3].FirstMessage, settings.Tools[0].FirstMessage = "manual", "later"
+	if _, err = store.SaveSettings(settings); err == nil {
+		t.Fatal("accepted an unknown choice")
 	}
 }

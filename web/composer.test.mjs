@@ -28,7 +28,7 @@ async function fixture(t, writeInput) {
     setAttribute() {}
   }
   const ids = ['composer', 'composer-text', 'composer-status', 'composer-files', 'composer-picker', 'composer-attach',
-    'composer-submit', 'composer-review'];
+    'composer-submit', 'composer-submit-label', 'composer-review'];
   const nodes = Object.fromEntries(ids.map(id => [id, new Node()]));
   let revision = 0;
   const saved = [], sockets = [];

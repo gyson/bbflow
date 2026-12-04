@@ -56,6 +56,15 @@ interface Host {
   sent(): void;
   // The controls changed, for example the lock of a pending draft.
   controls?(): void;
+  // The draft form of the session, while the session did not start. The button of the
+  // editor then starts the session. ready tells that the form can start now. label is
+  // the text of the button. delivery tells what the start does with the message: it
+  // passes the message in the startup command, or it keeps the message in the editor,
+  // and the user sends it.
+  draft?(): { ready: boolean; delivery: 'argument' | 'manual'; label: string } | null;
+  // Start the session of the draft form. message names the draft revision that the
+  // startup command passes to the agent, or zero.
+  start?(message: number): Promise<void>;
 }
 
 export class Composer {
@@ -66,6 +75,7 @@ export class Composer {
   private readonly picker = element('composer-picker', HTMLInputElement);
   private readonly attach = element('composer-attach', HTMLButtonElement);
   private readonly submit = element('composer-submit', HTMLButtonElement);
+  private readonly submitLabel = element('composer-submit-label', HTMLElement);
   private readonly review = element('composer-review', HTMLButtonElement);
   private session = '';
   private state = empty();
@@ -82,6 +92,10 @@ export class Composer {
   private generation = 0; // Changes when a draft from the server replaces this view's draft.
   private sending = false;
   private syncLost = false;
+  // starting tells that a start passes the message in the startup command. The text is
+  // off, as during a send. The server records this send, and the draft watch brings the
+  // pending draft and then the clear draft.
+  private starting = false;
 
   constructor(private readonly host: Host) {
     this.text.oninput = () => this.edited();
@@ -91,7 +105,7 @@ export class Composer {
       if (event.repeat || this.submit.disabled) return;
       // The send disables the editor, so the browser moves the focus to the page. Then
       // give the focus back to the editor, unless the user moved it to another control.
-      void this.host.action(() => this.send()).then(() => {
+      void this.host.action(() => this.submitted()).then(() => {
         if (!document.activeElement || document.activeElement === document.body) this.text.focus();
       });
     };
@@ -112,7 +126,7 @@ export class Composer {
       event.preventDefault();
       this.addFiles(Array.from(event.dataTransfer?.files || []));
     };
-    this.submit.onclick = () => this.host.action(() => this.send());
+    this.submit.onclick = () => this.host.action(() => this.submitted());
     this.review.onclick = () => {
       this.state.draft.pending = false;
       this.changed();
@@ -135,9 +149,14 @@ export class Composer {
     this.blocked = blocked;
     this.active = active;
     const unavailable = blocked || !this.loaded;
-    this.text.disabled = !this.loaded || this.sending || this.state.draft.pending;
+    const draft = this.host.draft?.() ?? null;
+    this.text.disabled = !this.loaded || this.sending || this.starting || this.state.draft.pending;
     this.attach.disabled = this.filesOff;
-    this.submit.disabled = unavailable || !active || this.state.draft.pending || (!this.text.value.trim() && !this.state.attachments.length);
+    // On a draft, the button starts the session, also without a message.
+    if (draft) this.submit.disabled = unavailable || !draft.ready || this.state.draft.pending;
+    else this.submit.disabled = unavailable || !active || this.state.draft.pending || (!this.text.value.trim() && !this.state.attachments.length);
+    this.submitLabel.textContent = draft ? draft.label : 'Send';
+    this.submit.title = draft ? 'Start the session (⌘Enter or Ctrl+Enter)' : 'Paste the message into the terminal prompt and press Enter (⌘Enter or Ctrl+Enter)';
     this.review.hidden = !this.state.draft.pending;
     this.review.disabled = unavailable;
     for (const button of this.files.querySelectorAll('button')) button.disabled = this.filesOff;
@@ -146,7 +165,44 @@ export class Composer {
 
   // True when the user cannot add or remove a file now.
   private get filesOff(): boolean {
-    return this.blocked || !this.loaded || this.state.draft.pending;
+    return this.blocked || !this.loaded || this.state.draft.pending || this.starting;
+  }
+
+  // The form of the draft asks for the start, as a click on the button does.
+  startDraft(): void {
+    if (!this.submit.disabled && this.host.draft?.()) this.submit.click();
+  }
+
+  // The button and its shortcut start the session of a draft. Otherwise they send the
+  // message.
+  private submitted(): Promise<void> {
+    return this.host.draft?.() ? this.begin() : this.send();
+  }
+
+  // Start the session of the draft. A tool can take the message in its startup command.
+  // Otherwise the message stays in the editor, and the user sends it when the terminal
+  // is ready. bbflow does not guess that moment.
+  private async begin(): Promise<void> {
+    const draft = this.host.draft?.();
+    if (!draft?.ready || !this.host.start || !this.loaded || this.state.draft.pending) return;
+    await this.flush();
+    const filled = !!this.text.value.trim() || this.state.attachments.length > 0;
+    if (filled && draft.delivery === 'argument') {
+      this.starting = true;
+      this.controls();
+      this.message('Starting the session with this message…');
+      try { await this.host.start(this.state.draft.revision); }
+      finally {
+        this.starting = false;
+        this.reconcile();
+        this.controls();
+        this.host.sent();
+      }
+      return;
+    }
+    await this.host.start(0);
+    // The draft form shows again after a start that failed.
+    if (filled && !this.host.draft?.()) this.message('The message stays in the editor. Send it when the terminal is ready.');
   }
 
   // insertBlocked tells why text cannot go into the editor now, or undefined. An insert
@@ -261,6 +317,7 @@ export class Composer {
     this.watch?.close();
     this.watch = null;
     this.session = session;
+    this.starting = false;
     this.loaded = this.syncLost = false;
     this.state = empty();
     this.remote = undefined;

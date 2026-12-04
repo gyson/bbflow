@@ -1,5 +1,5 @@
 import { element } from './dom.js';
-import { draftCommand, ModelPicker } from './model-choice.js';
+import { draftCommand, ModelPicker, typed } from './model-choice.js';
 import { call, errorMessage } from './protocol.js';
 import { fillToolMenu } from './tool-menu.js';
 import type { PreparedSession, ServerInfo, Tool } from './protocol.js';
@@ -7,14 +7,15 @@ import type { PreparedSession, ServerInfo, Tool } from './protocol.js';
 export class PreparationEditor {
   private readonly panel = element('preparation', HTMLElement);
   private readonly form = element('launch-form', HTMLFormElement);
+  // The name is a field in the toolbar, in the place of the session title.
   private readonly name = element('launch-name', HTMLInputElement);
   private readonly tool = element('launch-tool', HTMLSelectElement);
   private readonly worktree = element('launch-worktree', HTMLInputElement);
   private readonly worktreeOption = element('launch-worktree-option', HTMLElement);
-  private readonly heading = element('launch-heading', HTMLElement);
   // A sub-session draft chooses the workspace of its parent or a new worktree. Both
   // choices set the worktree checkbox, which the save reads.
   private readonly place = element('launch-place', HTMLElement);
+  private readonly placeTitle = element('launch-place-title', HTMLElement);
   private readonly placeParent = element('launch-place-parent', HTMLInputElement);
   private readonly placeWorktree = element('launch-place-worktree', HTMLInputElement);
   private readonly parentPath = element('launch-parent-path', HTMLElement);
@@ -23,8 +24,6 @@ export class PreparationEditor {
   private readonly options = element('worktree-options', HTMLElement);
   private readonly repository = element('launch-repository', HTMLElement);
   private readonly error = element('launch-error', HTMLElement);
-  private readonly status = element('launch-saved', HTMLElement);
-  private readonly submit = element('launch-submit', HTMLButtonElement);
   private readonly command = element('launch-command', HTMLElement);
   private readonly models: ModelPicker;
   // The tools of Settings when the draft opened.
@@ -50,11 +49,16 @@ export class PreparationEditor {
   constructor(private readonly host: {
     server(): ServerInfo | null;
     changed(session: PreparedSession): void;
-    start(session: PreparedSession): Promise<void>;
+    // The user asked for the start from the form, with Enter in a field.
+    start(): void;
+    // The form can start now, or cannot.
+    controls(): void;
   }) {
     // The draft shows no notes about the model list. Settings shows them.
     this.models = new ModelPicker('launch', { server: () => this.host.server(), changed: () => this.changed(), quiet: true, launch: true });
-    this.form.oninput = () => this.changed();
+    this.form.oninput = this.name.oninput = () => this.changed();
+    // Enter in the name completes the edit. It does not start the session.
+    this.name.onkeydown = event => { if (event.key === 'Enter' && !event.isComposing) this.name.blur(); };
     this.worktree.onchange = () => { this.options.hidden = !this.worktree.checked; this.changed(); };
     this.placeParent.onchange = this.placeWorktree.onchange = () => {
       this.worktree.checked = this.placeWorktree.checked;
@@ -62,14 +66,13 @@ export class PreparationEditor {
       this.changed();
       this.controls();
     };
-    this.form.onsubmit = event => {
+    // Enter in a text field of the form starts the session. The form has no button of
+    // its own, because the button of the message editor starts the session.
+    this.form.onsubmit = event => event.preventDefault();
+    this.form.onkeydown = event => {
+      if (event.key !== 'Enter' || event.isComposing || !(event.target instanceof HTMLInputElement) || event.target.type !== 'text') return;
       event.preventDefault();
-      void (async () => {
-        try {
-          await this.flush();
-          if (this.session && !this.submit.disabled) await this.host.start(this.session);
-        } catch (error) { this.showError(error); }
-      })();
+      this.host.start();
     };
     window.addEventListener('beforeunload', event => { if (this.unsaved) event.preventDefault(); });
   }
@@ -78,6 +81,36 @@ export class PreparationEditor {
   get unsaved(): boolean { return this.edits !== this.saved; }
 
   get visible(): boolean { return !this.panel.hidden; }
+
+  // True when the choices of the form allow a start. An action of the view does not
+  // count, because the start is such an action.
+  private get startable(): boolean {
+    return !this.archived && !this.checking && !!this.session && !(this.worktree.checked && !this.available) &&
+      !(!!this.session.parentId && !this.worktree.checked && !this.parentReady);
+  }
+
+  // True when the draft can start now. The button of the message editor starts it.
+  get canStart(): boolean { return this.visible && this.startable; }
+
+  // The text of that button. An archived draft cannot start.
+  get startLabel(): string { return this.archived ? 'Restore before starting' : 'Start session'; }
+
+  // What the start does with the message of the editor. Settings has this choice for
+  // each built-in tool: pass it in the startup command, or keep it in the editor. A tool
+  // that Settings removed has the default of its type. A custom tool and Shell have no
+  // prompt argument, so their message stays in the editor.
+  get delivery(): 'argument' | 'manual' {
+    if (!this.tool.value) return 'manual';
+    const tool = this.selectedTool();
+    return tool ? tool.firstMessage : typed(this.session?.preparation?.toolType ?? '') ? 'argument' : 'manual';
+  }
+
+  // Save the form and return its draft for a start.
+  async starting(): Promise<PreparedSession> {
+    await this.flush();
+    if (!this.session || !this.canStart) throw new Error('This draft cannot start now.');
+    return this.session;
+  }
 
   // Stop an open that still waits. The form stays as it is. The view calls it when it
   // leaves, because an open of another view can replace the open of a draft.
@@ -89,8 +122,13 @@ export class PreparationEditor {
   // The form keeps its draft, so that a save that still waits completes.
   showOnly(session: string): void {
     if (this.session?.id === session) return;
-    this.panel.hidden = true;
+    this.show(false);
     this.inspecting++;
+  }
+
+  // The form and the name field show together.
+  private show(visible: boolean): void {
+    this.panel.hidden = this.name.hidden = !visible;
   }
 
   // The open reads all of its data before it changes the form. A stopped or failed open
@@ -107,7 +145,7 @@ export class PreparationEditor {
     ]);
     if (turn !== this.turns) return;
     this.session = session; this.edits = this.saved = 0;
-    this.error.hidden = true; this.status.textContent = 'Draft saved to project';
+    this.error.hidden = true;
     const p = session.preparation;
     this.name.value = session.title;
     // A tool that is off is not a choice. A draft that chose it before keeps its copy. The
@@ -125,18 +163,17 @@ export class PreparationEditor {
     }
     this.tool.value = p.toolId;
     this.tools = tools;
-    this.models.set(p.toolType, p.model, p.effort, p.permission, p.codeMode);
-    // A newly selected tool brings its default model, effort, permission mode, and Code
-    // Mode.
+    this.models.set(p.toolType, p.model, p.effort, p.permission);
+    // A newly selected tool brings its default model, effort, and permission mode.
     this.tool.onchange = () => {
       const tool = this.selectedTool();
-      this.models.set(tool?.type ?? '', tool?.model ?? '', tool?.effort ?? '', tool?.permission ?? '', tool?.codeMode ?? false);
+      this.models.set(tool?.type ?? '', tool?.model ?? '', tool?.effort ?? '', tool?.permission ?? '');
       this.changed();
     };
     this.worktree.checked = p.worktree;
-    this.heading.textContent = sub ? 'Prepare a sub-session.' : 'Prepare a session.';
+    // A sub-session has the two workspace choices in place of the worktree checkbox.
     this.worktreeOption.hidden = sub;
-    this.place.hidden = !sub;
+    this.place.hidden = this.placeTitle.hidden = !sub;
     this.placeParent.checked = !p.worktree;
     this.placeWorktree.checked = p.worktree;
     this.parentReady = true;
@@ -149,26 +186,24 @@ export class PreparationEditor {
     this.base.value = p.base;
     this.branch.value = p.branch;
     this.options.hidden = !p.worktree;
-    this.panel.hidden = false;
+    this.show(true);
     this.preview();
     void this.inspect();
   }
 
   async close(): Promise<void> {
     this.turns++;
-    await this.flush(); this.panel.hidden = true; this.session = null; this.inspecting++;
+    await this.flush(); this.show(false); this.session = null; this.inspecting++;
   }
 
   controls(blocked = this.blocked, archived = this.archived): void {
     this.blocked = blocked;
     this.archived = archived;
     for (const field of this.form.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input,select')) field.disabled = blocked;
-    this.models.disabled = blocked;
+    this.models.disabled = this.name.disabled = blocked;
     this.worktree.disabled = this.placeWorktree.disabled = blocked || !this.available;
     this.placeParent.disabled = blocked || !this.parentReady;
-    this.submit.disabled = blocked || archived || this.checking || !this.session || (this.worktree.checked && !this.available) ||
-      (!!this.session.parentId && !this.worktree.checked && !this.parentReady);
-    this.submit.textContent = archived ? 'Restore before starting' : 'Start session ↗';
+    this.host.controls();
   }
 
   private inspect(): Promise<void> {
@@ -198,18 +233,18 @@ export class PreparationEditor {
   private preview(): void {
     const p = this.session?.preparation;
     if (!p) return;
-    this.command.textContent = draftCommand(p, this.tool.value, this.tools, this.models.model, this.models.effort, this.models.permission, this.models.codeMode) || '(no startup command)';
+    this.command.textContent = draftCommand(p, this.tool.value, this.tools, this.models.model, this.models.effort, this.models.permission) || '(no startup command)';
   }
 
   private changed(): void {
     this.preview();
-    this.edits++; this.status.textContent = 'Saving project draft…';
+    this.edits++;
     clearTimeout(this.timer);
     this.timer = setTimeout(() => { void this.flush().catch(() => {}); }, 400);
   }
 
   // Show why the draft cannot save or start. The app also uses it after a start fails.
-  showError(error: unknown): void { this.error.textContent = errorMessage(error); this.error.hidden = false; }
+  showError(error: unknown, lead = ''): void { this.error.textContent = lead + errorMessage(error); this.error.hidden = false; }
 
   // A save waits for the check of the workspace. A draft without an edit has nothing to
   // save, so the view can leave it during the check.
@@ -227,7 +262,7 @@ export class PreparationEditor {
       while (this.edits !== this.saved) {
         const version = this.edits;
         const preparation = { revision: session.preparation!.revision, toolId: this.tool.value,
-          model: this.models.model, effort: this.models.effort, permission: this.models.permission, codeMode: this.models.codeMode,
+          model: this.models.model, effort: this.models.effort, permission: this.models.permission,
           worktree: this.worktree.checked, base: this.base.value, branch: this.branch.value };
         const updated = await call(server, { operation: 'session-config', session: session.id,
           preparation, name: this.name.value });
@@ -236,10 +271,10 @@ export class PreparationEditor {
         session.title = updated.title; session.workspace = updated.workspace; session.projectId = updated.projectId;
         this.saved = version; this.host.changed(updated);
       }
-      this.error.hidden = true; this.status.textContent = 'Draft saved to project';
+      this.error.hidden = true;
     })();
     try { await this.saving; }
-    catch (error) { this.status.textContent = 'Launch settings not saved'; this.showError(error); throw error; }
+    catch (error) { this.showError(error, 'Launch settings not saved. '); throw error; }
     finally { this.saving = undefined; }
   }
 }

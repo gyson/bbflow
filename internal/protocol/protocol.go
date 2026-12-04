@@ -13,7 +13,7 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-const Version = "bbflow/54"
+const Version = "bbflow/55"
 const Path = "/ws"
 const maxMessage = 16 << 20
 
@@ -32,15 +32,14 @@ type Run struct {
 }
 
 // The server owns command and workspace snapshots. Forms cannot supply these fields.
-// Model, Effort, Permission, and CodeMode are the choices of the draft. An empty value or
-// false selects the default of the CLI.
+// Model, Effort, and Permission are the choices of the draft. An empty value selects
+// the default of the CLI.
 type PreparationConfig struct {
 	Revision   int64  `json:"revision"`
 	ToolID     string `json:"toolId"`
 	Model      string `json:"model"`
 	Effort     string `json:"effort"`
 	Permission string `json:"permission"`
-	CodeMode   bool   `json:"codeMode"`
 	Worktree   bool   `json:"worktree"`
 	Base       string `json:"base"`
 	Branch     string `json:"branch"`
@@ -53,8 +52,11 @@ type Request struct {
 	Settings    *history.Settings  `json:"settings,omitempty"`
 	Preparation *PreparationConfig `json:"preparation,omitempty"`
 	Revision    int64              `json:"revision,omitempty"`
-	Project     string             `json:"project,omitempty"`
-	Parent      string             `json:"parent,omitempty"` // The parent session of a new sub-session draft.
+	// Message is the draft revision that session-start passes to the agent as its first
+	// message, in the startup command. Zero starts the session without a message.
+	Message int64  `json:"message,omitempty"`
+	Project string `json:"project,omitempty"`
+	Parent  string `json:"parent,omitempty"` // The parent session of a new sub-session draft.
 	// Members are the sessions of a family that the user confirmed. For session-archive,
 	// they are the sub-sessions. Nil confirms none, and the archive fails if the session
 	// has other sub-sessions. For session-stop, they are the sessions to stop, and they can
@@ -71,12 +73,11 @@ type Request struct {
 	Run       string   `json:"run,omitempty"`       // An earlier run to show. Empty shows the latest run.
 	Shell     string   `json:"shell,omitempty"`     // A side terminal shell. Empty selects the live shell.
 	Tool      string   `json:"tool,omitempty"`      // A tool ID from Settings. Empty selects Shell.
-	// Model, Effort, Permission, and CodeMode are the choices of session-continue for the
-	// new terminal. An empty value or false selects the default of the CLI, as in a draft.
+	// Model, Effort, and Permission are the choices of session-continue for the new
+	// terminal. An empty value selects the default of the CLI, as in a draft.
 	Model      string   `json:"model,omitempty"`
 	Effort     string   `json:"effort,omitempty"`
 	Permission string   `json:"permission,omitempty"`
-	CodeMode   bool     `json:"codeMode,omitempty"`
 	ToolType   string   `json:"toolType,omitempty"` // The tool type of tool-models and tool-usage.
 	Refresh    bool     `json:"refresh,omitempty"`  // tool-models and tool-usage run their command again.
 	Limit      int      `json:"limit,omitempty"`

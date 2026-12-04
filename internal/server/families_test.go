@@ -46,11 +46,11 @@ func TestSubSessionDraftsAndWorkspaces(t *testing.T) {
 	}
 	// The workspace of a parent draft is not known yet.
 	id, revision := choose(early, false)
-	if _, _, err = s.launchPrepared(ctx, id, revision, size); err == nil || !strings.Contains(err.Error(), "start the parent session first") {
+	if _, _, err = s.launchPrepared(ctx, id, revision, 0, size); err == nil || !strings.Contains(err.Error(), "start the parent session first") {
 		t.Fatal(err)
 	}
 	id, revision = choose(parent, true)
-	parent, _, err = s.launchPrepared(ctx, id, revision, size)
+	parent, _, err = s.launchPrepared(ctx, id, revision, 0, size)
 	if err == nil {
 		// The terminal of the parent starts after the launch.
 		_, err = s.store.NewRun(parent.ID)
@@ -71,7 +71,7 @@ func TestSubSessionDraftsAndWorkspaces(t *testing.T) {
 	// Without a worktree, the sub-session starts in the workspace of its parent. Its title
 	// names the project folder.
 	id, revision = choose(shared, false)
-	launched, run, err := s.launchPrepared(ctx, id, revision, size)
+	launched, run, err := s.launchPrepared(ctx, id, revision, 0, size)
 	if err != nil || launched.Workspace != parent.Workspace || run.Workspace != parent.Workspace || launched.Worktree != nil {
 		t.Fatal(launched, err)
 	}
@@ -80,7 +80,7 @@ func TestSubSessionDraftsAndWorkspaces(t *testing.T) {
 	}
 	// With a worktree, it gets a new checkout from the branch of the parent.
 	id, revision = choose(nested, true)
-	launched, _, err = s.launchPrepared(ctx, id, revision, size)
+	launched, _, err = s.launchPrepared(ctx, id, revision, 0, size)
 	if err != nil || launched.Worktree == nil || launched.Worktree.Base != parent.Worktree.Branch ||
 		launched.Worktree.Commit != parent.Worktree.Commit || launched.Workspace == parent.Workspace {
 		t.Fatal(launched, err)
@@ -101,7 +101,7 @@ func TestSubSessionDraftsAndWorkspaces(t *testing.T) {
 			t.Fatal(child, err)
 		}
 		id, revision := choose(child, true)
-		launched, _, err := s.launchPrepared(ctx, id, revision, size)
+		launched, _, err := s.launchPrepared(ctx, id, revision, 0, size)
 		if err != nil || launched.Worktree.Commit != want.commit {
 			t.Fatal(launched, err)
 		}
@@ -120,7 +120,7 @@ func TestSubSessionDraftsAndWorkspaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	id, revision = choose(waiting, false)
-	if _, _, err = s.launchPrepared(ctx, id, revision, size); err == nil || !strings.Contains(err.Error(), "start the parent session first") {
+	if _, _, err = s.launchPrepared(ctx, id, revision, 0, size); err == nil || !strings.Contains(err.Error(), "start the parent session first") {
 		t.Fatal(err)
 	}
 	// A session without a project cannot get a sub-session.

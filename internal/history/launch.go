@@ -16,10 +16,9 @@ import (
 
 // Tool is a named startup command. Type is one of models.Types. A built-in tool has the
 // type of its agent. A tool that the user adds is custom. For a type other than custom,
-// Model, Effort, Permission, and CodeMode are the defaults of new drafts and new
-// terminals. An empty value or false selects the default of the CLI. Permission is a
-// value of the permission modes of the type. Only Claude Code has CodeMode. See
-// models.Validate.
+// Model, Effort, and Permission are the defaults of new drafts and new terminals. An
+// empty value selects the default of the CLI. Permission is a value of the permission
+// modes of the type. See models.Validate.
 //
 // Builtin marks the one preset of each agent type. The server owns this flag. A save
 // cannot remove a built-in tool or change its type. The built-in tools come first in the
@@ -27,23 +26,27 @@ import (
 // drafts and new terminals. A tool that the user adds starts on.
 //
 // A built-in tool has a fixed name, type, and command. The user sets only its optional
-// CLI path, its default model, effort, permission mode, and Code Mode, and whether it is
-// on. Path is the CLI path. The
-// server builds Command from it. See models.BuiltinCommand. The server also runs the
-// path for the model list, the check for the CLI, and the title tool of the type. An
-// empty path selects the plain CLI name. A tool that the user added has no Path.
+// CLI path, its default model, effort, and permission mode, what a start does with the
+// first message, and whether it is on. Path is the CLI path. The server builds Command
+// from it. See models.BuiltinCommand. The server also runs the path for the model list,
+// the check for the CLI, and the title tool of the type. An empty path selects the plain
+// CLI name. A tool that the user added has no Path.
+//
+// FirstMessage tells what a session start does with the message of the message editor:
+// pass it in the startup command, or keep it in the editor. A save without a value
+// gives the default of the type. See models.FirstMessage.
 type Tool struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Command    string `json:"command"`
-	Type       string `json:"type"`
-	Model      string `json:"model"`
-	Effort     string `json:"effort"`
-	Permission string `json:"permission"`
-	CodeMode   bool   `json:"codeMode"`
-	Builtin    bool   `json:"builtin"`
-	Enabled    bool   `json:"enabled"`
-	Path       string `json:"path"`
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Command      string `json:"command"`
+	Type         string `json:"type"`
+	Model        string `json:"model"`
+	Effort       string `json:"effort"`
+	Permission   string `json:"permission"`
+	Builtin      bool   `json:"builtin"`
+	Enabled      bool   `json:"enabled"`
+	Path         string `json:"path"`
+	FirstMessage string `json:"firstMessage"`
 }
 
 // Prompt is a saved prompt. The ＋ menu of the message editor puts its text at the cursor
@@ -205,8 +208,8 @@ var TitleTools = []string{"none", "claude", "codex", "apple", "custom"}
 
 // Preparation stores a snapshot of the selected preset. Preset changes never rewrite a
 // prepared or launched session. The server owns this state. ToolType is the type of the
-// tool, or empty for Shell. Model, Effort, Permission, and CodeMode are the choices of
-// the draft. The launch adds their options to Command. See models.Command.
+// tool, or empty for Shell. Model, Effort, and Permission are the choices of the
+// draft. The launch adds their options to Command. See models.Command.
 type Preparation struct {
 	Revision   int64  `json:"revision"`
 	State      string `json:"state"`
@@ -217,7 +220,6 @@ type Preparation struct {
 	Model      string `json:"model"`
 	Effort     string `json:"effort"`
 	Permission string `json:"permission"`
-	CodeMode   bool   `json:"codeMode"`
 	Worktree   bool   `json:"worktree"`
 	Base       string `json:"base"`
 	Branch     string `json:"branch"`
@@ -255,13 +257,13 @@ func FallbackTool(settings Settings, leaving string) (string, bool) {
 	return "", false
 }
 
-// validPreparation checks the command, the model, the effort, the permission mode, and
-// Code Mode of a draft.
+// validPreparation checks the command, the model, the effort, and the permission mode
+// of a draft.
 func validPreparation(p Preparation) error {
 	if err := ValidateCommand(p.Command); err != nil {
 		return err
 	}
-	return models.Validate(p.ToolType, p.Model, p.Effort, p.Permission, p.CodeMode)
+	return models.Validate(p.ToolType, p.Model, p.Effort, p.Permission)
 }
 
 func (s *Store) Settings() (Settings, error) {
@@ -365,7 +367,10 @@ func (s *Store) SaveSettings(settings Settings) (Settings, error) {
 		if !slices.Contains(models.Types, tool.Type) {
 			return settings, errors.New("tool type must be codex, claude, agy, or custom")
 		}
-		if err = models.Validate(tool.Type, tool.Model, tool.Effort, tool.Permission, tool.CodeMode); err != nil {
+		if err = models.Validate(tool.Type, tool.Model, tool.Effort, tool.Permission); err != nil {
+			return settings, err
+		}
+		if tool.FirstMessage, err = models.FirstMessage(tool.Type, tool.FirstMessage); err != nil {
 			return settings, err
 		}
 	}
@@ -576,7 +581,7 @@ func (s *Store) SetTitleTool(next, from TitleChoice) (Settings, error) {
 	if !slices.Contains(TitleTools, next.Tool) {
 		return Settings{}, fmt.Errorf("title tool must be one of %s", strings.Join(TitleTools, ", "))
 	}
-	if err := models.Validate(TitleType(next.Tool), next.Model, next.Effort, "", false); err != nil {
+	if err := models.Validate(TitleType(next.Tool), next.Model, next.Effort, ""); err != nil {
 		return Settings{}, fmt.Errorf("only the title tools of Claude and Codex take a model and an effort: %w", err)
 	}
 	var row *sql.Row

@@ -71,14 +71,12 @@ requests through an automatic review. The `/permissions` menu of Codex describes
 "Only ask for actions detected as potentially unsafe." See
 [Permission modes](SPEC.md#permission-modes) for the options of each mode.
 
-**Code Mode** of Claude Code is an experiment of Claude Code. In it, Claude writes
-JavaScript that calls several tools in one step. Select **On** to start Claude Code in
-Code Mode. bbflow then puts `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1` before the command.
-The first time, Claude Code asks you to confirm in the terminal. Select **Yes, turn on
-Code Mode**, and Claude Code restarts. If Code Mode causes a problem, select **CLI
-default**. bbflow then starts Claude Code as before. To use Code Mode in each new Claude
-Code session, set **Default Code Mode** of Claude Code to **On**. See
-[Code Mode](SPEC.md#code-mode) for the limits.
+**First message of a session** chooses what **Start session** does with the message
+that you wrote in the editor. **Pass in the startup command** gives the message to the
+agent when it starts. **Keep in the message editor** starts the agent without the
+message, and you click **Send** when the agent is ready. A custom tool always keeps the
+message in the editor. See [Message at the start](SPEC.md#message-at-the-start) for
+the command and the limits.
 
 In a worktree, bbflow also tells Antigravity to trust the session folder for that
 session. Thus Antigravity does not ask about each new worktree. It does this also when
@@ -118,19 +116,22 @@ See [Project menu](SPEC.md#project-menu) for the rules.
 
 ## Start a session
 
-<img src="images/draft.png" alt="The Prepare a session form of a draft. The session name is first. Below it, the tool Claude Code, its model, its thinking effort, and its permissions share a row. Code Mode is on the next row, with the command that bbflow submits. Use worktree, the starting branch, and the Start session button follow. The message editor is below the form.">
+<img src="images/draft.png" alt="A draft. The name of the draft is in the toolbar. The message editor is at the bottom, with a message and the Start session button. Above the editor are two boxes. The first box has the tool Claude Code in its border, and its model, its thinking effort, its permissions, and the command that bbflow submits inside. The second box has Use worktree in its border, and the starting branch and the new branch inside.">
 
 1. Click **＋** beside a project to create a draft. As an alternative, click
    **＋ New session** on Home, then select the project.
-2. Select a tool. The draft selects the default model, effort, and permissions of the
-   tool.
-3. Optional: select another **Model**, **Thinking effort**, or **Permissions** for this
+2. Write the first message in the message editor. bbflow saves it as a draft.
+3. Select a tool in the first box above the editor. The draft selects the default
+   model, effort, and permissions of the tool.
+4. Optional: select another **Model**, **Thinking effort**, or **Permissions** for this
    session. **bbflow submits** shows the command that starts the agent.
-4. To give the session independent files, select **Use worktree**.
-5. Click **Start session**.
+5. To give the session independent files, select **Use worktree** in the second box.
+6. Optional: click the name in the toolbar and type a name for the session.
+7. Click **Start session** in the message editor, or press Command+Enter.
 
-You can write the first message in the editor below the form before you start. bbflow
-saves the message as a draft. Click **Send** after the agent is ready.
+A built-in tool gets the message when it starts. To change this, see
+**First message of a session** in [Add your tools](#add-your-tools). For a custom
+tool, the message stays in the editor. Click **Send** after the agent is ready.
 
 ## Work in a session
 
@@ -150,15 +151,16 @@ saves the message as a draft. Click **Send** after the agent is ready.
 
 ### Go to a sent message
 
-bbflow finds the messages that **Send** sent in the terminal output. The bar above the
+bbflow finds the messages that **Send** and **Start session** sent in the terminal
+output. The bar above the
 terminal names the message that you read.
 
 - Click **Earlier message** or **Later message** in the bar to go from message to
   message. In the terminal, press Command+Up or Command+Down. On other systems, press
   Ctrl+Shift+Up or Ctrl+Shift+Down.
 - Click **Show messages** in the toolbar, or **Messages** in a narrow window, to see
-  the list of the messages. The list has only the messages from **Send**. It does not
-  include text that you type directly in the terminal. Click **Show in terminal** on a
+  the list of the messages. The list has only the messages from the message editor. It
+  does not include text that you type directly in the terminal. Click **Show in terminal** on a
   message to scroll the terminal to it. The response follows the message.
 - The marks in the scroll bar of the terminal show where each message is.
 - Click **Latest output** in the bar to go back to the end of the terminal.
