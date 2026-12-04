@@ -3838,6 +3838,8 @@ independently. bbflow sends no prompt by itself.
 - The cutoff is the sequence of the latest event of the archive at that time. Event
   sequences are shared by all sessions, and they only increase. Thus the inherited
   history is each event of the source with a sequence up to the cutoff.
+- The cutoff of a fork can be 0. The row of the first terminal of an archive exists
+  before its first event. A fork at that time inherits no terminal and no message.
 - Later output, messages, message receipts, and terminals of the source are not part of
   the fork, also when the handoff folder is written again.
 - The source can be a fork. The fork then also inherits the history that its source
@@ -3881,11 +3883,18 @@ so a failed read keeps the draft. The start event of the first terminal records 
 folder. Each later [Continue in new terminal](#continue-in-a-new-terminal) writes the
 folder again, with the same inherited history and the earlier terminals of the fork.
 
+A failed write of the folder stops the start. Without a new worktree, the start changed
+nothing else, so the session returns to the draft. The user can then start it again
+with the same cutoff. With a new worktree, the checkout exists then, and the server
+marks the launch interrupted.
+
 The folder has the files of each handoff folder for the fork itself. It also has one
 folder `inherited/<session-id>/` for each inherited session:
 
 - `inherited/<session-id>/messages.md`: the messages of that session up to the cutoff.
-  A message whose receipt came after the cutoff shows as Not confirmed.
+  A message whose receipt came after the cutoff shows as Not confirmed. A message that
+  was sent to a terminal that was live at the fork is under that terminal, also when it
+  is newer than the last output of that terminal before the cutoff.
 - `inherited/<session-id>/terminals/<number>-<run-id>.txt`: the transcript of each
   terminal of that session that recorded output up to the cutoff. The number is the
   number of the terminal in its own session.
@@ -3896,11 +3905,15 @@ end time or an exit detail. Its transcript is a reconstruction of its recording 
 the cutoff.
 
 `README.md` tells the reader that the session is a fork. It lists each inherited
-session, from the source to the oldest source. Each has its title, its workspace, its
-cutoff, its terminals, and whether the fork works in the same folder. The rules add that
-the fork has no process and no agent state of an inherited session. They also add that
-a terminal that was live at the fork can still run and change files. The `bbflow query`
+session, from the source to the oldest source. Each has its workspace, its cutoff, its
+terminals, and whether the fork works in the same folder. The rules add that the fork
+has no process and no agent state of an inherited session. They also add that a
+terminal that was live at the fork can still run and change files. The `bbflow query`
 command adds the sequence limit for an inherited terminal.
+
+The README does not give the title of an inherited session. The archive keeps only the
+current title of a session, and an automatic title can summarize a message from after
+the fork.
 
 #### Handoff prompt of a fork
 
@@ -7016,12 +7029,20 @@ agent versions, permission modes, and results.
   the archive, also an event of another session, and later events do not change it. A
   fork of a sub-session is a top-level session.
 - A store fixture reads the sent drafts through a sequence. A later draft revision does
-  not count, also not as the receipt of the last message.
+  not count, also not as the receipt of the last message. A read through sequence 0
+  returns no draft.
 - A server fixture forks a session with one ended terminal and one live terminal. Then
   the source gets more output, a receipt, a message, an exit, and a third terminal. The
   handoff folder of the fork has the two terminals, and the transcript of the live
   terminal ends at the fork. It has no later output, message, receipt, exit status, or
   terminal. The same holds after a second write of the folder.
+- In the same fixture, the source gets a new title after the fork, and the README of
+  the fork does not have it. The message at the fork is newer than the last event of
+  the live terminal. The first write of the folder puts it under that terminal, and the
+  later write gives the same messages file.
+- A server fixture forks a session whose first terminal has a row but no event. The
+  cutoff is 0. After the source records output and a message, the folder of the fork
+  has no inherited terminal and no inherited message.
 - The same fixture forks the fork. The folder of the second fork lists the first fork,
   then the first source. Each ends at the cutoff of its own fork. The handoff folder of
   the source has no inherited history.
@@ -7030,6 +7051,10 @@ agent versions, permission modes, and results.
   launch workspace and records the folder in the launch. A start in a source workspace
   that is gone fails, keeps the draft, and writes no folder. A session without a project
   is rejected.
+- The same fixture blocks the handoff path with a regular file. A start in the source
+  workspace then fails and keeps the draft with its cutoff, and a second start works
+  after the file is gone. A start in a new worktree fails as an interrupted launch with
+  its worktree record.
 - The fixtures verify that the prompt is available in the draft of a fork before the
   folder exists, and that it names the source, the fork, and the README path.
 - A web fixture opens the draft of a fork. The form shows **Source workspace** with the

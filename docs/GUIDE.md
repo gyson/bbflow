@@ -315,8 +315,10 @@ another approach in a different folder. The first session can be live.
 7. Click **Start session**. bbflow writes a read-only handoff folder with the terminals
    and the messages of the first session up to the fork. Then it starts the tool.
 
-A built-in tool gets the prompt as its first message. For a custom tool or Shell, the
-prompt stays in the message editor. Wait until the agent is ready, then click **Send**.
+A built-in tool gets the prompt when it starts. To change this, see
+**First message of a session** in [Add your tools](#add-your-tools). With
+**Keep in the message editor**, and for a custom tool or Shell, the prompt stays in the
+message editor. Wait until the agent is ready, then click **Send**.
 
 The fork has the history of the first session only up to the time of step 2. Later work
 of the first session is not part of the fork. The prompt gives the new agent a record of

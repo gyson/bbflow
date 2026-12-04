@@ -117,14 +117,12 @@ type SentDraft struct {
 // SentDrafts returns up to limit pending draft revisions older than revision before,
 // newest first. A before value of zero starts at the latest revision. More reports
 // that older pending revisions exist. through is the last event sequence that the read
-// uses, or zero for no bound. A fork reads the drafts of its source through its cutoff.
-// A later draft revision then does not count, also not as Next.
+// uses. math.MaxInt64 sets no bound. A fork reads the drafts of its source through its
+// cutoff. A later draft revision then does not count, also not as Next. A cutoff of zero
+// is a bound too: such a fork inherits no message.
 func (s *Store) SentDrafts(sid string, before, through int64, limit int) (sent []SentDraft, more bool, err error) {
 	if before <= 0 {
 		before = math.MaxInt64
-	}
-	if through <= 0 {
-		through = math.MaxInt64
 	}
 	// The store uses one connection. Read the first next revision before the scan.
 	var next []byte

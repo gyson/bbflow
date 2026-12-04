@@ -275,7 +275,13 @@ func (s *Server) launchPrepared(ctx context.Context, id string, revision, messag
 	if histories != nil {
 		histories[0].Session.Workspace, histories[0].Session.Worktree = run.Workspace, session.Worktree
 		if err = s.replaceHandoff(id, handoffFiles(histories, s.info, time.Now().UTC())); err != nil {
-			return session, nil, errors.Join(fmt.Errorf("write the handoff folder: %w", err), s.store.SetPreparationState(id, revision, "creating", "interrupted"))
+			// Without a new worktree, the start changed nothing else. Return to the draft,
+			// so that the user can start the fork again with the same cutoff.
+			state := "draft"
+			if p.Worktree {
+				state = "interrupted"
+			}
+			return session, nil, errors.Join(fmt.Errorf("write the handoff folder: %w", err), s.store.SetPreparationState(id, revision, "creating", state))
 		}
 		run.Handoff = s.handoff(session).Folder
 	}

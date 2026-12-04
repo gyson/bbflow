@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -98,7 +99,7 @@ func (s *Server) sentMessages(sid string, before int64) (protocol.SentPage, erro
 	if before < 0 {
 		return page, errors.New("invalid revision")
 	}
-	drafts, more, err := s.store.SentDrafts(sid, before, 0, sentPage)
+	drafts, more, err := s.store.SentDrafts(sid, before, math.MaxInt64, sentPage)
 	if err != nil {
 		return page, err
 	}

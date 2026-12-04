@@ -55,9 +55,23 @@ func TestForkHandoffEndsAtTheCutoff(t *testing.T) {
 	if hasHandoff(s, fork.ID, "README.md") {
 		t.Fatal("the fork wrote a handoff folder before its start")
 	}
+	// The first write is before any later event of the source. The second message is
+	// newer than the last event of its terminal, and it still belongs to that terminal.
+	if err = s.writeHandoff(fork); err != nil {
+		t.Fatal(err)
+	}
+	inherited := "inherited/" + source.ID + "/"
+	firstMessages := readHandoff(t, s, fork.ID, inherited+"messages.md")
+	if !strings.Contains(firstMessages, "## Terminal 2\n\n### Message 2 · ") || strings.Contains(firstMessages, "Not matched to a terminal") {
+		t.Fatalf("the first write does not match the message at the fork to its terminal:\n%s", firstMessages)
+	}
 
-	// The source continues after the fork: more output, the receipt of the second
-	// message, a third message, the end of the second terminal, and a third terminal.
+	// The source continues after the fork: a new title, more output, the receipt of the
+	// second message, a third message, the end of the second terminal, and a third
+	// terminal.
+	if err = s.store.RenameSession(source.ID, "Title after the fork"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = s.store.Append(source.ID, second.ID, "output", []byte("later output\r\n"), ""); err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +89,6 @@ func TestForkHandoffEndsAtTheCutoff(t *testing.T) {
 	}
 	third := recordRun(t, s, source.ID, map[string]any{"tool": "Other", "continues": second.ID}, "third output\r\n", "stopped", true)
 
-	inherited := "inherited/" + source.ID + "/"
 	check := func(session history.Session) {
 		t.Helper()
 		readme := readHandoff(t, s, session.ID, "README.md")
@@ -83,7 +96,7 @@ func TestForkHandoffEndsAtTheCutoff(t *testing.T) {
 			"before it started terminal 1 of this session", "This session is a fork.", "This session has no earlier terminal.",
 			"## Inherited history: session `" + source.ID + "`", "This session is a fork of that session.",
 			"The files in `" + inherited + fmt.Sprintf("` are its history up to event sequence %d, the point of the fork.", cutoff),
-			"- Title: Fix the parser", "This session works in the same folder.", "`bbflow/fixture`",
+			"This session works in the same folder.", "`bbflow/fixture`",
 			"### Inherited terminal 2 · live at the fork", "`. It ends at the fork.", "### Inherited terminal 1 · stopped",
 			"Started from a handoff folder after terminal 1.", "also add `AND seq<=N`",
 		} {
@@ -91,10 +104,15 @@ func TestForkHandoffEndsAtTheCutoff(t *testing.T) {
 				t.Fatalf("README misses %q:\n%s", want, readme)
 			}
 		}
-		for _, later := range []string{"terminal 3", third.ID, "exit status 3", "exited", "The earlier terminals"} {
+		for _, later := range []string{"terminal 3", third.ID, "exit status 3", "exited", "The earlier terminals", "Title after the fork"} {
 			if strings.Contains(readme, later) {
 				t.Fatalf("README has %q:\n%s", later, readme)
 			}
+		}
+		// The archive has only the current title of a session, so the README gives the
+		// title of the session of the folder only.
+		if strings.Count(readme, "- Title: ") != 1 {
+			t.Fatalf("README has the title of an inherited session:\n%s", readme)
 		}
 		if text := readHandoff(t, s, session.ID, inherited+"terminals/1-"+first.ID+".txt"); !strings.Contains(text, "first output") {
 			t.Fatalf("first transcript: %q", text)
@@ -119,6 +137,9 @@ func TestForkHandoffEndsAtTheCutoff(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(fork)
+	if messages := readHandoff(t, s, fork.ID, inherited+"messages.md"); messages != firstMessages {
+		t.Fatalf("later events of the source changed the inherited messages:\n%s\nfirst:\n%s", messages, firstMessages)
+	}
 	readme := readHandoff(t, s, fork.ID, "README.md")
 	for _, want := range []string{
 		"`" + inherited + "terminals/2-" + second.ID + ".txt`: the transcript of the latest terminal",
@@ -155,7 +176,7 @@ func TestForkHandoffEndsAtTheCutoff(t *testing.T) {
 	middle := "inherited/" + fork.ID + "/"
 	near, far := strings.Index(readme, "## Inherited history: session `"+fork.ID+"`"), strings.Index(readme, "## Inherited history: session `"+source.ID+"`")
 	for _, want := range []string{
-		"Session `" + fork.ID + "` is a fork of that session.", "- Title: Fork of Fix the parser",
+		"Session `" + fork.ID + "` is a fork of that session.",
 		"`" + middle + "terminals/1-" + own.ID + ".txt`: the transcript of the latest terminal",
 		fmt.Sprintf("inherits the history of session `%s` up to event sequence %d", fork.ID, nested.ForkCutoff),
 		"### Inherited terminal 1 · stopped\n\n- Run ID: `" + own.ID + "`", "Started from a handoff folder with the inherited history of the fork.",
@@ -192,6 +213,40 @@ func TestForkHandoffEndsAtTheCutoff(t *testing.T) {
 	}
 	if hasHandoff(s, source.ID, "inherited") {
 		t.Fatal("the source has an inherited folder")
+	}
+}
+
+// A fork can have the cutoff zero: the row of the first terminal of an archive exists
+// before its first event. Such a fork inherits no message and no terminal.
+func TestForkAtSequenceZeroInheritsNothing(t *testing.T) {
+	s, source := handoffFixture(t)
+	run, err := s.store.NewRun(source.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fork, err := s.forkSession(context.Background(), source.ID)
+	if err != nil || fork.ForkCutoff != 0 {
+		t.Fatal(fork, err)
+	}
+	for _, event := range []history.Event{{Kind: "start", Data: []byte(`{"cols":40,"rows":6}`)}, {Kind: "output", Data: []byte("later output\r\n")}} {
+		if _, err = s.store.Append(source.ID, run.ID, event.Kind, event.Data, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send(t, s, source.ID, "later request", true)
+	if err = s.writeHandoff(fork); err != nil {
+		t.Fatal(err)
+	}
+	inherited := "inherited/" + source.ID + "/"
+	messages := readHandoff(t, s, fork.ID, inherited+"messages.md")
+	if !strings.Contains(messages, "ends at event sequence 0") || !strings.Contains(messages, "No messages were sent") || strings.Contains(messages, "later request") {
+		t.Fatalf("a fork at sequence zero inherits a message:\n%s", messages)
+	}
+	if readme := readHandoff(t, s, fork.ID, "README.md"); !strings.Contains(readme, "That session has no terminal with output before the fork.") || strings.Contains(readme, run.ID) {
+		t.Fatalf("a fork at sequence zero inherits a terminal:\n%s", readme)
+	}
+	if hasHandoff(s, fork.ID, inherited+"terminals") {
+		t.Fatal("a fork at sequence zero has a transcript")
 	}
 }
 
@@ -298,6 +353,55 @@ func TestForkDraftsAndWorkspaces(t *testing.T) {
 		if !strings.Contains(readme, want) {
 			t.Fatalf("README misses %q:\n%s", want, readme)
 		}
+	}
+
+	// A failed write of the handoff folder keeps the draft of a fork without a worktree,
+	// because the start changed nothing else. A second start then uses the same cutoff.
+	handoffs := filepath.Join(s.info.DataDir, "handoff")
+	block := func(blocked bool) {
+		t.Helper()
+		var err error
+		if blocked {
+			if err = os.Rename(handoffs, handoffs+"-moved"); err == nil {
+				err = os.WriteFile(handoffs, nil, 0600)
+			}
+		} else if err = os.Remove(handoffs); err == nil {
+			err = os.Rename(handoffs+"-moved", handoffs)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	retried, err := s.forkSession(ctx, source.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, revision = choose(retried, false)
+	block(true)
+	if _, _, err = s.launchPrepared(ctx, id, revision, 0, size); err == nil || !strings.Contains(err.Error(), "write the handoff folder") {
+		t.Fatal(err)
+	}
+	if stored, err := s.store.Session(retried.ID); err != nil || stored.Preparation.State != "draft" || stored.Run != nil || stored.ForkCutoff != retried.ForkCutoff {
+		t.Fatal("the failed write changed the draft", stored, err)
+	}
+	block(false)
+	if launched, _, err = s.launchPrepared(ctx, id, revision, 0, size); err != nil || launched.Workspace != source.Workspace || !hasHandoff(s, retried.ID, "README.md") {
+		t.Fatal("the second start failed", launched, err)
+	}
+	// With a new worktree, the checkout exists at the failed write. The launch is then
+	// interrupted, as for each failure after a checkout.
+	kept, err := s.forkSession(ctx, source.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, revision = choose(kept, true)
+	block(true)
+	if _, _, err = s.launchPrepared(ctx, id, revision, 0, size); err == nil || !strings.Contains(err.Error(), "write the handoff folder") {
+		t.Fatal(err)
+	}
+	block(false)
+	if stored, err := s.store.Session(kept.ID); err != nil || stored.Preparation.State != "interrupted" || stored.Worktree == nil {
+		t.Fatal("the failed write after a checkout", stored, err)
 	}
 
 	// A fork cannot start in a source workspace that is gone. The draft stays, and it

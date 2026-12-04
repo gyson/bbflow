@@ -251,8 +251,10 @@ func (s *Server) sessionHistory(session history.Session, folder string, cutoff i
 		t.Forked = start.Continues == "" && start.Handoff != ""
 		// The status, the end, and the detail of a terminal that did not end before the
 		// cutoff are later than the fork.
+		// The inherited part of such a terminal ends at the cutoff. A later event of the
+		// source then does not change the terminal of an inherited message.
 		if t.Cut = inherited && (run.Last > cutoff || !endedRun[run.Status]); t.Cut {
-			t.Status, t.Ended, t.Detail = "live at the fork", "", ""
+			t.Status, t.Ended, t.Detail, t.Last = "live at the fork", "", "", cutoff
 		}
 		if run.First != 0 {
 			load := s.loadScreen
@@ -268,8 +270,9 @@ func (s *Server) sessionHistory(session history.Session, folder string, cutoff i
 		}
 		result.Terminals = append(result.Terminals, t)
 	}
-	// A zero bound reads every draft revision.
-	through := int64(0)
+	// The session of the folder has no bound. An inherited history ends at its cutoff,
+	// also when the cutoff is zero.
+	through := int64(math.MaxInt64)
 	if inherited {
 		through = cutoff
 	}
@@ -415,10 +418,6 @@ func handoffReadme(histories []handoffHistory, info protocol.ServerInfo, now tim
 	}
 	for i, h := range inherited {
 		source := h.Session
-		name := source.DisplayTitle()
-		if name == "" {
-			name = "Untitled session"
-		}
 		fmt.Fprintf(&b, "\n## Inherited history: session %s\n\n", code(source.ID))
 		// histories[i] is the fork of this source.
 		if i == 0 {
@@ -427,7 +426,8 @@ func handoffReadme(histories []handoffHistory, info protocol.ServerInfo, now tim
 			fmt.Fprintf(&b, "Session %s is a fork of that session.", code(histories[i].Session.ID))
 		}
 		fmt.Fprintf(&b, " The files in %s are its history up to event sequence %d, the point of the fork. Its later output and its later messages are not in this folder.\n\n", code(h.Folder), h.Cutoff)
-		fmt.Fprintf(&b, "- Title: %s\n", name)
+		// The archive keeps only the current title of a session. An automatic title can
+		// summarize a message from after the fork, so the inherited history has no title.
 		writeWorkspace(&b, source)
 		if source.Workspace == session.Workspace {
 			b.WriteString("- This session works in the same folder.\n")
@@ -519,7 +519,8 @@ func handoffMessages(h handoffHistory) string {
 	group := -1
 	for i, message := range messages {
 		// A send happens while a terminal is live, so its draft revision is inside the
-		// event range of that terminal.
+		// event range of that terminal. The range of a terminal that was live at a fork
+		// ends at the cutoff.
 		number := 0
 		for _, t := range terminals {
 			if t.First != 0 && t.First <= message.Revision && message.Revision <= t.Last {
