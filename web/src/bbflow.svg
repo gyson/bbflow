@@ -1,19 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
   <style>
     @media (prefers-color-scheme: dark) {
-      .band1 { fill: #bf7af0 } .band2 { fill: #70b8ff } .band3 { fill: #3dd68c }
-      .band4 { fill: #ffc53d } .band5 { fill: #ff8b3e } .band6 { fill: #ff6369 }
+      .letter { fill: #efeff1 }
+      .prompt { stroke: #6ee7a8 }
     }
   </style>
-  <clipPath id="bb">
-    <path clip-rule="evenodd" d="M0 2h2v5h4v1h1v5h-1v1H0ZM2 9v3h3V9ZM9 2h2v5h4v1h1v5h-1v1H9ZM11 9v3h3V9Z"/>
-  </clipPath>
-  <g clip-path="url(#bb)">
-    <rect class="band1" y="2" width="16" height="2" fill="#8e4ec6"/>
-    <rect class="band2" y="4" width="16" height="2" fill="#0090ff"/>
-    <rect class="band3" y="6" width="16" height="2" fill="#30a46c"/>
-    <rect class="band4" y="8" width="16" height="2" fill="#f5a524"/>
-    <rect class="band5" y="10" width="16" height="2" fill="#f76b15"/>
-    <rect class="band6" y="12" width="16" height="2" fill="#e5484d"/>
-  </g>
+  <path class="letter" fill="#232a30" fill-rule="evenodd" d="M2.5 6.9A1.9 1.9 0 0 1 6.3 6.9V12.976A7.5 7.5 0 1 1 6.3 26.024V27H4A1.5 1.5 0 0 1 2.5 25.5ZM13.65 19.5A3.65 3.65 0 1 0 6.35 19.5A3.65 3.65 0 1 0 13.65 19.5Z"/>
+  <path class="prompt" fill="none" stroke="#277a58" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" d="M21.5 13L28.2 19.5L21.5 26"/>
 </svg>
