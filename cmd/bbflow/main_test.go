@@ -157,12 +157,26 @@ func runTests(m *testing.M) int {
 	}
 	defer os.RemoveAll(reports)
 	if os.Getenv("GORACE") == "" {
-		os.Setenv("GORACE", "atexit_sleep_ms=0 log_path="+filepath.Join(reports, "report"))
+		// The race runtime divides the options at spaces. A quoted value can have a
+		// space. The value has no escape, so the quote is one that the path does not have.
+		quote := `"`
+		if strings.Contains(reports, quote) {
+			quote = "'"
+		}
+		os.Setenv("GORACE", "atexit_sleep_ms=0 log_path="+quote+filepath.Join(reports, "report")+quote)
 	}
 	code := m.Run()
-	files, _ := filepath.Glob(filepath.Join(reports, "report.*"))
+	// Each file in the folder is the report of one subprocess.
+	files, err := os.ReadDir(reports)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
 	for _, file := range files {
-		data, _ := os.ReadFile(file)
+		data, err := os.ReadFile(filepath.Join(reports, file.Name()))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
 		os.Stderr.Write(data)
 	}
 	if len(files) > 0 {
