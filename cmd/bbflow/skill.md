@@ -75,6 +75,8 @@ One row for each session. A session has one workspace and one or more terminals.
 | `auto_title` | Derived title: the tool and folder at launch, then a summary from the title tool. It is empty for sessions from before automatic titles. |
 | `parent_id` | ID of the parent session of a sub-session, or NULL for a top-level session. It is set at creation and does not change. A parent has no parent. A sub-session inherits no history from its parent. |
 | `pinned_at` | Time of the pin when the user pinned the session to the top of the sidebar, else NULL. Only a top-level session that is not archived has a pin. |
+| `fork_source` | ID of the source session of a fork, or NULL for a session that is not a fork. It is set at creation and does not change. The source can be a fork too. |
+| `fork_cutoff` | For a fork, the last event `seq` of the history that it inherits from its source. It is 0 for a session that is not a fork. Events of the source with a larger `seq` are not part of the fork. |
 
 ### `runs`
 
@@ -284,6 +286,15 @@ Read the messages that the user sent through the message editor of your session:
 
 ```sh
 bbflow query "SELECT seq,created,CAST(data AS TEXT)->>'text' AS message FROM events WHERE session_id='$BBFLOW_SESSION' AND kind='draft' AND CAST(data AS TEXT)->>'pending'=1 ORDER BY seq"
+```
+
+If your session is a fork, read the messages that it inherits from its source. The
+events of the source stay in the source session, so the query reads them there, up to
+the cutoff. Use the same `seq` limit for each other read of the source. If the source
+is a fork too, read its source in the same way, with the cutoff of the source:
+
+```sh
+bbflow query "SELECT e.session_id,e.seq,e.created,CAST(e.data AS TEXT)->>'text' AS inherited FROM sessions s JOIN events e ON e.session_id=s.fork_source AND e.seq<=s.fork_cutoff WHERE s.id='$BBFLOW_SESSION' AND e.kind='draft' AND CAST(e.data AS TEXT)->>'pending'=1 ORDER BY e.seq"
 ```
 
 Search the rows of all sessions for a word. Replace `WORD`. To read the rows around a

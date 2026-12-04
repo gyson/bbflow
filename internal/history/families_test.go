@@ -265,3 +265,69 @@ func TestSubSessionDraftRules(t *testing.T) {
 		t.Fatal(titles)
 	}
 }
+
+// A fork is a top-level session with a source and a cutoff. The cutoff is the latest
+// event of the archive at the fork, and later events do not change it.
+func TestForkDraftRules(t *testing.T) {
+	f := newFamilyStore(t)
+	fails := func(reason, source, want string) {
+		t.Helper()
+		if _, err := f.CreateFork(source, "", f.work.Workspace, f.work.ID, Preparation{}); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("%s: %v", reason, err)
+		}
+	}
+	parent := f.ids["Parent"]
+	fails("no source", "", "choose a session to fork")
+	fails("a missing source", "missing", "session not found")
+	fails("a source without a terminal", parent, "start this session before you fork it")
+	run, err := f.NewRun(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.Append(parent, run.ID, "output", []byte("before"), "before"); err != nil {
+		t.Fatal(err)
+	}
+	// An event of another session also moves the cutoff, because sequences are global.
+	other, err := f.Append(f.ids["Solo"], "", "draft", []byte("{}"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fork, err := f.CreateFork(parent, "Fork of Parent", f.work.Workspace, f.work.ID, Preparation{})
+	if err != nil || fork.ForkSource != parent || fork.ForkCutoff != other.Seq || fork.ParentID != "" || fork.ProjectID != f.work.ID || fork.Title != "Fork of Parent" {
+		t.Fatal(fork, err)
+	}
+	if _, err = f.Append(parent, run.ID, "output", []byte("after"), "after"); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := f.Session(fork.ID)
+	if err != nil || stored.ForkSource != parent || stored.ForkCutoff != other.Seq || stored.Preparation == nil || stored.Preparation.State != "draft" {
+		t.Fatal(stored, err)
+	}
+	// A sub-session can be a source. Its fork is a top-level session.
+	reviewer := f.ids["Reviewer"]
+	if _, err = f.NewRun(reviewer); err != nil {
+		t.Fatal(err)
+	}
+	if sub, err := f.CreateFork(reviewer, "", f.work.Workspace, f.work.ID, Preparation{}); err != nil || sub.ParentID != "" || sub.ForkSource != reviewer {
+		t.Fatal(sub, err)
+	}
+	// A fork that has no terminal yet cannot be a source.
+	fails("a fork draft", fork.ID, "start this session before you fork it")
+	solo := f.ids["Solo"]
+	ended, err := f.NewRun(solo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended.Status, ended.Ended = "stopped", Now()
+	if err = f.SaveRun(ended); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.SetSessionArchived(solo, true, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	fails("an archived source", solo, "restore this session before you fork it")
+	// Sessions that are not forks have no source.
+	if plain, err := f.Session(parent); err != nil || plain.ForkSource != "" || plain.ForkCutoff != 0 {
+		t.Fatal(plain, err)
+	}
+}

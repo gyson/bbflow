@@ -58,7 +58,7 @@ codes.
 ### Protocol version
 
 This is an early development protocol. The server greeting and first request verify
-version `bbflow/55`. The protocol needs no WebSocket subprotocol header. Session
+version `bbflow/56`. The protocol needs no WebSocket subprotocol header. Session
 operations and health checks reject unsupported versions. Shutdown uses the verified
 server's advertised version, so `server restart` can replace a server after a session
 protocol change. This requires the same greeting and shutdown envelope.
@@ -85,7 +85,7 @@ The server immediately sends a greeting:
 {
   "type": "server",
   "server": {
-    "protocol": "bbflow/55",
+    "protocol": "bbflow/56",
     "instance": "random-instance-id",
     "pid": 12345,
     "dataDir": "/Users/example/.bbflow",
@@ -124,7 +124,7 @@ seconds:
 {
   "type": "request",
   "request": {
-    "protocol": "bbflow/55",
+    "protocol": "bbflow/56",
     "operation": "session-list",
     "groups": [""],
     "limit": 10
@@ -239,6 +239,7 @@ replies.
 | Operation | Additional request fields | Reply |
 | --- | --- | --- |
 | `project-draft` | `project` ID, or `parent` session ID for a sub-session draft | `result`, a new independent draft with saved defaults and `status`. Starts no process. See [New sessions](#new-sessions). |
+| `session-fork` | `session` ID, the source | `result`, a new draft that is a fork of the source, with `forkSource`, `forkCutoff`, saved defaults, and `status`. Starts no process and writes no files. See [Forks](#forks). |
 | `session-config` | `session`, optional `preparation` plus `name` | `result`, session with its derived [`status`](#session-status). Configuration saves require the current revision. |
 | `session-start` | `session`, preparation `revision`, optional `message` (a draft revision), terminal `size` | `session`, then terminal stream. Claims launch once. With `message`, the startup command passes that draft to the agent as its [first message](#first-message). Before `session`, a `status` of `running` comes every 5 seconds while the server fetches the base and creates the worktree. |
 | `session-resume` | `session` ID, `size`, and optional `run` (an earlier run of the session) | `session`, then a terminal stream or recorded history. With `run`, the recorded history of that run. |
@@ -249,7 +250,7 @@ replies.
 | `session-pin` | `session` ID, `pinned` boolean (true to pin, false to unpin) | `result`, containing `pinned`. See [Session pins](#session-pins). |
 | `worktree-remove` | `session` | `result`, containing `removed`. Preserves branch and history. |
 | `session-terminals` | `session` ID | `result`, containing the terminals of the session in start order. Each has `number`, `run`, `tool`, an optional `toolId`, `status`, `started`, and `ended`. |
-| `session-handoff` | `session` ID | `result`, containing the handoff `folder`, `prompt`, and `available` (true when the folder has its README). Writes no files and starts no process. |
+| `session-handoff` | `session` ID | `result`, containing the handoff `folder`, `prompt`, and `available` (true when the folder has its README, and for the draft of a fork). Writes no files and starts no process. |
 | `session-continue` | `session`, `latestRun` (the latest run ID that the view saw), `tool` (a tool ID, or empty for Shell), optional `model`, `effort`, and `permission`, terminal `size` | `session`, then a terminal stream. Writes the handoff folder and starts one new terminal. |
 
 ### History operations
@@ -326,6 +327,28 @@ New sessions start with project-draft, session-config, then session-start.
 - A sub-session draft without a worktree starts in the current workspace of its parent.
   Its start fails until the first terminal of the parent started.
 - The parent of a sub-session does not change.
+
+### Forks
+
+`session-fork` makes the draft of a fork of a session, its source. The client then
+configures and starts the draft as each other draft, with `session-config` and
+`session-start`. See [Session forks](SPEC.md#session-forks) for the rules of the UI.
+
+- The draft is a top-level session in the project of the source. Its `forkSource` is the
+  ID of the source. Its `forkCutoff` is the sequence of the latest event of the archive
+  at the request. Neither value changes. A session that is not a fork has an empty
+  `forkSource` and the `forkCutoff` 0. Session summaries of `session-list` do not have
+  these fields.
+- The fork inherits the events of the source with a sequence up to the cutoff. The
+  server copies no events.
+- The request fails for a missing session, a session without a terminal, an archived
+  session, and a session without a saved project. It then creates no draft.
+- A draft without a worktree starts in the current workspace of the source. Its start
+  fails when that folder no longer exists.
+- `session-start` of the draft writes the [handoff folder](#handoff-folder) before the
+  process starts. The start event of the run records `handoff`, without `continues`.
+- Each request creates a new draft. Do not send it again only because a response was
+  lost.
 
 The server resolves its `$SHELL` from PATH or an absolute path. If `$SHELL` is unset, it
 uses `/bin/sh`. It rejects relative shell paths. It starts the shell with `-i`, using
@@ -1045,6 +1068,12 @@ prompt that points to it, without side effects. Its `available` field is true wh
 folder has its `README.md`. Clients use it to show the prompt again after the new
 terminal started.
 
+The folder of a [fork](#forks) also has `inherited/<session-id>/` for each session that
+the fork inherits, with `messages.md` and `terminals/<number>-<run-id>.txt` up to the
+cutoff. The server writes the folder at the start of the fork draft and at each
+`session-continue` of the fork. For the draft of a fork, `available` is true before the
+folder exists, and the prompt names the source and the fork.
+
 ### session-terminals
 
 `session-terminals` lists every run of a session as one terminal. `number` counts from 1
@@ -1471,13 +1500,13 @@ const socket = new WebSocket(`ws://${location.host}/ws`);
 socket.onmessage = event => {
   const message = JSON.parse(event.data);
   if (message.type === "server") {
-    if (message.server.protocol !== "bbflow/55") {
+    if (message.server.protocol !== "bbflow/56") {
       socket.close();
       throw new Error("Unsupported bbflow protocol");
     }
     socket.send(JSON.stringify({
       type: "request",
-      request: { protocol: "bbflow/55", operation: "session-list", groups: [""], limit: 10 }
+      request: { protocol: "bbflow/56", operation: "session-list", groups: [""], limit: 10 }
     }));
   } else {
     console.log(message);
@@ -1663,6 +1692,11 @@ versions.
   new. SQLite format 28 removes the Code Mode value from each tool and each
   preparation, and it gives each built-in tool `argument` and each Custom tool
   `manual`.
+- Protocol 56 adds `session-fork`, which makes the draft of a [fork](#forks) of a
+  session. Each session of `project-draft`, `session-fork`, and `session-config` gets
+  `forkSource` and `forkCutoff`. `session-handoff` is available for the draft of a
+  fork, and the handoff folder of a fork has the inherited history. SQLite format 29
+  adds `sessions.fork_source` and `sessions.fork_cutoff`.
 
 ## Source files
 

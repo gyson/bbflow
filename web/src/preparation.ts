@@ -12,11 +12,14 @@ export class PreparationEditor {
   private readonly tool = element('launch-tool', HTMLSelectElement);
   private readonly worktree = element('launch-worktree', HTMLInputElement);
   private readonly worktreeOption = element('launch-worktree-option', HTMLElement);
-  // A sub-session draft chooses the workspace of its parent or a new worktree. Both
-  // choices set the worktree checkbox, which the save reads.
+  // A sub-session draft chooses the workspace of its parent or a new worktree. The draft
+  // of a fork chooses the workspace of its source or a new worktree. Both choices set
+  // the worktree checkbox, which the save reads.
   private readonly place = element('launch-place', HTMLElement);
   private readonly placeTitle = element('launch-place-title', HTMLElement);
   private readonly placeParent = element('launch-place-parent', HTMLInputElement);
+  private readonly placeParentLabel = element('launch-place-parent-label', HTMLElement);
+  private readonly placeHelp = element('launch-place-help', HTMLElement);
   private readonly placeWorktree = element('launch-place-worktree', HTMLInputElement);
   private readonly parentPath = element('launch-parent-path', HTMLElement);
   private readonly base = element('launch-base', HTMLInputElement);
@@ -142,9 +145,12 @@ export class PreparationEditor {
     await this.flush();
     const server = this.host.server(); if (turn !== this.turns || !server || !session.preparation) return;
     const sub = !!session.parentId;
+    // The session whose workspace the draft can use: the parent of a sub-session, or the
+    // source of a fork.
+    const origin = session.parentId || session.forkSource;
     const [settings, parent] = await Promise.all([
       call(server, { operation: 'settings-get' }),
-      sub ? call(server, { operation: 'session-config', session: session.parentId! }) : undefined,
+      origin ? call(server, { operation: 'session-config', session: origin }) : undefined,
     ]);
     if (turn !== this.turns) return;
     this.session = session; this.edits = this.saved = 0;
@@ -175,9 +181,13 @@ export class PreparationEditor {
       this.changed();
     };
     this.worktree.checked = p.worktree;
-    // A sub-session has the two workspace choices in place of the worktree checkbox.
-    this.worktreeOption.hidden = sub;
-    this.place.hidden = this.placeTitle.hidden = !sub;
+    // A sub-session and a fork have the two workspace choices in place of the worktree
+    // checkbox.
+    this.worktreeOption.hidden = !!origin;
+    this.place.hidden = this.placeTitle.hidden = !origin;
+    const shared = sub ? 'parent' : 'source';
+    this.placeParentLabel.textContent = sub ? 'Parent workspace' : 'Source workspace';
+    this.placeHelp.textContent = `In the ${shared} workspace, both sessions change the same files.`;
     this.placeParent.checked = !p.worktree;
     this.placeWorktree.checked = p.worktree;
     this.parentReady = true;

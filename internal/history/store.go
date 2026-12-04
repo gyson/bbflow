@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	sessionColumns = "id,title,auto_title,workspace,created,COALESCE(project_id,''),archived,COALESCE(parent_id,''),pinned_at IS NOT NULL"
+	sessionColumns = "id,title,auto_title,workspace,created,COALESCE(project_id,''),archived,COALESCE(parent_id,''),pinned_at IS NOT NULL,COALESCE(fork_source,''),fork_cutoff"
 	runColumns     = "id,session_id,status,started,ended,pid,detail"
 	eventColumns   = "seq,session_id,run_id,kind,data,text,created"
 )
@@ -29,11 +29,18 @@ var ErrRunNotFound = errors.New("terminal not found in this session")
 // from before format 10. Use DisplayTitle to show. ParentID is the top-level session of
 // a sub-session, or empty for a top-level session. Pinned is true for a pinned top-level
 // session.
+//
+// ForkSource is the source session of a fork, or empty. A fork inherits the history of
+// its source up to the event sequence ForkCutoff. The history stays in the source. The
+// cutoff never changes, so later events of the source are not part of the fork. The
+// source can be a fork too. A session list does not read these two fields.
 type Session struct {
 	Archived    bool         `json:"archived"`
 	Pinned      bool         `json:"pinned"`
 	ProjectID   string       `json:"projectId"`
 	ParentID    string       `json:"parentId"`
+	ForkSource  string       `json:"forkSource"`
+	ForkCutoff  int64        `json:"forkCutoff"`
 	ID          string       `json:"id"`
 	Title       string       `json:"title"`
 	AutoTitle   string       `json:"autoTitle"`
@@ -183,7 +190,7 @@ type scanner interface{ Scan(...any) error }
 
 func scanSession(row scanner) (Session, error) {
 	var s Session
-	err := row.Scan(&s.ID, &s.Title, &s.AutoTitle, &s.Workspace, &s.Created, &s.ProjectID, &s.Archived, &s.ParentID, &s.Pinned)
+	err := row.Scan(&s.ID, &s.Title, &s.AutoTitle, &s.Workspace, &s.Created, &s.ProjectID, &s.Archived, &s.ParentID, &s.Pinned, &s.ForkSource, &s.ForkCutoff)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrNotFound
 	}

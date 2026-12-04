@@ -116,18 +116,23 @@ type SentDraft struct {
 
 // SentDrafts returns up to limit pending draft revisions older than revision before,
 // newest first. A before value of zero starts at the latest revision. More reports
-// that older pending revisions exist.
-func (s *Store) SentDrafts(sid string, before int64, limit int) (sent []SentDraft, more bool, err error) {
+// that older pending revisions exist. through is the last event sequence that the read
+// uses, or zero for no bound. A fork reads the drafts of its source through its cutoff.
+// A later draft revision then does not count, also not as Next.
+func (s *Store) SentDrafts(sid string, before, through int64, limit int) (sent []SentDraft, more bool, err error) {
 	if before <= 0 {
 		before = math.MaxInt64
 	}
+	if through <= 0 {
+		through = math.MaxInt64
+	}
 	// The store uses one connection. Read the first next revision before the scan.
 	var next []byte
-	err = s.db.QueryRow("SELECT data FROM events WHERE session_id=? AND kind='draft' AND seq>=? ORDER BY seq LIMIT 1", sid, before).Scan(&next)
+	err = s.db.QueryRow("SELECT data FROM events WHERE session_id=? AND kind='draft' AND seq>=? AND seq<=? ORDER BY seq LIMIT 1", sid, before, through).Scan(&next)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, false, err
 	}
-	rows, err := s.db.Query("SELECT seq,created,data FROM events WHERE session_id=? AND kind='draft' AND seq<? ORDER BY seq DESC", sid, before)
+	rows, err := s.db.Query("SELECT seq,created,data FROM events WHERE session_id=? AND kind='draft' AND seq<? AND seq<=? ORDER BY seq DESC", sid, before, through)
 	if err != nil {
 		return nil, false, err
 	}

@@ -62,8 +62,8 @@ INSERT INTO worktrees VALUES('saved','/missing/worktree','/missing/repo','main',
 		// From format 22, a preparation has a permission mode.
 		execSQL(t, db, "UPDATE preparations SET data=json_set(data,'$.permission','')")
 	}
-	if version >= 24 {
-		// From format 24, a preparation has Code Mode.
+	if version >= 24 && version < 28 {
+		// From format 24 to format 27, a preparation has Code Mode.
 		execSQL(t, db, "UPDATE preparations SET data=json_set(data,'$.codeMode',json('false'))")
 	}
 	return path, db
@@ -347,7 +347,7 @@ func inferredType(command string) string {
 }
 
 func TestMigrationsPreserveReleasedArchives(t *testing.T) {
-	for _, version := range []int{3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27} {
+	for _, version := range []int{3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) {
 			path, db := oldDatabase(t, version)
 			before := snapshotDatabase(t, db)
@@ -405,6 +405,9 @@ func TestMigrationsPreserveReleasedArchives(t *testing.T) {
 			}
 			if session.ParentID != "" {
 				t.Fatal("assigned an invented parent", session)
+			}
+			if session.ForkSource != "" || session.ForkCutoff != 0 {
+				t.Fatal("made an old session a fork", session)
 			}
 			if session.Pinned || sqlRows(t, store.db, "SELECT count(*) FROM sessions WHERE pinned_at IS NOT NULL")[0][0] != int64(0) {
 				t.Fatal("pinned an old session", session)
@@ -872,6 +875,54 @@ func TestFirstMessageUpgrade(t *testing.T) {
 	}
 }
 
+// A column that migration 29 adds exists, so the migration fails after its first
+// statement. The upgrade rolls back and keeps format 28 without the fork source.
+func TestForkUpgradeRollsBack(t *testing.T) {
+	path, db := oldDatabase(t, 28)
+	execSQL(t, db, "ALTER TABLE sessions ADD COLUMN fork_cutoff TEXT")
+	before := snapshotDatabase(t, db)
+	db.Close()
+	if store, err := Open(path); err == nil {
+		store.Close()
+		t.Fatal("accepted a blocked fork upgrade")
+	} else if !strings.Contains(err.Error(), "apply history migration 29") {
+		t.Fatal(err)
+	}
+	assertSnapshot(t, rawDatabase(t, path), before, true)
+}
+
+// Migration 29 adds the fork source and the fork cutoff to each session. An old session
+// is not a fork. After the upgrade, a session can be forked, and the fork keeps its
+// source and its cutoff when the archive opens again.
+func TestForkUpgrade(t *testing.T) {
+	path, db := oldDatabase(t, 28)
+	execSQL(t, db, "UPDATE sessions SET archived=0 WHERE id='saved'")
+	db.Close()
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := sqlRows(t, store.db, "SELECT count(*) FROM sessions WHERE fork_source IS NOT NULL OR fork_cutoff<>0"); got[0][0] != int64(0) {
+		t.Fatal("made old sessions forks", got)
+	}
+	latest, err := store.LastEvent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fork, err := store.CreateFork("saved", "Fork", "/missing/workspace", "project", Preparation{})
+	if err != nil || fork.ForkSource != "saved" || fork.ForkCutoff != latest || latest == 0 {
+		t.Fatal("cannot fork an old session after the upgrade", fork, latest, err)
+	}
+	store.Close()
+	if store, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if stored, err := store.Session(fork.ID); err != nil || stored.ForkSource != "saved" || stored.ForkCutoff != latest {
+		t.Fatal("lost the fork after a second open", stored, err)
+	}
+}
+
 // A name that migration 25 needs is in use, so the migration fails. The upgrade rolls
 // back and keeps format 24 with its output index.
 func TestRowLogUpgradeRollsBack(t *testing.T) {
@@ -1286,7 +1337,7 @@ func TestUnsupportedDatabasesRemainUnchanged(t *testing.T) {
 }
 
 func TestConcurrentUpgrade(t *testing.T) {
-	for _, version := range []int{3, 6, 7, 8, 9, 11, 12, 17, 18, 19, 20, 21, 23, 24, 26, 27} {
+	for _, version := range []int{3, 6, 7, 8, 9, 11, 12, 17, 18, 19, 20, 21, 23, 24, 26, 27, 28} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) { concurrentUpgrade(t, version) })
 	}
 }

@@ -296,6 +296,9 @@ func (s *Server) answer(ctx context.Context, c call, request *protocol.Request) 
 	case "project-draft":
 		result, err := s.prepareProject(ctx, request.Project, request.Parent)
 		c.reply(s.sessionDetail(result), err)
+	case "session-fork":
+		result, err := s.forkSession(ctx, request.Session)
+		c.reply(s.sessionDetail(result), err)
 	case "session-config":
 		if request.Preparation == nil {
 			result, err := s.store.Session(request.Session)

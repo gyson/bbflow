@@ -47,12 +47,18 @@ func (s *Server) loadScreen(id, runID string) (*terminal.View, error) {
 		saved.View.TrimHistory()
 		return saved.View, nil
 	}
-	// The server emulates interrupted recordings and recordings without a final cache. It
-	// sends no historical query replies or input to a process or client.
+	return s.replayScreen(id, runID, math.MaxInt64)
+}
+
+// replayScreen returns the view of one run after its events through an event sequence.
+// The server emulates interrupted recordings, recordings without a final cache, and the
+// terminals that a fork inherits only in part. It sends no historical query replies or
+// input to a process or client.
+func (s *Server) replayScreen(id, runID string, through int64) (*terminal.View, error) {
 	state := terminal.New(protocol.Size{Cols: 80, Rows: 24})
 	var after int64
 	for {
-		events, err := s.store.TerminalPage(id, runID, after, math.MaxInt64)
+		events, err := s.store.TerminalPage(id, runID, after, through)
 		if err != nil {
 			return nil, err
 		}

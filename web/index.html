@@ -86,9 +86,9 @@
           <fieldset id="launch-workspace" class="launch-box">
             <legend><label id="launch-worktree-option" class="checkbox"><input id="launch-worktree" type="checkbox">Use worktree</label><span id="launch-place-title" class="launch-box-title" hidden>Workspace</span></legend>
             <div id="launch-place" class="place-group" role="radiogroup" aria-labelledby="launch-place-title" hidden>
-              <label class="place"><input id="launch-place-parent" type="radio" name="launch-place"><span class="place-text"><strong>Parent workspace</strong><small id="launch-parent-path"></small></span></label>
+              <label class="place"><input id="launch-place-parent" type="radio" name="launch-place"><span class="place-text"><strong id="launch-place-parent-label">Parent workspace</strong><small id="launch-parent-path"></small></span></label>
               <label class="place"><input id="launch-place-worktree" type="radio" name="launch-place"><span class="place-text"><strong>New worktree</strong></span></label>
-              <p class="form-help place-help">In the parent workspace, both sessions change the same files.</p>
+              <p id="launch-place-help" class="form-help place-help">In the parent workspace, both sessions change the same files.</p>
             </div>
             <div id="worktree-options" class="worktree-fields" hidden>
               <label>Starting branch or commit<input id="launch-base" placeholder="HEAD" maxlength="250"></label>
