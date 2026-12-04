@@ -54,7 +54,7 @@ findings that are correct. Decline the others with a reason.
 7. Read the published PR title and body. Compare them with the full diff against the
    target branch in every round, including rounds with no new commits. Correct stale
    text. If you have a commit to push, publish the corrected text first. Follow the
-   rules for reviewable pull requests in `AGENTS.md`.
+   rules for pull requests in `docs/DEVELOPMENT.md`.
 8. Write the round comment in a file. Use the ID of the local head commit.
 9. If you made a commit, push it. Confirm that the remote head is equal to
    `git rev-parse HEAD`. GitHub can show the earlier head for some seconds. If the heads
