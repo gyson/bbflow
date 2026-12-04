@@ -83,7 +83,7 @@ func TestSessionStatusHasFourValues(t *testing.T) {
 	check("a starting terminal", "running")
 	run := recordRun(t, s, session.ID, map[string]any{}, "output\r\n", "running", false)
 	check("a terminal with recent output", "running")
-	live.activity.output = now.Add(-idleAfter)
+	live.activity.output = now.Add(-IdleAfter)
 	check("a terminal without recent output", "idle")
 	live.ended = true
 	check("a terminal after its process ended", "ended")
@@ -218,12 +218,12 @@ func TestChangeThatIsChangedBackIsQuiet(t *testing.T) {
 		}
 	}
 	// lasts checks that a burst that counts gives the time of its latest change. The
-	// session is running until idleAfter after that change.
+	// session is running until IdleAfter after that change.
 	lasts := func(reason string, change time.Time) {
 		t.Helper()
-		before, after := r.status(change.Add(idleAfter-time.Millisecond)), r.status(change.Add(idleAfter))
+		before, after := r.status(change.Add(IdleAfter-time.Millisecond)), r.status(change.Add(IdleAfter))
 		if before != "running" || after != "idle" {
-			t.Fatalf("%s: status %s before and %s at %v after the latest change, expected running and idle", reason, before, after, idleAfter)
+			t.Fatalf("%s: status %s before and %s at %v after the latest change, expected running and idle", reason, before, after, IdleAfter)
 		}
 	}
 	// The frames that Claude Code 2.1.332 wrote in a session with 173 columns.
@@ -548,7 +548,7 @@ func TestLiveStatusesOmitEndedTerminals(t *testing.T) {
 	now := time.Now()
 	s := &Server{sessions: map[string]*runningSession{
 		"running": {id: "running", activity: activity{output: now}},
-		"idle":    {id: "idle", activity: activity{output: now.Add(-idleAfter)}},
+		"idle":    {id: "idle", activity: activity{output: now.Add(-IdleAfter)}},
 		"ended":   {id: "ended", activity: activity{output: now}, ended: true},
 	}}
 	got := s.liveStatuses(now)

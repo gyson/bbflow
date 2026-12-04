@@ -19,12 +19,14 @@ const (
 	// screen back as it was is quiet when the screen then stays the same for this time,
 	// as a notice that an agent CLI shows and erases.
 	settleTime = time.Second
-	// A live terminal without application output for this time is idle. Some agent CLIs
-	// write no output for several seconds while they work.
-	idleAfter = 10 * time.Second
 	// A status watch finds a change in this time.
 	watchInterval = 200 * time.Millisecond
 )
+
+// IdleAfter is the time without application output after which a live terminal is idle.
+// Some agent CLIs write no output for several seconds while they work. The tests of the
+// CLI shorten it.
+var IdleAfter = 10 * time.Second
 
 // activity derives running or idle from the output times of a live terminal. It is not
 // durable. Only output that changes what a view shows, and does not change it back,
@@ -58,7 +60,7 @@ type burst struct {
 }
 
 func (a *activity) status(now time.Time) string {
-	if now.Sub(a.output) < idleAfter {
+	if now.Sub(a.output) < IdleAfter {
 		return "running"
 	}
 	return "idle"
