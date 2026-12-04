@@ -1487,8 +1487,9 @@ There is no global New session button. A draft has the layout of a live session 
 its terminal:
 
 - The message editor is at the bottom, with the place and the size that it has in a
-  live session. Its button is **Start session**. Command+Enter or Ctrl+Enter in the
-  editor also starts the session.
+  live session, also after the user changed its height with the divider. Its button is
+  **Start session**. Command+Enter or Ctrl+Enter in the editor also starts the session,
+  and the description of the text for a screen reader says so.
 - The tool box and the workspace box are directly above the editor. See
   [Preparation](#preparation). The space above the boxes is empty.
 - The name of the draft is a field in the toolbar, in the place of the session title.
@@ -2205,7 +2206,8 @@ session**. The settings save it as `firstMessage`.
 | **Keep in the message editor** | `manual` | It starts the session without the message. The message stays in the editor, and the user sends it with **Send**. |
 
 A Custom tool and Shell have no such field. bbflow does not know the prompt argument of
-a custom command, so their message always stays in the editor. bbflow never sends the
+a custom command, so their message always stays in the editor. The choice applies also
+to a built-in tool that is off, which an earlier draft can keep. bbflow never sends the
 message by itself after the start, because it has no signal that an agent is ready for
 input. A startup question of the agent, such as trust in a folder, could take the
 message.
@@ -2242,8 +2244,12 @@ The archive records this start as a send of the message editor:
 
 - The start names the draft revision that the view shows. The server starts the session
   only when that revision is the latest draft, has text or a file, is not pending, and
-  has no terminal control character. A failed check keeps the draft, and the form shows
-  the error.
+  has no terminal control character. These are the characters that **Send** refuses:
+  the C0 controls except the tab and the line breaks, the delete character, and the C1
+  controls. A failed check keeps the draft, and the form shows the error.
+- The text of the editor is off from the click, as during a send. A draft that another
+  view saves in that time does not replace the message of the start. A send from
+  another view stops the start.
 - After the terminal starts and before the command goes to the PTY, the server saves
   the draft as pending. After the PTY accepts the command, the server saves the clear
   draft. The message is then a confirmed entry of the
@@ -2252,8 +2258,11 @@ The archive records this start as a send of the message editor:
   title.
 - A failed write of the command leaves the draft pending, because the delivery is not
   known.
-- During the start, the text of the editor is off, and the editor shows **Starting the
-  session with this message…**.
+- Another view can save a later draft after the server accepted the start, for example
+  during the checkout of a worktree. The agent still gets the message of the start. The
+  pending revision follows that later draft, and no save can come between them. After
+  the draft clears, the server saves the later draft again, so the editor keeps it.
+- During the start, the editor shows **Starting the session with this message…**.
 - The server removes the message file when the terminal ends. At its start, the server
   removes all message files, because no terminal runs then.
 
@@ -2275,6 +2284,10 @@ the handoff prompt after the agent is ready.
   128 KiB for one argument.
 - The agent reads the message as typed input. A message that starts with `/` is thus a
   command of the agent, as with **Send**.
+- The message is an argument of the agent process. The file keeps it out of the typed
+  command and out of the history of the shell. A program that lists the processes of
+  the computer with their arguments, such as `ps`, can still show the message while the
+  agent runs. To avoid this, select **Keep in the message editor** for the tool.
 - The prompt arguments come from the help text of Claude Code 2.1.336, Codex 0.172.0,
   and Antigravity 1.5.24. A later CLI version can change them. bbflow cannot detect
   that a CLI ignored or rejected the message.
@@ -6013,7 +6026,20 @@ verifies these points:
   message files at a server start
 
 Server fixtures verify that a start with a message fails for Shell and for a tool that
-keeps the message in the editor, and that the draft stays. Web fixtures verify the
+keeps the message in the editor, and that the draft stays. A message with an escape
+character, a delete character, or a C1 control character also fails before the launch
+claim. A fixture saves a draft from a second view after the server accepted the start.
+The stand-in program then gets the message of the start, the sent messages have it as
+confirmed, and the latest draft is the draft of the second view. A store fixture
+verifies that a save after the latest draft fails when the draft has a later revision.
+
+Web fixtures of the message editor verify a start. The button and the description of
+the text name the start on a draft. The text is off from the click, and a draft of
+another view during the save does not replace the message. The start passes the saved
+revision of the message. A send from another view during the save stops the start. For
+a tool that keeps the message, the start names no message, and the message stays. A
+fixture of the draft form verifies that the choice of a tool that is off applies, and
+the default for a tool that Settings removed. Web fixtures verify the
 field of the tool editor, that a custom tool has none, the saved value, and an edit of
 the choice that keeps the latest values of the other fields.
 
@@ -6033,6 +6059,9 @@ pixels, verified the layout of a draft:
 - The message editor of a draft had the same position and size before and after a
   start, 1068 by 240 pixels on the desktop. Its button read **Start session**, then
   **Send**.
+- After the divider of a session made the editor 360 pixels high, the editor of a draft
+  in the same view had 360 pixels, before and after its start. The description of the
+  text named the start on the draft and the send after the start.
 - The tool box and the workspace box were side by side above the editor on the desktop,
   and their borders and fields were at the same height. They were one column on the
   phone, without horizontal scroll of the page.

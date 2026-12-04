@@ -961,13 +961,17 @@ agent. See [Message at the start](SPEC.md#message-at-the-start) for the command 
 
 - `message` must be the latest draft revision of the session. The draft must have text
   or a file, and it must not be pending. A message with a terminal control character
-  fails.
+  fails: a C0 control except the tab and the line breaks, the delete character, or a C1
+  control.
 - The tool of the draft must be a built-in tool whose firstMessage is `argument`. A
   Custom tool and Shell take no `message`.
 - A rejected `message` keeps the draft, and the session does not start.
 - After the run starts, the server saves the draft as pending. After the PTY accepts
   the command, the server saves the clear draft. `composer-watch` pushes both drafts,
   and `composer-sent` lists the message as a confirmed send of that terminal.
+- If another view saved a later draft after the server accepted the start, the pending
+  draft follows it. After the clear draft, the server saves that later draft again, and
+  `composer-watch` pushes it.
 - Without `message`, the start sends nothing. The client then keeps the message in the
   editor, and the user sends it as terminal input.
 

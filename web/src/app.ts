@@ -1396,7 +1396,8 @@ async function showSession(session: SessionView, open: number, launch?: Launch, 
   $('status').textContent = 'Connecting';
   history.replaceState(null, '', sessionURL(session.id ?? ''));
   $('terminal-pane').hidden = preparing;
-  sessionSplit.setEnabled(false);
+  // A draft has no divider. Its editor keeps the height of a live session.
+  sessionSplit.setEnabled(false, true);
   if (preparing && session.id) {
     $('status').textContent = session.archived ? 'Draft · Archived' : 'Draft';
     await preparation.open({ ...session, archived: !!session.archived, pinned: !!session.pinned, id: session.id, projectId: session.projectId ?? '' });

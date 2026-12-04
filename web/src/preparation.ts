@@ -26,8 +26,10 @@ export class PreparationEditor {
   private readonly error = element('launch-error', HTMLElement);
   private readonly command = element('launch-command', HTMLElement);
   private readonly models: ModelPicker;
-  // The tools of Settings when the draft opened.
+  // The tools of Settings that are on, when the draft opened.
   private tools: Tool[] = [];
+  // All tools of Settings then, also a tool that is off. A draft keeps such a tool.
+  private settingsTools: Tool[] = [];
   private session: PreparedSession | null = null;
   private edits = 0;
   private saved = 0;
@@ -96,12 +98,13 @@ export class PreparationEditor {
   get startLabel(): string { return this.archived ? 'Restore before starting' : 'Start session'; }
 
   // What the start does with the message of the editor. Settings has this choice for
-  // each built-in tool: pass it in the startup command, or keep it in the editor. A tool
-  // that Settings removed has the default of its type. A custom tool and Shell have no
+  // each built-in tool: pass it in the startup command, or keep it in the editor. The
+  // choice applies also to a tool that is off, which a draft can keep. A tool that
+  // Settings removed has the default of its type. A custom tool and Shell have no
   // prompt argument, so their message stays in the editor.
   get delivery(): 'argument' | 'manual' {
     if (!this.tool.value) return 'manual';
-    const tool = this.selectedTool();
+    const tool = this.settingsTools.find(tool => tool.id === this.tool.value);
     return tool ? tool.firstMessage : typed(this.session?.preparation?.toolType ?? '') ? 'argument' : 'manual';
   }
 
@@ -163,6 +166,7 @@ export class PreparationEditor {
     }
     this.tool.value = p.toolId;
     this.tools = tools;
+    this.settingsTools = settings.tools;
     this.models.set(p.toolType, p.model, p.effort, p.permission);
     // A newly selected tool brings its default model, effort, and permission mode.
     this.tool.onchange = () => {

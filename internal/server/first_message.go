@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"bbflow/internal/history"
@@ -64,7 +65,11 @@ func (s *Server) firstMessage(session history.Session, revision int64) (*firstMe
 	case strings.TrimSpace(state.Draft.Text) == "" && len(state.Attachments) == 0:
 		return nil, errors.New("the message is empty")
 	}
-	if strings.ContainsFunc(state.Draft.Text, func(r rune) bool { return r < 0x20 && r != '\n' && r != '\r' && r != '\t' || r == 0x7f }) {
+	// The message editor refuses the same characters before a send: the C0 controls
+	// except the tab and the line breaks, the delete character, and the C1 controls.
+	if strings.ContainsFunc(state.Draft.Text, func(r rune) bool {
+		return r < 0x20 && r != '\n' && r != '\r' && r != '\t' || r >= 0x7f && r <= 0x9f
+	}) {
 		return nil, errors.New("the message has a terminal control character")
 	}
 	paths := make([]string, len(state.Attachments))
@@ -88,6 +93,11 @@ func (s *Server) firstMessage(session history.Session, revision int64) (*firstMe
 // and the message can give the session its title. The pending revision is saved after
 // the run starts, so the message belongs to this terminal. A failed write leaves the
 // draft pending, because the delivery is then not known.
+//
+// A view can save a later draft after the start named its revision, for example during
+// the checkout of a worktree. The start still passes the message that it named. The
+// pending revision follows that later draft, and no save can come between them. After
+// the draft clears, the server saves the later draft again, so the editor keeps it.
 func (s *Server) sendAtStart(run *agent.Launch, kind, command string, first *firstMessage) error {
 	if err := s.writeFirstMessage(first); err != nil {
 		return fmt.Errorf("write the first message: %w", err)
@@ -99,31 +109,52 @@ func (s *Server) sendAtStart(run *agent.Launch, kind, command string, first *fir
 	run.Command = withMessage
 	sid := first.session
 	var pending int64
+	var later *protocol.Draft
 	run.Before = func() error {
-		latest, err := s.store.LatestDraft(sid)
-		if err != nil {
-			return err
+		// Each new attempt follows a save of another view. Such saves are rare, so a few
+		// attempts are enough.
+		for attempt := 0; ; attempt++ {
+			latest, err := s.composer(sid, nil)
+			if err != nil {
+				return err
+			}
+			if latest.Draft.Pending {
+				return history.ErrDraftSent
+			}
+			draft := first.draft
+			draft.Revision, draft.Pending = latest.Draft.Revision, true
+			state, err := s.saveComposer(sid, &draft, s.store.SaveLatestDraft)
+			if errors.Is(err, history.ErrDraftChanged) && attempt < 10 {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			pending, later = state.Draft.Revision, nil
+			if latest.Draft.Revision != first.draft.Revision && (latest.Draft.Text != first.draft.Text || !slices.Equal(latest.Draft.Attachments, first.draft.Attachments)) {
+				later = &latest.Draft
+			}
+			return nil
 		}
-		// A view can save a draft during the checkout. The message of the start wins, and
-		// the other revision stays in the archive.
-		draft := first.draft
-		draft.Revision, draft.Pending = latest.Seq, true
-		state, err := s.composer(sid, &draft)
-		if err == nil && state.Rejected {
-			err = history.ErrDraftSent
-		}
-		pending = state.Draft.Revision
-		return err
 	}
 	run.After = func(err error) {
 		if err != nil {
 			return
 		}
-		if _, err = s.composer(sid, &protocol.Draft{Revision: pending, Attachments: []int64{}}); err != nil {
+		cleared, err := s.composer(sid, &protocol.Draft{Revision: pending, Attachments: []int64{}})
+		if err != nil {
 			log.Printf("session %s: clear the draft after the first message: %v", sid, err)
 			return
 		}
 		s.titleAfterStart(sid, pending, first.draft.Text)
+		if later == nil {
+			return
+		}
+		draft := *later
+		draft.Revision = cleared.Draft.Revision
+		if _, err = s.composer(sid, &draft); err != nil {
+			log.Printf("session %s: keep the later draft after the first message: %v", sid, err)
+		}
 	}
 	return nil
 }

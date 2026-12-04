@@ -608,3 +608,30 @@ func TestToolFirstMessage(t *testing.T) {
 		t.Fatal("accepted an unknown choice")
 	}
 }
+
+// SaveLatestDraft saves only after the latest draft. A save of another view between the
+// read of the base and this save stores nothing.
+func TestSaveLatestDraft(t *testing.T) {
+	store := testStore(t)
+	session, err := store.CreateSession("Draft session", t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := store.SaveLatestDraft(session.ID, 0, []byte(`{"text":"one"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := store.SaveDraft(session.ID, first, []byte(`{"text":"two"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = store.SaveLatestDraft(session.ID, first, []byte(`{"text":"three"}`)); !errors.Is(err, ErrDraftChanged) {
+		t.Fatalf("a save after an older draft: %v", err)
+	}
+	if latest, err := store.LatestDraft(session.ID); err != nil || latest.Seq != second {
+		t.Fatalf("the rejected save stored a draft: %+v, %v", latest, err)
+	}
+	if third, err := store.SaveLatestDraft(session.ID, second, []byte(`{"text":"three"}`)); err != nil || third <= second {
+		t.Fatalf("a save after the latest draft: %d, %v", third, err)
+	}
+}

@@ -70,6 +70,8 @@ interface Host {
 export class Composer {
   private readonly panel = element('composer', HTMLElement);
   private readonly text = element('composer-text', HTMLTextAreaElement);
+  // The description of the text for a screen reader. It names the action of the shortcut.
+  private readonly help = element('composer-help', HTMLElement);
   private readonly status = element('composer-status', HTMLElement);
   private readonly files = element('composer-files', HTMLElement);
   private readonly picker = element('composer-picker', HTMLInputElement);
@@ -93,9 +95,11 @@ export class Composer {
   private sending = false;
   private syncLost = false;
   // starting tells that a start passes the message in the startup command. The text is
-  // off, as during a send. The server records this send, and the draft watch brings the
-  // pending draft and then the clear draft.
+  // off, as during a send. launching tells that the start request went out. The server
+  // then records the send, and the draft watch brings its pending draft and then the
+  // clear draft.
   private starting = false;
+  private launching = false;
 
   constructor(private readonly host: Host) {
     this.text.oninput = () => this.edited();
@@ -156,6 +160,7 @@ export class Composer {
     if (draft) this.submit.disabled = unavailable || !draft.ready || this.state.draft.pending;
     else this.submit.disabled = unavailable || !active || this.state.draft.pending || (!this.text.value.trim() && !this.state.attachments.length);
     this.submitLabel.textContent = draft ? draft.label : 'Send';
+    this.help.textContent = `Enter adds a line. Command+Enter or Ctrl+Enter ${draft ? 'starts the session' : 'sends the message'}.`;
     this.submit.title = draft ? 'Start the session (⌘Enter or Ctrl+Enter)' : 'Paste the message into the terminal prompt and press Enter (⌘Enter or Ctrl+Enter)';
     this.review.hidden = !this.state.draft.pending;
     this.review.disabled = unavailable;
@@ -185,30 +190,42 @@ export class Composer {
   private async begin(): Promise<void> {
     const draft = this.host.draft?.();
     if (!draft?.ready || !this.host.start || !this.loaded || this.state.draft.pending) return;
-    await this.flush();
     const filled = !!this.text.value.trim() || this.state.attachments.length > 0;
-    if (filled && draft.delivery === 'argument') {
-      this.starting = true;
-      this.controls();
-      this.message('Starting the session with this message…');
-      try { await this.host.start(this.state.draft.revision); }
-      finally {
-        this.starting = false;
-        this.reconcile();
-        this.controls();
-        this.host.sent();
-      }
+    if (!filled || draft.delivery !== 'argument') {
+      await this.flush();
+      await this.host.start(0);
+      // The draft form shows again after a start that failed.
+      if (filled && !this.host.draft?.()) this.message('The message stays in the editor. Send it when the terminal is ready.');
       return;
     }
-    await this.host.start(0);
-    // The draft form shows again after a start that failed.
-    if (filled && !this.host.draft?.()) this.message('The message stays in the editor. Send it when the terminal is ready.');
+    // The start passes the message that the editor shows now. Thus the text is off from
+    // here, as during a send, and a draft from another view does not replace it. Such a
+    // draft is newer than the revision of this start, so the server refuses the start.
+    // A send from another view replaces the draft, and the start then stops here.
+    const generation = this.generation;
+    this.starting = true;
+    this.controls();
+    let started = false;
+    try {
+      await this.flush();
+      if (generation !== this.generation) return;
+      this.message('Starting the session with this message…');
+      started = this.launching = true;
+      await this.host.start(this.state.draft.revision);
+    } finally {
+      this.starting = this.launching = false;
+      this.reconcile();
+      this.controls();
+      // The server recorded the send. Read the sent messages again.
+      if (started) this.host.sent();
+    }
   }
 
   // insertBlocked tells why text cannot go into the editor now, or undefined. An insert
-  // is an edit of the text, so only a send of this view blocks it, not other actions.
+  // is an edit of the text, so only a send or a start with a message of this view blocks
+  // it, not other actions.
   insertBlocked(): string | undefined {
-    return this.sending ? 'Wait for the current action to finish.' : insertProblem({ loaded: this.loaded, pending: this.state.draft.pending });
+    return this.sending || this.starting ? 'Wait for the current action to finish.' : insertProblem({ loaded: this.loaded, pending: this.state.draft.pending });
   }
 
   // True when the editor shows the draft of the session and its watch is connected. The
@@ -317,7 +334,7 @@ export class Composer {
     this.watch?.close();
     this.watch = null;
     this.session = session;
-    this.starting = false;
+    this.starting = this.launching = false;
     this.loaded = this.syncLost = false;
     this.state = empty();
     this.remote = undefined;
@@ -374,7 +391,8 @@ export class Composer {
     const next = this.remote;
     if (!next || this.saving) return;
     if (next.draft.revision <= this.state.draft.revision) { this.remote = undefined; return; }
-    const dirty = this.sending || this.edits !== this.saved;
+    // Before the start request goes out, a start keeps its message as a send does.
+    const dirty = this.sending || (this.starting && !this.launching) || this.edits !== this.saved;
     if (!acceptPushed({ revision: this.state.draft.revision, dirty }, next.draft)) return;
     this.apply(next, dirty ? sentElsewhere : undefined);
   }

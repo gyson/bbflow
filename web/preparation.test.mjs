@@ -24,7 +24,9 @@ function fixture(t) {
   }
   const nodes = {};
   const reads = [], parents = [], inspections = [], checks = [], saves = [];
-  const hold = { checks: false }; // The replies about the workspace wait when the test sets it.
+  // The replies about the workspace wait when the test sets checks. tools are the tools
+  // of Settings.
+  const hold = { checks: false, tools: [] };
   class Socket {
     readyState = 1;
     bufferedAmount = 0;
@@ -34,7 +36,7 @@ function fixture(t) {
     send(text) {
       const { id, request } = JSON.parse(text);
       if (!request || request.operation === 'calls') return;
-      if (request.operation === 'settings-get') reads.push(() => this.reply(id, { revision: 1, tools: [], shellOff: false }));
+      if (request.operation === 'settings-get') reads.push(() => this.reply(id, { revision: 1, tools: hold.tools, shellOff: false }));
       if (request.operation === 'session-config' && request.preparation) {
         saves.push(request.name);
         this.reply(id, { id: request.session, title: request.name, workspace: '/w', projectId: 'repo', preparation: { ...request.preparation, revision: request.preparation.revision + 1 } });
@@ -202,4 +204,27 @@ test('the form hides when the view selects another session, and stays for its ow
   // The open of the other draft fails. No form shows for the selected session.
   await editor.open({ ...draft('b', 'Second draft'), preparation: undefined });
   assert.equal(editor.visible, false);
+});
+
+test('the start follows the first message choice of the tool, also for a tool that is off', async t => {
+  const { editor, reads, hold } = fixture(t);
+  const tool = (id, type, firstMessage, enabled = true) => ({ id, name: id, command: id, type, model: '', effort: '', permission: '', builtin: type !== 'custom', enabled, path: '', firstMessage });
+  hold.tools = [tool('builtin-codex', 'codex', 'argument'), tool('builtin-claude', 'claude', 'manual', false), tool('script', 'custom', 'manual')];
+  const open = async (toolId, toolType) => {
+    const session = draft('a', 'First draft');
+    Object.assign(session.preparation, { toolId, toolType });
+    const opened = editor.open(session);
+    await settle();
+    reads.shift()();
+    await opened;
+    return editor.delivery;
+  };
+  assert.equal(await open('builtin-codex', 'codex'), 'argument');
+  // The draft keeps a tool that was turned off. Its choice in Settings still applies.
+  assert.equal(await open('builtin-claude', 'claude'), 'manual');
+  assert.equal(await open('script', 'custom'), 'manual');
+  // A tool that Settings removed has the default of its type. Shell takes no message.
+  assert.equal(await open('removed', 'claude'), 'argument');
+  assert.equal(await open('removed', 'custom'), 'manual');
+  assert.equal(await open('', ''), 'manual');
 });
