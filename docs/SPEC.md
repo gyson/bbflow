@@ -30,7 +30,7 @@ The Web client section has these features:
 | --- | --- |
 | [Page and connection](#page-and-connection) | The page URL, the server check, the shared connection, the favicon, and the home screen icon. |
 | [Page messages](#page-messages) | The place of each warning and error. |
-| [Mobile layout](#mobile-layout) | The layout of a very narrow window: the sidebar drawer, the short toolbar, the message editor, the file list, and the on-screen keyboard. |
+| [Mobile layout](#mobile-layout) | The layout of a very narrow window: the sidebar drawer, the short toolbar, the message editor, the file list, the on-screen keyboard, and the terminal keys. |
 | [Sidebar](#sidebar) | Projects, session groups, width, search, refresh, the open of a session, and stops from the row menu. |
 | [Home](#home) | The page at `/`: the New session menu, and the live sessions of all projects in the groups Running and Idle. |
 | [Session families](#session-families) | Sub-sessions and their parent. |
@@ -899,6 +899,26 @@ menu that is higher than the space below the toolbar scrolls.
 - The session keeps a minimum height of 340 pixels for its terminal and its editor. In
   a lower window, the main area scrolls.
 
+On a phone, the editor is a pop-up. A phone is a device whose main pointer is a finger,
+in the mobile layout. These rules apply there to a session with a terminal:
+
+- The editor is hidden, and the terminal gets its height.
+- The **✎** button at the end of the [terminal keys](#terminal-keys) opens the editor.
+  The editor then covers the terminal and the terminal keys, and its text has the
+  focus. The text field uses the height of the pop-up. With the on-screen keyboard,
+  the pop-up ends above the keyboard.
+- The **✕** button of the pop-up closes it. The draft stays. The focus leaves the
+  editor, so the on-screen keyboard goes away.
+- After a send that reached the terminal, the pop-up closes. After a send with a
+  problem, it stays open and shows the problem.
+- The pop-up closes when the view opens another session.
+- The **✎** button has a mark while the editor holds text, a file, or a draft that
+  waits for a check of the terminal.
+- A draft session has no terminal. Its editor stays below the form.
+- A start of a draft can keep its message in the editor. See
+  [Message at the start](#message-at-the-start). The terminal then shows, and the
+  editor is hidden with that message. The mark on **✎** shows that the message waits.
+
 #### On-screen keyboard
 
 The on-screen keyboard of a phone covers the lower part of the window. The browser
@@ -914,6 +934,14 @@ with the focus, and the toolbar leaves the window. Thus the page follows the key
 - The [message editor](#message-editor) has the height of its text and no divider, as
   in the [mobile layout](#message-editor-in-the-mobile-layout). This applies at each
   window width. A phone in landscape orientation is wider than the mobile layout.
+- On a touch device that is not a phone, the page hides the message editor while the
+  session terminal has the focus. Its space goes to the terminal, so the user sees
+  more rows while the user types there. A tap on one of the
+  [terminal keys](#terminal-keys) keeps the focus, so the editor stays hidden.
+- There, the editor shows again when the terminal loses the focus, for example when
+  the user closes the keyboard. The **✎** button of the terminal keys shows the editor
+  and keeps the keyboard. A phone has the
+  [pop-up editor](#message-editor-in-the-mobile-layout) instead.
 - The sidebar drawer also ends above the keyboard.
 - When the keyboard goes away, the page uses the full window again.
 
@@ -940,6 +968,52 @@ the [side terminal](#side-terminal) both use these rules:
 - When the keyboard goes away, the view shows all rows. Then it asks for the size that
   fits, as before.
 
+#### Terminal keys
+
+The on-screen keyboard of a phone has no Esc, Tab, Ctrl, or arrow keys. A terminal
+application needs them, for example to move in a list of choices. Thus a row of keys
+shows below the session terminal and below the [side terminal](#side-terminal). The row
+shows when the main pointer of the device is a finger, at each window width. A
+computer with a mouse or a trackpad does not show it.
+
+| Key | Input |
+| --- | --- |
+| **Esc** | Escape |
+| **Tab** | Tab |
+| **⇧Tab** | Shift+Tab |
+| **Ctrl** | Control with the next typed character |
+| **←** **↑** **↓** **→** | The arrow keys |
+| **⏎** | Enter |
+
+- A key sends the same bytes as that key of a keyboard. The arrow keys follow the
+  cursor key mode of the terminal application.
+- The keys of a row go to the terminal above the row. They are user input, so the view
+  becomes the [size owner](#size-owner).
+- A tap sends its key when the finger goes up. A tap does not move the focus. Thus the
+  on-screen keyboard stays shown or hidden, and the focus can stay in the message
+  editor. With the keyboard hidden, the terminal keeps its full height while the user
+  answers a list of choices.
+- A held arrow key repeats. The first repeat comes after 400 milliseconds, and each
+  next repeat after 80 milliseconds. The release then sends no other key.
+- **Ctrl** applies to the next typed character: **Ctrl**, then `c`, sends Ctrl+C. It
+  works for the letters and for `@`, `[`, `\`, `]`, `^`, `_`, `?`, and a space. Other
+  typed data stays as it is. **Ctrl** shows as pressed until that character, a second
+  tap on **Ctrl**, or a tap on another key of the row.
+- A tap on **Ctrl** gives the focus to the terminal, so that the on-screen keyboard
+  shows and the character goes to the terminal.
+- The keys are off while the terminal takes no input, for example for an ended
+  terminal. The row keeps its place, so the terminal keeps its size.
+- The row of the session terminal has one more button at its end, **✎**. It gives the
+  focus to the [message editor](#message-editor), so the on-screen keyboard shows or
+  stays, and the typed text goes to the editor. It is not a key of the terminal, so
+  it sends no input and stays on for an ended terminal. On a phone, it opens the
+  [pop-up editor](#message-editor-in-the-mobile-layout).
+- On a touch device that is not a phone, the **✎** button takes the focus from the
+  terminal while the text of the editor is off. Then the editor shows with its other
+  controls, and the keyboard goes away.
+- As with typed input, a key shows the cursor row again after a
+  [finger drag](#touch-scroll-in-a-terminal).
+
 #### Limits
 
 - The boxes of a draft scroll in the space above the message editor when that space is
@@ -952,8 +1026,21 @@ the [side terminal](#side-terminal) both use these rules:
   than a finger, for example the buttons of the bar above the terminal.
 - The editor grows with its text only in a browser with the CSS property
   `field-sizing`. In another browser, it has a fixed height of 3 lines.
-- The on-screen keyboard has no Esc, Tab, Ctrl, or arrow keys. The page adds no such
-  keys.
+- The [terminal keys](#terminal-keys) have a fixed set. The row has no Alt key, no
+  function keys, and no Page Up or Page Down. **Ctrl** does not apply to a digit or to
+  a key of the row.
+- The terminal keys take the height of one row from each terminal on a touch device,
+  also for an ended terminal.
+- A touch screen of a computer whose main pointer is a mouse gets no terminal keys.
+- The terminal keys were checked only in Safari on an iPhone simulator, and only with
+  the on-screen keyboard hidden.
+- The rule that hides the message editor, the **✎** button, and the pop-up editor of a
+  phone were checked only in Chrome with a simulated keyboard state. No check used a
+  real on-screen keyboard.
+- On a phone, a pending draft from another view shows only as the mark on **✎**. The
+  pop-up does not open by itself for it.
+- On a phone, the status of a start that keeps the message in the editor shows only
+  in the pop-up.
 - A pinch zoom while the keyboard shows gives the page the full window height again.
 - The keyboard rules were checked only in Safari on an iPhone simulator. See
   [Checks of the side terminal and the workspace pane](#checks-of-the-side-terminal-and-the-workspace-pane).
@@ -4581,8 +4668,9 @@ button.
 
 The PTY uses the viewport size of one view, the size owner. A view becomes the size
 owner when it joins and no view owns the size. A view that sends user input becomes the
-size owner before the server writes that input. User input is typed keys, a paste, or a
-message from the message editor. Signals do not change the size owner.
+size owner before the server writes that input. User input is typed keys, a key of the
+[terminal keys](#terminal-keys), a paste, or a message from the message editor. Signals
+do not change the size owner.
 
 A report does not change the size owner. A report is a focus report or a mouse report
 that the application turned on. The server writes the report to the PTY, as it writes
@@ -7121,6 +7209,59 @@ repository, and a folder outside Git, each with a shell session.
   landscape orientation, dark Appearance, or a real agent CLI. A tap in the session
   terminal did not show the keyboard. A second tap in the side terminal showed it. The
   cause was not examined.
+- Web fixtures check the [terminal keys](#terminal-keys) with xterm.js and no browser:
+  the bytes of each key, the arrow keys in both cursor key modes, and no input for a
+  terminal with its input off. They check that **Ctrl** applies to one typed character,
+  that a focus report does not use it, and each way that turns it off. They also check
+  the repeat times of a held arrow key, no other key at its release, and no repeat for
+  **Tab**.
+- A simulator check of the terminal keys used a demo instance in Safari on an iPhone 18
+  Pro simulator with iOS 27.2, in dark Appearance. An XCUITest bundle sent real touches
+  and typed text. The on-screen keyboard did not show in this simulator, so each step
+  ran with the keyboard hidden.
+  - At a width of 402 points, the nine keys showed in one row below the session
+    terminal and below the side terminal.
+  - In the list of the `/choose` command of the Demo agent, **↓**, **↓**, and **↑**
+    moved the mark to the second choice. The list named **⇧Tab** as the last key.
+    **⏎** sent the typed command. **Ctrl**, then a typed `c`, canceled the list with
+    Ctrl+C.
+  - With the focus in the message editor, a tap on **↑** sent one key to the terminal,
+    and the focus stayed in the editor. A hold of **↓** for 1.3 seconds sent 12 keys.
+  - In the side terminal with `cat -v`, **↑**, **←**, **→**, **Esc**, and **Tab**
+    showed their bytes. **Ctrl**, then a typed `d`, ended `cat`.
+  - The last tapped key had no selected color. The keys of an ended session were off.
+  - The check did not use a real phone, Android, a tablet, the on-screen keyboard, or a
+    real agent CLI.
+- A check of the hidden message editor used a demo instance in headless Chrome, with a
+  window of 402 by 874 pixels, touch input, and a coarse pointer. Chrome has no
+  on-screen keyboard there, so a script set the `keyboard` class and a viewport height
+  of 520 pixels.
+  - With the focus in a live session terminal, the editor was hidden, and the terminal
+    view was 124 pixels higher. A touch on **↑** kept the focus and the hidden editor.
+  - When the terminal lost the focus, the editor showed again. With the focus in the
+    editor, a touch on **Ctrl** gave the focus to the terminal and hid the editor.
+  - A touch on **✎** gave the focus to the editor and showed it.
+  - Without the `keyboard` class, the editor showed with the focus in the terminal.
+  - These steps ran before the pop-up editor of a phone existed. A later run at a
+    width of 820 pixels gave the same results for the first and the third step.
+- A check of the pop-up editor of a phone used the same Chrome setup at a width of 402
+  pixels, with a live Demo agent terminal.
+  - The editor was hidden, and the terminal had 634 pixels. The **✎** button had its
+    mark for the saved draft.
+  - A touch on **✎** opened the pop-up with the focus in its text. The pop-up covered
+    the session view inside its padding, and the text field had 659 pixels. With the
+    simulated keyboard, the pop-up had 443 pixels and ended at the viewport height.
+  - A touch on **✕** closed the pop-up, kept the draft, and took the focus from the
+    editor.
+  - A touch on **Send** sent the draft to the terminal, closed the pop-up, and removed
+    the mark. New text in the pop-up set the mark again after a close.
+  - With the pop-up open, a click on another session in the sidebar closed it.
+  - In a draft session, the editor showed below the form, with no pop-up.
+  - A new draft with a message started with the Demo agent, which keeps the message
+    in the editor. The terminal showed, the editor was hidden, and **✎** had the
+    mark. The pop-up then showed the message and the status of the start. **Send**
+    sent the message and closed the pop-up.
+  - The check did not use Safari, a real phone, or a real on-screen keyboard.
 - A simulator check of the toolbar used a demo instance as a Home Screen web app on an
   iPhone 17 simulator with iOS 27.2, in dark Appearance. Without the sticky toolbar,
   the system blurred the session title. With it, the title was sharp after a page

@@ -137,6 +137,13 @@ tool, the message stays in the editor. Click **Send** after the agent is ready.
 
 - Type in the terminal. As an alternative, write a message in the editor below the
   terminal and click **Send**.
+- On a phone or a tablet, a row of keys shows below the terminal: **Esc**, **Tab**,
+  **⇧Tab**, **Ctrl**, the arrow keys, and **⏎**. Use them to answer a list of choices
+  of an agent. Hold an arrow key to repeat it. Tap **Ctrl**, then type a character,
+  for example `c` for Ctrl+C.
+- On a phone, the message editor is a pop-up. Tap **✎** at the end of the row of keys
+  to open it. **Send** closes it, and **✕** closes it and keeps the draft. A dot on
+  **✎** shows that the editor holds a draft.
 - To attach files, click **＋** in the message editor, then **Attach files…**. You can
   also paste or drop files in the editor.
 - Click **Show terminal** in the toolbar, or **Terminal** in a narrow window, to open a

@@ -65,6 +65,7 @@
           </div>
         </div>
         <div id="terminal" aria-label="Session terminal"></div>
+        <div id="terminal-keys" class="key-bar" role="group" aria-label="Terminal keys"></div>
         <span id="terminal-announce" class="sr-only" role="status"></span>
         <div class="terminal-footer"><span id="terminal-hint" hidden></span><button id="reconnect" hidden data-tip="Connect this view to the live terminal again.">Reconnect</button><button id="terminal-latest" hidden>Back to live terminal</button></div>
       </div>
@@ -99,6 +100,7 @@
         </form>
       </section>
       <section id="composer" aria-label="Message editor">
+        <button type="button" id="composer-close" class="text-button" aria-label="Close message editor">✕</button>
         <textarea id="composer-text" rows="4" placeholder="Write a message…" spellcheck="true" aria-label="Message" aria-describedby="composer-help" disabled></textarea>
         <p id="composer-help" class="sr-only">Enter adds a line. Command+Enter or Ctrl+Enter sends the message.</p>
         <div id="composer-files" aria-label="Attached files"></div>
@@ -143,6 +145,7 @@
           <button id="side-close" type="button" class="icon-button" title="Close the pane. The shell continues." aria-label="Close the pane">×</button>
         </div>
         <div id="side-screen" aria-label="Side terminal screen"></div>
+        <div id="side-keys" class="key-bar" role="group" aria-label="Terminal keys"></div>
       </section>
       <section id="messages-pane" aria-label="Sent messages" hidden>
         <div class="side-toolbar">

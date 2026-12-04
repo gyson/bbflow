@@ -65,6 +65,8 @@ interface Host {
   // Start the session of the draft form. message names the draft revision that the
   // startup command passes to the agent, or zero.
   start?(message: number): Promise<void>;
+  // A send of this view reached the terminal, and the draft is clear.
+  delivered?(): void;
 }
 
 export class Composer {
@@ -242,6 +244,16 @@ export class Composer {
 
   // True when the text of the editor has the keyboard focus.
   get focused(): boolean { return document.activeElement === this.text; }
+
+  // Give the keyboard focus to the text of the editor. The focus stays where it is
+  // while the text is off.
+  focus(): void { this.text.focus(); }
+
+  // True when the editor holds something that the user did not send: text, a file, or
+  // a draft that waits for a check of the terminal.
+  get waiting(): boolean {
+    return !!this.text.value.trim() || this.state.attachments.length > 0 || this.state.draft.pending;
+  }
 
   // Put text in the editor at the cursor, or in place of the selected text, as a normal
   // edit. The editor keeps its cursor while another control has the focus. The browser
@@ -510,6 +522,7 @@ export class Composer {
       this.changed();
       await this.flush();
       this.message('Submitted to terminal');
+      this.host.delivered?.();
     } catch (error) { this.message(errorMessage(error), true); }
     finally {
       this.sending = false;

@@ -44,7 +44,80 @@ detail_reply() {
     done
 }
 
-say 'Commands: /work, /edit, /exit. Other text gets a fixed reply.'
+# read_byte prints one input byte as two hexadecimal digits. It prints nothing at the
+# end of the input, or when the terminal has no byte in its wait time.
+read_byte() {
+    dd bs=1 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n'
+}
+
+# read_key prints the name of the next key. The terminal must give each byte at once.
+read_key() {
+    case $(read_byte) in
+    1b)
+        # An arrow key sends two more bytes at once. Escape sends no more bytes.
+        stty min 0 time 1
+        rest=$(read_byte)$(read_byte)
+        stty min 1 time 0
+        case $rest in
+        5b41 | 4f41) say Up ;;
+        5b42 | 4f42) say Down ;;
+        5b43 | 4f43) say Right ;;
+        5b44 | 4f44) say Left ;;
+        5b5a) say Shift+Tab ;;
+        '') say Escape ;;
+        *) say other ;;
+        esac
+        ;;
+    0d | 0a) say Enter ;;
+    09) say Tab ;;
+    03) say Ctrl+C ;;
+    '') say end ;;
+    *) say other ;;
+    esac
+}
+
+# choose shows a list of choices, as an agent does when it asks for a permission. Up
+# and Down move the mark. Enter selects. Escape and Ctrl+C cancel. The line below the
+# list names the last key, also a key without effect.
+choose() {
+    saved=$(stty -g)
+    stty -icanon -echo -isig min 1 time 0
+    say 'Apply the simulated change? Up and Down move. Enter selects. Escape cancels.'
+    choice=1
+    key=none
+    while :; do
+        number=0
+        for label in 'Yes' 'Yes, and do not ask again' 'No'; do
+            number=$((number + 1))
+            if [ "$number" -eq "$choice" ]; then
+                printf '\033[7m> %s. %s\033[0m\033[K\n' "$number" "$label"
+            else
+                printf '  %s. %s\033[K\n' "$number" "$label"
+            fi
+        done
+        printf 'Last key: %s\033[K\n' "$key"
+        key=$(read_key)
+        case $key in
+        Up) [ "$choice" -gt 1 ] && choice=$((choice - 1)) ;;
+        Down) [ "$choice" -lt 3 ] && choice=$((choice + 1)) ;;
+        Enter) break ;;
+        Escape | Ctrl+C | end)
+            choice=0
+            break
+            ;;
+        esac
+        # Draw the list again in its rows.
+        printf '\033[4A'
+    done
+    stty "$saved"
+    if [ "$choice" -eq 0 ]; then
+        say "Canceled with $key."
+    else
+        say "Selected choice $choice."
+    fi
+}
+
+say 'Commands: /work, /edit, /choose, /exit. Other text gets a fixed reply.'
 turn=0
 while :; do
     printf 'demo> '
@@ -60,6 +133,9 @@ while :; do
             sleep 0.5
         done
         say 'Work complete.'
+        ;;
+    /choose)
+        choose
         ;;
     /edit)
         say "- demo-agent note $turn" >> demo-agent-notes.md
