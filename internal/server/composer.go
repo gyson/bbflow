@@ -22,6 +22,12 @@ const maxAttachment = 4 << 20
 const maxDraft = 64 << 10
 
 func (s *Server) composer(sid string, draft *protocol.Draft) (protocol.Composer, error) {
+	return s.saveComposer(sid, draft, s.store.SaveDraft)
+}
+
+// saveComposer reads the latest draft of the session, or saves draft with save. save is
+// SaveDraft or SaveLatestDraft of the store.
+func (s *Server) saveComposer(sid string, draft *protocol.Draft, save func(sid string, base int64, data []byte) (int64, error)) (protocol.Composer, error) {
 	result := protocol.Composer{Draft: protocol.Draft{Attachments: []int64{}}, Attachments: []protocol.Attachment{}}
 	if _, err := s.store.Session(sid); err != nil {
 		return result, err
@@ -63,7 +69,7 @@ func (s *Server) composer(sid string, draft *protocol.Draft) (protocol.Composer,
 		if err != nil {
 			return result, err
 		}
-		result.Draft.Revision, err = s.store.SaveDraft(sid, draft.Revision, data)
+		result.Draft.Revision, err = save(sid, draft.Revision, data)
 		if errors.Is(err, history.ErrDraftSent) {
 			latest, err := s.composer(sid, nil)
 			latest.Rejected = true

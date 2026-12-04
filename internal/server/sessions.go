@@ -449,6 +449,7 @@ func (s *Server) sessionAttachment(ctx context.Context, conn *protocol.Conn, ses
 			defer s.wg.Done()
 			defer cancel()
 			code, err := agent.Run(runContext, s.store, session, *run, r.controls, r.publish)
+			s.removeFirstMessage(session.ID)
 			// Each quiet flag must be final before the terminal leaves the sessions. A flag
 			// that this cannot write keeps quiet 0, so the output counts.
 			r.settler.Stop()

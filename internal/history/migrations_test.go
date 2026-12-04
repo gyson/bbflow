@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"bbflow/internal/models"
 )
 
 func rawDatabase(t *testing.T, path string) *sql.DB {
@@ -185,12 +187,6 @@ func assertSnapshot(t *testing.T, db *sql.DB, snapshot map[string][][]any, inclu
 					prompt.(map[string]any)["group"] = ""
 				}
 			}
-			// Migration 24 turns Code Mode off in each tool.
-			for _, tool := range original["tools"].([]any) {
-				if _, exists := tool.(map[string]any)["codeMode"]; !exists {
-					tool.(map[string]any)["codeMode"] = false
-				}
-			}
 			// Migration 27 removes the built-in Code Puppy tool, resets a Code Puppy title
 			// tool to none, and normalizes the names of the remaining built-in tools.
 			kept := make([]any, 0, len(original["tools"].([]any)))
@@ -222,6 +218,13 @@ func assertSnapshot(t *testing.T, db *sql.DB, snapshot map[string][][]any, inclu
 				}
 			}
 			original["tools"] = kept
+			// Migration 28 removes Code Mode from each tool, and gives each tool the first
+			// message choice of its type.
+			for _, item := range kept {
+				tool := item.(map[string]any)
+				delete(tool, "codeMode")
+				tool["firstMessage"], _ = models.FirstMessage(tool["type"].(string), "")
+			}
 			if original["titleTool"] == "code-puppy" {
 				original["titleTool"], original["titleModel"], original["titleEffort"] = "none", "", ""
 			}
@@ -249,9 +252,8 @@ func assertSnapshot(t *testing.T, db *sql.DB, snapshot map[string][][]any, inclu
 				if _, exists := original["permission"]; !exists {
 					original["permission"] = ""
 				}
-				if _, exists := original["codeMode"]; !exists {
-					original["codeMode"] = false
-				}
+				// Migration 28 removes Code Mode from each preparation.
+				delete(original, "codeMode")
 				if !reflect.DeepEqual(saved, original) {
 					t.Fatal("migration changed an existing preparation", saved, original)
 				}
@@ -266,11 +268,20 @@ func assertSnapshot(t *testing.T, db *sql.DB, snapshot map[string][][]any, inclu
 
 // presetTools are the built-in tools of a new database, before the tool check.
 func presetTools() []Tool {
-	return []Tool{
+	return firstMessages([]Tool{
 		{ID: "builtin-codex", Name: "Codex", Command: "codex --no-alt-screen", Type: "codex", Builtin: true},
 		{ID: "builtin-claude", Name: "Claude Code", Command: "claude", Type: "claude", Builtin: true},
 		{ID: "builtin-agy", Name: "Antigravity", Command: "agy", Type: "agy", Builtin: true},
+	})
+}
+
+// firstMessages gives each tool the first message choice of its type, as migration 28
+// does.
+func firstMessages(tools []Tool) []Tool {
+	for i := range tools {
+		tools[i].FirstMessage, _ = models.FirstMessage(tools[i].Type, "")
 	}
+	return tools
 }
 
 // upgradedTools is the tool list that migration 17 makes. The first tool whose command
@@ -336,7 +347,7 @@ func inferredType(command string) string {
 }
 
 func TestMigrationsPreserveReleasedArchives(t *testing.T) {
-	for _, version := range []int{3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26} {
+	for _, version := range []int{3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) {
 			path, db := oldDatabase(t, version)
 			before := snapshotDatabase(t, db)
@@ -404,7 +415,7 @@ func TestMigrationsPreserveReleasedArchives(t *testing.T) {
 			if version == 5 && (session.Preparation.Command != "old-tool --interactive" || session.Worktree.Commit != "abcdef") {
 				t.Fatal("lost launch metadata", session)
 			}
-			if version >= 5 && (session.Preparation.ToolType != "custom" || session.Preparation.Model != "" || session.Preparation.Effort != "" || session.Preparation.Permission != "" || session.Preparation.CodeMode) {
+			if version >= 5 && (session.Preparation.ToolType != "custom" || session.Preparation.Model != "" || session.Preparation.Effort != "" || session.Preparation.Permission != "") {
 				t.Fatal("wrong tool type of an old preparation", session.Preparation)
 			}
 			if version == 16 {
@@ -428,6 +439,7 @@ func TestMigrationsPreserveReleasedArchives(t *testing.T) {
 					{ID: "claude", Name: "Claude Code", Command: "claude --model opus", Type: "custom", Enabled: true},
 					{ID: "quoted", Name: "Quoted", Command: "'/opt/my tools/claude'", Type: "custom", Enabled: true},
 				}
+				firstMessages(want)
 				if !reflect.DeepEqual(settings.Tools, want) || settings.Revision != 9 || !settings.CheckTools {
 					t.Fatal("wrong tool types after the upgrade", settings.Tools, settings.Revision)
 				}
@@ -769,9 +781,9 @@ func TestCodeModeUpgradeRollsBack(t *testing.T) {
 	}
 }
 
-// Migration 24 turns Code Mode off in each tool and each preparation, so that the
-// commands stay the same. It keeps the order of the tools, the other values, and the
-// revisions. The Claude Code tool can then save Code Mode.
+// Migration 24 gave each tool and each preparation a Code Mode value. Migration 28
+// removes it again. The upgrade from format 23 keeps the order of the tools, the other
+// values, and the revisions.
 func TestCodeModeUpgrade(t *testing.T) {
 	path, db := oldDatabase(t, 23)
 	db.Close()
@@ -788,21 +800,75 @@ func TestCodeModeUpgrade(t *testing.T) {
 		t.Fatal("the upgrade changed the tool list", got)
 	} else {
 		for _, row := range got {
-			if row[1] != "false" {
-				t.Fatal("a tool has no Code Mode value", got)
+			if row[1] != nil {
+				t.Fatal("a tool has a Code Mode value", got)
 			}
 		}
 	}
-	if got := sqlRows(t, store.db, "SELECT revision, json_type(data, '$.codeMode') FROM preparations"); len(got) != 1 || got[0][0] != int64(7) || got[0][1] != "false" {
+	if got := sqlRows(t, store.db, "SELECT revision, json_type(data, '$.codeMode') FROM preparations"); len(got) != 1 || got[0][0] != int64(7) || got[0][1] != nil {
 		t.Fatal("wrong preparation after the upgrade", got)
 	}
-	settings.Tools[1].CodeMode = true
-	if saved, err := store.SaveSettings(settings); err != nil || saved.Revision != 10 || !saved.Tools[1].CodeMode {
-		t.Fatal("cannot save Code Mode after the upgrade", saved, err)
+	if saved, err := store.SaveSettings(settings); err != nil || saved.Revision != 10 {
+		t.Fatal("cannot save the settings after the upgrade", saved, err)
 	}
-	settings.Tools[0].CodeMode = true
-	if _, err := store.SaveSettings(settings); err == nil {
-		t.Fatal("saved Code Mode for Codex")
+}
+
+// A blocked settings or preparation update rolls back migration 28 and keeps format 27.
+func TestFirstMessageUpgradeRollsBack(t *testing.T) {
+	for _, table := range []string{"settings", "preparations"} {
+		t.Run(table, func(t *testing.T) {
+			path, db := oldDatabase(t, 27)
+			execSQL(t, db, "CREATE TRIGGER reject_update BEFORE UPDATE ON "+table+" BEGIN SELECT RAISE(ABORT, 'fixture'); END")
+			before := snapshotDatabase(t, db)
+			db.Close()
+			if store, err := Open(path); err == nil {
+				store.Close()
+				t.Fatal("accepted a blocked first message update")
+			} else if !strings.Contains(err.Error(), "apply history migration 28") {
+				t.Fatal(err)
+			}
+			assertSnapshot(t, rawDatabase(t, path), before, true)
+		})
+	}
+}
+
+// Migration 28 removes Code Mode from each tool and each preparation, also a Code Mode
+// that was on. It gives each built-in tool the startup command for the first message,
+// and each custom tool the message editor. It keeps the order of the tools, the other
+// values, and the revisions.
+func TestFirstMessageUpgrade(t *testing.T) {
+	path, db := oldDatabase(t, 27)
+	execSQL(t, db, `UPDATE preparations SET data=json_set(data,'$.codeMode',json('true'))`)
+	db.Close()
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	settings, err := store.Settings()
+	if err != nil || settings.Revision != 9 || settings.DefaultTool != "example" || len(settings.PromptGroups) != 1 {
+		t.Fatal("wrong settings after the upgrade", settings, err)
+	}
+	want := firstMessages([]Tool{
+		{ID: "builtin-codex", Name: "Codex", Command: "codex --no-alt-screen", Type: "codex", Model: "gpt-6-luna", Effort: "high", Permission: "approve-for-me", Builtin: true, Enabled: true},
+		{ID: "claude", Name: "Claude Code", Command: "/opt/tools/bin/claude", Type: "claude", Model: "opus", Permission: "auto", Builtin: true, Enabled: true, Path: "/opt/tools/bin/claude"},
+		{ID: "builtin-agy", Name: "Antigravity", Command: "agy", Type: "agy", Builtin: true},
+		{ID: "example", Name: "Example", Command: "example --interactive", Type: "custom", Enabled: true},
+	})
+	if !reflect.DeepEqual(settings.Tools, want) {
+		t.Fatalf("wrong tools after the upgrade:\ngot  %+v\nwant %+v", settings.Tools, want)
+	}
+	got := sqlRows(t, store.db, "SELECT json_extract(t.value, '$.id'), json_type(t.value, '$.codeMode'), json_extract(t.value, '$.firstMessage') FROM settings, json_each(settings.data, '$.tools') AS t ORDER BY t.key")
+	if !reflect.DeepEqual(got, [][]any{{"builtin-codex", nil, "argument"}, {"claude", nil, "argument"}, {"builtin-agy", nil, "argument"}, {"example", nil, "manual"}}) {
+		t.Fatal("wrong tool data after the upgrade", got)
+	}
+	if got := sqlRows(t, store.db, "SELECT revision, json_type(data, '$.codeMode'), json_extract(data, '$.toolId') FROM preparations"); !reflect.DeepEqual(got, [][]any{{int64(7), nil, "removed-tool"}}) {
+		t.Fatal("wrong preparation after the upgrade", got)
+	}
+	// The settings save again, and a built-in tool can keep its message in the editor.
+	settings.Tools[1].FirstMessage = "manual"
+	if saved, err := store.SaveSettings(settings); err != nil || saved.Revision != 10 || saved.Tools[1].FirstMessage != "manual" {
+		t.Fatal("cannot save the first message choice after the upgrade", saved, err)
 	}
 }
 
@@ -948,10 +1014,11 @@ func TestBuiltinToolNamesUpgrade(t *testing.T) {
 		}
 		want := []Tool{
 			{ID: "builtin-codex", Name: "Codex", Command: "codex --no-alt-screen", Type: "codex", Model: "gpt-6-luna", Effort: "high", Permission: "approve-for-me", Builtin: true, Enabled: true},
-			{ID: "claude", Name: "Claude Code", Command: "/opt/tools/bin/claude", Type: "claude", Model: "opus", Permission: "auto", CodeMode: true, Builtin: true, Enabled: true, Path: "/opt/tools/bin/claude"},
+			{ID: "claude", Name: "Claude Code", Command: "/opt/tools/bin/claude", Type: "claude", Model: "opus", Permission: "auto", Builtin: true, Enabled: true, Path: "/opt/tools/bin/claude"},
 			{ID: "builtin-agy", Name: "Antigravity", Command: "agy", Type: "agy", Builtin: true},
 			{ID: "example", Name: "Example", Command: "example --interactive", Type: "custom", Enabled: true},
 		}
+		firstMessages(want)
 		if !reflect.DeepEqual(settings.Tools, want) {
 			t.Fatalf("wrong tools after the upgrade:\ngot  %+v\nwant %+v", settings.Tools, want)
 		}
@@ -1219,7 +1286,7 @@ func TestUnsupportedDatabasesRemainUnchanged(t *testing.T) {
 }
 
 func TestConcurrentUpgrade(t *testing.T) {
-	for _, version := range []int{3, 6, 7, 8, 9, 11, 12, 17, 18, 19, 20, 21, 23, 24, 26} {
+	for _, version := range []int{3, 6, 7, 8, 9, 11, 12, 17, 18, 19, 20, 21, 23, 24, 26, 27} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) { concurrentUpgrade(t, version) })
 	}
 }

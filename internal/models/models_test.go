@@ -34,7 +34,7 @@ func TestCommand(t *testing.T) {
 		{Codex, "codex", "", "", "plan", "codex"},
 		{Custom, "./review.sh", "", "", "ask", "./review.sh"},
 	} {
-		if got := Command(test.kind, test.command, test.model, test.effort, test.permission, false); got != test.want {
+		if got := Command(test.kind, test.command, test.model, test.effort, test.permission); got != test.want {
 			t.Errorf("Command(%q, %q, %q, %q, %q) = %q, want %q", test.kind, test.command, test.model, test.effort, test.permission, got, test.want)
 		}
 	}
@@ -71,46 +71,8 @@ func TestValidate(t *testing.T) {
 		{"", "", "", "approve-for-me", false},
 		{Codex, "", "", "ask; rm -rf ~", false},
 	} {
-		if err := Validate(test.kind, test.model, test.effort, test.permission, false); (err == nil) != test.ok {
+		if err := Validate(test.kind, test.model, test.effort, test.permission); (err == nil) != test.ok {
 			t.Errorf("Validate(%q, %q, %q, %q) = %v, want ok %v", test.kind, test.model, test.effort, test.permission, err, test.ok)
-		}
-	}
-}
-
-// Code Mode puts the environment variable before the command of Claude Code, also with
-// a CLI path and the other options. Code Mode off adds nothing, and the other types get
-// no variable.
-func TestCodeModeCommand(t *testing.T) {
-	for _, test := range []struct {
-		kind, command, model, effort, permission string
-		codeMode                                 bool
-		want                                     string
-	}{
-		{Claude, "claude", "", "", "", true, "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 claude"},
-		{Claude, "~/bin/claude", "opus", "high", "auto", true, "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 ~/bin/claude --model opus --effort high --permission-mode auto"},
-		{Claude, "claude", "opus", "", "", false, "claude --model opus"},
-		{Codex, "codex --no-alt-screen", "", "", "", true, "codex --no-alt-screen"},
-		{Custom, "claude", "", "", "", true, "claude"},
-	} {
-		if got := Command(test.kind, test.command, test.model, test.effort, test.permission, test.codeMode); got != test.want {
-			t.Errorf("Command(%q, %q, %q, %q, %q, %v) = %q, want %q", test.kind, test.command, test.model, test.effort, test.permission, test.codeMode, got, test.want)
-		}
-	}
-}
-
-// Only Claude Code accepts Code Mode.
-func TestValidateCodeMode(t *testing.T) {
-	for _, test := range []struct {
-		kind string
-		ok   bool
-	}{
-		{Claude, true}, {Codex, false}, {Agy, false}, {Custom, false}, {"", false},
-	} {
-		if err := Validate(test.kind, "", "", "", true); (err == nil) != test.ok {
-			t.Errorf("Validate(%q) with Code Mode = %v, want ok %v", test.kind, err, test.ok)
-		}
-		if err := Validate(test.kind, "", "", "", false); err != nil {
-			t.Errorf("Validate(%q) without Code Mode = %v", test.kind, err)
 		}
 	}
 }
@@ -220,5 +182,47 @@ func TestBuiltinCommand(t *testing.T) {
 		if got := BuiltinCommand(test.kind, test.path); got != test.want {
 			t.Errorf("BuiltinCommand(%q, %q) = %q, want %q", test.kind, test.path, got, test.want)
 		}
+	}
+}
+
+// The first message goes to the end of the command, after the options of the launch.
+// Codex and Claude Code get it after "--". Antigravity gets it attached to its option.
+func TestWithMessage(t *testing.T) {
+	file := "'/data/start-message/session.txt'"
+	for _, test := range []struct{ kind, command, want string }{
+		{Claude, "claude --model opus", `claude --model opus -- "$(cat '/data/start-message/session.txt')"`},
+		{Codex, "codex --no-alt-screen ", `codex --no-alt-screen -- "$(cat '/data/start-message/session.txt')"`},
+		{Agy, "agy --mode plan", `agy --mode plan --prompt-interactive="$(cat '/data/start-message/session.txt')"`},
+	} {
+		if got, ok := WithMessage(test.kind, test.command, file); !ok || got != test.want {
+			t.Errorf("WithMessage(%q, %q) = %q, %v; want %q", test.kind, test.command, got, ok, test.want)
+		}
+	}
+	// A Custom tool and Shell have no known prompt argument. Their command stays.
+	for _, kind := range []string{Custom, ""} {
+		if got, ok := WithMessage(kind, "./run.sh", file); ok || got != "./run.sh" {
+			t.Errorf("WithMessage(%q) = %q, %v; want the command and false", kind, got, ok)
+		}
+	}
+}
+
+func TestFirstMessage(t *testing.T) {
+	for _, test := range []struct{ kind, value, want string }{
+		{Claude, "", FirstArgument},
+		{Codex, FirstArgument, FirstArgument},
+		{Agy, FirstManual, FirstManual},
+		{Custom, "", FirstManual},
+		{Custom, FirstManual, FirstManual},
+	} {
+		if got, err := FirstMessage(test.kind, test.value); err != nil || got != test.want {
+			t.Errorf("FirstMessage(%q, %q) = %q, %v; want %q", test.kind, test.value, got, err, test.want)
+		}
+	}
+	// A Custom tool has no known prompt argument.
+	if _, err := FirstMessage(Custom, FirstArgument); err == nil {
+		t.Error("accepted the startup command for a Custom tool")
+	}
+	if _, err := FirstMessage(Claude, "later"); err == nil {
+		t.Error("accepted an unknown value")
 	}
 }

@@ -414,7 +414,6 @@ form input, form textarea, form select { margin-top: 8px; font-weight: 400; }
 .folder-view code { display: block; margin-top: 8px; padding: 10px 11px; border: 1px solid var(--border); border-radius: 7px; background: var(--inset); color: var(--text-muted); font-family: ui-monospace, monospace; font-size: 12px; font-weight: 400; overflow-wrap: anywhere; }
 .form-help code { font-family: ui-monospace, monospace; color: var(--text); overflow-wrap: anywhere; }
 .form-help { font-size: 11px; color: var(--text-muted); line-height: 1.7; margin: 18px 0; }
-#launch-submit { width: 100%; }
 .form-error { color: var(--danger); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 [hidden] { display: none !important; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
@@ -452,10 +451,9 @@ form input, form textarea, form select { margin-top: 8px; font-weight: 400; }
 .session-item small.context-tag { font-size: 9px; letter-spacing: .7px; text-transform: uppercase; margin-top: 4px; }
 /* A sub-session draft chooses the parent workspace or a new worktree. */
 .place-group { border: 0; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; min-width: 0; }
-.place-group legend { padding: 0; margin-bottom: 8px; font-size: 12px; font-weight: 550; }
-.launch-grid label.place { display: flex; align-items: flex-start; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); cursor: pointer; min-width: 0; font-weight: 400; }
-.launch-grid label.place:has(input:checked) { border-color: var(--accent); background: var(--selected); }
-.launch-grid label.place:has(input:disabled) { opacity: .55; cursor: default; }
+.place-group label.place { display: flex; font-size: 12px; align-items: flex-start; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); cursor: pointer; min-width: 0; font-weight: 400; }
+.place-group label.place:has(input:checked) { border-color: var(--accent); background: var(--selected); }
+.place-group label.place:has(input:disabled) { opacity: .55; cursor: default; }
 .place input { width: auto; margin: 2px 0 0; accent-color: var(--primary); }
 .place-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .place-text strong { font-size: 13px; font-weight: 550; }
@@ -466,13 +464,35 @@ form input, form textarea, form select { margin-top: 8px; font-weight: 400; }
 .project-more:hover { color: inherit; }
 .dialog-actions { display: flex; justify-content: space-between; gap: 12px; }
 
-#preparation { flex: 1; overflow: auto; min-height: 260px; padding: 24px 28px; margin-bottom: 18px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
-.preparation-heading, .settings-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
-.preparation-heading h2 { font-size: 27px; font-weight: 500; letter-spacing: -.7px; margin: 0 0 24px; }
-#launch-saved, #settings-status { font-size: 11px; color: var(--text-muted); line-height: 1.7; }
-.launch-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 20px; }
-.launch-grid label, .settings-card label { display: block; font-size: 12px; font-weight: 550; }
-.launch-grid .wide { grid-column: 1 / -1; }
+/* A draft shows the boxes of the tool and the workspace above the message editor. The
+   editor keeps the place and the size that it has in a live session, and its button
+   starts the session. The boxes are at the bottom of the space above the editor, which
+   the terminal takes after the start. They scroll in that space when it is too low. */
+#preparation { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; margin-bottom: 14px; overflow-y: auto; }
+#launch-form { display: grid; grid-template-columns: 3fr 2fr; align-items: stretch; gap: 10px 14px; margin-top: auto; }
+#launch-error { grid-column: 1 / -1; margin: 0; }
+@media (max-width: 1000px) { #launch-form { grid-template-columns: minmax(0, 1fr); } }
+/* The name of a draft is a field in the place of the session title. */
+#launch-name { field-sizing: content; flex: 0 1 auto; width: auto; min-width: 60px; max-width: 100%; margin: -3px 0 -3px -7px; padding: 2px 6px; border-color: transparent; background: transparent; font-size: 18px; font-weight: 600; }
+#launch-name:hover, #launch-name:focus { border-color: var(--border); }
+.session-title-row:has(> #launch-name:not([hidden])) > #session-title { display: none; }
+/* A box has its owner in its border: the tool menu, or the choice of the workspace. The
+   options of that owner are in the box. */
+.launch-box { min-width: 0; margin: 0; padding: 4px 14px 12px; border: 1px solid var(--border); border-radius: 12px; }
+.launch-box > legend { margin-left: -6px; padding: 0 6px; }
+.launch-box > legend select { display: block; width: auto; margin: 0; max-width: 100%; padding: 6px 9px; font-size: 12px; font-weight: 600; }
+.launch-box > legend .checkbox, .launch-box-title { display: flex; align-items: center; min-height: 31px; font-size: 12px; font-weight: 550; }
+.launch-box .model-field > label, .worktree-fields > label { font-size: 11px; font-weight: 550; color: var(--text-muted); }
+.launch-box .model-field > :is(select, input), .worktree-fields input { margin-top: 5px; padding: 7px 9px; font-size: 12px; color: var(--text); }
+.launch-box > .place-group, .worktree-fields { margin-top: 4px; }
+.place-group:not([hidden]) + .worktree-fields { margin-top: 10px; }
+.worktree-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px 14px; }
+.worktree-fields > label { display: block; }
+.worktree-fields input { min-height: 33px; }
+#launch-repository { margin: 8px 0 0; }
+.settings-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
+#settings-status { font-size: 11px; color: var(--text-muted); line-height: 1.7; }
+.settings-card label { display: block; font-size: 12px; font-weight: 550; }
 label.checkbox { display: flex; align-items: center; gap: 10px; }
 /* The model and effort controls of a draft or a tool. */
 .model-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 20px; }
@@ -483,21 +503,15 @@ label.checkbox { display: flex; align-items: center; gap: 10px; }
 .title-models { margin-bottom: 17px; }
 button.link-button { padding: 0; border: 0; background: none; color: var(--link); font-size: 11px; text-decoration: underline; }
 .launch-command { margin: 0; }
-/* The tool, its model, effort, and permissions form one group of the draft. A line above and
-   below separates it from the other fields, on the background of the form. Tool, Model,
-   Thinking effort, and Permissions share a row when the row is wide enough, for example
-   in a draft in a window of 1200 px. The fields wrap in a narrower row. The default of the tool and the
-   command span it. A narrow window keeps the wider columns. */
-.launch-tool-group { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px 20px; align-items: start;
-  min-width: 0; margin: 0; padding: 18px 0; border: 0; border-block: 1px solid var(--divider); }
+/* The box of the tool. Model, Thinking effort, and Permissions share a row when the
+   box is wide enough. The fields wrap in a narrower box. The command is below
+   them. */
+.launch-tool-group > .model-fields { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px 14px; align-items: start; margin-top: 4px; }
+.launch-tool-group > .launch-command { margin: 8px 0 0; }
 .launch-tool-group .launch-command code { overflow-wrap: anywhere; }
-.launch-tool-group > .model-fields { display: contents; }
-.launch-tool-group > .launch-command { grid-column: 1 / -1; }
 .launch-command code { font-family: ui-monospace, monospace; font-size: 11.5px; color: var(--text); overflow-wrap: anywhere; }
 
 .checkbox input { width: 17px; height: 17px; margin: 0; accent-color: var(--primary); }
-.launch-actions { display: flex; justify-content: flex-end; align-items: center; gap: 20px; border-top: 1px solid var(--divider); padding-top: 12px; }
-#launch-submit { width: auto; }
 /* The sticky bar of the status supplies the space at the top. */
 #settings-view { padding: 0 30px 30px; overflow: auto; flex: 1; }
 #settings-view > .settings-actions, .settings-content { max-width: 940px; margin: 0 auto; }
@@ -612,7 +626,7 @@ button.primary.danger-action:hover:not(:disabled) { background: var(--danger); b
 #tool-remove-dialog .form-help, #remove-project-dialog .form-help { margin: 0 0 14px; overflow-wrap: anywhere; }
 .settings-content { padding-bottom: 30px; }
 #settings-error { margin: 16px 0 0; }
-@media (max-width: 620px) { #preparation { padding: 18px; flex: none; } .launch-grid, .place-group, .model-fields { grid-template-columns: 1fr; } .launch-tool-group { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); } .preparation-heading, .launch-actions { flex-wrap: wrap; } #settings-view { padding: 0 16px 16px; } }
+@media (max-width: 620px) { .place-group, .model-fields, .worktree-fields { grid-template-columns: 1fr; } .launch-tool-group > .model-fields { grid-template-columns: 1fr 1fr; } #settings-view { padding: 0 16px 16px; } }
 .continue-dialog { width: 620px; }
 /* The Usage dialog shows a bar for each usage limit. The bar shows the part that is left. */
 .usage-dialog { width: 560px; }
@@ -639,14 +653,12 @@ button.primary.danger-action:hover:not(:disabled) { background: var(--danger); b
 .usage-tool .form-help, .usage-tool .form-error, .usage-tool .form-warning { margin: 0; }
 @media (max-width: 620px) { .usage-window { grid-template-columns: minmax(80px, 110px) minmax(40px, 1fr) 64px; gap: 2px 8px; } }
 .continue-dialog .form-help { margin: 0 0 14px; }
-/* The Continue dialog has the tool group of a draft. It is wider than the handoff dialog,
-   so that Tool, Model, and Thinking effort share a row. Three columns of 200 px with
-   their gaps need 640 px inside the padding and the border. The rest leaves room for a
-   scroll bar. */
+/* The Continue dialog has the tool box of a draft. It is wider than the handoff dialog,
+   so that Model, Thinking effort, and Permissions share a row. */
 #continue-dialog { width: 720px; }
 #continue-dialog .launch-tool-group { margin: 0 0 17px; }
-#continue-dialog .launch-command { margin: 0; }
-.launch-tool-group > label { display: block; font-size: 12px; font-weight: 550; }
+#continue-dialog .launch-command { margin: 8px 0 0; }
+.continue-dialog label + .form-help { margin-top: 8px; }
 .continue-path { margin: 0 0 18px; font-family: ui-monospace, monospace; font-size: 11px; color: var(--accent-text); overflow-wrap: anywhere; }
 .prompt-text { font-family: ui-monospace, monospace; font-size: 12px; line-height: 1.5; resize: vertical; background: var(--inset); }
 #handoff-status { margin: 10px 0; min-height: 1.7em; }
@@ -982,7 +994,7 @@ body.resizing-file-list, body.resizing-file-list * { cursor: col-resize !importa
   #view-switch { padding: 8px 12px; }
   #view-switch button { flex: 1 1 0; padding: 7px 4px; }
   /* The session keeps the minimum heights of its terminal and its message editor. In a
-     lower window, the main area scrolls. A draft has the height of its form. */
+     lower window, the main area scrolls. */
   #session-row { min-height: 340px; }
   #session-row > #session-view { min-height: 0; padding: 10px 12px 12px; }
   #composer { padding: 10px 12px 8px; }
@@ -992,8 +1004,8 @@ body.resizing-file-list, body.resizing-file-list * { cursor: col-resize !importa
   /* iOS zooms the page when a text field with a smaller font gets the focus. The ID
      gives this rule the specificity of the rule of that field. */
   :is(#diff-filter, input, textarea, select) { font-size: 16px; }
-  #session-row:has(#preparation:not([hidden])) { flex: none; }
-  #preparation { flex: none; }
+  #preparation { margin-bottom: 0; }
+  #launch-name { font-size: 16px; }
   #workspace-pane { margin: 0; border: 0; border-radius: 0; }
   .diff-file { padding: 10px 12px; font-size: 13px; }
 }

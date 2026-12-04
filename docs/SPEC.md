@@ -37,7 +37,7 @@ The Web client section has these features:
 | [Pinned sessions](#pinned-sessions) | The Pinned group at the top of the sidebar, and the pin rules. |
 | [Archive](#archive) | Archive and restore of drafts and ended sessions. |
 | [Projects and launches](#projects-and-launches) | Projects, the project menu, Start session, the shell, the terminal view, and reconnection. |
-| [Session preparation, settings, and worktrees](#session-preparation-settings-and-worktrees) | The Settings page, built-in tools, tool types, model lists, permission modes, Code Mode, the launch preparation of a session, and managed worktrees. |
+| [Session preparation, settings, and worktrees](#session-preparation-settings-and-worktrees) | The Settings page, built-in tools, tool types, model lists, permission modes, the message at the start, the launch preparation of a session, and managed worktrees. |
 | [Usage limits](#usage-limits) | The Usage dialog, the check of each agent CLI, and the cache of the server. |
 | [Session status](#session-status) | The four statuses, the sidebar icon, the session toolbar, and the More actions menu. |
 | [Session titles](#session-titles) | User titles, derived titles, and the title tools. |
@@ -942,7 +942,8 @@ the [side terminal](#side-terminal) both use these rules:
 
 #### Limits
 
-- A draft has the height of its form, and the main area scrolls.
+- The boxes of a draft scroll in the space above the message editor when that space is
+  too low for them. The editor stays at the bottom of the view.
 - A window wider than 700 pixels keeps the higher toolbar and the font size of 14
   pixels of the regular layout. On a phone in landscape orientation, the part above
   the keyboard can be lower than the toolbar and the editor together. Then the main
@@ -1482,11 +1483,26 @@ these items:
 #### Drafts and Start session
 
 Clicking **＋** beside a project opens its saved preparation without launching a process.
-There is no global New session button. The main area has the session name, tool, and
-worktree choices above a persistent message editor. **Start session** replaces the upper
-form with its terminal and adds the session to the project's list. The message editor
-keeps its text during the start, and the user can write in it. See
-[Editor during an action](#editor-during-an-action).
+There is no global New session button. A draft has the layout of a live session without
+its terminal:
+
+- The message editor is at the bottom, with the place and the size that it has in a
+  live session, also after the user changed its height with the divider. Its button is
+  **Start session**. Command+Enter or Ctrl+Enter in the editor also starts the session,
+  and the description of the text for a screen reader says so.
+- The tool box and the workspace box are directly above the editor. See
+  [Preparation](#preparation). The space above the boxes is empty.
+- The name of the draft is a field in the toolbar, in the place of the session title.
+  Its placeholder is **Untitled draft**. Enter in the field completes the edit. The
+  field shows only with the boxes of the draft. Settings and Home show their own
+  heading.
+
+**Start session** replaces the boxes with the terminal and adds the session to the
+project's list. The editor does not move, and its button becomes **Send**. The start
+passes a message of the editor to the agent, or it keeps the message in the editor. See
+[Message at the start](#message-at-the-start). The button also starts a draft whose
+editor is empty. An archived draft shows **Restore before starting**, and the button is
+off.
 
 The message and attachments remain in that session. Clicking **＋** again creates its
 next draft. Launch settings and message drafts save separately. Project removal
@@ -1501,11 +1517,11 @@ paths. Requests cannot override the shell or environment.
 
 A selected tool supplies an optional startup command to submit through that shell. For
 a tool with a type other than Custom, the launch adds the options of the chosen model,
-effort, and permission mode to the end of the command. For Claude Code, Code Mode puts
-an environment variable before the command. In a managed worktree, an Antigravity
-launch also adds an option that trusts the workspace. See
-[Tool types and models](#tool-types-and-models),
-[Permission modes](#permission-modes), and [Code Mode](#code-mode). The
+effort, and permission mode to the end of the command. In a managed worktree, an
+Antigravity launch also adds an option that trusts the workspace. A start can also add
+the first message of the user. See [Tool types and models](#tool-types-and-models),
+[Permission modes](#permission-modes), and
+[Message at the start](#message-at-the-start). The
 server inherits its startup environment and sets `TERM=xterm-256color`. The launch
 stores the tool name and workspace basename as the derived title, even when the user set
 a title.
@@ -1517,8 +1533,11 @@ its canonical absolute path. Multiple sessions may share it.
 
 The shell reads its normal startup files. Agents retain their arguments, authentication,
 and permissions. The one exception is the folder trust of Antigravity in a managed
-worktree. bbflow submits only the configured startup command. It does not submit
-the message draft automatically. After an agent exits, the shell remains available.
+worktree. bbflow submits only the configured startup command. When the tool takes the
+first message in its startup command, that command passes the message of the editor to
+the agent. Otherwise bbflow does not submit the message draft. See
+[Message at the start](#message-at-the-start). After an agent exits, the shell remains
+available.
 After the shell exits, the session ends.
 
 #### Terminal view
@@ -1526,7 +1545,7 @@ After the shell exits, the session ends.
 xterm.js displays server-rendered frames and forwards keyboard input, paste and resize
 requests through the shared stream. The server submits the saved tool command with only
 the options that its type adds. See [Tool types and models](#tool-types-and-models). It
-adds no prompts. Source terminal queries are answered by the server,
+adds no prompts of its own. Source terminal queries are answered by the server,
 including while detached. Generated frames exclude hyperlinks, clipboard requests and
 other non-display source escape sequences.
 
@@ -1701,12 +1720,12 @@ is no semantic chat transcript.
 This section has three related parts:
 
 - **Settings** is one page for the instance. It has the appearance, the server port,
-  remote access, the tools with their startup commands, types, default models, default
-  permission modes, and the default Code Mode of Claude Code, and the session defaults.
+  remote access, the tools with their startup commands, types, default models, and
+  default permission modes, and the session defaults.
 - A **preparation** holds the launch choices of a session that did not start: the
-  project, the tool with its model, thinking effort, permission mode, and Code Mode,
-  and the worktree choices. The message draft saves separately.
-  Start does not send it. It stays in the editor for the user to send.
+  project, the tool with its model, thinking effort, and permission mode, and the
+  worktree choices. The message draft saves separately. A start passes it to the agent
+  or keeps it in the editor. See [Message at the start](#message-at-the-start).
 - A **managed worktree** gives a session its own checkout and branch. bbflow creates it
   at Start from a base commit.
 
@@ -1868,12 +1887,12 @@ dialog, so a long tool list needs no scroll to reach it:
 - Each tool that the user adds is a Custom tool. Its editor has **Name** and **Startup
   command**. bbflow submits the command unchanged, so it holds all options of the tool.
 - For a built-in tool, the editor has only **CLI path**, **Default model**, **Default
-  thinking effort**, and **Default permissions**, with a note that bbflow keeps its name
-  and command. The Claude Code tool also has **Default Code Mode**. See
-  [Tool program](#tool-program), [Permission modes](#permission-modes), and
-  [Code Mode](#code-mode).
+  thinking effort**, **Default permissions**, and **First message of a session**, with
+  a note that bbflow keeps its name and command. See [Tool program](#tool-program),
+  [Permission modes](#permission-modes), and
+  [Message at the start](#message-at-the-start).
 - **New sessions submit** shows the command with the options of the model, the effort,
-  and the permission mode, and with the variable of Code Mode.
+  and the permission mode.
 - **Add tool** or **Save** saves the tool and closes the dialog. **Cancel**, **✕**, and
   Escape discard the entry. An error keeps the dialog and its values. The dialog stays
   open while a save runs.
@@ -1908,7 +1927,7 @@ The page sends one settings save at a time. If another view or the CLI saved fir
 the page applies the requested change to the latest settings. An edit keeps the latest
 value of each tool field that the user did not change. The type, the model, and the
 effort count as one field, because the model and the effort belong to the type. The
-permission mode and Code Mode are separate fields.
+permission mode and the choice of the first message are separate fields.
 
 #### Theme
 
@@ -1964,8 +1983,8 @@ its switch, because Shell has no command, model, or path. The settings save Shel
 **Shell (off)**.
 
 bbflow keeps the name, the type, and the command of a built-in tool. The user sets only
-its [CLI path](#tool-program), its default model, effort, and permission mode, the
-default [Code Mode](#code-mode) of Claude Code, and whether it is on. The
+its [CLI path](#tool-program), its default model, effort, and permission mode, what a
+start does with the [first message](#message-at-the-start), and whether it is on. The
 tool cannot be removed. For other options or a wrapper, the user adds a Custom tool. A
 save with another name or command for a built-in tool keeps the kept values, and a save
 with another type fails. A settings save without a built-in tool keeps it. Only the
@@ -2024,8 +2043,7 @@ user adds is **Custom**, saved as `custom`, also when
 its command starts an agent. A save of a tool of the user with another type fails. A
 built-in tool also has a default model, a default thinking effort, and a default
 [permission mode](#permission-modes). An empty value selects the default of the CLI and
-adds no option. The built-in Claude Code tool also has a default
-[Code Mode](#code-mode).
+adds no option.
 
 The launch adds the options at the end of the command, so the command must end with the
 agent call:
@@ -2178,62 +2196,120 @@ the value of the table. The launch adds the options after the model and effort o
   Access**, **Bypass Permissions**, and **Skip permissions** skip its
   approval or confirmation prompts.
 
-#### Code Mode
+#### Message at the start
 
-The **Code Mode** menu turns on the experimental Code Mode of Claude Code. In Code Mode,
-Claude writes JavaScript that calls its tools, in place of one tool call at a time. The
-Claude Code tool has the menu in the tool editor as **Default Code Mode**, in a draft,
-and in the **Continue in new terminal** dialog. The menu is hidden for the other tools.
+A start can pass the message of the message editor to the agent, as its first message.
+Each built-in tool has this choice in its tool editor, in **First message of a
+session**. The settings save it as `firstMessage`.
 
-The choices are **CLI default** and **On**. The settings and the preparation save
-`codeMode` as `false` or `true`.
+| Choice | Saved value | What the start does |
+| --- | --- | --- |
+| **Pass in the startup command** | `argument` | It adds the message to the startup command, as the prompt argument of the agent. This is the default. |
+| **Keep in the message editor** | `manual` | It starts the session without the message. The message stays in the editor, and the user sends it with **Send**. |
 
-- **CLI default** adds nothing. The command is the same as without the menu, so Claude
-  Code uses its own setting.
-- **On** puts `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1` and a space before the command.
-  The model, effort, and permission options stay at the end:
+A Custom tool and Shell have no such field. bbflow does not know the prompt argument of
+a custom command, so their message always stays in the editor. The choice applies also
+to a built-in tool that is off, which an earlier draft can keep. bbflow never sends the
+message by itself after the start, because it has no signal that an agent is ready for
+input. A startup question of the agent, such as trust in a folder, could take the
+message.
 
-  ```sh
-  CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 claude --model opus --permission-mode auto
-  ```
+For **Pass in the startup command**, the server writes the message to the file
+`start-message/SESSION.txt` in the instance directory, where `SESSION` is the session
+ID. Only the user can read the file. The server then adds this text to the end of the
+command:
 
-Claude Code has no command option for Code Mode. Its
-[Code Mode documentation](https://code.claude.com/docs/en/code-mode) turns Code Mode on
-with this environment variable in the shell. The variable applies only to the process
-of the command. bbflow does not change a settings file of Claude Code.
+| Type | Text at the end of the command |
+| --- | --- |
+| Codex, Claude Code | `-- "$(cat 'FILE')"` |
+| Antigravity | `--prompt-interactive="$(cat 'FILE')"` |
 
-- The server accepts Code Mode only for the Claude Code tool. It rejects Code Mode for
-  another type, a Custom tool, and Shell.
-- A newly selected tool brings its default Code Mode, with its default model, effort,
-  and permission mode.
-- The title tools have no Code Mode.
+```sh
+claude --model opus -- "$(cat '/Users/me/.bbflow/start-message/SESSION.txt')"
+```
 
-#### Limits of Code Mode
+- The shell reads the file and gives its contents to the agent as one argument. The
+  shell does not parse the contents again, so quotes, `$`, backticks, and line breaks
+  in the message stay as they are. The `--` keeps a message that starts with `-` from
+  the options. Antigravity has no `--`, so the message is attached to the option with
+  `=`. As a separate argument, a message such as `--help` would be an option of
+  Antigravity.
+- The command has only the path of the file. Thus it stays one short line, and the
+  message is not in the history of the shell.
+- The agent shows its own startup questions first. It takes the message when it is
+  ready.
+- The message is the text of the editor, then the path of each attached file in single
+  quotes on its own line, as for **Send**.
+- In a managed worktree, the command of Antigravity also has the option that trusts the
+  workspace. When the command with that option and the message is too long, the launch
+  leaves that option out.
 
-- The shell of the session must accept the form `NAME=value command`. sh, bash, and zsh
-  accept it. fish accepts it from version 3.1. csh and tcsh do not accept it. In such a
-  shell, the terminal shows the error of the shell. Choose **CLI default** to start
-  Claude Code without the variable.
-- Code Mode is an experiment of Claude Code. Its documentation says that it can change
-  or be removed in any release. It requires Claude Code 2.1.323 or later.
-- Claude Code decides if Code Mode is available. Its account, provider, model, and
-  organization settings can make it unavailable. Claude Code then shows the reason in
-  the terminal and in `/status`.
-- A `0` in the user settings of Claude Code, in its managed settings, or in a
-  `--settings` file keeps Code Mode off. Claude Code 2.1.332 then shows no line about
-  Code Mode. bbflow cannot detect this case.
-- The first start in Code Mode asks for a confirmation in the terminal. Its default
-  choice starts without Code Mode. After **Yes, turn on Code Mode**, Claude Code restarts
-  in the same terminal. Claude Code saves the answer for later starts.
-- Claude Code resumes a Code Mode session only with Code Mode on, for example with
-  `claude --resume`. **Continue in new terminal** is not a native resume, so it does not
-  depend on this.
-- The terminal shows the tool calls of the code, not the JavaScript. Claude Code shows
-  the code only in its transcript viewer. Thus the recording has the code only when the
-  user opens that viewer.
-- Code can run for up to 10 minutes, or up to 2 hours in the background, without a
-  change on the screen. The session then shows `idle`. See
-  [Activity detection](#activity-detection).
+The archive records this start as a send of the message editor:
+
+- The start names the draft revision that the view shows. The server starts the session
+  only when that revision is the latest draft, has text or a file, is not pending, and
+  has no terminal control character. These are the characters that **Send** refuses:
+  the C0 controls except the tab and the line breaks, the delete character, and the C1
+  controls. A failed check keeps the draft, and the form shows the error. The editor
+  then shows the status of its saved draft again.
+- The text of the editor is off from the click, as during a send. A draft that another
+  view saves in that time does not replace the message of the start. A send from
+  another view stops the start.
+- After the terminal starts and before the command goes to the PTY, the server saves
+  the draft as pending. After the PTY accepts the command, the server saves the clear
+  draft. The message is then a confirmed entry of the
+  [sent messages](#sent-messages) of that terminal.
+- The message is the [first message](#first-message) of the session for an automatic
+  title.
+- A failed write of the command leaves the draft pending, because the delivery is not
+  known.
+- Another view can save a later draft after the server accepted the start, for example
+  during the checkout of a worktree. The agent still gets the message of the start. The
+  pending revision follows that later draft, and no save can come between them. After
+  the draft clears, the server saves the later draft again, so the editor keeps it.
+- The server saves the clear draft and the later draft only directly after the revision
+  before them. Thus the newest draft of a view stays in these two cases:
+  - A view unlocks the pending draft and saves its own draft before the write of the
+    command ends. The server then saves no clear draft. The message is **Not
+    confirmed** in the sent messages, as after a send that another view changed.
+  - A view saves a draft after the clear draft. The server then does not save the
+    later draft again. The message stays confirmed, because the clear draft follows
+    its pending revision.
+- During the start, the editor shows **Starting the session with this message…**.
+- The server removes the message file when the terminal ends. At its start, the server
+  removes all message files, because no terminal runs then.
+
+When the message stays in the editor, the editor shows **The message stays in the
+editor. Send it when the terminal is ready.** after the start. A start with an empty
+editor sends nothing. **Continue in new terminal** passes no message. The user sends
+the handoff prompt after the agent is ready.
+
+#### Limits of the message at the start
+
+- The shell of the session must accept the form `"$(command)"`. sh, bash, and zsh
+  accept it. fish accepts it from version 3.4. In another shell, the terminal shows the
+  error of the shell, and the agent gets no message. The message is then in the sent
+  messages, although the agent did not get it. Select **Keep in the message editor**
+  for the tool.
+- The shell removes the line breaks at the end of the message.
+- A draft has at most 64 KiB of text. The operating system limits the arguments of a
+  program: macOS allows 1 MiB for all arguments and the environment, and Linux allows
+  128 KiB for one argument.
+- The agent reads the message as typed input. A message that starts with `/` is thus a
+  command of the agent, as with **Send**.
+- Antigravity 1.5.24 refuses a message that is exactly one of its options, such as
+  `--version`. It prints an error in the terminal and starts no session.
+- The message is an argument of the agent process. The file keeps it out of the typed
+  command and out of the history of the shell. A program that lists the processes of
+  the computer with their arguments, such as `ps`, can still show the message while the
+  agent runs. To avoid this, select **Keep in the message editor** for the tool.
+- The prompt arguments come from the help text of Claude Code 2.1.336, Codex 0.172.0,
+  and Antigravity 1.5.24. A later CLI version can change them. bbflow cannot detect
+  that a CLI ignored or rejected the message.
+- After a server that stopped without a normal end, a message file stays until the
+  next server start.
+- The start of a session is the only start with a message. A new terminal of an ended
+  session and a side terminal take none.
 
 #### Preparation
 
@@ -2242,14 +2318,27 @@ the worktree default. A preparation stores its chosen tool name and command
 independently of later preset changes, including deletion. Startup commands are edited
 only in Settings. When the user selects a different tool, the server copies its current
 name, type, and command. Shell clears the command. The view then selects the default
-model, effort, permission mode, and Code Mode of the tool.
+model, effort, and permission mode of the tool.
 
-**Session name** has its own row. Below it, one group holds **Tool**, **Model**,
-**Thinking effort**, and **Permissions**, and **Code Mode** for Claude Code. The fields
-wrap to a second row when the group is too narrow. A line above and below the group
-separates it from the other fields. **Model**, **Thinking effort**, and **Permissions**
-are hidden for Shell and for a Custom tool. A change of the model, the effort, the
-permission mode, or Code Mode applies only to the draft. The draft shows no notes about the model list or the options. Only a failed
+The draft has two boxes above the message editor. Each box has its owner in its border,
+and the options of that owner inside:
+
+- The tool box has the tool menu in its border. Inside are **Model**, **Thinking
+  effort**, and **Permissions**, then the **bbflow submits** line. The fields wrap to a
+  second row when the box is too narrow.
+- The workspace box has **Use worktree** in its border. Inside are **Starting branch
+  or commit** and **New branch**, then a line about the repository. A sub-session draft
+  has **Workspace** in the border, and its two workspace choices inside. See
+  [Session families](#session-families).
+- The boxes are side by side. In a window of at most 1000 pixels, they are one column.
+  When the boxes are higher than the space above the editor, they scroll in that space.
+- Enter in a text field of a box starts the session, as **Start session** does.
+- A save of the boxes that fails shows **Launch settings not saved.** and the reason
+  above the editor.
+
+**Model**, **Thinking effort**, and **Permissions**
+are hidden for Shell and for a Custom tool. A change of the model, the effort, or the
+permission mode applies only to the draft. The draft shows no notes about the model list or the options. Only a failed
 model list shows its error in the draft, with **Refresh list**. In Settings, the model
 field also shows **Loading the model list…** and **Refresh list**, and the effort notes
 of Antigravity stay. No form names the source of the model list or the
@@ -2907,6 +2996,9 @@ or `~` reaches other folders.
   single quotes on its own line, with line breaks as carriage returns, in a bracketed
   paste or not, and a final carriage return.
 - Thus only text that reached the terminal goes to the title provider.
+- A message that the startup command passes to the agent is also the first message.
+  The server made that send from the pending draft revision, so it has no input bytes
+  to check. See [Message at the start](#message-at-the-start).
 
 The archive records the first message as a `title` event:
 
@@ -3000,14 +3092,15 @@ with `--save-transcript`, and the command does not use it.
 ### Message editor
 
 The message editor is a multiline editor below the terminal. **Send** writes the
-message to the session terminal as one input. Each session has one saved draft, and all
-views of the session show it. The **＋** menu attaches files and puts the handoff prompt
+message to the session terminal as one input. On a draft, the button of the editor is
+**Start session**. See [Drafts and Start session](#drafts-and-start-session). Each
+session has one saved draft, and all views of the session show it. The **＋** menu attaches files and puts the handoff prompt
 or a saved prompt at the cursor. The **Messages** view of the workspace pane lists the
 sent messages.
 
 #### Layout and size
 
-The multiline composer stays visible below preparation and terminal views. A horizontal
+The multiline composer stays visible below the boxes of a draft and below the terminal. A horizontal
 divider with a centered grip resizes the terminal and editor after launch. Drag it with
 a mouse or touch. Or focus it and use Up/Down to resize.
 
@@ -3249,8 +3342,9 @@ list opens scrolled to the bottom and shows the newest 20 messages. **Show older
 messages** at the top loads 20 more and keeps the visible messages in place.
 
 The `composer-sent` operation derives this list from the existing pending draft
-revisions, so the list also includes sends from before this feature. Direct terminal
-input is not listed. When the newest sent messages change, the list reads them again.
+revisions, so the list also includes sends from before this feature. A message that
+**Start session** passed in the startup command is in the list too. See
+[Message at the start](#message-at-the-start). Direct terminal input is not listed. When the newest sent messages change, the list reads them again.
 This applies to a send from any view and to the receipt of a send. It also applies to
 a send with a lost receipt, because the archive then has the pending revision. The
 list shows that message as **Not confirmed**.
@@ -3508,16 +3602,16 @@ while you view the latest terminal of an unarchived session after that terminal 
 state `ready` to enable the button. If the worktree state blocks the action, hover over
 the button or use Tab to see the reason.
 
-The dialog shows the session workspace, the tool group of a draft, the handoff prompt,
-and a Copy button. The tool group has **Tool**, **Model**, **Thinking effort**,
-**Permissions**, and **Code Mode** for Claude Code, then the **bbflow submits** line
-with the command. These fields work as in a [draft](#preparation). A newly selected tool
-brings its default model, effort, permission mode, and Code Mode. **Model**, **Thinking
-effort**, and **Permissions** are hidden for Shell and for a Custom tool.
+The dialog shows the session workspace, the handoff prompt, the tool box of a draft,
+and a Copy button. The tool box has the tool menu in its border. Inside are **Model**,
+**Thinking effort**, and **Permissions**, then the **bbflow submits** line with the
+command. These fields work as in a [draft](#preparation). A newly selected tool brings
+its default model, effort, and permission mode. **Model**, **Thinking effort**, and
+**Permissions** are hidden for Shell and for a Custom tool.
 
 The dialog selects the tool of the latest terminal, the last choice of the user. If that
 tool is no longer a choice, it selects the tool that the session started with, then the
-default tool, then Shell. The model, the effort, the permission mode, and Code Mode are
+default tool, then Shell. The model, the effort, and the permission mode are
 the defaults of the selected tool in Settings. For an `interrupted` run, the dialog warns that an agent from a crashed
 server can still run in the workspace.
 
@@ -3537,7 +3631,7 @@ launch lock and rejects the request in these conditions:
 - The managed worktree is not `ready`, or the session workspace no longer exists.
   bbflow does not create a replacement worktree.
 - The selected tool no longer exists.
-- The model, the effort, the permission mode, or Code Mode is not valid for the tool
+- The model, the effort, or the permission mode is not valid for the tool
   type. The rules are those of a draft. Shell and a Custom tool take none of them.
 
 A rejected request writes no files and starts no process. Otherwise the server writes
@@ -5016,8 +5110,8 @@ compacted archive is much smaller.
 ### Database upgrades
 
 The server upgrades the database by itself at start, in one transaction. A failed
-upgrade changes nothing and stops the start. The current format is 27. Formats 3
-through 27 are supported. Format 3 shipped in v0.0.1.
+upgrade changes nothing and stops the start. The current format is 28. Formats 3
+through 28 are supported. Format 3 shipped in v0.0.1.
 
 #### Upgrade transaction
 
@@ -5119,7 +5213,7 @@ WAL is enabled after the schema transaction commits.
   prompt gains `group: ""`, so it stays at the top level of the ＋ menu. The order of
   the prompts, the settings revision, and the other values stay.
 - Format 23 gains `codeMode: false` on each tool in the settings JSON and on each
-  preparation, through migration 24. [Code Mode](#code-mode) off adds nothing, so each
+  preparation, through migration 24. This value adds nothing, so each
   launch submits the same command as before. The order of the tools, the settings
   revision, and the preparation revisions stay.
 - Format 24 gains the empty `terminal_rows` table of the [row log](#row-log) and the
@@ -5149,7 +5243,18 @@ WAL is enabled after the schema transaction commits.
     that name is taken too.
   - Tool IDs, commands, options, order, the settings revision, and preparation revisions
     stay.
-- Format 27 opens without running scripts or rewriting history, settings, or metadata.
+- Format 27 changes the tools in the settings JSON and each preparation through
+  migration 28:
+  - Each tool and each preparation loses `codeMode`. bbflow no longer adds the Code
+    Mode variable of Claude Code to a command. A tool or a draft that had Code Mode on
+    then starts Claude Code without that variable. The user can set
+    `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1` in the shell or in the settings of Claude
+    Code.
+  - Each tool gains `firstMessage`, the choice of the
+    [message at the start](#message-at-the-start). A built-in tool gets `argument`, and
+    a Custom tool gets `manual`.
+  - The order of the tools, the settings revision, and the preparation revisions stay.
+- Format 28 opens without running scripts or rewriting history, settings, or metadata.
 
 #### Preserved data
 
@@ -5921,23 +6026,82 @@ detected as potentially unsafe." The other modes were checked only in the help o
 CLI. No check verified what a mode does inside its CLI, and no fixture starts a real
 agent from a bbflow session with a mode.
 
-Code Mode fixtures verify that the variable goes before the command of Claude Code,
-also with a CLI path that starts with `~/` and with the other options at the end. Code
-Mode off adds nothing, and the other types get no variable. They verify that only Claude
-Code accepts Code Mode, in Settings, in a draft, and in a new terminal. Server fixtures
-verify that a draft copies the default Code Mode of its tool and launches with the
-variable. Web fixtures verify the command of a draft, that the editor of the Claude Code
-tool shows **Default Code Mode** and the editor of Codex does not, the saved value, and
-an edit of Code Mode that keeps the latest values of the other fields.
+Fixtures of the [message at the start](#message-at-the-start) verify the choice of each
+tool: the default of each type, a save without a value, a Custom tool with `argument`,
+and an unknown value. They verify the text that each type adds to the command, and
+that a Custom tool and Shell add none. A server fixture starts a draft with a message through `/bin/sh`
+and a PTY, with a stand-in program as the Claude Code CLI. The message starts with
+`-` and has single quotes, double quotes, `$HOME`, backticks, `$(id)`, and two lines.
+The program gets `--` and the unchanged message as its two arguments. The fixture also
+verifies these points:
 
-A live run of Claude Code 2.1.332 in a PTY submitted
-`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 claude` through an interactive zsh and an
-interactive bash, as a session does. The banner showed "Code Mode (experimental) is on",
-and `/status` named the shell environment as the source. A `0` from `--settings` kept
-Code Mode off, with no line about Code Mode. An exported `0` in the shell did not, because
-the prefix replaces it. The first start showed the confirmation, and Claude Code then
-restarted in the same terminal. This run did not use a bbflow session, and it sent no
-prompt to the model. fish, csh, and tcsh were not available for a live check.
+- the startup command, and the confirmed entry of the sent messages inside the run
+- the clear draft, and the title event
+- the rejected start for a draft revision that is not the latest
+- the mode of the message file, its removal after the terminal, and the removal of all
+  message files at a server start
+
+Server fixtures verify that a start with a message fails for Shell and for a tool that
+keeps the message in the editor, and that the draft stays. A message with an escape
+character, a delete character, or a C1 control character also fails before the launch
+claim. A fixture saves a draft from a second view after the server accepted the start.
+The stand-in program then gets the message of the start, the sent messages have it as
+confirmed, and the latest draft is the draft of the second view. Another fixture
+unlocks the pending draft and saves a newer draft before the write of the command
+ends. That newest draft stays, and the session still has its title event. A store
+fixture verifies that a save after the latest draft fails when the draft has a later
+revision.
+
+Web fixtures of the message editor verify a start. The button and the description of
+the text name the start on a draft. The text is off from the click, and a draft of
+another view during the save does not replace the message. The start passes the saved
+revision of the message. A send from another view during the save stops the start. For
+a tool that keeps the message, the start names no message, and the message stays. A
+start that fails, with the form open again or with an error before its request, turns
+the text on again and shows the status of the saved draft. A
+fixture of the draft form verifies that the choice of a tool that is off applies, and
+the default for a tool that Settings removed. Web fixtures verify the
+field of the tool editor, that a custom tool has none, the saved value, and an edit of
+the choice that keeps the latest values of the other fields.
+
+A manual check on macOS passed messages of 64 KiB, 200 KiB, and 900 KiB through `sh`,
+`zsh`, and `bash` to a stand-in program, as `program -- "$(cat 'FILE')"`. The messages
+had quotes, backticks, `$`, `\`, tabs, line breaks, and non-ASCII text. Each message
+arrived unchanged, as one argument.
+
+A manual start of Codex 0.172.0 from a draft in a demo instance, in an interactive zsh,
+passed the message `"hello, world"` in the startup command. No live start of Claude Code
+or Antigravity with a message was run. Their prompt arguments come from the help text
+of Claude Code 2.1.336 and Antigravity 1.5.24. fish was not available for a check.
+
+A manual check of Antigravity 1.5.24 without a terminal verified its option. With
+`--prompt-interactive --version`, it printed its version and ended. With
+`--prompt-interactive=--version`, it reported that it took `--version` as the prompt,
+and it refused that prompt.
+
+Headless Chrome checks on a demo instance, at 1400 by 1000 pixels and at 390 by 800
+pixels, verified the layout of a draft:
+
+- The message editor of a draft had the same position and size before and after a
+  start, 1068 by 240 pixels on the desktop. Its button read **Start session**, then
+  **Send**.
+- After the divider of a session made the editor 360 pixels high, the editor of a draft
+  in the same view had 360 pixels, before and after its start. The description of the
+  text named the start on the draft and the send after the start.
+- The tool box and the workspace box were side by side above the editor on the desktop,
+  and their borders and fields were at the same height. They were one column on the
+  phone, without horizontal scroll of the page.
+- An edit of the name field in the toolbar saved the title of the draft. Settings,
+  opened from that draft, showed its **Settings** heading and no name field. The return
+  from Settings showed the draft with its name again.
+- A start of Claude Code with an escape character in the message failed before any
+  process started. The form showed the error, the editor showed **Draft saved**, and
+  its text was on.
+- A sub-session draft showed **Workspace** and its two choices in the workspace box.
+- A draft with the simulated agent, a Custom tool, started with its message still in
+  the editor and not in the terminal. **Send** then delivered the message.
+- The editor of the Claude Code tool in Settings saved **Keep in the message editor**
+  and then the default again. The editor of a custom tool had no such field.
 
 Web fixtures cover settings comparison, edits that preserve fields changed by another
 view, and repeated add requests. View fixtures run the Settings view on a small fake DOM
@@ -6551,11 +6715,10 @@ other connection. No send in these checks lost its receipt.
 - Request fixtures reject live terminals, old run IDs, running records, archived
   sessions, removed worktrees, missing workspaces, and unknown tools. They also reject
   an effort or a permission mode for Shell, a model for a Custom tool, an effort that is
-  not one word, a permission mode of another type, and Code Mode for Codex.
+  not one word, and a permission mode of another type.
 - A rejected request writes no handoff folder.
 - Request fixtures verify the command, the tool name, and the tool ID of a new terminal,
-  also with the model, the effort, and the permission mode of a built-in tool, and with
-  Code Mode on and off for Claude Code.
+  also with the model, the effort, and the permission mode of a built-in tool.
 - Store fixtures read the tool ID of a start event, also the empty ID of Shell. An older
   first run without a tool ID uses its preparation, and an older later run has no known
   ID.
@@ -7199,7 +7362,7 @@ The final display kept its recorded width. This check did not run a real agent C
 
 ### Checks of storage and upgrades
 
-- Frozen schemas from repository history test upgrades from formats 3–26 to format 27
+- Frozen schemas from repository history test upgrades from formats 3–27 to format 28
   and verify that reopen preserves the upgraded data. The format 16 fixture has Codex
   and Code Puppy tools, and the upgrade gives them their types. A blocked preparation
   update rolls back migration 17. The format 17 fixture has both values of remote
@@ -7211,8 +7374,8 @@ The final display kept its recorded width. This check did not run a real agent C
   tool and each preparation the empty permission mode, and a blocked settings or
   preparation update rolls back migration 22. Each upgrade adds an empty prompt group
   list and puts each saved prompt at the top level, and a blocked settings update rolls
-  back migration 23. Each upgrade turns Code Mode off in each tool and each preparation,
-  and a blocked settings or preparation update rolls back migration 24. Each upgrade
+  back migration 23. Migration 24 gives each tool and each preparation a Code Mode
+  value, and a blocked settings or preparation update rolls back migration 24. Each upgrade
   adds the empty row log, leaves each earlier run without a row log, removes the output
   index, and keeps the events. A table with the name of the row log rolls back migration
   25. Each upgrade adds the empty blocks table, leaves each earlier run not compacted,
@@ -7226,7 +7389,11 @@ The final display kept its recorded width. This check did not run a real agent C
   preparations to `custom` while preserving exact command bytes without options and
   trimming only trailing spaces when folding options, and keeping custom `code-puppy`
   tools. A blocked settings or preparation update rolls back migration 27.
-  Four concurrent opens upgrade a format 19, 20, 21, 23, 24, or 26 archive once.
+  Migration 28 removes the Code Mode value from each tool and each preparation, also a
+  value that was on. It gives each built-in tool `argument` and each Custom tool
+  `manual` for the first message, and it keeps the order of the tools, the other values,
+  and the revisions. A blocked settings or preparation update rolls back migration 28.
+  Four concurrent opens upgrade a format 19, 20, 21, 23, 24, 26, or 27 archive once.
 - Fixtures compare original blobs, archive flags, metadata, and event allocation state.
   They test rollback of the entire upgrade after SQL, schema, or foreign-key failures.
   They also cover repeated opens, concurrent upgrades, and unsupported formats.

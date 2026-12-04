@@ -29,6 +29,22 @@ func (s *Store) LatestDraft(sid string) (Event, error) {
 // later revision is pending. A pending revision records a send, and another view has
 // already changed the draft after it.
 func (s *Store) SaveDraft(sid string, base int64, data []byte) (int64, error) {
+	return s.saveDraft(sid, base, data, false)
+}
+
+// ErrDraftChanged reports that a save needed its base as the latest revision, and the
+// draft has a later revision.
+var ErrDraftChanged = errors.New("the draft has a later revision")
+
+// SaveLatestDraft stores the draft as SaveDraft does, but only when base is the latest
+// revision. Otherwise it stores nothing and returns ErrDraftChanged. The caller thus
+// knows the draft that its revision follows. The start of a session uses it, so that a
+// draft that another view saved at the same time is not lost.
+func (s *Store) SaveLatestDraft(sid string, base int64, data []byte) (int64, error) {
+	return s.saveDraft(sid, base, data, true)
+}
+
+func (s *Store) saveDraft(sid string, base int64, data []byte, latest bool) (int64, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return 0, err
@@ -40,6 +56,9 @@ func (s *Store) SaveDraft(sid string, base int64, data []byte) (int64, error) {
 	}
 	if base < 0 || base > current {
 		return 0, errors.New("invalid draft revision")
+	}
+	if base < current && latest {
+		return 0, ErrDraftChanged
 	}
 	if base < current {
 		sent, err := sentSince(tx, sid, base)

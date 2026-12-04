@@ -80,6 +80,7 @@ func Serve(ctx context.Context, listener net.Listener, store *history.Store, ver
 		Executable: executable,
 	}, version: version, releases: releases, open: desktop.OpenInBrowser, reveal: desktop.Reveal, compaction: make(chan struct{}, 1)}
 	s.updates.load(store)
+	s.removeFirstMessages()
 	// Remote access stays off when the settings cannot be read.
 	if settings, err := store.Settings(); err == nil {
 		s.remote.saved(settings, nil)

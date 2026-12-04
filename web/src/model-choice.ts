@@ -64,17 +64,9 @@ export function permissionOptions(type: string, permission: string): string {
   return permissionModes[type]?.find(mode => mode.value === permission)?.options ?? '';
 }
 
-// codeModePrefix turns on the experimental Code Mode of Claude Code. It matches
-// models.CodeModePrefix.
-export const codeModePrefix = 'CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 ';
-
-// codeModeChoices lists the Code Mode choices. CLI default adds nothing, so Claude Code
-// uses its own setting.
-export const codeModeChoices: readonly Choice[] = [{ value: '', label: 'CLI default' }, { value: 'on', label: 'On' }];
-
 // launchCommand adds the model, effort, and permission options of the type to the end of
-// the command. For Claude Code, Code Mode puts codeModePrefix before the command.
-export function launchCommand(type: string, command: string, model: string, effort: string, permission = '', codeMode = false): string {
+// the command.
+export function launchCommand(type: string, command: string, model: string, effort: string, permission = ''): string {
   const options: string[] = [];
   if (type === 'codex') {
     if (model) options.push(`--model ${model}`);
@@ -88,15 +80,14 @@ export function launchCommand(type: string, command: string, model: string, effo
   }
   const mode = permissionOptions(type, permission);
   if (mode) options.push(mode);
-  const full = options.length ? `${command.replace(/ +$/, '')} ${options.join(' ')}` : command;
-  return codeMode && type === 'claude' ? codeModePrefix + full : full;
+  return options.length ? `${command.replace(/ +$/, '')} ${options.join(' ')}` : command;
 }
 
 // draftCommand returns the command that a draft submits. A draft keeps the snapshot of
 // its saved tool. A newly selected tool, which is not saved yet, brings its own type and
 // command. Shell, with the empty ID, has no command.
 export function draftCommand(saved: { toolId: string; toolType: string; command: string }, selected: string,
-  tools: readonly { id: string; type: string; command: string }[], model: string, effort: string, permission: string, codeMode = false): string {
+  tools: readonly { id: string; type: string; command: string }[], model: string, effort: string, permission: string): string {
   let type = saved.toolType, command = saved.command;
   if (selected !== saved.toolId) {
     const tool = tools.find(candidate => candidate.id === selected);
@@ -104,7 +95,7 @@ export function draftCommand(saved: { toolId: string; toolType: string; command:
     command = tool?.command ?? '';
   }
   const agent = typed(type);
-  return launchCommand(type, command, agent ? model : '', agent ? effort : '', agent ? permission : '', agent && codeMode);
+  return launchCommand(type, command, agent ? model : '', agent ? effort : '', agent ? permission : '');
 }
 
 // modelSummary is the short text of a model and an effort, such as "gpt-6-luna · Medium".
@@ -199,9 +190,8 @@ function loadList(server: ServerInfo, type: string, refresh: boolean, send: type
 }
 
 // ModelPicker shows the model and effort controls with one prefix. A launch picker also
-// shows the Permissions menu, and the Code Mode menu for Claude Code. The fields element
-// holds all controls. It is hidden
-// for Shell and for a Custom tool. changed runs after each change by the user. A quiet
+// shows the Permissions menu. The fields element holds all controls. It is hidden for
+// Shell and for a Custom tool. changed runs after each change by the user. A quiet
 // picker shows no notes about the list and the options. It shows only a failure of the
 // list, with Refresh list.
 export class ModelPicker {
@@ -213,13 +203,10 @@ export class ModelPicker {
   private readonly effortSelect: HTMLSelectElement;
   private readonly effortHelp: HTMLElement;
   private readonly permissionSelect: HTMLSelectElement | null = null;
-  private readonly codeModeField: HTMLElement | null = null;
-  private readonly codeModeSelect: HTMLSelectElement | null = null;
   private type = '';
   private chosen = '';
   private chosenEffort = '';
   private chosenPermission = '';
-  private chosenCodeMode = false;
   private other = false;
   private list: ToolModels | null = null;
   private error = '';
@@ -257,10 +244,6 @@ export class ModelPicker {
     if (host.launch) {
       const select = this.permissionSelect = element(`${prefix}-permission`, HTMLSelectElement);
       select.onchange = () => { this.chosenPermission = select.value; this.render(); this.host.changed(); };
-      this.codeModeField = element(`${prefix}-code-mode-field`, HTMLElement);
-      const codeMode = this.codeModeSelect = element(`${prefix}-code-mode`, HTMLSelectElement);
-      codeMode.replaceChildren(...codeModeChoices.map(choice => new Option(choice.label, choice.value)));
-      codeMode.onchange = () => { this.chosenCodeMode = codeMode.value === 'on'; this.render(); this.host.changed(); };
     }
     this.refresh.onclick = () => void this.load(true);
     pickers.add(this);
@@ -269,14 +252,12 @@ export class ModelPicker {
   get model(): string { return this.chosen; }
   get effort(): string { return this.chosenEffort; }
   get permission(): string { return this.chosenPermission; }
-  // codeMode is true only for Claude Code. Another type keeps no Code Mode.
-  get codeMode(): boolean { return this.chosenCodeMode && this.type === 'claude'; }
 
-  // set shows the type with a model, an effort, a permission mode, and Code Mode, and
-  // loads the model list of the type.
-  set(type: string, model: string, effort: string, permission = '', codeMode = false): void {
+  // set shows the type with a model, an effort, and a permission mode, and loads the
+  // model list of the type.
+  set(type: string, model: string, effort: string, permission = ''): void {
     const sameType = type === this.type;
-    this.type = type; this.chosen = model; this.chosenEffort = effort; this.chosenPermission = permission; this.chosenCodeMode = codeMode; this.other = false;
+    this.type = type; this.chosen = model; this.chosenEffort = effort; this.chosenPermission = permission; this.other = false;
     this.otherInput.value = '';
     const server = this.host.server();
     const shared = server && typed(type) ? lists.get(listKey(server, type)) : undefined;
@@ -363,11 +344,6 @@ export class ModelPicker {
       select.replaceChildren(...permissionChoices(type, this.chosenPermission).map(choice => new Option(choice.label, choice.value)));
       select.value = this.chosenPermission;
       select.disabled = this.locked;
-    }
-    if (this.codeModeField && this.codeModeSelect) {
-      this.codeModeField.hidden = type !== 'claude';
-      this.codeModeSelect.value = this.chosenCodeMode ? 'on' : '';
-      this.codeModeSelect.disabled = this.locked;
     }
   }
 }

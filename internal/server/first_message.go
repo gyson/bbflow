@@ -1,0 +1,216 @@
+package server
+
+import (
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"bbflow/internal/history"
+	"bbflow/internal/models"
+	"bbflow/internal/protocol"
+	agent "bbflow/internal/runtime"
+)
+
+// The startup command can pass the first message of a session to its agent. The agent
+// then shows its own startup questions first, and takes the message when it is ready.
+// bbflow thus does not guess when the agent can take input.
+//
+// The message goes into a private file, and the command reads it: "$(cat FILE)". Thus
+// the command stays one short line, and the message is not in the shell history. The
+// file is a derived copy. The pending draft revision in SQLite is the record of the
+// send. The server removes the file when the terminal ends, and it removes all message
+// files at its start, because no terminal runs then.
+const firstMessageDirectory = "start-message"
+
+// firstMessage is the first message of a session, from a draft revision.
+type firstMessage struct {
+	session string
+	draft   protocol.Draft
+	text    string // The message as the message editor sends it, with the attachment paths.
+	file    string // The quoted path of the file that the startup command reads.
+}
+
+// firstMessage reads the draft revision that the start names. The revision must be the
+// latest draft of the session, so that the start sends what the view shows. Only a
+// tool type with a prompt argument takes a first message, and only when Settings does
+// not keep the message of its tool in the message editor. A draft keeps a tool that Settings removed. Such a
+// tool has the default of its type.
+func (s *Server) firstMessage(session history.Session, revision int64) (*firstMessage, error) {
+	p := session.Preparation
+	if p == nil || !models.Typed(p.ToolType) {
+		return nil, errors.New("this tool takes no first message at its start; start the session, then send the message")
+	}
+	settings, err := s.store.Settings()
+	if err != nil {
+		return nil, err
+	}
+	for _, tool := range settings.Tools {
+		if tool.ID == p.ToolID && tool.FirstMessage != models.FirstArgument {
+			return nil, errors.New("Settings keeps the first message of this tool in the message editor; start the session, then send the message")
+		}
+	}
+	state, err := s.composer(session.ID, nil)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case state.Draft.Revision != revision:
+		return nil, errors.New("the message changed in another view; check it and start again")
+	case state.Draft.Pending:
+		return nil, errors.New("a send of this message can have reached a terminal; unlock the draft first")
+	case strings.TrimSpace(state.Draft.Text) == "" && len(state.Attachments) == 0:
+		return nil, errors.New("the message is empty")
+	}
+	// The message editor refuses the same characters before a send: the C0 controls
+	// except the tab and the line breaks, the delete character, and the C1 controls.
+	if strings.ContainsFunc(state.Draft.Text, func(r rune) bool {
+		return r < 0x20 && r != '\n' && r != '\r' && r != '\t' || r >= 0x7f && r <= 0x9f
+	}) {
+		return nil, errors.New("the message has a terminal control character")
+	}
+	paths := make([]string, len(state.Attachments))
+	for i, attachment := range state.Attachments {
+		paths[i] = attachment.Path
+	}
+	if session.ID == "" || filepath.Base(session.ID) != session.ID || strings.HasPrefix(session.ID, ".") {
+		return nil, errors.New("invalid session ID for a first message")
+	}
+	file := filepath.Join(s.info.DataDir, firstMessageDirectory, session.ID+".txt")
+	return &firstMessage{session: session.ID, draft: state.Draft, text: editorMessage(state.Draft.Text, paths), file: shellQuote(file)}, nil
+}
+
+// sendAtStart adds the first message to the startup command of run. command is the
+// command without the trust option of a managed worktree. When the command with that
+// option and the message is too long, the launch leaves the trust option out, as
+// trustWorktree does.
+//
+// The launch records the send as the message editor does. Before the command goes to the
+// PTY, the draft becomes pending. After the PTY accepts the command, the draft clears,
+// and the message can give the session its title. The pending revision is saved after
+// the run starts, so the message belongs to this terminal. A failed write leaves the
+// draft pending, because the delivery is then not known.
+//
+// A view can save a later draft after the start named its revision, for example during
+// the checkout of a worktree. The start still passes the message that it named. The
+// pending revision follows that later draft, and no save can come between them. After
+// the draft clears, the server saves the later draft again, so the editor keeps it.
+//
+// The clear draft and the later draft are saved only directly after the revision before
+// them. A view can unlock the pending draft and save its own draft while the command
+// goes to the PTY, or it can save a draft after the clear. That newest draft then stays,
+// and the server saves nothing over it.
+func (s *Server) sendAtStart(run *agent.Launch, kind, command string, first *firstMessage) error {
+	if err := s.writeFirstMessage(first); err != nil {
+		return fmt.Errorf("write the first message: %w", err)
+	}
+	withMessage, _ := models.WithMessage(kind, run.Command, first.file)
+	if history.ValidateCommand(withMessage) != nil {
+		withMessage, _ = models.WithMessage(kind, command, first.file)
+	}
+	run.Command = withMessage
+	sid := first.session
+	var pending int64
+	var later *protocol.Draft
+	run.Before = func() error {
+		// Each new attempt follows a save of another view. Such saves are rare, so a few
+		// attempts are enough.
+		for attempt := 0; ; attempt++ {
+			latest, err := s.composer(sid, nil)
+			if err != nil {
+				return err
+			}
+			if latest.Draft.Pending {
+				return history.ErrDraftSent
+			}
+			draft := first.draft
+			draft.Revision, draft.Pending = latest.Draft.Revision, true
+			state, err := s.saveComposer(sid, &draft, s.store.SaveLatestDraft)
+			if errors.Is(err, history.ErrDraftChanged) && attempt < 10 {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			pending, later = state.Draft.Revision, nil
+			if latest.Draft.Revision != first.draft.Revision && (latest.Draft.Text != first.draft.Text || !slices.Equal(latest.Draft.Attachments, first.draft.Attachments)) {
+				later = &latest.Draft
+			}
+			return nil
+		}
+	}
+	run.After = func(err error) {
+		if err != nil {
+			return
+		}
+		// The agent got the message, so it is the first message for the title, also when
+		// a view changed the draft in the meantime.
+		defer s.titleAfterStart(sid, pending, first.draft.Text)
+		cleared, err := s.saveComposer(sid, &protocol.Draft{Revision: pending, Attachments: []int64{}}, s.store.SaveLatestDraft)
+		if errors.Is(err, history.ErrDraftChanged) {
+			return
+		}
+		if err != nil {
+			log.Printf("session %s: clear the draft after the first message: %v", sid, err)
+			return
+		}
+		if later == nil {
+			return
+		}
+		draft := *later
+		draft.Revision = cleared.Draft.Revision
+		if _, err = s.saveComposer(sid, &draft, s.store.SaveLatestDraft); err != nil && !errors.Is(err, history.ErrDraftChanged) {
+			log.Printf("session %s: keep the later draft after the first message: %v", sid, err)
+		}
+	}
+	return nil
+}
+
+// writeFirstMessage replaces the message file of the session. Use os.Root so a replaced
+// directory cannot redirect the write outside the instance.
+func (s *Server) writeFirstMessage(first *firstMessage) error {
+	root, err := os.OpenRoot(s.info.DataDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err = root.MkdirAll(firstMessageDirectory, 0700); err != nil {
+		return err
+	}
+	name := filepath.Join(firstMessageDirectory, first.session+".txt")
+	temporary := filepath.Join(firstMessageDirectory, "."+history.ID())
+	if err = root.WriteFile(temporary, []byte(first.text), 0400); err != nil {
+		return err
+	}
+	defer root.Remove(temporary)
+	return root.Rename(temporary, name)
+}
+
+// removeFirstMessage removes the message file of a session, if it has one. The shell
+// read the file when it ran the startup command.
+func (s *Server) removeFirstMessage(sid string) {
+	root, err := os.OpenRoot(s.info.DataDir)
+	if err != nil {
+		return
+	}
+	defer root.Close()
+	if err = root.Remove(filepath.Join(firstMessageDirectory, sid+".txt")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Printf("session %s: remove the first message file: %v", sid, err)
+	}
+}
+
+// removeFirstMessages removes the message files of all sessions. The server calls it at
+// its start. A file can stay after a server that stopped without a normal end.
+func (s *Server) removeFirstMessages() {
+	root, err := os.OpenRoot(s.info.DataDir)
+	if err != nil {
+		return
+	}
+	defer root.Close()
+	if err = root.RemoveAll(firstMessageDirectory); err != nil {
+		log.Printf("remove the first message files: %v", err)
+	}
+}

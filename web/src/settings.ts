@@ -60,6 +60,9 @@ export class SettingsView {
   private readonly toolPathField = element('tool-path-field', HTMLElement);
   private readonly toolPath = element('tool-path', HTMLInputElement);
   private readonly toolPathHelp = element('tool-path-help', HTMLElement);
+  // How a session start delivers the first message. Only a built-in tool has the choice.
+  private readonly toolFirstField = element('tool-first-message-field', HTMLElement);
+  private readonly toolFirst = element('tool-first-message', HTMLSelectElement);
   // A built-in tool shows a note in place of its name, type, and command, which bbflow
   // keeps.
   private readonly toolBuiltinNote = element('tool-builtin-note', HTMLElement);
@@ -152,7 +155,7 @@ export class SettingsView {
     private readonly report: (title: string, detail: string) => void, private readonly onSaved: (settings: Settings) => void,
     private readonly send: typeof call = call) {
     this.toolModels = new ModelPicker('tool', { server: () => this.server(), changed: () => this.editorChanged(), send: this.send, launch: true });
-    this.toolName.oninput = this.toolCommand.oninput = this.toolPath.oninput = () => this.editorChanged();
+    this.toolName.oninput = this.toolCommand.oninput = this.toolPath.oninput = this.toolFirst.onchange = () => this.editorChanged();
     this.toolAdd.onclick = () => this.openEditor(null);
     this.toolCancel.onclick = this.toolClose.onclick = () => this.closeEditor();
     this.editor.onsubmit = event => { event.preventDefault(); this.saveTool(); };
@@ -353,7 +356,8 @@ export class SettingsView {
     if (this.adding && (this.toolName.value || this.toolCommand.value)) names.add('New tool');
     if (this.editing && (this.toolName.value !== this.editing.name || this.toolCommand.value !== this.editing.command ||
       this.toolModels.model !== this.editing.model || this.toolModels.effort !== this.editing.effort ||
-      this.toolModels.permission !== this.editing.permission || this.toolModels.codeMode !== this.editing.codeMode ||
+      this.toolModels.permission !== this.editing.permission ||
+      this.editorFirst() !== this.editing.firstMessage ||
       this.toolPath.value.trim() !== this.editing.path)) {
       names.add(`Edit of ${this.editing.name}`);
     }
@@ -527,7 +531,7 @@ export class SettingsView {
       return row;
     };
     // Shell is a built-in tool without a command. Its row has only its switch.
-    const shell: Tool = { id: '', name: 'Shell', command: '', type: 'shell', model: '', effort: '', permission: '', codeMode: false, builtin: true, enabled: !this.saved?.shellOff, path: '' };
+    const shell: Tool = { id: '', name: 'Shell', command: '', type: 'shell', model: '', effort: '', permission: '', builtin: true, enabled: !this.saved?.shellOff, path: '', firstMessage: 'manual' };
     // The built-in tools are sorted by name, as in the tool menus.
     this.builtinTools.replaceChildren(...sortedBuiltins([shell, ...tools.filter(tool => tool.builtin)]).map(toolRow));
     const rows = own.map(toolRow);
@@ -604,7 +608,9 @@ export class SettingsView {
         ? 'sessions, the model list, the check for the CLI, and the usage check'
         : 'sessions, the model list, the check for the CLI, automatic titles, and the usage check';
     this.toolPathHelp.textContent = `Leave it empty to run ${type} from the PATH of the server. bbflow runs this program for ${uses}.`;
-    this.toolModels.set(type, original?.model ?? '', original?.effort ?? '', original?.permission ?? '', original?.codeMode ?? false);
+    this.toolModels.set(type, original?.model ?? '', original?.effort ?? '', original?.permission ?? '');
+    this.toolFirstField.hidden = !typed(type);
+    this.toolFirst.value = original?.firstMessage ?? 'manual';
     this.editorError.hidden = true;
     if (!this.editorDialog.open) this.editorDialog.showModal();
     this.renderTools();
@@ -619,14 +625,21 @@ export class SettingsView {
     return this.editing?.builtin ? this.editing.type : 'custom';
   }
 
+  // editorFirst tells what a session start does with the first message, for the tool in
+  // the editor. A Custom tool has no known prompt argument, so its message stays in the
+  // message editor.
+  private editorFirst(): Tool['firstMessage'] {
+    return typed(this.editorType()) && this.toolFirst.value === 'argument' ? 'argument' : 'manual';
+  }
+
   // editorChanged shows the command that new sessions submit, and the status.
   private editorChanged(): void {
     const type = this.editorType();
     const agent = typed(type);
     const model = agent ? this.toolModels.model : '', effort = agent ? this.toolModels.effort : '';
-    const permission = agent ? this.toolModels.permission : '', codeMode = agent && this.toolModels.codeMode;
+    const permission = agent ? this.toolModels.permission : '';
     const command = this.editing?.builtin ? builtinCommand(type, this.toolPath.value.trim()) : this.toolCommand.value;
-    this.toolPreview.textContent = launchCommand(type, command, model, effort, permission, codeMode) || '(no startup command)';
+    this.toolPreview.textContent = launchCommand(type, command, model, effort, permission) || '(no startup command)';
     this.toolCommandHelp.textContent = 'bbflow submits this command unchanged. Put all options of the tool in it.';
     this.showStatus();
   }
@@ -674,9 +687,9 @@ export class SettingsView {
     const failure = original ? `The edit of “${original.name}” did not save.` : `The new tool “${name}” did not save.`;
     const type = this.editorType(), agent = typed(type);
     const model = agent ? this.toolModels.model : '', effort = agent ? this.toolModels.effort : '';
-    const permission = agent ? this.toolModels.permission : '', codeMode = agent && this.toolModels.codeMode;
+    const permission = agent ? this.toolModels.permission : '';
     const path = original?.builtin ? this.toolPath.value.trim() : '';
-    void this.changeTool(toolEdit({ id, name, command, type, model, effort, permission, codeMode, builtin: original?.builtin ?? false, enabled: original?.enabled ?? true, path }, original ?? undefined), failure, this.editorError, () => {
+    void this.changeTool(toolEdit({ id, name, command, type, model, effort, permission, builtin: original?.builtin ?? false, enabled: original?.enabled ?? true, path, firstMessage: this.editorFirst() }, original ?? undefined), failure, this.editorError, () => {
       this.closeEditor(id);
       // The CLI path of a built-in tool is the program of its model list, the check for
       // its CLI, and its title tool.
@@ -716,7 +729,7 @@ export class SettingsView {
   private setToolBusy(busy: boolean): void {
     this.toolBusy = busy;
     this.toolName.disabled = this.toolCommand.disabled = this.toolPath.disabled = this.toolSubmit.disabled = this.toolCancel.disabled = this.toolClose.disabled = busy;
-    this.toolModels.disabled = busy;
+    this.toolModels.disabled = this.toolFirst.disabled = busy;
   }
 
   // Save a change of the tools. failure names the action for the error toast. The toast

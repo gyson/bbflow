@@ -35,6 +35,12 @@ type Launch struct {
 	ToolID    string // The tool ID of Settings, or empty for Shell.
 	Continues string // The previous run of the same session, for a new terminal.
 	Handoff   string // The handoff folder that bbflow wrote for a new terminal.
+	// Before runs after the run starts and before the startup command goes to the PTY. An
+	// error stops the launch, and the command does not go out. After runs after the write
+	// of the command, with its error. Both can be nil. The server uses them to record a
+	// first message that the command passes to the agent.
+	Before func() error
+	After  func(error)
 }
 
 // recording commits terminal events and run states. A side terminal keeps nothing. A
@@ -74,6 +80,7 @@ func Side(ctx context.Context, dataDir string, session history.Session, request 
 		save: func(*history.Run) error { return nil },
 	}
 	request.Command, request.Tool, request.ToolID, request.Continues, request.Handoff = "", "", "", "", ""
+	request.Before, request.After = nil, nil
 	return runPTY(ctx, record, &history.Run{SessionID: session.ID}, dataDir, session, request, controls, publish)
 }
 
@@ -199,11 +206,19 @@ func runPTY(ctx context.Context, record recording, run *history.Run, dataDir str
 	// restart.
 	if request.Command != "" {
 		input := []byte(request.Command + "\r")
-		if err := appendEvent("input", input, "", false); err != nil {
-			report(err)
-		} else {
-			report(write(input))
+		var err error
+		if request.Before != nil {
+			err = request.Before()
 		}
+		if err == nil {
+			if err = appendEvent("input", input, "", false); err == nil {
+				err = write(input)
+			}
+		}
+		if request.After != nil {
+			request.After(err)
+		}
+		report(err)
 	}
 	var waitErr, captureErr error
 	var deadline <-chan time.Time

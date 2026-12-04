@@ -8,6 +8,11 @@ export class SessionSplit {
   private readonly divider = element('session-divider', HTMLElement);
   // This preference belongs to the view. Session changes preserve it. Reload resets it.
   private height = 240;
+  // The height of the divider, which a draft has no room for. The layout of a draft
+  // uses it, so that the editor has the same height before and after a start.
+  private dividerHeight = 20;
+  // True for a draft. It has no divider, and its editor keeps the height of the split.
+  private fixed = false;
   private readonly stopDrag: () => void;
 
   constructor() {
@@ -34,17 +39,21 @@ export class SessionSplit {
     new ResizeObserver(() => this.layout()).observe(this.container);
   }
 
-  setEnabled(enabled: boolean): void {
+  // keep is true for a draft and for a session that opens. The divider is then off,
+  // and the editor keeps the height that the user chose.
+  setEnabled(enabled: boolean, keep = false): void {
     this.stopDrag();
     this.divider.hidden = !enabled;
-    if (enabled) this.layout();
+    this.fixed = !enabled && keep;
+    if (enabled || keep) this.layout();
     else this.composer.style.removeProperty('--editor-height');
   }
 
   private bounds(): { total: number; min: number; max: number } | null {
-    if (this.divider.hidden || !this.container.clientHeight) return null;
+    if ((this.divider.hidden && !this.fixed) || !this.container.clientHeight) return null;
+    if (!this.divider.hidden) this.dividerHeight = this.divider.offsetHeight;
     const style = getComputedStyle(this.container);
-    const total = this.container.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) - this.divider.offsetHeight;
+    const total = this.container.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) - this.dividerHeight;
     const min = parseFloat(getComputedStyle(this.composer).minHeight);
     const max = Math.max(min, total - parseFloat(getComputedStyle(this.terminal).minHeight));
     return { total, min, max };

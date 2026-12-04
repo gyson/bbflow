@@ -47,7 +47,7 @@ func (s *Server) prepareProject(ctx context.Context, projectID, parentID string)
 	for _, tool := range settings.Tools {
 		if tool.ID == p.ToolID {
 			p.ToolName, p.ToolType, p.Command = tool.Name, tool.Type, tool.Command
-			p.Model, p.Effort, p.Permission, p.CodeMode = tool.Model, tool.Effort, tool.Permission, tool.CodeMode
+			p.Model, p.Effort, p.Permission = tool.Model, tool.Effort, tool.Permission
 		}
 	}
 	workspace, err := agent.Canonical(project.Workspace)
@@ -97,8 +97,7 @@ func (s *Server) savePreparation(request *protocol.Request) (history.Session, er
 	}
 	p, edit := *session.Preparation, request.Preparation
 	// A change of the tool copies its name, type, and command. The view sends the model,
-	// the effort, the permission mode, and Code Mode, also the defaults of a newly
-	// selected tool.
+	// the effort, and the permission mode, also the defaults of a newly selected tool.
 	if edit.ToolID != p.ToolID {
 		p.ToolID, p.ToolName, p.ToolType, p.Command = edit.ToolID, "Shell", "", ""
 		settings, err := s.store.Settings()
@@ -118,13 +117,16 @@ func (s *Server) savePreparation(request *protocol.Request) (history.Session, er
 		}
 	}
 	p.Revision, p.Worktree, p.Base, p.Branch = edit.Revision, edit.Worktree, edit.Base, edit.Branch
-	p.Model, p.Effort, p.Permission, p.CodeMode = edit.Model, edit.Effort, edit.Permission, edit.CodeMode
+	p.Model, p.Effort, p.Permission = edit.Model, edit.Effort, edit.Permission
 	return s.store.SavePreparation(session.ID, request.Name, p)
 }
 
 // Claim launch before filesystem or process changes. After a lost connection, only
 // reattach. Reconnect and restart must not repeat a possibly delivered command.
-func (s *Server) launchPrepared(ctx context.Context, id string, revision int64, size protocol.Size) (history.Session, *agent.Launch, error) {
+//
+// message names the draft revision that the startup command passes to the agent as its
+// first message, or zero. See firstMessage.
+func (s *Server) launchPrepared(ctx context.Context, id string, revision, message int64, size protocol.Size) (history.Session, *agent.Launch, error) {
 	session, err := s.store.Session(id)
 	if err != nil {
 		return session, nil, err
@@ -150,7 +152,19 @@ func (s *Server) launchPrepared(ctx context.Context, id string, revision int64, 
 		}
 		workspace = parent.Workspace
 	}
-	command := models.Command(p.ToolType, p.Command, p.Model, p.Effort, p.Permission, p.CodeMode)
+	command := models.Command(p.ToolType, p.Command, p.Model, p.Effort, p.Permission)
+	// Check the message and the length of its command before the claim. A failure then
+	// keeps the draft.
+	var first *firstMessage
+	if message != 0 {
+		if first, err = s.firstMessage(session, message); err != nil {
+			return session, nil, err
+		}
+		withMessage, _ := models.WithMessage(p.ToolType, command, first.file)
+		if err = history.ValidateCommand(withMessage); err != nil {
+			return session, nil, err
+		}
+	}
 	run, err := prepareRun(&protocol.Run{Workspace: workspace, Title: session.Title, Command: command, Size: size})
 	if err != nil {
 		return session, nil, err
@@ -181,6 +195,11 @@ func (s *Server) launchPrepared(ctx context.Context, id string, revision int64, 
 	// The workspace is known only now. A sub-session without its own worktree can start
 	// in the managed worktree of its parent.
 	run.Command = s.trustWorktree(p.ToolType, run.Command, run.Workspace)
+	if first != nil {
+		if err = s.sendAtStart(run, p.ToolType, command, first); err != nil {
+			return session, nil, errors.Join(err, s.store.SetPreparationState(id, revision, "creating", "interrupted"))
+		}
+	}
 	// Each launch records the derived title, also under a user title. A session from
 	// before the upgrade has none, so it never gets an automatic title. The title names
 	// the project folder, also for a sub-session in the workspace of its parent.
@@ -253,7 +272,7 @@ func (s *Server) startPrepared(ctx context.Context, conn *protocol.Conn, request
 		return
 	}
 	s.launchMu.Lock()
-	session, run, err := s.launchPrepared(ctx, request.Session, request.Revision, request.Size)
+	session, run, err := s.launchPrepared(ctx, request.Session, request.Revision, request.Message, request.Size)
 	var attach func()
 	if err == nil {
 		attach = s.sessionAttachment(ctx, conn, session, run, baseNotice(problem, session.Worktree))
