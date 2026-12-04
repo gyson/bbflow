@@ -292,7 +292,9 @@ const terminalKeys = new KeyBar($('terminal-keys'), () => terminal);
 //
 // On a phone, the editor is a pop-up above the session terminal. The style sheet shows
 // it while the session view has the editor-open class. A phone is a touch device in
-// the mobile layout.
+// the mobile layout. The terminal pane below the open pop-up is inert: its controls
+// are not visible, so they must not get the focus or send a key. The focus goes to
+// the editor first, so that the on-screen keyboard stays.
 //
 // On another touch device, the page hides the editor only while the on-screen keyboard
 // shows and the terminal has the focus. There, the class shows the editor for the
@@ -304,7 +306,10 @@ const editorKey = terminalKeys.add('✎', 'Message editor', () => {
   const view = $('session-view');
   view.classList.add('editor-open');
   composer.focus();
-  if (phone.matches) return;
+  if (phone.matches) {
+    $('terminal-pane').inert = true;
+    return;
+  }
   view.classList.remove('editor-open');
   if (!composer.focused && document.activeElement instanceof HTMLElement) document.activeElement.blur();
 });
@@ -314,6 +319,7 @@ function closeEditor(): void {
   const active = document.activeElement;
   if (active instanceof HTMLElement && $('composer').contains(active)) active.blur();
   $('session-view').classList.remove('editor-open');
+  $('terminal-pane').inert = false;
 }
 $('composer-close').onclick = closeEditor;
 phone.addEventListener('change', closeEditor);

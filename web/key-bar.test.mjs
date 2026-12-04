@@ -55,6 +55,8 @@ test('Ctrl gives the control character of one typed character', () => {
     ['\x03', '\x03', '\x04', '\x1a', '\x00', '\x1b', '\x1c', '\x1d', '\x1e', '\x1f', '\x00', '\x7f']);
   // Other data stays as it is.
   assert.deepEqual(['1', 'é', 'cd', '\x1b[A', ''].map(controlData), ['1', 'é', 'cd', '\x1b[A', '']);
+  // The capital form of these letters starts with an ASCII letter.
+  assert.deepEqual(['ß', 'ı', 'ŉ', 'ǰ'].map(controlData), ['ß', 'ı', 'ŉ', 'ǰ']);
 });
 
 test('the bar has one button for each key, in order', t => {
@@ -172,6 +174,33 @@ test('a hold that ends without a click does not drop the next tap', t => {
   up.fire('pointerup');
   up.click();
   assert.deepEqual(sent, Array(2).fill('\x1b[A'));
+});
+
+test('a hold that ends without a click does not drop the tap on another key', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const end of ['pointercancel', 'pointerleave']) {
+    const { sent, key } = open(t);
+    const down = key('Down');
+    down.onpointerdown();
+    t.mock.timers.tick(400);
+    down.fire(end);
+    key('Enter').click();
+    assert.deepEqual(sent, ['\x1b[B', '\r'], end);
+  }
+});
+
+test('a click of another key does not use up the click of a hold', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { sent, key } = open(t);
+  const down = key('Down');
+  down.onpointerdown();
+  t.mock.timers.tick(400);
+  // The release comes on the key, so its click follows.
+  down.fire('pointerup');
+  down.fire('pointerleave');
+  down.click();
+  key('Enter').click();
+  assert.deepEqual(sent, ['\x1b[B', '\r']);
 });
 
 test('input that goes off stops a held key', t => {

@@ -1073,8 +1073,9 @@ body.resizing-file-list, body.resizing-file-list * { cursor: col-resize !importa
 /* The message editor gives its space to the session terminal while the terminal has
    the focus. Thus the user sees more rows above the keyboard while the user types
    there. A key of the key bar keeps the focus in the terminal. The last button of the
-   key bar sets editor-open for the time of its focus call. See app.ts. */
-:root.keyboard #session-view:not(.editor-open):has(#terminal:focus-within) #composer { display: none; }
+   key bar sets editor-open for the time of its focus call. See app.ts. A device whose
+   main pointer is not a finger has no key bar, so its editor stays. */
+@media (pointer: coarse) { :root.keyboard #session-view:not(.editor-open):has(#terminal:focus-within) #composer { display: none; } }
 /* A terminal keeps its rows and is higher than its view. Its host has the height of the
    rows, so that the view scrolls to the padding below the last row. */
 :root.keyboard .terminal-host { height: auto; }

@@ -19,13 +19,17 @@ export function keyData(key: Key, applicationCursor: boolean): string {
 }
 
 // Return the control character of one typed character: Ctrl with `c` gives 0x03. Other
-// data stays as it is, for example a digit, a paste, or composed text.
+// data stays as it is, for example a digit, a letter outside ASCII, a paste, or composed
+// text.
 export function controlData(data: string): string {
   if (data.length !== 1) return data;
   if (data === ' ') return '\x00';
   if (data === '?') return '\x7f';
-  const code = data.toUpperCase().charCodeAt(0);
-  // The characters from `@` to `_`, with the letters.
+  let code = data.charCodeAt(0);
+  // A lowercase ASCII letter gives the control character of its capital letter. The
+  // capital form of another letter can start with an ASCII letter, as for `ß`.
+  if (code >= 0x61 && code <= 0x7a) code -= 0x20;
+  // The characters from `@` to `_`, with the capital letters.
   return code >= 0x40 && code <= 0x5f ? String.fromCharCode(code & 0x1f) : data;
 }
 
@@ -62,8 +66,9 @@ export class KeyBar {
   private readonly control: HTMLButtonElement;
   private armed = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
-  // A held key repeated. The click at the end of that hold sends no other key.
-  private repeated = false;
+  // The key whose hold repeated. The click at the end of that hold sends no other key.
+  // A hold that ends without a click clears it, so the next tap sends its key.
+  private repeated: HTMLButtonElement | undefined;
 
   constructor(private readonly bar: HTMLElement, private readonly view: () => Terminal | null) {
     let control: HTMLButtonElement | undefined;
@@ -81,21 +86,38 @@ export class KeyBar {
         continue;
       }
       button.onclick = () => {
-        if (!this.repeated) this.send(key);
-        this.repeated = false;
+        if (this.repeated !== button) this.send(key);
+        this.repeated = undefined;
       };
       if (!arrows[key]) continue;
+      // True from the release of the finger on the key. The browser then sends a click.
+      let released = false;
       button.onpointerdown = () => {
         this.stop();
-        this.repeated = false;
+        this.repeated = undefined;
+        released = false;
         const repeat = () => {
-          this.repeated = true;
+          this.repeated = button;
           this.send(key);
           this.timer = setTimeout(repeat, repeatInterval);
         };
         this.timer = setTimeout(repeat, repeatDelay);
       };
-      for (const type of ['pointerup', 'pointercancel', 'pointerleave']) button.addEventListener(type, () => this.stop());
+      button.addEventListener('pointerup', () => {
+        this.stop();
+        released = true;
+      });
+      // The browser canceled the touch, or the pointer left the key before its release.
+      // No click comes for this hold.
+      const leave = (): void => {
+        this.stop();
+        if (!released && this.repeated === button) this.repeated = undefined;
+      };
+      button.addEventListener('pointercancel', () => {
+        released = false;
+        leave();
+      });
+      button.addEventListener('pointerleave', leave);
     }
     if (!control) throw new Error('The key bar has no Ctrl key.');
     this.control = control;

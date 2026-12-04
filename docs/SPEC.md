@@ -907,6 +907,8 @@ in the mobile layout. These rules apply there to a session with a terminal:
   The editor then covers the terminal and the terminal keys, and its text has the
   focus. The text field uses the height of the pop-up. With the on-screen keyboard,
   the pop-up ends above the keyboard.
+- While the pop-up is open, the terminal pane below it is inert. Its controls, such as
+  the terminal and the terminal keys, get no focus and send no input.
 - The **✕** button of the pop-up closes it. The draft stays. The focus leaves the
   editor, so the on-screen keyboard goes away.
 - After a send that reached the terminal, the pop-up closes. After a send with a
@@ -934,10 +936,11 @@ with the focus, and the toolbar leaves the window. Thus the page follows the key
 - The [message editor](#message-editor) has the height of its text and no divider, as
   in the [mobile layout](#message-editor-in-the-mobile-layout). This applies at each
   window width. A phone in landscape orientation is wider than the mobile layout.
-- On a touch device that is not a phone, the page hides the message editor while the
-  session terminal has the focus. Its space goes to the terminal, so the user sees
-  more rows while the user types there. A tap on one of the
-  [terminal keys](#terminal-keys) keeps the focus, so the editor stays hidden.
+- A touch device is a device whose main pointer is a finger. On a touch device that is
+  not a phone, the page hides the message editor while the session terminal has the
+  focus. Its space goes to the terminal, so the user sees more rows while the user
+  types there. A tap on one of the [terminal keys](#terminal-keys) keeps the focus, so
+  the editor stays hidden.
 - There, the editor shows again when the terminal loses the focus, for example when
   the user closes the keyboard. The **✎** button of the terminal keys shows the editor
   and keeps the keyboard. A phone has the
@@ -994,10 +997,11 @@ computer with a mouse or a trackpad does not show it.
   editor. With the keyboard hidden, the terminal keeps its full height while the user
   answers a list of choices.
 - A held arrow key repeats. The first repeat comes after 400 milliseconds, and each
-  next repeat after 80 milliseconds. The release then sends no other key.
+  next repeat after 80 milliseconds. The release then sends no other key. A hold that
+  ends without a release on the key has no effect on the next tap.
 - **Ctrl** applies to the next typed character: **Ctrl**, then `c`, sends Ctrl+C. It
-  works for the letters and for `@`, `[`, `\`, `]`, `^`, `_`, `?`, and a space. Other
-  typed data stays as it is. **Ctrl** shows as pressed until that character, a second
+  works for the letters from `a` to `z` and for `@`, `[`, `\`, `]`, `^`, `_`, `?`, and
+  a space. Other typed data stays as it is, also a letter outside ASCII. **Ctrl** shows as pressed until that character, a second
   tap on **Ctrl**, or a tap on another key of the row.
 - A tap on **Ctrl** gives the focus to the terminal, so that the on-screen keyboard
   shows and the character goes to the terminal.
@@ -1032,6 +1036,7 @@ computer with a mouse or a trackpad does not show it.
 - The terminal keys take the height of one row from each terminal on a touch device,
   also for an ended terminal.
 - A touch screen of a computer whose main pointer is a mouse gets no terminal keys.
+  Its message editor stays shown with the on-screen keyboard.
 - The terminal keys were checked only in Safari on an iPhone simulator, and only with
   the on-screen keyboard hidden.
 - The rule that hides the message editor, the **✎** button, and the pop-up editor of a
@@ -7214,7 +7219,8 @@ repository, and a folder outside Git, each with a shell session.
   terminal with its input off. They check that **Ctrl** applies to one typed character,
   that a focus report does not use it, and each way that turns it off. They also check
   the repeat times of a held arrow key, no other key at its release, and no repeat for
-  **Tab**.
+  **Tab**. A hold that ends without a click does not drop the next tap on the same key
+  or on another key. **Ctrl** does not change a letter outside ASCII, such as `ß`.
 - A simulator check of the terminal keys used a demo instance in Safari on an iPhone 18
   Pro simulator with iOS 27.2, in dark Appearance. An XCUITest bundle sent real touches
   and typed text. The on-screen keyboard did not show in this simulator, so each step
@@ -7242,6 +7248,8 @@ repository, and a folder outside Git, each with a shell session.
     editor, a touch on **Ctrl** gave the focus to the terminal and hid the editor.
   - A touch on **✎** gave the focus to the editor and showed it.
   - Without the `keyboard` class, the editor showed with the focus in the terminal.
+  - With a fine pointer, the `keyboard` class, and the focus in the terminal, the
+    editor showed at widths of 402 and 820 pixels.
   - These steps ran before the pop-up editor of a phone existed. A later run at a
     width of 820 pixels gave the same results for the first and the third step.
 - A check of the pop-up editor of a phone used the same Chrome setup at a width of 402
@@ -7256,6 +7264,10 @@ repository, and a folder outside Git, each with a shell session.
   - A touch on **Send** sent the draft to the terminal, closed the pop-up, and removed
     the mark. New text in the pop-up set the mark again after a close.
   - With the pop-up open, a click on another session in the sidebar closed it.
+  - With the pop-up open, Shift+Tab from the text went to **✕** and then to the view
+    switch, not to a control of the terminal pane. A focus call on the terminal kept
+    the focus in the editor. After **✕**, a focus call gave the focus to the terminal
+    again.
   - In a draft session, the editor showed below the form, with no pop-up.
   - A new draft with a message started with the Demo agent, which keeps the message
     in the editor. The terminal showed, the editor was hidden, and **✎** had the
