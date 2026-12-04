@@ -49,7 +49,7 @@ for context. If the PR does not explain a decision, that is a finding.
      `git diff PREVIOUS..HEAD`, where `PREVIOUS` comes from the script output. If
      `PREVIOUS` is not an ancestor of `HEAD`, review the full diff again.
    - **Every round:** compare the title and body with the full PR diff for `head`.
-     Apply the rules for reviewable pull requests in `AGENTS.md`. Check that the
+     Apply the rules for pull requests in `docs/DEVELOPMENT.md`. Check that the
      description covers important fixes from earlier rounds and states the validation
      that was done.
 5. Run the checks that apply to the change. `AGENTS.md` and `docs/DEVELOPMENT.md` name
