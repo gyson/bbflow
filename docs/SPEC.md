@@ -998,6 +998,9 @@ the [side terminal](#side-terminal) both use these rules:
 - When the keyboard goes away, the view shows all rows. Then it asks for the size that
   fits, as before.
 
+An open of a session terminal makes the keyboard go away before its first fit. See
+[Size of a session view](#size-of-a-session-view).
+
 #### Terminal keys
 
 The on-screen keyboard of a phone has no Esc, Tab, Ctrl, or arrow keys. A terminal
@@ -4898,6 +4901,12 @@ most one `resize` after the request.
 - A new terminal starts at 20 columns and 5 rows, so that it does not overflow the
   terminal area. Then one fit sets its size. A hidden terminal does not fit. It joins
   with the size that the [view switch](#view-switch) gives.
+- A fit cannot measure the terminal area while the on-screen keyboard shows. The view
+  is then lower than the terminal, and a fit gives the rows that the terminal has, 5
+  for a new terminal. Thus an open of a session terminal first takes the focus from the
+  control that has it, so that the keyboard goes away. The first fit waits until the
+  page has its full height again, for at most 1 second. This applies to a start, a new
+  terminal, and a join.
 - A fit gives the largest number of columns and rows that xterm.js draws in the
   terminal area. xterm.js draws n cells in Math.round(n × cell / ratio) CSS pixels.
   The cell is the unrounded cell size in device pixels, and the ratio is the device
@@ -4943,8 +4952,11 @@ most one `resize` after the request.
   again before an xterm.js upgrade.
 - When the terminal area of a live view is smaller than 20 columns or 5 rows, the
   terminal scrolls with no scroll bar.
+- When the on-screen keyboard still shows after 1 second, the first fit gives 5 rows.
+  The view sends the size that fits after the keyboard goes away.
 - These rules apply only to the session terminal. The side terminal fits once from the
-  default size of xterm.js, and its scroll bars take space from its area.
+  default size of xterm.js, and its scroll bars take space from its area. Its first fit
+  does not wait for the on-screen keyboard.
 
 ### Reports of a view
 
@@ -7666,6 +7678,26 @@ repository, and a folder outside Git, each with a shell session.
 - A fixture checks that a new terminal starts at the smallest size that a view asks
   for. Another fixture checks that a hidden terminal joins with the size of its session,
   else the latest size of another session terminal, else 80 × 24.
+- Web fixtures check the wait for the on-screen keyboard before the first fit. Without
+  a keyboard, the wait ends at once and takes no focus. With a keyboard, it takes the
+  focus from the focused control. It ends when the visual viewport has its full height
+  again. A scroll event before that does not end it, and two waits end together. When
+  the keyboard stays, a wait ends after its limit.
+- A simulator check of the first fit used two demo instances in Safari on an iPhone 18
+  Pro simulator with iOS 27.2. One instance ran the code before the wait, and one ran
+  the code with it. An XCUITest bundle sent real taps, and the on-screen keyboard
+  showed. A page script logged the requests and the visual viewport.
+  - Before the wait, a tap on **Start session** of a draft with the keyboard shown sent
+    a request with 5 rows and 42 columns. The keyboard went away 37 milliseconds later.
+    A `resize` to 22 rows followed after 0.5 seconds.
+  - With the wait, two such starts waited about 80 and 60 milliseconds for the
+    keyboard. Each request had 22 rows and 42 columns, and the archive recorded no
+    `resize`.
+  - The search field of the sidebar had the keyboard, and a tap opened the live session
+    of the Busy agent. Before the wait, the join had 5 rows. The view joined as the size
+    owner. Thus the PTY went from 30 rows and 100 columns to 5 rows and 42 columns, and
+    the keyboard stayed. With the wait, the keyboard went away first, and the join had
+    22 rows and 42 columns.
 - A connection fixture checks that a view sends each size once. A second fit with the
   same size before the frame of that size arrives sends nothing. A return to the size of
   the request before that frame sends that size. After a reconnect, the size of the new
