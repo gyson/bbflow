@@ -6,7 +6,7 @@ package history
 // its own terminal, so never combine the events of two runs. A page has at most 64 rows,
 // or the events of one block of a compacted run. Release the database between pages to
 // let other history operations continue. No events means the end.
-func (s *Store) TerminalPage(sessionID, runID string, after, through int64) ([]Event, error) {
+func (s *Store) TerminalPage(sessionID SessionID, runID RunID, after, through int64) ([]Event, error) {
 	page, err := recordingPage(sqlSource{s.db, sessionID, runID}, displayKinds, after, through)
 	if err != nil {
 		return nil, err

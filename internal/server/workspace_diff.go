@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"bbflow/internal/history"
 	"bbflow/internal/protocol"
 	agent "bbflow/internal/runtime"
 )
@@ -93,7 +94,7 @@ func gitRead(ctx context.Context, dir string, limit int, args ...string) (out []
 		return out, true, nil
 	}
 	if ctx.Err() == context.DeadlineExceeded {
-		return nil, false, fmt.Errorf("git %s took more than %s", args[0], gitReadTimeout)
+		return nil, false, fmt.Errorf("git %s took more than %s", args[0], gitReadTimeout) //nolint:nilaway // Each caller gives a Git command.
 	}
 	if err != nil {
 		return nil, false, &gitError{command: args[0], err: err, stderr: strings.TrimSpace(stderr.String())}
@@ -166,7 +167,7 @@ const notRepository = "Not a Git repository."
 
 // resolveDiff finds the session workspace, the base, the commit list, and the baseline
 // of the request. It never accepts a workspace path from the client.
-func (s *Server) resolveDiff(ctx context.Context, id string, request *protocol.DiffRequest) (diffTarget, error) {
+func (s *Server) resolveDiff(ctx context.Context, id history.SessionID, request *protocol.DiffRequest) (diffTarget, error) {
 	var target diffTarget
 	session, err := s.store.Session(id)
 	if err != nil {
@@ -191,7 +192,7 @@ func (s *Server) resolveDiff(ctx context.Context, id string, request *protocol.D
 	w := session.Worktree
 	var baseErr error
 	switch {
-	case w != nil && w.State == "ready" && w.Commit != "" && within(w.Path, target.workspace):
+	case w != nil && w.State == history.WorktreeReady && w.Commit != "" && within(w.Path, target.workspace):
 		commit, err := revision(ctx, target.workspace, w.Commit)
 		if err == nil && commit == "" {
 			err = errors.New("Git has no such commit")
@@ -242,10 +243,13 @@ func (s *Server) resolveDiff(ctx context.Context, id string, request *protocol.D
 			return target, baseErr
 		}
 		label := "Since worktree base"
-		if target.base.Branch != "" {
-			label = "Since the merge base with " + target.base.Branch
+		// kind is "base" only with a base, and the other condition needs a base or an
+		// error. See the checks above.
+		base := *target.base //nolint:nilaway
+		if base.Branch != "" {
+			label = "Since the merge base with " + base.Branch
 		}
-		target.baseline = protocol.Baseline{Kind: "base", Label: label, Commit: target.base.Commit}
+		target.baseline = protocol.Baseline{Kind: "base", Label: label, Commit: base.Commit}
 	case kind == "" || kind == "head":
 		commit := head
 		if commit == "" {
@@ -438,7 +442,7 @@ func revision(ctx context.Context, dir, name string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
-func (s *Server) workspaceChanges(ctx context.Context, id string, request *protocol.DiffRequest) (protocol.WorkspaceChanges, error) {
+func (s *Server) workspaceChanges(ctx context.Context, id history.SessionID, request *protocol.DiffRequest) (protocol.WorkspaceChanges, error) {
 	result := protocol.WorkspaceChanges{Commits: []protocol.Commit{}, Files: []protocol.ChangedFile{}}
 	target, err := s.resolveDiff(ctx, id, request)
 	if errors.Is(err, errNotRepository) {
@@ -624,7 +628,7 @@ func countLines(root *os.Root, path string, budget *int) (int, bool) {
 	return -1, false
 }
 
-func (s *Server) workspaceFiles(ctx context.Context, id string) (protocol.WorkspaceFiles, error) {
+func (s *Server) workspaceFiles(ctx context.Context, id history.SessionID) (protocol.WorkspaceFiles, error) {
 	result := protocol.WorkspaceFiles{Paths: []string{}}
 	session, err := s.store.Session(id)
 	if err != nil {
@@ -661,7 +665,7 @@ func workspacePath(path string) bool {
 
 // workspaceFile reads both sides of one file. Without Git, the baseline is empty, the
 // old side is missing, and the new side is the current file.
-func (s *Server) workspaceFile(ctx context.Context, id string, request *protocol.DiffRequest) (protocol.WorkspaceFile, error) {
+func (s *Server) workspaceFile(ctx context.Context, id history.SessionID, request *protocol.DiffRequest) (protocol.WorkspaceFile, error) {
 	var result protocol.WorkspaceFile
 	if request == nil {
 		return result, errors.New("missing diff request")
@@ -701,7 +705,7 @@ func (s *Server) workspaceFile(ctx context.Context, id string, request *protocol
 // workspaceFolders lists the entries of folders in the session workspace. An empty
 // path names the workspace folder. The lists work without Git. A path that is not a
 // folder now has Missing, so that one removed folder does not fail a refresh.
-func (s *Server) workspaceFolders(ctx context.Context, id string, request *protocol.DiffRequest) (protocol.WorkspaceFolders, error) {
+func (s *Server) workspaceFolders(ctx context.Context, id history.SessionID, request *protocol.DiffRequest) (protocol.WorkspaceFolders, error) {
 	result := protocol.WorkspaceFolders{Folders: []protocol.WorkspaceFolder{}}
 	if request == nil || len(request.Folders) == 0 {
 		return result, errors.New("missing folder paths")

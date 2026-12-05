@@ -211,27 +211,27 @@ var TitleTools = []string{"none", "claude", "codex", "apple", "custom"}
 // tool, or empty for Shell. Model, Effort, and Permission are the choices of the
 // draft. The launch adds their options to Command. See models.Command.
 type Preparation struct {
-	Revision   int64  `json:"revision"`
-	State      string `json:"state"`
-	ToolID     string `json:"toolId"`
-	ToolName   string `json:"toolName"`
-	ToolType   string `json:"toolType"`
-	Command    string `json:"command"`
-	Model      string `json:"model"`
-	Effort     string `json:"effort"`
-	Permission string `json:"permission"`
-	Worktree   bool   `json:"worktree"`
-	Base       string `json:"base"`
-	Branch     string `json:"branch"`
+	Revision   int64            `json:"revision"`
+	State      PreparationState `json:"state"`
+	ToolID     string           `json:"toolId"`
+	ToolName   string           `json:"toolName"`
+	ToolType   string           `json:"toolType"`
+	Command    string           `json:"command"`
+	Model      string           `json:"model"`
+	Effort     string           `json:"effort"`
+	Permission string           `json:"permission"`
+	Worktree   bool             `json:"worktree"`
+	Base       string           `json:"base"`
+	Branch     string           `json:"branch"`
 }
 
 type Worktree struct {
-	Path       string `json:"path"`
-	Repository string `json:"repository"`
-	Base       string `json:"base"`
-	Commit     string `json:"commit"`
-	Branch     string `json:"branch"`
-	State      string `json:"state"`
+	Path       string        `json:"path"`
+	Repository string        `json:"repository"`
+	Base       string        `json:"base"`
+	Commit     string        `json:"commit"`
+	Branch     string        `json:"branch"`
+	State      WorktreeState `json:"state"`
 }
 
 func ValidateCommand(command string) error {
@@ -627,21 +627,21 @@ func revisionChanged(result sql.Result, err error) error {
 	if err != nil {
 		return err
 	}
-	n, err := result.RowsAffected()
+	n, err := result.RowsAffected() //nolint:nilaway // database/sql gives a result when the error is nil.
 	if err == nil && n == 0 {
 		return errors.New("settings changed or session already started; keep your edits and reload before saving")
 	}
 	return err
 }
 
-func (s *Store) CreatePreparation(title, workspace, project string, p Preparation) (Session, error) {
+func (s *Store) CreatePreparation(title, workspace string, project ProjectID, p Preparation) (Session, error) {
 	return s.createPreparation(Session{Title: title, Workspace: workspace, ProjectID: project}, p)
 }
 
 // CreateSubPreparation creates a sub-session draft of a top-level session. The draft has
 // the project of its parent. Its workspace is the source of a new worktree. Without a
 // worktree, the launch uses the workspace of the parent.
-func (s *Store) CreateSubPreparation(parent, workspace, project string, p Preparation) (Session, error) {
+func (s *Store) CreateSubPreparation(parent SessionID, workspace string, project ProjectID, p Preparation) (Session, error) {
 	if parent == "" {
 		return Session{}, errors.New("choose a parent session")
 	}
@@ -653,7 +653,7 @@ func (s *Store) CreateSubPreparation(parent, workspace, project string, p Prepar
 // the archive at this time. See Session.ForkSource. The source must have a terminal,
 // and it must not be archived. Its workspace is the source of a new worktree. Without a
 // worktree, the launch uses the workspace of the source.
-func (s *Store) CreateFork(source, title, workspace, project string, p Preparation) (Session, error) {
+func (s *Store) CreateFork(source SessionID, title, workspace string, project ProjectID, p Preparation) (Session, error) {
 	if source == "" {
 		return Session{}, errors.New("choose a session to fork")
 	}
@@ -661,7 +661,7 @@ func (s *Store) CreateFork(source, title, workspace, project string, p Preparati
 }
 
 // checkForkSource accepts a source session that has a terminal and is not archived.
-func checkForkSource(tx *sql.Tx, source string) error {
+func checkForkSource(tx *sql.Tx, source SessionID) error {
 	var archived, started bool
 	err := tx.QueryRow("SELECT archived,EXISTS (SELECT 1 FROM runs WHERE session_id=sessions.id) FROM sessions WHERE id=?", source).Scan(&archived, &started)
 	switch {
@@ -700,11 +700,11 @@ func (s *Store) createPreparation(session Session, p Preparation) (Session, erro
 	}
 	defer tx.Rollback()
 	if parent != "" {
-		if err = checkParent(tx, parent, sql.NullString{String: project, Valid: true}); err != nil {
+		if err = checkParent(tx, parent, sql.NullString{String: string(project), Valid: true}); err != nil {
 			return Session{}, err
 		}
 	}
-	session = Session{ID: ID(), Title: title, Workspace: workspace, ProjectID: project, ParentID: parent, ForkSource: session.ForkSource, Created: Now()}
+	session = Session{ID: SessionID(ID()), Title: title, Workspace: workspace, ProjectID: project, ParentID: parent, ForkSource: session.ForkSource, Created: Now()}
 	if session.ForkSource != "" {
 		if err = checkForkSource(tx, session.ForkSource); err != nil {
 			return Session{}, err
@@ -715,7 +715,7 @@ func (s *Store) createPreparation(session Session, p Preparation) (Session, erro
 			return Session{}, err
 		}
 	}
-	p.Revision, p.State = 1, "draft"
+	p.Revision, p.State = 1, PreparationDraft
 	data, err := json.Marshal(p)
 	if err != nil {
 		return session, err
@@ -732,7 +732,7 @@ func (s *Store) createPreparation(session Session, p Preparation) (Session, erro
 	return session, tx.Commit()
 }
 
-func (s *Store) SavePreparation(id, title string, p Preparation) (Session, error) {
+func (s *Store) SavePreparation(id SessionID, title string, p Preparation) (Session, error) {
 	if len(title) > 800 || !utf8.ValidString(title) || strings.IndexFunc(title, unicode.IsControl) >= 0 {
 		return Session{}, errors.New("invalid session name")
 	}
@@ -754,7 +754,7 @@ func (s *Store) SavePreparation(id, title string, p Preparation) (Session, error
 		return Session{}, err
 	}
 	defer tx.Rollback()
-	p.State = "draft"
+	p.State = PreparationDraft
 	data, err := json.Marshal(p)
 	if err != nil {
 		return Session{}, err
@@ -774,7 +774,8 @@ func (s *Store) SavePreparation(id, title string, p Preparation) (Session, error
 }
 
 func (s *Store) launchMetadata(session *Session) error {
-	var data, state string
+	var data string
+	var state PreparationState
 	var revision int64
 	err := s.db.QueryRow("SELECT revision,state,data FROM preparations WHERE session_id=?", session.ID).Scan(&revision, &state, &data)
 	if err == nil {
@@ -797,24 +798,24 @@ func (s *Store) launchMetadata(session *Session) error {
 	return nil
 }
 
-func (s *Store) SetPreparationState(id string, revision int64, from, to string) error {
+func (s *Store) SetPreparationState(id SessionID, revision int64, from, to PreparationState) error {
 	result, err := s.db.Exec("UPDATE preparations SET state=? WHERE session_id=? AND revision=? AND state=?", to, id, revision, from)
 	return revisionChanged(result, err)
 }
 
 // SetLaunchWorkspace records the launch workspace and the default derived title. Each
 // launch sets it, also under a user title.
-func (s *Store) SetLaunchWorkspace(id, autoTitle, workspace string) error {
+func (s *Store) SetLaunchWorkspace(id SessionID, autoTitle, workspace string) error {
 	_, err := s.db.Exec("UPDATE sessions SET auto_title=?,workspace=? WHERE id=?", autoTitle, workspace, id)
 	return err
 }
 
 // SetAutoTitle replaces the derived title. It never changes the user title.
-func (s *Store) SetAutoTitle(id, title string) error {
+func (s *Store) SetAutoTitle(id SessionID, title string) error {
 	return changedRow(s.db.Exec("UPDATE sessions SET auto_title=? WHERE id=?", title, id))
 }
 
-func (s *Store) SaveWorktree(id string, w Worktree) error {
+func (s *Store) SaveWorktree(id SessionID, w Worktree) error {
 	_, err := s.db.Exec(`INSERT INTO worktrees VALUES(?,?,?,?,?,?,?)
  ON CONFLICT(session_id) DO UPDATE SET path=excluded.path,repository=excluded.repository,base=excluded.base,commit_id=excluded.commit_id,branch=excluded.branch,state=excluded.state`, id, w.Path, w.Repository, w.Base, w.Commit, w.Branch, w.State)
 	return err

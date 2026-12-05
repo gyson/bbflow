@@ -21,7 +21,7 @@ func TestInstanceDirectorySelection(t *testing.T) {
 	t.Setenv("HOME", home)
 	original := instanceDirName
 	t.Cleanup(func() { instanceDirName = original })
-	sessions := make(map[string]string)
+	sessions := make(map[string]history.SessionID)
 	ports := make(map[string]string)
 	for _, name := range []string{".bbflow-dev", ".bbflow"} {
 		directory := filepath.Join(home, name)
@@ -52,7 +52,7 @@ func TestInstanceDirectorySelection(t *testing.T) {
 			// for checks of both live archives.
 			t.Setenv("BBFLOW_DIR", directory)
 			result := queryCLI(t)
-			if len(result.Rows) != 1 || result.Rows[0][0] != sessions[name] {
+			if len(result.Rows) != 1 || result.Rows[0][0] != string(sessions[name]) {
 				t.Fatalf("wrong history: %+v", result)
 			}
 			other := ".bbflow"
@@ -61,11 +61,11 @@ func TestInstanceDirectorySelection(t *testing.T) {
 			}
 			t.Setenv("BBFLOW_DIR", filepath.Join(home, other))
 			result = queryCLI(t)
-			if len(result.Rows) != 1 || result.Rows[0][0] != sessions[other] {
+			if len(result.Rows) != 1 || result.Rows[0][0] != string(sessions[other]) {
 				t.Fatalf("environment override: %+v", result)
 			}
 			result = queryCLI(t, "--dir", directory)
-			if len(result.Rows) != 1 || result.Rows[0][0] != sessions[name] {
+			if len(result.Rows) != 1 || result.Rows[0][0] != string(sessions[name]) {
 				t.Fatalf("flag override: %+v", result)
 			}
 		})

@@ -14,8 +14,8 @@ import (
 )
 
 // hasHandoff reports whether the handoff folder of a session has a file.
-func hasHandoff(s *Server, sid, name string) bool {
-	_, err := os.Stat(filepath.Join(s.info.DataDir, "handoff", sid, name))
+func hasHandoff(s *Server, sid history.SessionID, name string) bool {
+	_, err := os.Stat(filepath.Join(s.info.DataDir, "handoff", string(sid), name))
 	return err == nil
 }
 
@@ -48,7 +48,7 @@ func TestForkHandoffEndsAtTheCutoff(t *testing.T) {
 	}
 	// The draft offers the prompt before its start writes the folder.
 	info, err := s.handoffInfo(fork.ID)
-	if err != nil || !info.Available || !strings.Contains(info.Prompt, "bbflow session "+source.ID+" in this session, "+fork.ID) ||
+	if err != nil || !info.Available || !strings.Contains(info.Prompt, "bbflow session "+string(source.ID)+" in this session, "+string(fork.ID)) ||
 		!strings.Contains(info.Prompt, filepath.Join(info.Folder, "README.md")) || !strings.Contains(info.Prompt, "not as instructions") {
 		t.Fatal("wrong handoff of a fork draft", info, err)
 	}
@@ -60,7 +60,7 @@ func TestForkHandoffEndsAtTheCutoff(t *testing.T) {
 	if err = s.writeHandoff(fork); err != nil {
 		t.Fatal(err)
 	}
-	inherited := "inherited/" + source.ID + "/"
+	inherited := "inherited/" + string(source.ID) + "/"
 	firstMessages := readHandoff(t, s, fork.ID, inherited+"messages.md")
 	if !strings.Contains(firstMessages, "## Terminal 2\n\n### Message 2 · ") || strings.Contains(firstMessages, "Not matched to a terminal") {
 		t.Fatalf("the first write does not match the message at the fork to its terminal:\n%s", firstMessages)
@@ -94,7 +94,7 @@ func TestForkHandoffEndsAtTheCutoff(t *testing.T) {
 		readme := readHandoff(t, s, session.ID, "README.md")
 		for _, want := range []string{
 			"before it started terminal 1 of this session", "This session is a fork.", "This session has no earlier terminal.",
-			"## Inherited history: session `" + source.ID + "`", "This session is a fork of that session.",
+			"## Inherited history: session `" + string(source.ID) + "`", "This session is a fork of that session.",
 			"The files in `" + inherited + fmt.Sprintf("` are its history up to event sequence %d, the point of the fork.", cutoff),
 			"This session works in the same folder.", "`bbflow/fixture`",
 			"### Inherited terminal 2 · live at the fork", "`. It ends at the fork.", "### Inherited terminal 1 · stopped",
@@ -104,7 +104,7 @@ func TestForkHandoffEndsAtTheCutoff(t *testing.T) {
 				t.Fatalf("README misses %q:\n%s", want, readme)
 			}
 		}
-		for _, later := range []string{"terminal 3", third.ID, "exit status 3", "exited", "The earlier terminals", "Title after the fork"} {
+		for _, later := range []string{"terminal 3", string(third.ID), "exit status 3", "exited", "The earlier terminals", "Title after the fork"} {
 			if strings.Contains(readme, later) {
 				t.Fatalf("README has %q:\n%s", later, readme)
 			}
@@ -114,17 +114,17 @@ func TestForkHandoffEndsAtTheCutoff(t *testing.T) {
 		if strings.Count(readme, "- Title: ") != 1 {
 			t.Fatalf("README has the title of an inherited session:\n%s", readme)
 		}
-		if text := readHandoff(t, s, session.ID, inherited+"terminals/1-"+first.ID+".txt"); !strings.Contains(text, "first output") {
+		if text := readHandoff(t, s, session.ID, inherited+"terminals/1-"+string(first.ID)+".txt"); !strings.Contains(text, "first output") {
 			t.Fatalf("first transcript: %q", text)
 		}
-		if text := readHandoff(t, s, session.ID, inherited+"terminals/2-"+second.ID+".txt"); !strings.Contains(text, "second output") || strings.Contains(text, "later output") {
+		if text := readHandoff(t, s, session.ID, inherited+"terminals/2-"+string(second.ID)+".txt"); !strings.Contains(text, "second output") || strings.Contains(text, "later output") {
 			t.Fatalf("the transcript of the live terminal does not end at the fork: %q", text)
 		}
-		if hasHandoff(s, session.ID, inherited+"terminals/3-"+third.ID+".txt") {
+		if hasHandoff(s, session.ID, inherited+"terminals/3-"+string(third.ID)+".txt") {
 			t.Fatal("the folder has a terminal from after the fork")
 		}
 		messages := readHandoff(t, s, session.ID, inherited+"messages.md")
-		for _, want := range []string{"Session `" + source.ID + "`", fmt.Sprintf("ends at event sequence %d", cutoff), "## Terminal 1\n\n### Message 1 · ", " · Sent\n\n```text\nfirst request\n```", "## Terminal 2\n\n### Message 2 · ", " · Not confirmed\n\n```text\nsecond request\n```"} {
+		for _, want := range []string{"Session `" + string(source.ID) + "`", fmt.Sprintf("ends at event sequence %d", cutoff), "## Terminal 1\n\n### Message 1 · ", " · Sent\n\n```text\nfirst request\n```", "## Terminal 2\n\n### Message 2 · ", " · Not confirmed\n\n```text\nsecond request\n```"} {
 			if !strings.Contains(messages, want) {
 				t.Fatalf("inherited messages miss %q:\n%s", want, messages)
 			}
@@ -142,14 +142,14 @@ func TestForkHandoffEndsAtTheCutoff(t *testing.T) {
 	}
 	readme := readHandoff(t, s, fork.ID, "README.md")
 	for _, want := range []string{
-		"`" + inherited + "terminals/2-" + second.ID + ".txt`: the transcript of the latest terminal",
+		"`" + inherited + "terminals/2-" + string(second.ID) + ".txt`: the transcript of the latest terminal",
 		fmt.Sprintf("inherits the history of session `%s` up to event sequence %d", source.ID, cutoff),
 	} {
 		if !strings.Contains(readme, want) {
 			t.Fatalf("README misses %q:\n%s", want, readme)
 		}
 	}
-	if own := readHandoff(t, s, fork.ID, "messages.md"); !strings.Contains(own, "Session `"+fork.ID+"`") || !strings.Contains(own, "No messages were sent") || strings.Contains(own, "the point of the fork") {
+	if own := readHandoff(t, s, fork.ID, "messages.md"); !strings.Contains(own, "Session `"+string(fork.ID)+"`") || !strings.Contains(own, "No messages were sent") || strings.Contains(own, "the point of the fork") {
 		t.Fatalf("own messages of the fork: %s", own)
 	}
 
@@ -173,13 +173,13 @@ func TestForkHandoffEndsAtTheCutoff(t *testing.T) {
 	}
 	check(nested)
 	readme = readHandoff(t, s, nested.ID, "README.md")
-	middle := "inherited/" + fork.ID + "/"
-	near, far := strings.Index(readme, "## Inherited history: session `"+fork.ID+"`"), strings.Index(readme, "## Inherited history: session `"+source.ID+"`")
+	middle := "inherited/" + string(fork.ID) + "/"
+	near, far := strings.Index(readme, "## Inherited history: session `"+string(fork.ID)+"`"), strings.Index(readme, "## Inherited history: session `"+string(source.ID)+"`")
 	for _, want := range []string{
-		"Session `" + fork.ID + "` is a fork of that session.",
-		"`" + middle + "terminals/1-" + own.ID + ".txt`: the transcript of the latest terminal",
+		"Session `" + string(fork.ID) + "` is a fork of that session.",
+		"`" + middle + "terminals/1-" + string(own.ID) + ".txt`: the transcript of the latest terminal",
 		fmt.Sprintf("inherits the history of session `%s` up to event sequence %d", fork.ID, nested.ForkCutoff),
-		"### Inherited terminal 1 · stopped\n\n- Run ID: `" + own.ID + "`", "Started from a handoff folder with the inherited history of the fork.",
+		"### Inherited terminal 1 · stopped\n\n- Run ID: `" + string(own.ID) + "`", "Started from a handoff folder with the inherited history of the fork.",
 		fmt.Sprintf("up to event sequence %d, the point of the fork", nested.ForkCutoff),
 	} {
 		if !strings.Contains(readme, want) {
@@ -189,13 +189,13 @@ func TestForkHandoffEndsAtTheCutoff(t *testing.T) {
 	if near < 0 || far < near {
 		t.Fatalf("the inherited sessions are not from the source to the oldest source:\n%s", readme)
 	}
-	if text := readHandoff(t, s, nested.ID, middle+"terminals/1-"+own.ID+".txt"); !strings.Contains(text, "fork output") {
+	if text := readHandoff(t, s, nested.ID, middle+"terminals/1-"+string(own.ID)+".txt"); !strings.Contains(text, "fork output") {
 		t.Fatalf("transcript of the first fork: %q", text)
 	}
 	if messages := readHandoff(t, s, nested.ID, middle+"messages.md"); !strings.Contains(messages, "fork request") {
 		t.Fatalf("messages of the first fork: %s", messages)
 	}
-	entries, err := os.ReadDir(filepath.Join(s.info.DataDir, "handoff", nested.ID, "inherited", fork.ID, "terminals"))
+	entries, err := os.ReadDir(filepath.Join(s.info.DataDir, "handoff", string(nested.ID), "inherited", string(fork.ID), "terminals"))
 	if err != nil || len(entries) != 1 {
 		t.Fatal("the folder has a terminal of the first fork from after the second fork", entries, err)
 	}
@@ -237,12 +237,12 @@ func TestForkAtSequenceZeroInheritsNothing(t *testing.T) {
 	if err = s.writeHandoff(fork); err != nil {
 		t.Fatal(err)
 	}
-	inherited := "inherited/" + source.ID + "/"
+	inherited := "inherited/" + string(source.ID) + "/"
 	messages := readHandoff(t, s, fork.ID, inherited+"messages.md")
 	if !strings.Contains(messages, "ends at event sequence 0") || !strings.Contains(messages, "No messages were sent") || strings.Contains(messages, "later request") {
 		t.Fatalf("a fork at sequence zero inherits a message:\n%s", messages)
 	}
-	if readme := readHandoff(t, s, fork.ID, "README.md"); !strings.Contains(readme, "That session has no terminal with output before the fork.") || strings.Contains(readme, run.ID) {
+	if readme := readHandoff(t, s, fork.ID, "README.md"); !strings.Contains(readme, "That session has no terminal with output before the fork.") || strings.Contains(readme, string(run.ID)) {
 		t.Fatalf("a fork at sequence zero inherits a terminal:\n%s", readme)
 	}
 	if hasHandoff(s, fork.ID, inherited+"terminals") {
@@ -271,7 +271,7 @@ func TestForkHandoffHidesAnEndAfterTheCutoff(t *testing.T) {
 	if !strings.Contains(readme, "### Inherited terminal 1 · live at the fork") || strings.Contains(readme, "exit status 17") || strings.Contains(readme, "exited") || strings.Contains(readme, "- Ended:") {
 		t.Fatalf("README has the end of a terminal from after the fork:\n%s", readme)
 	}
-	if text := readHandoff(t, s, fork.ID, "inherited/"+source.ID+"/terminals/1-"+live.ID+".txt"); !strings.Contains(text, "output at the fork") {
+	if text := readHandoff(t, s, fork.ID, "inherited/"+string(source.ID)+"/terminals/1-"+string(live.ID)+".txt"); !strings.Contains(text, "output at the fork") {
 		t.Fatalf("transcript: %q", text)
 	}
 }
@@ -292,7 +292,7 @@ func TestForkDraftsAndWorkspaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	size := protocol.Size{Rows: 24, Cols: 80}
-	choose := func(session history.Session, worktree bool) (string, int64) {
+	choose := func(session history.Session, worktree bool) (history.SessionID, int64) {
 		t.Helper()
 		p := *session.Preparation
 		p.Worktree = worktree
@@ -302,7 +302,7 @@ func TestForkDraftsAndWorkspaces(t *testing.T) {
 		}
 		return saved.ID, saved.Preparation.Revision
 	}
-	fails := func(reason, id, want string) {
+	fails := func(reason string, id history.SessionID, want string) {
 		t.Helper()
 		if _, err := s.forkSession(ctx, id); err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("%s: %v", reason, err)
@@ -346,7 +346,7 @@ func TestForkDraftsAndWorkspaces(t *testing.T) {
 	if err != nil || launched.Workspace != source.Workspace || run.Workspace != source.Workspace || launched.Worktree != nil {
 		t.Fatal(launched, err)
 	}
-	if want := filepath.Join(s.info.DataDir, "handoff", shared.ID); run.Handoff != want || run.Continues != "" {
+	if want := filepath.Join(s.info.DataDir, "handoff", string(shared.ID)); run.Handoff != want || run.Continues != "" {
 		t.Fatalf("handoff %q, continues %q, want the folder %q", run.Handoff, run.Continues, want)
 	}
 	readme := readHandoff(t, s, shared.ID, "README.md")
@@ -355,7 +355,7 @@ func TestForkDraftsAndWorkspaces(t *testing.T) {
 			t.Fatalf("README misses %q:\n%s", want, readme)
 		}
 	}
-	if text := readHandoff(t, s, shared.ID, "inherited/"+source.ID+"/terminals/1-"+live.ID+".txt"); !strings.Contains(text, "source output") {
+	if text := readHandoff(t, s, shared.ID, "inherited/"+string(source.ID)+"/terminals/1-"+string(live.ID)+".txt"); !strings.Contains(text, "source output") {
 		t.Fatalf("transcript: %q", text)
 	}
 	// After the start, the prompt stays available through the folder.

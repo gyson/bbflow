@@ -98,7 +98,7 @@ func TestSentDraftsListsPendingRevisionsNewestFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	var revision int64
-	save := func(sid, text string, pending bool) int64 {
+	save := func(sid SessionID, text string, pending bool) int64 {
 		t.Helper()
 		data, err := json.Marshal(map[string]any{"text": text, "attachments": []int64{}, "pending": pending})
 		if err != nil {

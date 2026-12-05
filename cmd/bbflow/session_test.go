@@ -218,7 +218,7 @@ func newShell(t *testing.T, workspace, title string) *sessionView {
 	return c
 }
 
-func resumeView(t *testing.T, id string) *sessionView {
+func resumeView(t *testing.T, id history.SessionID) *sessionView {
 	t.Helper()
 	return openSessionView(t, protocol.Request{Operation: "session-resume", Session: id, Size: protocol.Size{Rows: 24, Cols: 80}})
 }
@@ -344,6 +344,7 @@ func TestShellRunsCommandWithArgumentsBytesAndResize(t *testing.T) {
 			if json.Unmarshal(e.Data, &metadata) != nil || !reflect.DeepEqual(metadata.Command, []string{"/bin/sh", "-i"}) {
 				t.Fatalf("did not launch interactive shell: %s", e.Data)
 			}
+		default:
 		}
 	}
 	if !bytes.Equal(inputs, append(c.launchInput, input...)) {
@@ -463,7 +464,7 @@ func TestConcurrentShellsShareSameAndOverlappingWorkspaces(t *testing.T) {
 		t.Fatal(sessions, err)
 	}
 	pids := map[int]bool{}
-	ids, runs := map[string]string{}, map[string]string{}
+	ids, runs := map[string]history.SessionID{}, map[string]history.RunID{}
 	for _, s := range sessions {
 		if s.Run == nil || s.Run.Status != "running" || pids[s.Run.PID] {
 			t.Fatal("sessions did not run independently", s)
@@ -560,7 +561,7 @@ func sessionGroups(t *testing.T, target client.Target) []string {
 	}
 	groups := []string{""}
 	for _, project := range projects {
-		groups = append(groups, project.ID)
+		groups = append(groups, string(project.ID))
 	}
 	return groups
 }
@@ -583,7 +584,7 @@ func sessionInfos(t *testing.T, limit int) []protocol.SessionInfo {
 	return page.Sessions
 }
 
-func stopTestSession(t *testing.T, id string) {
+func stopTestSession(t *testing.T, id history.SessionID) {
 	t.Helper()
 	if output, err := (client.Target{Dir: os.Getenv("BBFLOW_DIR")}).Call(protocol.Request{Operation: "session-stop", Session: id}); err != nil {
 		t.Fatalf("stop: %s: %v", output, err)
@@ -632,7 +633,7 @@ func TestViewReconnectKeepsProcessAndBackgroundRecording(t *testing.T) {
 	}
 	// The server compacts the ended terminal. Its saved screen stays readable.
 	waitFor(t, func() bool {
-		result, err := store.Query(context.Background(), "SELECT blocks FROM runs WHERE session_id='"+id+"'")
+		result, err := store.Query(context.Background(), "SELECT blocks FROM runs WHERE session_id='"+string(id)+"'")
 		return err == nil && len(result.Rows) == 1 && result.Rows[0][0] == int64(history.BlockFormat)
 	})
 	ended := resumeView(t, id)
@@ -776,32 +777,32 @@ func TestRecentSessionList(t *testing.T) {
 	}
 }
 
-func recordedEvents(t *testing.T, store *history.Store, id string) ([]history.Event, error) {
+func recordedEvents(t *testing.T, store *history.Store, id history.SessionID) ([]history.Event, error) {
 	t.Helper()
 	// The recording events of a compacted terminal are in its blocks. terminal_events
 	// reads the blocks and the rows of a run.
 	result, err := store.Query(context.Background(), `SELECT kind,data FROM (
-        SELECT seq,kind,data FROM events WHERE session_id='`+id+`' AND kind NOT IN ('output','input','resize','terminal-response')
-        UNION ALL SELECT e.seq,e.kind,e.data FROM runs AS r, terminal_events(r.id) AS e WHERE r.session_id='`+id+`')
+        SELECT seq,kind,data FROM events WHERE session_id='`+string(id)+`' AND kind NOT IN ('output','input','resize','terminal-response')
+        UNION ALL SELECT e.seq,e.kind,e.data FROM runs AS r, terminal_events(r.id) AS e WHERE r.session_id='`+string(id)+`')
         ORDER BY seq`)
 	if err != nil {
 		return nil, err
 	}
 	events := make([]history.Event, 0, len(result.Rows))
 	for _, row := range result.Rows {
-		events = append(events, history.Event{Kind: row[0].(string), Data: row[1].([]byte)})
+		events = append(events, history.Event{Kind: history.EventKind(row[0].(string)), Data: row[1].([]byte)})
 	}
 	return events, nil
 }
 
 // recording is SQL for the recording events of the terminals of a session: rows and the
 // events of compacted blocks. Each row has run_id and the columns of terminal_events.
-func recording(id string) string {
-	return "(SELECT r.id AS run_id,e.seq,e.kind,e.created,e.quiet,e.data,e.text FROM runs AS r, terminal_events(r.id) AS e WHERE r.session_id='" + id + "')"
+func recording(id history.SessionID) string {
+	return "(SELECT r.id AS run_id,e.seq,e.kind,e.created,e.quiet,e.data,e.text FROM runs AS r, terminal_events(r.id) AS e WHERE r.session_id='" + string(id) + "')"
 }
 
 // Inspect original output for fixture assertions without a product text-replay API.
-func recordedOutput(t *testing.T, store *history.Store, id string) string {
+func recordedOutput(t *testing.T, store *history.Store, id history.SessionID) string {
 	t.Helper()
 	events, err := recordedEvents(t, store, id)
 	if err != nil {

@@ -28,7 +28,7 @@ const firstMessageDirectory = "start-message"
 
 // firstMessage is the first message of a session, from a draft revision.
 type firstMessage struct {
-	session string
+	session history.SessionID
 	draft   protocol.Draft
 	text    string // The message as the message editor sends it, with the attachment paths.
 	file    string // The quoted path of the file that the startup command reads.
@@ -76,10 +76,10 @@ func (s *Server) firstMessage(session history.Session, revision int64) (*firstMe
 	for i, attachment := range state.Attachments {
 		paths[i] = attachment.Path
 	}
-	if session.ID == "" || filepath.Base(session.ID) != session.ID || strings.HasPrefix(session.ID, ".") {
+	if name := string(session.ID); name == "" || filepath.Base(name) != name || strings.HasPrefix(name, ".") {
 		return nil, errors.New("invalid session ID for a first message")
 	}
-	file := filepath.Join(s.info.DataDir, firstMessageDirectory, session.ID+".txt")
+	file := filepath.Join(s.info.DataDir, firstMessageDirectory, string(session.ID)+".txt")
 	return &firstMessage{session: session.ID, draft: state.Draft, text: editorMessage(state.Draft.Text, paths), file: shellQuote(file)}, nil
 }
 
@@ -180,7 +180,7 @@ func (s *Server) writeFirstMessage(first *firstMessage) error {
 	if err = root.MkdirAll(firstMessageDirectory, 0700); err != nil {
 		return err
 	}
-	name := filepath.Join(firstMessageDirectory, first.session+".txt")
+	name := filepath.Join(firstMessageDirectory, string(first.session)+".txt")
 	temporary := filepath.Join(firstMessageDirectory, "."+history.ID())
 	if err = root.WriteFile(temporary, []byte(first.text), 0400); err != nil {
 		return err
@@ -191,13 +191,13 @@ func (s *Server) writeFirstMessage(first *firstMessage) error {
 
 // removeFirstMessage removes the message file of a session, if it has one. The shell
 // read the file when it ran the startup command.
-func (s *Server) removeFirstMessage(sid string) {
+func (s *Server) removeFirstMessage(sid history.SessionID) {
 	root, err := os.OpenRoot(s.info.DataDir)
 	if err != nil {
 		return
 	}
 	defer root.Close()
-	if err = root.Remove(filepath.Join(firstMessageDirectory, sid+".txt")); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err = root.Remove(filepath.Join(firstMessageDirectory, string(sid)+".txt")); err != nil && !errors.Is(err, os.ErrNotExist) {
 		log.Printf("session %s: remove the first message file: %v", sid, err)
 	}
 }

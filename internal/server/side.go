@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"bbflow/internal/guard"
 	"bbflow/internal/history"
 	"bbflow/internal/protocol"
 	agent "bbflow/internal/runtime"
@@ -21,24 +22,27 @@ import (
 // shell when the session has no live side terminal. Without start, a session without a
 // live side terminal gets an inactive session message and history-end. A shell ID
 // selects only that shell. A view of an ended shell must not join a later shell.
-func (s *Server) openSide(ctx context.Context, conn *protocol.Conn, id, shell string, size protocol.Size, start bool) {
+func (s *Server) openSide(ctx context.Context, conn *protocol.Conn, id history.SessionID, shell string, size protocol.Size, start bool) {
 	if !terminal.ValidSize(size) {
 		s.reply(conn, nil, errors.New("terminal size must be 2–512 columns and 1–256 rows"))
 		return
 	}
 	// Serialize with archive and worktree removal. Two views cannot start two shells.
-	s.launchMu.Lock()
-	r := s.side(id)
-	if r != nil && shell != "" && r.shell != shell {
-		r = nil
-	}
-	var err error
-	if r == nil && start {
-		r, err = s.startSide(ctx, id, size)
-	} else if r == nil {
-		_, err = s.store.Session(id)
-	}
-	s.launchMu.Unlock()
+	r, err := func() (*runningSession, error) {
+		s.launchMu.Lock()
+		defer s.launchMu.Unlock()
+		r := s.side(id)
+		if r != nil && shell != "" && r.shell != shell {
+			r = nil
+		}
+		var err error
+		if r == nil && start {
+			r, err = s.startSide(ctx, id, size)
+		} else if r == nil {
+			_, err = s.store.Session(id)
+		}
+		return r, err
+	}()
 	if err != nil {
 		s.reply(conn, nil, err)
 		return
@@ -53,7 +57,7 @@ func (s *Server) openSide(ctx context.Context, conn *protocol.Conn, id, shell st
 }
 
 // startSide starts the shell of a side terminal. The caller holds launchMu.
-func (s *Server) startSide(ctx context.Context, id string, size protocol.Size) (*runningSession, error) {
+func (s *Server) startSide(ctx context.Context, id history.SessionID, size protocol.Size) (*runningSession, error) {
 	session, err := s.store.Session(id)
 	if err != nil {
 		return nil, err
@@ -78,22 +82,30 @@ func (s *Server) startSide(ctx context.Context, id string, size protocol.Size) (
 	s.sides[id] = r
 	s.mu.Unlock()
 	s.wg.Add(1)
-	go func() {
+	task := fmt.Sprintf("session %s: side terminal", id)
+	guard.Go(task, func() {
 		defer s.wg.Done()
 		defer cancel()
-		code, err := agent.Side(runContext, s.info.DataDir, session, launch, r.controls, r.publish)
-		r.finish(code, "", err)
-		s.mu.Lock()
-		if s.sides[id] == r {
-			delete(s.sides, id)
-		}
-		s.mu.Unlock()
-		close(r.done)
-	}()
+		// The side terminal leaves the server also after a panic in a step below.
+		defer func() {
+			s.mu.Lock()
+			if s.sides[id] == r {
+				delete(s.sides, id)
+			}
+			s.mu.Unlock()
+			close(r.done)
+		}()
+		code := 1
+		var err error
+		failure := guard.Run(task, func() {
+			code, err = agent.Side(runContext, s.info.DataDir, session, launch, r.controls, r.publish)
+		})
+		r.finish(code, "", errors.Join(err, failure))
+	})
 	return r, nil
 }
 
-func (s *Server) side(id string) *runningSession {
+func (s *Server) side(id history.SessionID) *runningSession {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.sides[id]
@@ -101,7 +113,7 @@ func (s *Server) side(id string) *runningSession {
 
 // stopSide ends the shell of the side terminal and its foreground job. The session
 // terminal continues. A shell ID stops only that shell. An empty ID stops the live shell.
-func (s *Server) stopSide(id, shell string) (map[string]bool, error) {
+func (s *Server) stopSide(id history.SessionID, shell string) (map[string]bool, error) {
 	r := s.side(id)
 	if r == nil || shell != "" && r.shell != shell {
 		return map[string]bool{"stopped": false}, nil

@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode"
 
+	"bbflow/internal/guard"
 	"bbflow/internal/history"
 	"bbflow/internal/models"
 	"bbflow/internal/protocol"
@@ -18,7 +19,7 @@ import (
 // prepareProject creates a draft in a project. With parentID, it creates a sub-session
 // draft in the family of that session, in the project of the family. Its default Git base
 // is the current checkout of the managed worktree of the parent. See parentBase.
-func (s *Server) prepareProject(ctx context.Context, projectID, parentID string) (history.Session, error) {
+func (s *Server) prepareProject(ctx context.Context, projectID history.ProjectID, parentID history.SessionID) (history.Session, error) {
 	s.launchMu.Lock()
 	defer s.launchMu.Unlock()
 	var parent history.Session
@@ -53,7 +54,7 @@ func (s *Server) prepareProject(ctx context.Context, projectID, parentID string)
 
 // draftDefaults returns the preparation of a new draft in a project, with the defaults of
 // Settings, and the project folder.
-func (s *Server) draftDefaults(ctx context.Context, projectID string) (history.Preparation, string, error) {
+func (s *Server) draftDefaults(ctx context.Context, projectID history.ProjectID) (history.Preparation, string, error) {
 	project, err := s.store.Project(projectID)
 	if err != nil {
 		return history.Preparation{}, "", err
@@ -83,7 +84,7 @@ func (s *Server) draftDefaults(ctx context.Context, projectID string) (history.P
 // the handoff folder of the fork. The draft has the workspace choices of a sub-session:
 // the workspace of the source, or a new worktree. The default Git base is the current
 // checkout of the managed worktree of the source. See parentBase.
-func (s *Server) forkSession(ctx context.Context, sourceID string) (history.Session, error) {
+func (s *Server) forkSession(ctx context.Context, sourceID history.SessionID) (history.Session, error) {
 	s.launchMu.Lock()
 	defer s.launchMu.Unlock()
 	source, err := s.store.Session(sourceID)
@@ -148,7 +149,7 @@ func (s *Server) savePreparation(request *protocol.Request) (history.Session, er
 	if err != nil {
 		return history.Session{}, err
 	}
-	if session.Preparation == nil || session.Preparation.State != "draft" {
+	if session.Preparation == nil || session.Preparation.State != history.PreparationDraft {
 		return history.Session{}, errors.New("session already started; reload the session")
 	}
 	p, edit := *session.Preparation, request.Preparation
@@ -182,7 +183,7 @@ func (s *Server) savePreparation(request *protocol.Request) (history.Session, er
 //
 // message names the draft revision that the startup command passes to the agent as its
 // first message, or zero. See firstMessage.
-func (s *Server) launchPrepared(ctx context.Context, id string, revision, message int64, size protocol.Size) (history.Session, *agent.Launch, error) {
+func (s *Server) launchPrepared(ctx context.Context, id history.SessionID, revision, message int64, size protocol.Size) (history.Session, *agent.Launch, error) {
 	session, err := s.store.Session(id)
 	if err != nil {
 		return session, nil, err
@@ -191,7 +192,7 @@ func (s *Server) launchPrepared(ctx context.Context, id string, revision, messag
 	if session.Archived {
 		return session, nil, errors.New("restore this draft before starting it")
 	}
-	if p == nil || p.State != "draft" || p.Revision != revision {
+	if p == nil || p.State != history.PreparationDraft || p.Revision != revision {
 		return session, nil, errors.New("session already started or launch settings changed; reload the session")
 	}
 	// A sub-session without a worktree starts in the current workspace of its parent. The
@@ -249,7 +250,7 @@ func (s *Server) launchPrepared(ctx context.Context, id string, revision, messag
 		return session, nil, err
 	}
 	run.Workspace = source
-	if err = s.store.SetPreparationState(id, revision, "draft", "creating"); err != nil {
+	if err = s.store.SetPreparationState(id, revision, history.PreparationDraft, history.PreparationCreating); err != nil {
 		return session, nil, err
 	}
 	if p.Worktree {
@@ -258,10 +259,10 @@ func (s *Server) launchPrepared(ctx context.Context, id string, revision, messag
 		if err != nil {
 			// Return to preparation only if no checkout could have been created.
 			current, readErr := s.store.Session(id)
-			if readErr == nil && (current.Worktree == nil || current.Worktree.State == "removed") {
-				err = errors.Join(err, s.store.SetPreparationState(id, revision, "creating", "draft"))
+			if readErr == nil && (current.Worktree == nil || current.Worktree.State == history.WorktreeRemoved) {
+				err = errors.Join(err, s.store.SetPreparationState(id, revision, history.PreparationCreating, history.PreparationDraft))
 			} else {
-				err = errors.Join(err, s.store.SetPreparationState(id, revision, "creating", "interrupted"))
+				err = errors.Join(err, s.store.SetPreparationState(id, revision, history.PreparationCreating, history.PreparationInterrupted))
 			}
 			return session, nil, err
 		}
@@ -277,17 +278,17 @@ func (s *Server) launchPrepared(ctx context.Context, id string, revision, messag
 		if err = s.replaceHandoff(id, handoffFiles(histories, s.info, time.Now().UTC())); err != nil {
 			// Without a new worktree, the start changed nothing else. Return to the draft,
 			// so that the user can start the fork again with the same cutoff.
-			state := "draft"
+			state := history.PreparationDraft
 			if p.Worktree {
-				state = "interrupted"
+				state = history.PreparationInterrupted
 			}
-			return session, nil, errors.Join(fmt.Errorf("write the handoff folder: %w", err), s.store.SetPreparationState(id, revision, "creating", state))
+			return session, nil, errors.Join(fmt.Errorf("write the handoff folder: %w", err), s.store.SetPreparationState(id, revision, history.PreparationCreating, state))
 		}
 		run.Handoff = s.handoff(session).Folder
 	}
 	if first != nil {
 		if err = s.sendAtStart(run, p.ToolType, command, first); err != nil {
-			return session, nil, errors.Join(err, s.store.SetPreparationState(id, revision, "creating", "interrupted"))
+			return session, nil, errors.Join(err, s.store.SetPreparationState(id, revision, history.PreparationCreating, history.PreparationInterrupted))
 		}
 	}
 	// Each launch records the derived title, also under a user title. A session from
@@ -304,11 +305,11 @@ func (s *Server) launchPrepared(ctx context.Context, id string, revision, messag
 	if err = s.store.SetLaunchWorkspace(id, autoTitle, run.Workspace); err != nil {
 		return session, nil, err
 	}
-	if err = s.store.SetPreparationState(id, revision, "creating", "launched"); err != nil {
+	if err = s.store.SetPreparationState(id, revision, history.PreparationCreating, history.PreparationLaunched); err != nil {
 		return session, nil, err
 	}
 	session.Workspace, session.AutoTitle = run.Workspace, autoTitle
-	session.Preparation.State = "launched"
+	session.Preparation.State = history.PreparationLaunched
 	return session, run, nil
 }
 
@@ -316,13 +317,13 @@ func (s *Server) launchPrepared(ctx context.Context, id string, revision, messag
 // before launchMu, so that a slow remote does not delay other launches. A fetch changes
 // only the remote-tracking ref. launchPrepared still checks the draft and its revision.
 // See refreshBase for the problem and the error.
-func (s *Server) refreshPreparedBase(ctx context.Context, id string, revision int64) (string, error) {
+func (s *Server) refreshPreparedBase(ctx context.Context, id history.SessionID, revision int64) (string, error) {
 	session, err := s.store.Session(id)
 	if err != nil {
 		return "", nil
 	}
 	p := session.Preparation
-	if p == nil || !p.Worktree || p.State != "draft" || p.Revision != revision || session.Archived {
+	if p == nil || !p.Worktree || p.State != history.PreparationDraft || p.Revision != revision || session.Archived {
 		return "", nil
 	}
 	return refreshBase(ctx, session.Workspace, p.Base)
@@ -337,7 +338,7 @@ var startKeepalive = 5 * time.Second
 // returned function stops it. The function returns after the last send.
 func keepStarting(conn *protocol.Conn) func() {
 	done, finished := make(chan struct{}), make(chan struct{})
-	go func() {
+	guard.Go("start status", func() {
 		defer close(finished)
 		ticker := time.NewTicker(startKeepalive)
 		defer ticker.Stop()
@@ -346,33 +347,38 @@ func keepStarting(conn *protocol.Conn) func() {
 			case <-done:
 				return
 			case <-ticker.C:
-				conn.Send(protocol.Message{Type: "status", Status: "running"})
+				conn.Send(protocol.Message{Type: "status", Status: string(protocol.StatusRunning)})
 			}
 		}
-	}()
+	})
 	return func() { close(done); <-finished }
 }
 
 func (s *Server) startPrepared(ctx context.Context, conn *protocol.Conn, request *protocol.Request) {
-	stop := keepStarting(conn)
-	problem, err := s.refreshPreparedBase(ctx, request.Session, request.Revision)
-	if err != nil {
-		stop()
-		s.reply(conn, nil, err)
-		return
-	}
-	s.launchMu.Lock()
-	session, run, err := s.launchPrepared(ctx, request.Session, request.Revision, request.Message, request.Size)
-	var attach func()
-	if err == nil {
-		attach = s.sessionAttachment(ctx, conn, session, run, baseNotice(problem, session.Worktree))
-	}
-	s.launchMu.Unlock()
-	// Stop the statuses outside launchMu. A slow view must not delay other launches.
-	stop()
+	attach, err := s.prepareStart(ctx, conn, request)
 	if err != nil {
 		s.reply(conn, nil, err)
 		return
 	}
 	attach()
+}
+
+// prepareStart prepares the launch of a draft and returns the function that attaches
+// the view. The view gets the start statuses until prepareStart returns, also after a
+// panic.
+func (s *Server) prepareStart(ctx context.Context, conn *protocol.Conn, request *protocol.Request) (func(), error) {
+	// The deferred calls run in reverse order. Thus the statuses stop outside launchMu,
+	// and a slow view does not delay other launches.
+	defer keepStarting(conn)()
+	problem, err := s.refreshPreparedBase(ctx, request.Session, request.Revision)
+	if err != nil {
+		return nil, err
+	}
+	s.launchMu.Lock()
+	defer s.launchMu.Unlock()
+	session, run, err := s.launchPrepared(ctx, request.Session, request.Revision, request.Message, request.Size)
+	if err != nil {
+		return nil, err
+	}
+	return s.sessionAttachment(ctx, conn, session, run, baseNotice(problem, session.Worktree)), nil
 }

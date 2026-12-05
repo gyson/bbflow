@@ -30,7 +30,7 @@ func diffServer(t *testing.T) *Server {
 	return &Server{store: store, info: protocol.ServerInfo{DataDir: dir}}
 }
 
-func diffSession(t *testing.T, s *Server, workspace string) string {
+func diffSession(t *testing.T, s *Server, workspace string) history.SessionID {
 	t.Helper()
 	session, err := s.store.CreateSession("Diff fixture", workspace, "")
 	if err != nil {
@@ -351,7 +351,7 @@ func TestWorkspaceViewsOutsideGit(t *testing.T) {
 	}
 }
 
-func listFolders(t *testing.T, s *Server, id string, paths ...string) protocol.WorkspaceFolders {
+func listFolders(t *testing.T, s *Server, id history.SessionID, paths ...string) protocol.WorkspaceFolders {
 	t.Helper()
 	folders, err := s.workspaceFolders(context.Background(), id, &protocol.DiffRequest{Folders: paths})
 	if err != nil {

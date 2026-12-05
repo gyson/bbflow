@@ -17,6 +17,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"bbflow/internal/guard"
 	"bbflow/internal/history"
 	"bbflow/internal/models"
 	"bbflow/internal/protocol"
@@ -452,7 +453,7 @@ const receiptPrefix = "draft-"
 // ID. For a send from the message editor, the ID names its pending draft revision, and
 // data holds the accepted bytes. The first such send with text claims the title of the
 // session, in the order that the PTY accepts input. Only the command runs later in a job.
-func (s *Server) titleAfterReceipt(sid, inputID string, data []byte) {
+func (s *Server) titleAfterReceipt(sid history.SessionID, inputID string, data []byte) {
 	revision, err := strconv.ParseInt(strings.TrimPrefix(inputID, receiptPrefix), 10, 64)
 	if !strings.HasPrefix(inputID, receiptPrefix) || err != nil || revision <= 0 {
 		return
@@ -462,10 +463,10 @@ func (s *Server) titleAfterReceipt(sid, inputID string, data []byte) {
 		return
 	}
 	s.jobs.Add(1)
-	go func() {
+	guard.Go(fmt.Sprintf("session %s: title", sid), func() {
 		defer s.jobs.Done()
 		s.generateTitle(sid, command, text)
-	}()
+	})
 }
 
 // editorBytes returns the two inputs that the message editor can write for a send:
@@ -497,7 +498,7 @@ func editorMessage(text string, paths []string) string {
 // editor writes for the named revision. The title event records the send also when it
 // starts no request. Thus a later send never becomes the first message, also after the
 // user selects a title tool or removes a user title. ok reports a request to start.
-func (s *Server) claimTitle(sid string, revision int64, data []byte) (text, command string, ok bool) {
+func (s *Server) claimTitle(sid history.SessionID, revision int64, data []byte) (text, command string, ok bool) {
 	send, pending, err := s.store.PendingSend(sid, revision)
 	if err != nil || !pending || strings.TrimSpace(send.Text) == "" {
 		return "", "", false
@@ -519,7 +520,7 @@ func (s *Server) claimTitle(sid string, revision int64, data []byte) (text, comm
 // titleAfterStart claims the title of a session for the first message that its startup
 // command passed to the agent. The server made this send from the pending draft
 // revision, so there are no input bytes to check. It runs on the PTY goroutine.
-func (s *Server) titleAfterStart(sid string, revision int64, text string) {
+func (s *Server) titleAfterStart(sid history.SessionID, revision int64, text string) {
 	if strings.TrimSpace(text) == "" {
 		return
 	}
@@ -528,14 +529,14 @@ func (s *Server) titleAfterStart(sid string, revision int64, text string) {
 		return
 	}
 	s.jobs.Add(1)
-	go func() {
+	guard.Go(fmt.Sprintf("session %s: title", sid), func() {
 		defer s.jobs.Done()
 		s.generateTitle(sid, command, text)
-	}()
+	})
 }
 
 // claimFirstSend records the title event for a verified send with text. See claimTitle.
-func (s *Server) claimFirstSend(sid string, revision int64, sent string) (text, command string, ok bool) {
+func (s *Server) claimFirstSend(sid history.SessionID, revision int64, sent string) (text, command string, ok bool) {
 	settings, err := s.store.Settings()
 	if err != nil {
 		return "", "", false
@@ -558,7 +559,7 @@ func (s *Server) claimFirstSend(sid string, revision int64, sent string) (text, 
 // send. The title event already claims the request, so it runs at most once for each
 // session, also after a restart or a lost receipt in the browser. A failure keeps the
 // current title and does not run again.
-func (s *Server) generateTitle(sid, command, text string) {
+func (s *Server) generateTitle(sid history.SessionID, command, text string) {
 	title, err := runTitleCommand(s.ctx, command, text)
 	if err == nil {
 		err = s.store.SetAutoTitle(sid, title)

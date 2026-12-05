@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"bbflow/internal/guard"
 	"bbflow/internal/history"
 	"bbflow/internal/models"
 	"bbflow/internal/protocol"
@@ -188,7 +189,7 @@ func runUntil(ctx context.Context, command, input string, done func([]byte) bool
 		return "", err
 	}
 	exited := make(chan error, 1)
-	go func() { exited <- cmd.Wait() }()
+	guard.Go("usage check exit", func() { exited <- cmd.Wait() })
 	stop := func() {
 		syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		<-exited

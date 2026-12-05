@@ -8,7 +8,7 @@ import (
 // terminals lists the terminals of a session in start order. A view uses it to show an
 // earlier terminal. A new terminal has no run record until its process starts. Until
 // then, the list ends with a starting terminal that has no run ID.
-func (s *Server) terminals(sid string) ([]protocol.Terminal, error) {
+func (s *Server) terminals(sid history.SessionID) ([]protocol.Terminal, error) {
 	session, err := s.store.Session(sid)
 	if err != nil {
 		return nil, err
@@ -24,11 +24,11 @@ func (s *Server) terminals(sid string) ([]protocol.Terminal, error) {
 	}
 	if r := s.running(sid); r != nil {
 		r.mu.Lock()
-		starting := !r.ended && (len(runs) == 0 || endedRun[runs[len(runs)-1].Status])
+		starting := !r.ended && (len(runs) == 0 || runs[len(runs)-1].Status.Ended())
 		r.mu.Unlock()
 		if starting {
 			toolID := r.toolID
-			result = append(result, protocol.Terminal{Number: len(result) + 1, Tool: r.tool, ToolID: &toolID, Status: "starting"})
+			result = append(result, protocol.Terminal{Number: len(result) + 1, Tool: r.tool, ToolID: &toolID, Status: history.RunStarting})
 		}
 	}
 	return result, nil

@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"sync"
 	"syscall"
+
+	"bbflow/internal/guard"
 )
 
 // ListenLoopback listens on port at 127.0.0.1 and at ::1. A browser can resolve
@@ -50,8 +52,8 @@ type accepted struct {
 
 func newLoopback(v4, v6 net.Listener) *loopback {
 	l := &loopback{v4: v4, v6: v6, conns: make(chan accepted), done: make(chan struct{})}
-	go l.accept(v4)
-	go l.accept(v6)
+	guard.Go("loopback accept", func() { l.accept(v4) })
+	guard.Go("loopback accept", func() { l.accept(v6) })
 	return l
 }
 

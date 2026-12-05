@@ -28,7 +28,7 @@ func TestProjectDraftsAreIndependentAndCommandsComeFromSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup
-	ids := make(chan string, 8)
+	ids := make(chan history.SessionID, 8)
 	for range 8 {
 		wg.Go(func() {
 			draft, err := s.prepareProject(context.Background(), project.ID, "")
@@ -41,8 +41,8 @@ func TestProjectDraftsAreIndependentAndCommandsComeFromSettings(t *testing.T) {
 	}
 	wg.Wait()
 	close(ids)
-	var id string
-	seen := map[string]bool{}
+	var id history.SessionID
+	seen := map[history.SessionID]bool{}
 	for got := range ids {
 		if seen[got] {
 			t.Fatal("concurrent creates reused a draft")
@@ -222,7 +222,7 @@ func TestPreparedSessionDefaultsAndWorktreeLifecycle(t *testing.T) {
 	if err = os.Remove(filepath.Join(w.Path, "ignored")); err != nil {
 		t.Fatal(err)
 	}
-	s.sessions = map[string]*runningSession{session.ID: {id: session.ID}}
+	s.sessions = map[history.SessionID]*runningSession{session.ID: {id: session.ID}}
 	if err = s.removeWorktree(ctx, session.ID); err == nil {
 		t.Fatal("removed active workspace")
 	}

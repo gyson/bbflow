@@ -40,26 +40,32 @@ const (
 // The recording kinds that blocks hold, in the order of their codes in meta. The start,
 // run, and notice events of a run stay rows: the terminal list and the session order
 // read them.
-var blockKinds = [...]string{"output", "input", "resize", "terminal-response"}
+var blockKinds = [...]EventKind{EventOutput, EventInput, EventResize, EventTerminalResponse}
 
 // kindSet is a set of event kinds, for a filter of rows and of block events.
-type kindSet []string
+type kindSet []EventKind
 
 var (
 	recordingKinds = kindSet(blockKinds[:])
-	displayKinds   = kindSet{"start", "resize", "output"}
+	displayKinds   = kindSet{EventStart, EventResize, EventOutput}
 )
 
-func (k kindSet) has(kind string) bool { return slices.Contains(k, kind) }
+func (k kindSet) has(kind EventKind) bool { return slices.Contains(k, kind) }
 
 // sql returns the set as an SQL list, for IN. The kinds are constants.
-func (k kindSet) sql() string { return "('" + strings.Join(k, "','") + "')" }
+func (k kindSet) sql() string {
+	kinds := make([]string, len(k))
+	for i, kind := range k {
+		kinds[i] = string(kind)
+	}
+	return "('" + strings.Join(kinds, "','") + "')"
+}
 
 // recorded is one recording event of a run, from a row or from a block. Text is the
 // stored text of a row. It is empty for an event of a block.
 type recorded struct {
 	Seq     int64
-	Kind    string
+	Kind    EventKind
 	Created string
 	Quiet   bool
 	Data    []byte
@@ -69,7 +75,7 @@ type recorded struct {
 	tooLarge bool
 }
 
-func (e recorded) event(session, run string) Event {
+func (e recorded) event(session SessionID, run RunID) Event {
 	return Event{Seq: e.Seq, SessionID: session, RunID: run, Kind: e.Kind, Data: e.Data, Text: e.Text, Created: e.Created}
 }
 
@@ -92,7 +98,7 @@ func eventTime(created string) (nanos int64, ok bool) {
 	return nanos, time.Unix(0, nanos).UTC().Format(time.RFC3339Nano) == created
 }
 
-func kindCode(kind string) (byte, bool) {
+func kindCode(kind EventKind) (byte, bool) {
 	for i, k := range blockKinds {
 		if k == kind {
 			return byte(i), true
@@ -300,7 +306,8 @@ type sqlSource struct {
 	db interface {
 		Query(string, ...any) (*sql.Rows, error)
 	}
-	session, run string
+	session SessionID
+	run     RunID
 }
 
 func (s sqlSource) rows(kinds kindSet, after, through int64) ([]recorded, error) {
@@ -433,7 +440,7 @@ func (s *Store) compactBlock(run Run, after, end int64) (result CompactResult, n
 	next, done = after, true
 	for rows.Next() {
 		var e recorded
-		var session string
+		var session SessionID
 		if err = rows.Scan(&e.Seq, &session, &e.Kind, &e.Created, &e.Quiet, &e.Data); err != nil {
 			rows.Close()
 			return result, after, false, err
@@ -544,7 +551,7 @@ func (s *Store) finishCompaction(run Run) (int64, error) {
 // live tells that the server still has a terminal of a session. The runs of such a
 // session wait: the runtime saves the ended status of a run before the server sets its
 // last quiet flags and saves its screen. A nil live has no live sessions.
-func (s *Store) CompactEnded(ctx context.Context, live func(session string) bool) (result CompactResult, runs int, err error) {
+func (s *Store) CompactEnded(ctx context.Context, live func(session SessionID) bool) (result CompactResult, runs int, err error) {
 	pending, err := s.RunsToCompact()
 	if err != nil {
 		return result, 0, err
@@ -577,14 +584,14 @@ func plainScreen(data []byte) bool { return len(data) > 0 && data[0] == '{' }
 const screenLimit = 256 << 20
 
 // SaveScreen records the final screen of a run. view is its JSON.
-func (s *Store) SaveScreen(session, run string, view []byte) error {
-	_, err := s.Append(session, run, "terminal-screen", compress(view), "")
+func (s *Store) SaveScreen(session SessionID, run RunID, view []byte) error {
+	_, err := s.Append(session, run, EventTerminalScreen, compress(view), "")
 	return err
 }
 
 // Screen returns the JSON of the latest saved screen of a run, or nil without one.
-func (s *Store) Screen(session, run string) ([]byte, error) {
-	data, err := s.lastRunEventData(session, run, "terminal-screen")
+func (s *Store) Screen(session SessionID, run RunID) ([]byte, error) {
+	data, err := s.lastRunEventData(session, run, EventTerminalScreen)
 	if err != nil || len(data) == 0 || plainScreen(data) {
 		return data, err
 	}

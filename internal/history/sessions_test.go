@@ -32,12 +32,12 @@ func TestRecentSessionsUseTerminalActivity(t *testing.T) {
 	const later = "2026-01-02T00:00:00Z"
 	const activity = "2026-01-03T00:00:00Z"
 	const ignored = "2026-01-04T00:00:00Z"
-	for id, created := range map[string]string{older.ID: early, newer.ID: later} {
+	for id, created := range map[SessionID]string{older.ID: early, newer.ID: later} {
 		if _, err = store.db.Exec("UPDATE sessions SET created=? WHERE id=?", created, id); err != nil {
 			t.Fatal(err)
 		}
 	}
-	record := func(add func(sid, rid, kind string, data []byte, text string) (Event, error), id, kind, created string) int64 {
+	record := func(add func(sid SessionID, rid RunID, kind EventKind, data []byte, text string) (Event, error), id SessionID, kind EventKind, created string) int64 {
 		t.Helper()
 		event, err := add(id, "", kind, nil, "")
 		if err != nil {
@@ -48,11 +48,11 @@ func TestRecentSessionsUseTerminalActivity(t *testing.T) {
 		}
 		return event.Seq
 	}
-	appendAt := func(id, kind, created string) int64 {
+	appendAt := func(id SessionID, kind EventKind, created string) int64 {
 		t.Helper()
 		return record(store.Append, id, kind, created)
 	}
-	assertRecent := func(id, updated string) {
+	assertRecent := func(id SessionID, updated string) {
 		t.Helper()
 		listed, err := store.ListSessions(SessionFilter{Limit: 1})
 		items := listed.Sessions
@@ -66,7 +66,7 @@ func TestRecentSessionsUseTerminalActivity(t *testing.T) {
 	appendAt(older.ID, "output", activity)
 	appendAt(newer.ID, "output", activity)
 	assertRecent(newer.ID, activity)
-	for _, kind := range []string{"resize", "draft", "attachment", "terminal-response", "terminal-screen"} {
+	for _, kind := range []EventKind{"resize", "draft", "attachment", "terminal-response", "terminal-screen"} {
 		appendAt(older.ID, kind, ignored)
 		assertRecent(newer.ID, activity)
 	}
@@ -84,7 +84,7 @@ func TestRecentSessionsUseTerminalActivity(t *testing.T) {
 	assertRecent(newer.ID, activity)
 	// Only qualifying event sequences determine the order when timestamps are equal. This
 	// includes input and lifecycle events without associated output.
-	for _, kind := range []string{"start", "run", "input", "output", "notice"} {
+	for _, kind := range []EventKind{"start", "run", "input", "output", "notice"} {
 		appendAt(older.ID, kind, activity)
 		assertRecent(older.ID, activity)
 		appendAt(newer.ID, "output", activity)
@@ -118,7 +118,7 @@ func TestOrderSkipsOutputBeforeItsQuietFlag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	record := func(id, kind string) int64 {
+	record := func(id SessionID, kind EventKind) int64 {
 		t.Helper()
 		event, err := store.Append(id, "run", kind, nil, "")
 		if err != nil {
@@ -126,7 +126,7 @@ func TestOrderSkipsOutputBeforeItsQuietFlag(t *testing.T) {
 		}
 		return event.Seq
 	}
-	first := func(reason string, bounds *OutputBounds, want string) {
+	first := func(reason string, bounds *OutputBounds, want SessionID) {
 		t.Helper()
 		listed, err := store.ListSessions(SessionFilter{Limit: 2, Bounds: bounds})
 		if err != nil || len(listed.Sessions) != 2 || listed.Sessions[0].ID != want {
@@ -142,14 +142,14 @@ func TestOrderSkipsOutputBeforeItsQuietFlag(t *testing.T) {
 	start := record(live.ID, "start")
 	latest := record(other.ID, "output")
 	output := record(live.ID, "output")
-	first("output before its quiet flag", &OutputBounds{Recorded: output, Classified: map[string]int64{live.ID: start}}, other.ID)
-	first("output with its quiet flag", &OutputBounds{Recorded: output, Classified: map[string]int64{live.ID: output}}, live.ID)
+	first("output before its quiet flag", &OutputBounds{Recorded: output, Classified: map[SessionID]int64{live.ID: start}}, other.ID)
+	first("output with its quiet flag", &OutputBounds{Recorded: output, Classified: map[SessionID]int64{live.ID: output}}, live.ID)
 	// A terminal that started after the server read the latest event has no entry. Its
 	// output after that event does not count yet.
 	first("output after the recorded event", &OutputBounds{Recorded: latest}, other.ID)
 	first("output up to the recorded event", &OutputBounds{Recorded: output}, live.ID)
 	record(live.ID, "input")
-	first("input after the classified event", &OutputBounds{Recorded: output, Classified: map[string]int64{live.ID: start}}, live.ID)
+	first("input after the classified event", &OutputBounds{Recorded: output, Classified: map[SessionID]int64{live.ID: start}}, live.ID)
 	first("input after the recorded event", &OutputBounds{Recorded: latest}, live.ID)
 }
 
@@ -161,7 +161,7 @@ func TestEqualSessionTimesUseCreationOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	var ids []string
+	var ids []SessionID
 	for i := range 20 {
 		session, err := store.CreateSession(fmt.Sprintf("Session %d", i), "/tmp", "")
 		if err != nil {
@@ -200,9 +200,9 @@ func TestSessionGroupLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ids := map[string][]string{} // Session IDs by group, newest first.
+	ids := map[ProjectID][]SessionID{} // Session IDs by group, newest first.
 	for i := range 3 {
-		for _, project := range []string{kept.ID, removed.ID, ""} {
+		for _, project := range []ProjectID{kept.ID, removed.ID, ""} {
 			session, err := store.CreateSession(fmt.Sprintf("Session %d", i), "/tmp", project)
 			if err != nil {
 				t.Fatal(err)
@@ -211,51 +211,52 @@ func TestSessionGroupLimits(t *testing.T) {
 			if group == removed.ID {
 				group = ""
 			}
-			ids[group] = append([]string{session.ID}, ids[group]...)
+			ids[group] = append([]SessionID{session.ID}, ids[group]...)
 		}
 	}
 	if err = store.RemoveProject(removed.ID); err != nil {
 		t.Fatal(err)
 	}
-	listed := func(filter SessionFilter) map[string][]string {
+	// listed returns the session IDs of a page by group, and the keys of the groups
+	// that have more sessions.
+	listed := func(filter SessionFilter) (map[ProjectID][]SessionID, []string) {
 		t.Helper()
 		page, err := store.ListSessions(filter)
 		if err != nil {
 			t.Fatal(err)
 		}
-		groups := map[string][]string{}
+		groups := map[ProjectID][]SessionID{}
 		for _, session := range page.Sessions {
 			groups[session.ProjectID] = append(groups[session.ProjectID], session.ID)
 		}
-		groups["more"] = page.More
-		return groups
+		return groups, page.More
 	}
-	got := listed(SessionFilter{Limit: 2})
-	if !slices.Equal(got[kept.ID], ids[kept.ID][:2]) || len(got[""]) != 2 || !slices.Equal(got["more"], []string{"", kept.ID}) {
-		t.Fatal("group limit", got)
+	got, more := listed(SessionFilter{Limit: 2})
+	if !slices.Equal(got[kept.ID], ids[kept.ID][:2]) || len(got[""]) != 2 || !slices.Equal(more, []string{"", string(kept.ID)}) {
+		t.Fatal("group limit", got, more)
 	}
 	standalone := ""
-	got = listed(SessionFilter{Limit: 3, Groups: []string{standalone}, Offset: 2})
-	if len(got[kept.ID]) != 0 || !slices.Equal(got[""], ids[""][2:5]) || !slices.Equal(got["more"], []string{""}) {
-		t.Fatal("standalone window", got)
+	got, more = listed(SessionFilter{Limit: 3, Groups: []string{standalone}, Offset: 2})
+	if len(got[kept.ID]) != 0 || !slices.Equal(got[""], ids[""][2:5]) || !slices.Equal(more, []string{""}) {
+		t.Fatal("standalone window", got, more)
 	}
-	got = listed(SessionFilter{Limit: 3, Groups: []string{kept.ID}, Offset: 1})
-	if !slices.Equal(got[kept.ID], ids[kept.ID][1:]) || len(got[""]) != 0 || len(got["more"]) != 0 {
-		t.Fatal("last project window", got)
+	got, more = listed(SessionFilter{Limit: 3, Groups: []string{string(kept.ID)}, Offset: 1})
+	if !slices.Equal(got[kept.ID], ids[kept.ID][1:]) || len(got[""]) != 0 || len(more) != 0 {
+		t.Fatal("last project window", got, more)
 	}
 	oldest := ids[kept.ID][2]
-	got = listed(SessionFilter{Limit: 1, Include: oldest})
-	if !slices.Equal(got[kept.ID], []string{ids[kept.ID][0], oldest}) || !slices.Equal(got["more"], []string{"", kept.ID}) {
-		t.Fatal("included session", got)
+	got, more = listed(SessionFilter{Limit: 1, Include: oldest})
+	if !slices.Equal(got[kept.ID], []SessionID{ids[kept.ID][0], oldest}) || !slices.Equal(more, []string{"", string(kept.ID)}) {
+		t.Fatal("included session", got, more)
 	}
 	// A batch of groups includes the session only when its group is in the batch.
-	if got = listed(SessionFilter{Limit: 1, Groups: []string{kept.ID}, Include: oldest}); !slices.Equal(got[kept.ID], []string{ids[kept.ID][0], oldest}) || len(got[""]) != 0 {
+	if got, _ = listed(SessionFilter{Limit: 1, Groups: []string{string(kept.ID)}, Include: oldest}); !slices.Equal(got[kept.ID], []SessionID{ids[kept.ID][0], oldest}) || len(got[""]) != 0 {
 		t.Fatal("included session in its batch", got)
 	}
-	if got = listed(SessionFilter{Limit: 1, Groups: []string{""}, Include: oldest}); len(got[kept.ID]) != 0 || len(got[""]) != 1 {
+	if got, _ = listed(SessionFilter{Limit: 1, Groups: []string{""}, Include: oldest}); len(got[kept.ID]) != 0 || len(got[""]) != 1 {
 		t.Fatal("included session outside its batch", got)
 	}
-	if got = listed(SessionFilter{Limit: 1, Include: oldest, Archived: true}); len(got[kept.ID]) != 0 {
+	if got, _ = listed(SessionFilter{Limit: 1, Include: oldest, Archived: true}); len(got[kept.ID]) != 0 {
 		t.Fatal("included session outside the archive filter", got)
 	}
 }
@@ -269,16 +270,16 @@ func TestSessionGroupWindows(t *testing.T) {
 	}
 	defer store.Close()
 	const count = 1005
-	var want []string
+	var want []SessionID
 	for i := range count {
 		session, err := store.CreateSession(fmt.Sprintf("Session %d", i), "/tmp", "")
 		if err != nil {
 			t.Fatal(err)
 		}
-		want = append([]string{session.ID}, want...)
+		want = append([]SessionID{session.ID}, want...)
 	}
 	standalone := ""
-	var got []string
+	var got []SessionID
 	for offset := 0; ; offset += MaxSessionLimit {
 		page, err := store.ListSessions(SessionFilter{Limit: MaxSessionLimit, Groups: []string{standalone}, Offset: offset})
 		if err != nil || len(page.Sessions) > MaxSessionLimit {

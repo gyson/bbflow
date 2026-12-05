@@ -125,7 +125,7 @@ procedures. It also has the rules for the toolchain, the logo, the screenshots, 
 macOS menu code, and the installer. Read the applicable section before you change one
 of them.
 
-- Validate with `make test`, `make check`, and `make web-check`. See
+- Validate with `make test`, `make check`, `make race`, and `make web-check`. See
   [Checks](docs/DEVELOPMENT.md#checks).
 - Keep deployment builds compatible with `CGO_ENABLED=0`.
 - Never commit generated files or copied vendor assets.
@@ -191,6 +191,9 @@ it.
 ### Structure
 
 - Keep bbflow conversation IDs independent of native CLI session and turn IDs.
+- Give each new ID and each new state a named Go type, as the session, run, and
+  project IDs have. See [Lint tools](docs/DEVELOPMENT.md#lint-tools) and the list of
+  the named types in [Go core](docs/SPEC.md#go-core).
 - Keep runtime adapters, history importers, workspace management, and context
   preparation separate. Keep provider-specific formats and protocol versions inside
   adapters and importers.

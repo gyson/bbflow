@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"bbflow/internal/client"
+	"bbflow/internal/history"
 	"bbflow/internal/protocol"
 )
 
@@ -112,7 +113,7 @@ func TestSessionStatusFollowsApplicationOutput(t *testing.T) {
 	trigger := filepath.Join(t.TempDir(), "emit")
 	view := launchAgent(t, t.TempDir(), "activity", trigger)
 	waitFor(t, func() bool { return strings.Contains(view.text(), "READY") })
-	listed := func() string { return sessionInfos(t, 10)[0].Status }
+	listed := func() protocol.SessionStatus { return sessionInfos(t, 10)[0].Status }
 	// The fixture writes no more output. The session becomes idle without a view action.
 	waitFor(t, func() bool { return listed() == "idle" && view.status() == "running,idle" })
 	id := sessionInfos(t, 10)[0].ID
@@ -159,7 +160,7 @@ func TestOutputThatChangesNothingKeepsTheSessionIdle(t *testing.T) {
 	status := func() string {
 		for _, info := range sessionInfos(t, 10) {
 			if info.ID == id {
-				return info.Status
+				return string(info.Status)
 			}
 		}
 		return "absent"
@@ -218,7 +219,7 @@ func TestUnchangedResizeDoesNotHideApplicationOutput(t *testing.T) {
 	trigger := filepath.Join(t.TempDir(), "emit")
 	view := launchAgent(t, t.TempDir(), "activity", trigger)
 	waitFor(t, func() bool { return strings.Contains(view.text(), "READY") })
-	listed := func() string { return sessionInfos(t, 10)[0].Status }
+	listed := func() protocol.SessionStatus { return sessionInfos(t, 10)[0].Status }
 	waitFor(t, func() bool { return listed() == "idle" })
 	if err := view.conn.Send(protocol.Message{Type: "resize", Size: protocol.Size{Rows: 24, Cols: 80}}); err != nil {
 		t.Fatal(err)
@@ -246,7 +247,7 @@ func TestNoticeThatIsErasedKeepsTheSessionIdle(t *testing.T) {
 	status := func() string {
 		for _, info := range sessionInfos(t, 10) {
 			if info.ID == id {
-				return info.Status
+				return string(info.Status)
 			}
 		}
 		return "absent"
@@ -291,7 +292,7 @@ func TestNoticeThatIsErasedKeepsTheSessionIdle(t *testing.T) {
 // statusWatch records the messages of one status watch stream.
 type statusWatch struct {
 	mu   sync.Mutex
-	seen []map[string]string
+	seen []map[history.SessionID]protocol.SessionStatus
 }
 
 func watchStatuses(t *testing.T) *statusWatch {
@@ -318,12 +319,12 @@ func watchStatuses(t *testing.T) *statusWatch {
 
 // of returns each status that the watch sent for one session, in order. A session
 // without a live terminal is absent.
-func (w *statusWatch) of(id string) string {
+func (w *statusWatch) of(id history.SessionID) string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	var statuses []string
 	for _, message := range w.seen {
-		status := message[id]
+		status := string(message[id])
 		if status == "" {
 			status = "absent"
 		}

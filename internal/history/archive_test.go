@@ -57,21 +57,21 @@ func TestArchivePersistenceAndSearchAcrossPages(t *testing.T) {
 		t.Fatal("archived drafts leaked into normal list", visible, err)
 	}
 	page, err := s.ListSessions(SessionFilter{Limit: 100, Archived: true})
-	if err != nil || len(page.Sessions) != 100 || !slices.Equal(page.More, []string{project.ID}) {
+	if err != nil || len(page.Sessions) != 100 || !slices.Equal(page.More, []string{string(project.ID)}) {
 		t.Fatal(page, err)
 	}
-	page, err = s.ListSessions(SessionFilter{Limit: 100, Groups: []string{project.ID}, Offset: 100, Archived: true})
+	page, err = s.ListSessions(SessionFilter{Limit: 100, Groups: []string{string(project.ID)}, Offset: 100, Archived: true})
 	if err != nil || len(page.Sessions) != 6 || page.Sessions[5].ID != first.ID || len(page.More) != 0 {
 		t.Fatal("old drafts are not reachable", page, err)
 	}
-	for _, query := range []string{"OLD", "100%_", first.ID} {
+	for _, query := range []string{"OLD", "100%_", string(first.ID)} {
 		found, err := s.ListSessions(SessionFilter{Limit: 1, Archived: true, Query: query})
 		if err != nil || len(found.Sessions) != 1 || found.Sessions[0].ID != first.ID {
 			t.Fatal("search did not find old draft", query, found, err)
 		}
 	}
 	for _, query := range []string{"saved WORK", "/workspace"} {
-		found, err := s.ListSessions(SessionFilter{Limit: 100, Groups: []string{project.ID}, Offset: 6, Archived: true, Query: query})
+		found, err := s.ListSessions(SessionFilter{Limit: 100, Groups: []string{string(project.ID)}, Offset: 6, Archived: true, Query: query})
 		if err != nil || len(found.Sessions) != 100 || found.Sessions[99].ID != first.ID {
 			t.Fatal("project search failed", query, len(found.Sessions), err)
 		}
@@ -114,7 +114,7 @@ func TestArchiveRejectsActiveRunsAndLaunchClaims(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, state := range []string{"creating", "launched"} {
+	for _, state := range []PreparationState{"creating", "launched"} {
 		if err = s.SetPreparationState(draft.ID, 1, "draft", state); err != nil {
 			t.Fatal(err)
 		}
@@ -129,7 +129,7 @@ func TestArchiveRejectsActiveRunsAndLaunchClaims(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, status := range []string{"starting", "running", "exited", "stopped", "failed", "interrupted"} {
+	for _, status := range []RunStatus{"starting", "running", "exited", "stopped", "failed", "interrupted"} {
 		run.Status = status
 		if err = s.SaveRun(run); err != nil {
 			t.Fatal(err)

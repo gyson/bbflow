@@ -12,7 +12,7 @@ import (
 
 // searchRun adds a terminal with a complete row log. Search reads only such a log,
 // except for a live terminal. The fixtures add rows to the log later.
-func searchRun(t *testing.T, s *Store, sid string) *Run {
+func searchRun(t *testing.T, s *Store, sid SessionID) *Run {
 	t.Helper()
 	run := liveRun(t, s, sid)
 	if err := s.FinishRows(run.ID, 0, 0, nil); err != nil {
@@ -22,7 +22,7 @@ func searchRun(t *testing.T, s *Store, sid string) *Run {
 }
 
 // liveRun adds a terminal without a complete row log, as a live terminal has.
-func liveRun(t *testing.T, s *Store, sid string) *Run {
+func liveRun(t *testing.T, s *Store, sid SessionID) *Run {
 	t.Helper()
 	run, err := s.NewRun(sid)
 	if err != nil {
@@ -405,7 +405,7 @@ func TestHistorySearchReadsTheScreenOfALiveTerminal(t *testing.T) {
 	searchRows(t, s, ended, "needle in an ended terminal")
 	// Row 2 left the screen after the read of the screen. The screen still gives it.
 	searchRows(t, s, run, "needle in the log", "a line that the screen ", "needle that the log repeats")
-	live := func(sid, rid string) ([]TerminalRow, int64, bool) {
+	live := func(sid SessionID, rid RunID) ([]TerminalRow, int64, bool) {
 		if sid != session.ID || rid != run.ID {
 			return nil, 0, false
 		}
@@ -452,7 +452,7 @@ func TestHistorySearchReportsTerminalsWithoutRowLog(t *testing.T) {
 	}
 	own, all := SearchFilter{Query: "x", Session: session.ID}, SearchFilter{Query: "x", Scope: "all"}
 	// A live terminal writes its own log, and search reads it with the screen.
-	live = func(sid, rid string) ([]TerminalRow, int64, bool) { return nil, 0, rid == run.ID }
+	live = func(sid SessionID, rid RunID) ([]TerminalRow, int64, bool) { return nil, 0, rid == run.ID }
 	if preparing(own) || preparing(all) {
 		t.Fatal("a live terminal waits for a row log")
 	}
@@ -485,11 +485,11 @@ func TestRowLogWritesEraseAndComplete(t *testing.T) {
 	run := liveRun(t, s, session.ID)
 	rows := func() [][]any {
 		t.Helper()
-		return sqlRows(t, s.db, "SELECT row,wrapped,text,seq FROM terminal_rows WHERE run_id='"+run.ID+"' ORDER BY row")
+		return sqlRows(t, s.db, "SELECT row,wrapped,text,seq FROM terminal_rows WHERE run_id='"+string(run.ID)+"' ORDER BY row")
 	}
 	format := func() any {
 		t.Helper()
-		return sqlRows(t, s.db, "SELECT row_log FROM runs WHERE id='"+run.ID+"'")[0][0]
+		return sqlRows(t, s.db, "SELECT row_log FROM runs WHERE id='"+string(run.ID)+"'")[0][0]
 	}
 	if err := s.AppendRows(run.ID, 0, 5, RowUpdate{Rows: []TerminalRow{{Text: "a"}, {Text: "b", Wrapped: true}}}); err != nil {
 		t.Fatal(err)
@@ -526,7 +526,7 @@ func TestRowLogWritesEraseAndComplete(t *testing.T) {
 	if err := s.FinishRows(empty.ID, 0, 0, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := sqlRows(t, s.db, "SELECT row_log FROM runs WHERE id='"+empty.ID+"'"); got[0][0] != int64(RowLogFormat) {
+	if got := sqlRows(t, s.db, "SELECT row_log FROM runs WHERE id='"+string(empty.ID)+"'"); got[0][0] != int64(RowLogFormat) {
 		t.Fatal(got)
 	}
 }
@@ -601,7 +601,7 @@ func TestHistorySearchRejectsAnAnchorWhoseTextChanged(t *testing.T) {
 	run := liveRun(t, s, session.ID)
 	searchRows(t, s, run, "above")
 	reads := 0
-	live := func(sid, rid string) ([]TerminalRow, int64, bool) {
+	live := func(sid SessionID, rid RunID) ([]TerminalRow, int64, bool) {
 		reads++
 		if reads == 1 {
 			return []TerminalRow{{Text: "the server is ready"}}, 1, true
@@ -654,7 +654,7 @@ func TestHistorySearchGivesOneResultForALongLine(t *testing.T) {
 		t.Fatalf("%+v", hits)
 	}
 	// A cursor into the line tells whether the line gave its result.
-	position := sqlRows(t, s.db, "SELECT rowid FROM runs WHERE id='"+run.ID+"'")[0][0].(int64)
+	position := sqlRows(t, s.db, "SELECT rowid FROM runs WHERE id='"+string(run.ID)+"'")[0][0].(int64)
 	filter.Cursor = &SearchCursor{Run: position, Row: searchLine, Matched: true}
 	if hits = searchAll(t, s, filter, nil); len(hits) != 1 || hits[0].Anchor.Row != int64(len(rows)) {
 		t.Fatalf("%+v", hits)
@@ -719,7 +719,7 @@ func TestRowLogRetractsLines(t *testing.T) {
 	texts := func() []any {
 		t.Helper()
 		var got []any
-		for _, row := range sqlRows(t, s.db, "SELECT text FROM terminal_rows WHERE run_id='"+run.ID+"' ORDER BY row") {
+		for _, row := range sqlRows(t, s.db, "SELECT text FROM terminal_rows WHERE run_id='"+string(run.ID)+"' ORDER BY row") {
 			got = append(got, row[0])
 		}
 		return got

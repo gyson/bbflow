@@ -6,13 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"sync"
 	"syscall"
 	"time"
 
+	"bbflow/internal/guard"
 	"bbflow/internal/history"
 	"bbflow/internal/protocol"
 	"github.com/creack/pty"
@@ -31,10 +34,10 @@ type Launch struct {
 	protocol.Run
 	Shell     string
 	Env       []string
-	Tool      string // The tool name, or Shell.
-	ToolID    string // The tool ID of Settings, or empty for Shell.
-	Continues string // The previous run of the same session, for a new terminal.
-	Handoff   string // The handoff folder that bbflow wrote for a new terminal.
+	Tool      string        // The tool name, or Shell.
+	ToolID    string        // The tool ID of Settings, or empty for Shell.
+	Continues history.RunID // The previous run of the same session, for a new terminal.
+	Handoff   string        // The handoff folder that bbflow wrote for a new terminal.
 	// Before runs after the run starts and before the startup command goes to the PTY. An
 	// error stops the launch, and the command does not go out. After runs after the write
 	// of the command, with its error. Both can be nil. The server uses them to record a
@@ -47,7 +50,7 @@ type Launch struct {
 // the state. A side terminal keeps nothing. A quiet event is not session activity, see
 // history.Store.AppendQuiet.
 type recording struct {
-	append func(kind string, data []byte, text string, quiet bool) (history.Event, error)
+	append func(kind history.EventKind, data []byte, text string, quiet bool) (history.Event, error)
 	save   func(*history.Run) error
 }
 
@@ -59,7 +62,7 @@ func Run(ctx context.Context, store *history.Store, session history.Session, req
 		return 1, err
 	}
 	record := recording{
-		append: func(kind string, data []byte, text string, quiet bool) (history.Event, error) {
+		append: func(kind history.EventKind, data []byte, text string, quiet bool) (history.Event, error) {
 			if quiet {
 				return store.AppendQuiet(session.ID, run.ID, kind, data, text)
 			}
@@ -75,7 +78,7 @@ func Run(ctx context.Context, store *history.Store, session history.Session, req
 // the events in the same order as for a recorded run.
 func Side(ctx context.Context, dataDir string, session history.Session, request Launch, controls <-chan Control, publish func(history.Event) ([]byte, error)) (int, error) {
 	record := recording{
-		append: func(kind string, data []byte, text string, quiet bool) (history.Event, error) {
+		append: func(kind history.EventKind, data []byte, text string, quiet bool) (history.Event, error) {
 			return history.Event{SessionID: session.ID, Kind: kind, Data: data}, nil
 		},
 		save: func(*history.Run) error { return nil },
@@ -85,7 +88,7 @@ func Side(ctx context.Context, dataDir string, session history.Session, request 
 	return runPTY(ctx, record, &history.Run{SessionID: session.ID}, dataDir, session, request, controls, publish)
 }
 
-func runPTY(ctx context.Context, record recording, run *history.Run, dataDir string, session history.Session, request Launch, controls <-chan Control, publish func(history.Event) ([]byte, error)) (int, error) {
+func runPTY(ctx context.Context, record recording, run *history.Run, dataDir string, session history.Session, request Launch, controls <-chan Control, publish func(history.Event) ([]byte, error)) (exit int, failure error) {
 	command := []string{request.Shell, "-i"}
 	size := &pty.Winsize{Rows: request.Size.Rows, Cols: request.Size.Cols}
 	// Commit and publish in the same order, including concurrent output and resize.
@@ -93,6 +96,16 @@ func runPTY(ctx context.Context, record recording, run *history.Run, dataDir str
 	var eventMu sync.Mutex
 	var writeMu sync.Mutex
 	var tty *os.File
+	var cmd *exec.Cmd
+	// outputDone and childDone are nil before their goroutines start. outputDone is nil
+	// again after the control loop took its value. reaped tells that the loop took the
+	// value of childDone.
+	var outputDone, childDone chan error
+	reaped := false
+	// An interactive shell gives its foreground job a separate process group.
+	// Remember that group through shutdown even if the shell exits first.
+	groups := map[int]bool{}
+	task := fmt.Sprintf("session %s: terminal", session.ID)
 	write := func(data []byte) error {
 		writeMu.Lock()
 		defer writeMu.Unlock()
@@ -100,17 +113,17 @@ func runPTY(ctx context.Context, record recording, run *history.Run, dataDir str
 		_, err := tty.Write(data)
 		return err
 	}
-	appendEvent := func(kind string, data []byte, text string, quiet bool) error {
+	appendEvent := func(kind history.EventKind, data []byte, text string, quiet bool) error {
 		eventMu.Lock()
 		defer eventMu.Unlock()
 		event, err := record.append(kind, data, text, quiet)
-		if err == nil && (kind == "start" || kind == "resize" || kind == "output") {
+		if err == nil && (kind == history.EventStart || kind == history.EventResize || kind == history.EventOutput) {
 			responses, renderErr := publish(event)
 			if renderErr != nil {
 				return renderErr
 			}
 			if len(responses) > 0 {
-				if _, err = record.append("terminal-response", responses, "", false); err == nil {
+				if _, err = record.append(history.EventTerminalResponse, responses, "", false); err == nil {
 					err = write(responses)
 				}
 			}
@@ -123,8 +136,53 @@ func runPTY(ctx context.Context, record recording, run *history.Run, dataDir str
 		defer eventMu.Unlock()
 		return record.save(run)
 	}
+	// This function closes the PTY at each return. It also keeps a panic below, for
+	// example in publish, in this terminal: the process groups end, the reader of the PTY
+	// ends, and the run is recorded as failed. Without this, the panic ends the server, or
+	// the run stays live in the archive and its process stays without a reader.
+	defer func() {
+		cause := recover()
+		if cause != nil {
+			log.Printf("%s: panic: %v\n%s", task, cause, debug.Stack())
+			// Read the foreground group before the PTY closes.
+			if tty != nil {
+				if group := foregroundGroup(tty); group > 0 {
+					groups[group] = true
+				}
+			}
+			for group := range groups {
+				syscall.Kill(-group, syscall.SIGKILL)
+			}
+		}
+		if tty != nil {
+			// The close ends the reader. It also lets a process with unread output end.
+			tty.Close()
+		}
+		if cause == nil {
+			return
+		}
+		// The reader ends before the run is recorded, so no event comes after the return.
+		if outputDone != nil {
+			<-outputDone
+		}
+		if cmd != nil && cmd.Process != nil && !reaped {
+			exited := childDone
+			if exited == nil {
+				exited = make(chan error, 1)
+				guard.Go(task+" exit", func() { exited <- cmd.Wait() })
+			}
+			select {
+			case <-exited:
+			case <-time.After(3 * time.Second):
+				log.Printf("%s: the process did not end in 3 seconds after SIGKILL", task)
+			}
+		}
+		run.Status, run.Ended = history.RunFailed, history.Now()
+		run.Detail = task + " failed with an internal error; server.log has the details"
+		exit, failure = 1, errors.Join(errors.New(run.Detail), status())
+	}()
 	start := map[string]any{"command": command, "startupCommand": request.Command, "workspace": session.Workspace, "cols": size.Cols, "rows": size.Rows}
-	for key, value := range map[string]string{"tool": request.Tool, "continues": request.Continues, "handoff": request.Handoff} {
+	for key, value := range map[string]string{"tool": request.Tool, "continues": string(request.Continues), "handoff": request.Handoff} {
 		if value != "" {
 			start[key] = value
 		}
@@ -133,19 +191,20 @@ func runPTY(ctx context.Context, record recording, run *history.Run, dataDir str
 	// the tool of the latest terminal by this ID.
 	start["toolId"] = request.ToolID
 	metadata, _ := json.Marshal(start)
-	if err := appendEvent("start", metadata, "", false); err != nil {
-		run.Status, run.Ended, run.Detail = "failed", history.Now(), err.Error()
+	if err := appendEvent(history.EventStart, metadata, "", false); err != nil {
+		run.Status, run.Ended, run.Detail = history.RunFailed, history.Now(), err.Error()
 		return 1, errors.Join(err, status())
 	}
-	cmd := exec.Command(command[0], command[1:]...)
+	cmd = exec.Command(command[0], command[1:]...)
 	cmd.Dir = session.Workspace
 	// Inherit the server's environment and normal interactive shell startup.
-	cmd.Env = append(request.Env, "BBFLOW_SESSION="+session.ID, "BBFLOW_DIR="+dataDir)
+	cmd.Env = append(request.Env, "BBFLOW_SESSION="+string(session.ID), "BBFLOW_DIR="+dataDir)
 	tty, err := pty.StartWithSize(cmd, size)
 	if err != nil {
-		run.Status, run.Ended, run.Detail = "failed", history.Now(), err.Error()
+		run.Status, run.Ended, run.Detail = history.RunFailed, history.Now(), err.Error()
 		return 1, errors.Join(err, status())
 	}
+	groups[cmd.Process.Pid] = true
 	// Register the PTY with Go's poller to enable write deadlines. Then a close can
 	// interrupt a read, even when a descendant retains the slave.
 	fd, err := unix.FcntlInt(tty.Fd(), unix.F_DUPFD_CLOEXEC, 0)
@@ -159,12 +218,11 @@ func runPTY(ctx context.Context, record recording, run *history.Run, dataDir str
 		}
 		syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		cmd.Wait()
-		run.Status, run.Ended, run.Detail = "failed", history.Now(), err.Error()
+		run.Status, run.Ended, run.Detail = history.RunFailed, history.Now(), err.Error()
 		return 1, errors.Join(err, status())
 	}
 	tty = os.NewFile(uintptr(fd), "bbflow-pty")
-	defer tty.Close()
-	run.PID, run.Status = cmd.Process.Pid, "running"
+	run.PID, run.Status = cmd.Process.Pid, history.RunRunning
 	failures := make(chan error, 4)
 	report := func(err error) {
 		if err != nil {
@@ -175,32 +233,48 @@ func runPTY(ctx context.Context, record recording, run *history.Run, dataDir str
 		}
 	}
 	report(status())
-	outputDone := make(chan error, 1)
-	go func() {
-		parser := &history.Text{}
-		buf := make([]byte, 16384)
+	outputDone = make(chan error, 1)
+	ended := outputDone
+	guard.Go(task+" output", func() {
 		var result error
-		defer func() { outputDone <- result }()
-		for {
-			n, err := tty.Read(buf)
-			if n > 0 {
-				text := parser.Push(buf[:n])
-				if result = appendEvent("output", buf[:n], text, false); result != nil {
-					report(fmt.Errorf("record terminal output: %w", result))
+		defer func() { ended <- result }()
+		// A panic in the reader, for example in publish, is a failure of the capture. The
+		// control loop then ends the process and records the run as failed.
+		failure := guard.Run(task+" output", func() {
+			parser := &history.Text{}
+			buf := make([]byte, 16384)
+			for {
+				n, err := tty.Read(buf)
+				if n > 0 {
+					text := parser.Push(buf[:n])
+					if result = appendEvent(history.EventOutput, buf[:n], text, false); result != nil {
+						report(fmt.Errorf("record terminal output: %w", result))
+						return
+					}
+				}
+				if err != nil {
+					if !errors.Is(err, io.EOF) && !errors.Is(err, syscall.EIO) && !errors.Is(err, os.ErrClosed) {
+						result = err
+						report(err)
+					}
 					return
 				}
 			}
-			if err != nil {
-				if !errors.Is(err, io.EOF) && !errors.Is(err, syscall.EIO) && !errors.Is(err, os.ErrClosed) {
-					result = err
-					report(err)
-				}
-				return
-			}
+		})
+		if failure != nil {
+			result = failure
+			report(failure)
 		}
-	}()
-	childDone := make(chan error, 1)
-	go func() { childDone <- cmd.Wait() }()
+		if result != nil {
+			// The control loop now ends the process. On macOS, a process that ends with
+			// unread output in the PTY waits until a reader takes that output. Thus read
+			// the rest without a record, until the PTY ends or closes.
+			io.Copy(io.Discard, tty)
+		}
+	})
+	childDone = make(chan error, 1)
+	exited := childDone
+	guard.Go(task+" exit", func() { exited <- cmd.Wait() })
 	// This is the user's explicit first shell command. It is separate from the composer
 	// draft. Record it before delivery, once per launch. Never replay it on reconnect or
 	// restart.
@@ -211,7 +285,7 @@ func runPTY(ctx context.Context, record recording, run *history.Run, dataDir str
 			err = request.Before()
 		}
 		if err == nil {
-			if err = appendEvent("input", input, "", false); err == nil {
+			if err = appendEvent(history.EventInput, input, "", false); err == nil {
 				err = write(input)
 			}
 		}
@@ -229,9 +303,6 @@ func runPTY(ctx context.Context, record recording, run *history.Run, dataDir str
 		}
 	}()
 	stopping := false
-	// An interactive shell gives its foreground job a separate process group.
-	// Remember that group through shutdown even if the shell exits first.
-	groups := map[int]bool{cmd.Process.Pid: true}
 	signalOwned := func(sig syscall.Signal) {
 		if group := foregroundGroup(tty); group > 0 {
 			groups[group] = true
@@ -252,6 +323,7 @@ wait:
 	for {
 		select {
 		case waitErr = <-childDone:
+			reaped = true
 			break wait
 		case err := <-failures:
 			captureErr = errors.Join(captureErr, err)
@@ -271,7 +343,7 @@ wait:
 			switch control.Type {
 			case "input":
 				// A focus report or a mouse report of a view is not session activity.
-				if err := appendEvent("input", control.Data, "", control.Report); err != nil {
+				if err := appendEvent(history.EventInput, control.Data, "", control.Report); err != nil {
 					if control.Ack != nil {
 						control.Ack(err)
 					}
@@ -291,7 +363,7 @@ wait:
 				}
 				size = &pty.Winsize{Rows: control.Size.Rows, Cols: control.Size.Cols}
 				data, _ := json.Marshal(control.Size)
-				report(appendEvent("resize", data, "", false))
+				report(appendEvent(history.EventResize, data, "", false))
 				// The PTY notifies its foreground process when dimensions change.
 				report(resize(tty, size))
 			case "signal":
@@ -315,15 +387,16 @@ wait:
 		tty.Close()
 		captureErr = errors.Join(captureErr, errors.New("timed out draining terminal output"), <-outputDone)
 	}
+	outputDone = nil
 	for len(failures) > 0 {
 		captureErr = errors.Join(captureErr, <-failures)
 	}
-	run.Status, run.Ended = "exited", history.Now()
+	run.Status, run.Ended = history.RunExited, history.Now()
 	if stopping {
-		run.Status = "stopped"
+		run.Status = history.RunStopped
 	}
 	if captureErr != nil {
-		run.Status, run.Detail = "failed", captureErr.Error()
+		run.Status, run.Detail = history.RunFailed, captureErr.Error()
 	} else if waitErr != nil {
 		run.Detail = waitErr.Error()
 	}

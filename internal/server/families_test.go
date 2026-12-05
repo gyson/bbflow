@@ -25,7 +25,7 @@ func TestSubSessionDraftsAndWorkspaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	size := protocol.Size{Rows: 24, Cols: 80}
-	choose := func(session history.Session, worktree bool) (string, int64) {
+	choose := func(session history.Session, worktree bool) (history.SessionID, int64) {
 		t.Helper()
 		p := *session.Preparation
 		p.Worktree = worktree
@@ -152,22 +152,22 @@ func TestArchiveFamilyChecksLiveMembers(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A live terminal that the server owns blocks the archive of the family.
-	s.sessions = map[string]*runningSession{child.ID: {id: child.ID}}
-	if err = s.archiveSession(parent.ID, true, []string{child.ID}); err == nil || !strings.Contains(err.Error(), "every session of this family") {
+	s.sessions = map[history.SessionID]*runningSession{child.ID: {id: child.ID}}
+	if err = s.archiveSession(parent.ID, true, []history.SessionID{child.ID}); err == nil || !strings.Contains(err.Error(), "every session of this family") {
 		t.Fatal(err)
 	}
 	s.sessions = nil
 	// The archive checks the sub-sessions that the user confirmed. A request without them
 	// confirms none.
-	for _, members := range [][]string{nil, {}} {
+	for _, members := range [][]history.SessionID{nil, {}} {
 		if err = s.archiveSession(parent.ID, true, members); err != history.ErrFamilyChanged {
 			t.Fatal(members, err)
 		}
 	}
-	if err = s.archiveSession(parent.ID, true, []string{child.ID}); err != nil {
+	if err = s.archiveSession(parent.ID, true, []history.SessionID{child.ID}); err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{parent.ID, child.ID} {
+	for _, id := range []history.SessionID{parent.ID, child.ID} {
 		if session, err := s.store.Session(id); err != nil || !session.Archived {
 			t.Fatal(session, err)
 		}
@@ -200,7 +200,7 @@ func TestSessionSummariesCarryTheLatestRunStatus(t *testing.T) {
 	}
 	statuses := map[string]string{}
 	for _, info := range page.Sessions {
-		statuses[info.Title] = info.Status + "/" + info.RunStatus
+		statuses[info.Title] = string(info.Status) + "/" + string(info.RunStatus)
 	}
 	// The fixture session has no run and no preparation, so it shows as ended with no run
 	// status.
@@ -211,7 +211,7 @@ func TestSessionSummariesCarryTheLatestRunStatus(t *testing.T) {
 
 // fakeTerminal returns a live terminal that ends at once when it is stopped. stopped
 // reports the stop.
-func fakeTerminal(id string) (r *runningSession, stopped func() bool) {
+func fakeTerminal(id history.SessionID) (r *runningSession, stopped func() bool) {
 	done := make(chan struct{})
 	var once sync.Once
 	r = &runningSession{id: id, done: done, cancel: func() { once.Do(func() { close(done) }) }}
@@ -232,7 +232,7 @@ func TestFamilyStopEndsOnlyTheConfirmedMembers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	draft := func(parent string) string {
+	draft := func(parent history.SessionID) history.SessionID {
 		t.Helper()
 		session, err := s.prepareProject(ctx, project.ID, parent)
 		if err != nil {
@@ -244,9 +244,9 @@ func TestFamilyStopEndsOnlyTheConfirmedMembers(t *testing.T) {
 	first, second := draft(parent), draft(parent)
 	other := draft("")
 	otherChild := draft(other)
-	stopped := map[string]func() bool{}
-	s.sessions = map[string]*runningSession{}
-	for _, id := range []string{parent, first, second, otherChild} {
+	stopped := map[history.SessionID]func() bool{}
+	s.sessions = map[history.SessionID]*runningSession{}
+	for _, id := range []history.SessionID{parent, first, second, otherChild} {
 		s.sessions[id], stopped[id] = fakeTerminal(id)
 	}
 	result := func(value any) bool { return value.(map[string]bool)["stopped"] }
@@ -254,12 +254,12 @@ func TestFamilyStopEndsOnlyTheConfirmedMembers(t *testing.T) {
 	// A member of another family, a sub-session as the family, and a missing session stop
 	// nothing.
 	for _, request := range []struct {
-		id      string
-		members []string
+		id      history.SessionID
+		members []history.SessionID
 	}{
-		{parent, []string{first, otherChild}},
-		{first, []string{first}},
-		{parent, []string{parent, "missing"}},
+		{parent, []history.SessionID{first, otherChild}},
+		{first, []history.SessionID{first}},
+		{parent, []history.SessionID{parent, "missing"}},
 	} {
 		if _, err := s.stopSession(request.id, request.members); err == nil {
 			t.Fatal(request, "stopped")
@@ -273,7 +273,7 @@ func TestFamilyStopEndsOnlyTheConfirmedMembers(t *testing.T) {
 
 	// The confirmed members stop. A live sub-session that the user did not confirm
 	// continues, and so does another family.
-	value, err := s.stopSession(parent, []string{parent, first, first})
+	value, err := s.stopSession(parent, []history.SessionID{parent, first, first})
 	if err != nil || !result(value) {
 		t.Fatal(value, err)
 	}
@@ -284,7 +284,7 @@ func TestFamilyStopEndsOnlyTheConfirmedMembers(t *testing.T) {
 	// Members without a live terminal are skipped.
 	delete(s.sessions, parent)
 	delete(s.sessions, first)
-	if value, err = s.stopSession(parent, []string{parent, first}); err != nil || result(value) {
+	if value, err = s.stopSession(parent, []history.SessionID{parent, first}); err != nil || result(value) {
 		t.Fatal(value, err)
 	}
 

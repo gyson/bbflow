@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"bbflow/internal/guard"
 	"bbflow/internal/history"
 	"bbflow/internal/protocol"
 	"bbflow/internal/terminal"
@@ -25,7 +28,7 @@ type rowsFixture struct {
 func newRowsFixture(t *testing.T, log bool) *rowsFixture {
 	t.Helper()
 	s, sid := composerServer(t)
-	s.sessions = map[string]*runningSession{}
+	s.sessions = map[history.SessionID]*runningSession{}
 	run, err := s.store.NewRun(sid)
 	if err != nil {
 		t.Fatal(err)
@@ -45,7 +48,7 @@ func newRowsFixture(t *testing.T, log bool) *rowsFixture {
 	return f
 }
 
-func (f *rowsFixture) publish(kind, data string) {
+func (f *rowsFixture) publish(kind history.EventKind, data string) {
 	f.t.Helper()
 	recorded, err := f.s.store.Append(f.r.id, f.run.ID, kind, []byte(data), "")
 	if err != nil {
@@ -261,7 +264,7 @@ func TestFillRowLogsReplaysEndedTerminals(t *testing.T) {
 func TestRowLogRepairsAFailedWriteAtTheEnd(t *testing.T) {
 	f := newRowsFixture(t, true)
 	writes, fail := 0, true
-	f.r.logRows = func(run string, first, seq int64, update history.RowUpdate) error {
+	f.r.logRows = func(run history.RunID, first, seq int64, update history.RowUpdate) error {
 		writes++
 		if fail && len(update.Rows) > 0 {
 			fail = false
@@ -292,6 +295,50 @@ func TestRowLogRepairsAFailedWriteAtTheEnd(t *testing.T) {
 	f.end()
 	rows := f.logged()
 	if len(rows) != 9 || !strings.HasSuffix(rows[0], ":line 0") || !strings.HasPrefix(rows[0], "0:") || !strings.HasSuffix(rows[8], ":more") {
+		t.Fatal(rows)
+	}
+	if runs, err := f.s.store.RunsWithoutRows(); err != nil || len(runs) != 0 {
+		t.Fatal(runs, err)
+	}
+	if got := f.search("line 0"); !reflect.DeepEqual(got, []string{"0:line 0"}) {
+		t.Fatal(got)
+	}
+}
+
+// A panic in a write of the row log comes after the emulator gave its rows. The log is
+// then not complete, and the end of the terminal builds it from the recorded events.
+func TestRowLogRepairsAPanicInAWriteAtTheEnd(t *testing.T) {
+	writer := log.Writer()
+	log.SetOutput(io.Discard)
+	t.Cleanup(func() { log.SetOutput(writer) })
+	f := newRowsFixture(t, true)
+	f.r.logRows = func(run history.RunID, first, seq int64, update history.RowUpdate) error {
+		if len(update.Rows) > 0 {
+			panic("fixture: the row write panics")
+		}
+		return f.s.store.AppendRows(run, first, seq, update)
+	}
+	var failure error
+	for i := 0; i < 8 && failure == nil; i++ {
+		recorded, err := f.s.store.Append(f.r.id, f.run.ID, "output", fmt.Appendf(nil, "line %d\r\n", i), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		failure = guard.Run("fixture", func() { f.r.publish(recorded) })
+	}
+	if failure == nil {
+		t.Fatal("no row left the screen")
+	}
+	// The log has not the row that left the screen. Search does not read such a log.
+	if rows := f.logged(); len(rows) != 0 {
+		t.Fatal(rows)
+	}
+	if _, _, ok := f.s.liveRows(f.r.id, f.run.ID); ok {
+		t.Fatal("a log without a row gives the rows of its screen")
+	}
+	f.end()
+	rows := f.logged()
+	if len(rows) == 0 || !strings.HasPrefix(rows[0], "0:") || !strings.HasSuffix(rows[0], ":line 0") {
 		t.Fatal(rows)
 	}
 	if runs, err := f.s.store.RunsWithoutRows(); err != nil || len(runs) != 0 {

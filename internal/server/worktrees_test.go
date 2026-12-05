@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"bbflow/internal/history"
 	"bbflow/internal/models"
 	"bbflow/internal/protocol"
 )
@@ -144,7 +145,7 @@ func TestRemoteBaseIsFetchedBeforeWorktreeCreation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	draft := func(base string) (string, int64) {
+	draft := func(base string) (history.SessionID, int64) {
 		t.Helper()
 		session, err := s.prepareProject(ctx, project.ID, "")
 		if err != nil {

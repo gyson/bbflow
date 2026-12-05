@@ -21,7 +21,7 @@ func TestApplyChangeComparesWhatAViewShows(t *testing.T) {
 			t.Fatalf("%s: changed is %v, %v, expected %v", reason, changed, err, want)
 		}
 	}
-	apply := func(kind, data string) {
+	apply := func(kind history.EventKind, data string) {
 		t.Helper()
 		if _, err := state.Apply(history.Event{Kind: kind, Data: []byte(data)}); err != nil {
 			t.Fatal(err)
@@ -90,7 +90,7 @@ func TestApplyChangeFindsAnEraseOfTheHistory(t *testing.T) {
 // it erases the notice about 0.2 seconds later.
 func TestSameAsMarkFindsAChangeThatIsChangedBack(t *testing.T) {
 	state := New(protocol.Size{Cols: 40, Rows: 6})
-	apply := func(kind, data string) {
+	apply := func(kind history.EventKind, data string) {
 		t.Helper()
 		if _, err := state.Apply(history.Event{Kind: kind, Data: []byte(data)}); err != nil {
 			t.Fatal(err)

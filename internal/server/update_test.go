@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log"
 	"net"
 	"path/filepath"
 	"strings"
@@ -30,6 +32,8 @@ type fakeReleases struct {
 	updates   []string
 	fail      error
 	ended     chan error
+	// checkPanic and updatePanic make Check and Update panic.
+	checkPanic, updatePanic bool
 }
 
 func (f *fakeReleases) Check(context.Context) (*protocol.Update, error) {
@@ -44,6 +48,9 @@ func (f *fakeReleases) Check(context.Context) (*protocol.Update, error) {
 	defer f.mu.Unlock()
 	offer := f.offers[min(f.checks, len(f.offers)-1)]
 	f.checks++
+	if f.checkPanic {
+		panic("fixture: the check panics")
+	}
 	if f.checkFail != nil {
 		return nil, f.checkFail
 	}
@@ -57,8 +64,17 @@ func (f *fakeReleases) Check(context.Context) (*protocol.Update, error) {
 func (f *fakeReleases) Update(_ context.Context, offer protocol.Update, instance string) (<-chan error, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.updates = append(f.updates, offer.Available+" "+offer.State+" "+instance)
+	f.updates = append(f.updates, offer.Available+" "+string(offer.State)+" "+instance)
+	if f.updatePanic {
+		panic("fixture: the update panics")
+	}
 	return f.ended, f.fail
+}
+
+func (f *fakeReleases) panics(check, update bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.checkPanic, f.updatePanic = check, update
 }
 
 func (f *fakeReleases) set(fail error, ended chan error) {
@@ -450,5 +466,50 @@ func TestDevelopmentBuildCannotUpdate(t *testing.T) {
 	}
 	if err := u.start("0.0.2", 1); err == nil || !strings.Contains(err.Error(), "cannot update") {
 		t.Fatal("started an update without releases:", err)
+	}
+}
+
+// A panic of an update or of a check is a failure of that work. The state then shows no
+// work in progress, and the next request starts the work again.
+func TestPanicOfAReleaseWorkerIsAFailure(t *testing.T) {
+	writer := log.Writer()
+	log.SetOutput(io.Discard)
+	t.Cleanup(func() { log.SetOutput(writer) })
+	releases := &fakeReleases{offers: []*protocol.Update{&offer002}}
+	u := serveReleases(t, releases)
+	u.next("offer after start", func(o *protocol.Update) bool { return o != nil })
+	releases.panics(false, true)
+	if err := u.start("0.0.2", 1); err != nil {
+		t.Fatal(err)
+	}
+	failed := u.state("update panic", func(r protocol.Release) bool { return r.Failed != nil })
+	if !strings.Contains(failed.Failed.Error, "update failed with an internal error") || strings.Contains(failed.Failed.Error, "fixture") || failed.Offer == nil || failed.Offer.State != "available" {
+		t.Fatalf("state after an update panic: %+v %+v", failed.Failed, failed.Offer)
+	}
+	// The offer is available again, so a second update starts.
+	releases.panics(false, false)
+	releases.set(errors.New("download failed"), nil)
+	if err := u.start("0.0.2", 1); err != nil {
+		t.Fatal("the update after a panic did not start:", err)
+	}
+	u.state("failed download", func(r protocol.Release) bool { return r.Failed != nil && r.Failed.Error == "download failed" })
+
+	releases.panics(true, false)
+	if err := u.check(); err != nil {
+		t.Fatal(err)
+	}
+	checked := u.state("check panic", func(r protocol.Release) bool { return !r.Checking && r.Error != "" })
+	if !strings.Contains(checked.Error, "release check failed with an internal error") || strings.Contains(checked.Error, "fixture") || checked.Offer == nil {
+		t.Fatalf("state after a check panic: %+v", checked)
+	}
+	// The check job continues, so the next request runs a check.
+	releases.panics(false, false)
+	count := releases.count()
+	if err := u.check(); err != nil {
+		t.Fatal(err)
+	}
+	u.state("check after a panic", func(r protocol.Release) bool { return !r.Checking && r.Error == "" && r.Checks > checked.Checks })
+	if releases.count() != count+1 {
+		t.Fatalf("the server checked %d times after the panic; want 1", releases.count()-count)
 	}
 }

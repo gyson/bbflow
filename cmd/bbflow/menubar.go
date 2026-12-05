@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"bbflow/internal/client"
+	"bbflow/internal/guard"
 )
 
 // instanceTag names an instance directory that is not the default directory of the
@@ -85,7 +86,8 @@ func launchMenuBar(target client.Target) (*menuBarProcess, error) {
 		return nil, err
 	}
 	menu := &menuBarProcess{control: writer, cmd: cmd, done: make(chan error, 1), closing: make(chan struct{})}
-	go func() {
+	// This goroutine runs in the server process.
+	guard.Go("menu bar exit", func() {
 		err := cmd.Wait()
 		select {
 		case <-menu.closing:
@@ -93,7 +95,7 @@ func launchMenuBar(target client.Target) (*menuBarProcess, error) {
 			fmt.Fprintf(os.Stderr, "bbflow menu bar exited before server shutdown (%v); sessions continue running.\n", err)
 		}
 		menu.done <- err
-	}()
+	})
 	return menu, nil
 }
 

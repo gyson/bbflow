@@ -24,7 +24,7 @@ func newRowLog(t *testing.T, cols, rows int) *rowLogFixture {
 	return &rowLogFixture{t: t, state: state}
 }
 
-func (f *rowLogFixture) apply(kind, data string) {
+func (f *rowLogFixture) apply(kind history.EventKind, data string) {
 	f.t.Helper()
 	if _, err := f.state.Apply(history.Event{Kind: kind, Data: []byte(data)}); err != nil {
 		f.t.Fatal(err)

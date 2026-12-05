@@ -14,7 +14,7 @@ var ErrDraftSent = errors.New("a message was sent from another view after this d
 // LatestDraft and SaveDraft keep immutable draft revisions in the event archive. Drafts
 // have no run ID. Do not treat them as sent messages or replay input. Only a pending
 // revision records a send attempt. See SentDrafts.
-func (s *Store) LatestDraft(sid string) (Event, error) {
+func (s *Store) LatestDraft(sid SessionID) (Event, error) {
 	var event Event
 	err := s.db.QueryRow("SELECT seq,data FROM events WHERE session_id=? AND kind='draft' ORDER BY seq DESC LIMIT 1", sid).Scan(&event.Seq, &event.Data)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -28,7 +28,7 @@ func (s *Store) LatestDraft(sid string) (Event, error) {
 // archive. A save from an older base is rejected with ErrDraftSent when its base or a
 // later revision is pending. A pending revision records a send, and another view has
 // already changed the draft after it.
-func (s *Store) SaveDraft(sid string, base int64, data []byte) (int64, error) {
+func (s *Store) SaveDraft(sid SessionID, base int64, data []byte) (int64, error) {
 	return s.saveDraft(sid, base, data, false)
 }
 
@@ -40,11 +40,11 @@ var ErrDraftChanged = errors.New("the draft has a later revision")
 // revision. Otherwise it stores nothing and returns ErrDraftChanged. The caller thus
 // knows the draft that its revision follows. The start of a session uses it, so that a
 // draft that another view saved at the same time is not lost.
-func (s *Store) SaveLatestDraft(sid string, base int64, data []byte) (int64, error) {
+func (s *Store) SaveLatestDraft(sid SessionID, base int64, data []byte) (int64, error) {
 	return s.saveDraft(sid, base, data, true)
 }
 
-func (s *Store) saveDraft(sid string, base int64, data []byte, latest bool) (int64, error) {
+func (s *Store) saveDraft(sid SessionID, base int64, data []byte, latest bool) (int64, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return 0, err
@@ -80,7 +80,7 @@ func (s *Store) saveDraft(sid string, base int64, data []byte, latest bool) (int
 	return seq, tx.Commit()
 }
 
-func sentSince(tx *sql.Tx, sid string, base int64) (bool, error) {
+func sentSince(tx *sql.Tx, sid SessionID, base int64) (bool, error) {
 	rows, err := tx.Query("SELECT data FROM events WHERE session_id=? AND kind='draft' AND seq>=?", sid, base)
 	if err != nil {
 		return false, err
@@ -120,7 +120,7 @@ type SentDraft struct {
 // uses. math.MaxInt64 sets no bound. A fork reads the drafts of its source through its
 // cutoff. A later draft revision then does not count, also not as Next. A cutoff of zero
 // is a bound too: such a fork inherits no message.
-func (s *Store) SentDrafts(sid string, before, through int64, limit int) (sent []SentDraft, more bool, err error) {
+func (s *Store) SentDrafts(sid SessionID, before, through int64, limit int) (sent []SentDraft, more bool, err error) {
 	if before <= 0 {
 		before = math.MaxInt64
 	}
@@ -161,7 +161,7 @@ type EditorSend struct {
 
 // PendingSend returns the send that a pending draft revision of the session records. ok
 // is false when revision is not a pending draft revision of the session.
-func (s *Store) PendingSend(sid string, revision int64) (send EditorSend, ok bool, err error) {
+func (s *Store) PendingSend(sid SessionID, revision int64) (send EditorSend, ok bool, err error) {
 	var data []byte
 	err = s.db.QueryRow("SELECT data FROM events WHERE session_id=? AND seq=? AND kind='draft'", sid, revision).Scan(&data)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -182,7 +182,7 @@ func (s *Store) PendingSend(sid string, revision int64) (send EditorSend, ok boo
 // when the tool is none or the session has a user title. The event has no run. claimed
 // is false when the session already has a title event, also from before a restart. The
 // check and the insert are one statement.
-func (s *Store) ClaimTitle(sid string, revision int64, tool string, requested bool) (claimed bool, err error) {
+func (s *Store) ClaimTitle(sid SessionID, revision int64, tool string, requested bool) (claimed bool, err error) {
 	data, err := json.Marshal(struct {
 		Revision  int64  `json:"revision"`
 		Tool      string `json:"tool"`
@@ -201,14 +201,14 @@ func (s *Store) ClaimTitle(sid string, revision int64, tool string, requested bo
 }
 
 // Verify attachment scope on every read, including draft references.
-func (s *Store) Attachment(sid string, seq int64) (Event, error) {
+func (s *Store) Attachment(sid SessionID, seq int64) (Event, error) {
 	var event Event
 	err := s.db.QueryRow("SELECT seq,data,text FROM events WHERE session_id=? AND seq=? AND kind='attachment'", sid, seq).Scan(&event.Seq, &event.Data, &event.Text)
 	return event, err
 }
 
 // Draft autosaves validate references without repeated reads of file blobs.
-func (s *Store) AttachmentInfo(sid string, seq int64) (Event, error) {
+func (s *Store) AttachmentInfo(sid SessionID, seq int64) (Event, error) {
 	var event Event
 	err := s.db.QueryRow("SELECT seq,text FROM events WHERE session_id=? AND seq=? AND kind='attachment'", sid, seq).Scan(&event.Seq, &event.Text)
 	return event, err

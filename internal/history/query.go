@@ -103,6 +103,8 @@ func (s *Store) Query(ctx context.Context, query string) (result QueryResult, er
 				values[i] = stmt.ColumnText(i)
 			case sqlite3.BLOB:
 				values[i] = stmt.ColumnBlob(i, []byte{})
+			case sqlite3.NULL:
+				// The value stays nil, which is null in JSON.
 			}
 		}
 		encoded, err := json.Marshal(values)

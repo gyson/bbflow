@@ -38,7 +38,7 @@ func TestCompactionWaitsForTheEndOfATerminal(t *testing.T) {
 	}
 	store.Append(session.ID, run.ID, "run", []byte(`{"status":"exited"}`), "")
 
-	s := &Server{store: store, sessions: map[string]*runningSession{session.ID: {id: session.ID, runID: run.ID}}}
+	s := &Server{store: store, sessions: map[history.SessionID]*runningSession{session.ID: {id: session.ID, runID: run.ID}}}
 	s.compactPass(context.Background())
 	if pending, err := store.RunsToCompact(); err != nil || len(pending) != 1 {
 		t.Fatal("a pass compacted a terminal that did not end", pending, err)

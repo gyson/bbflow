@@ -23,7 +23,7 @@ func TestRenderTracksScreenAcrossRedrawResizeAndScroll(t *testing.T) {
 	state := New(protocol.Size{Cols: 28, Rows: 8})
 	display := xterm.New(xterm.WithCols(28), xterm.WithRows(8), xterm.WithScrollback(MaxScrollbackRows))
 	var previous *View
-	apply := func(kind string, data []byte) {
+	apply := func(kind history.EventKind, data []byte) {
 		t.Helper()
 		if _, err := state.Apply(history.Event{Kind: kind, Data: data}); err != nil {
 			t.Fatal(err)
@@ -120,7 +120,7 @@ func TestScrollbackRowsByWidth(t *testing.T) {
 // wider terminal drops only the rows above its smaller limit.
 func TestHistoryLimitFollowsWidth(t *testing.T) {
 	state := New(protocol.Size{Cols: 80, Rows: 10})
-	apply := func(kind, data string) {
+	apply := func(kind history.EventKind, data string) {
 		t.Helper()
 		if _, err := state.Apply(history.Event{Kind: kind, Data: []byte(data)}); err != nil {
 			t.Fatal(err)
@@ -549,7 +549,7 @@ func TestNarrowViewCacheMatchesFreshRender(t *testing.T) {
 		}
 		return cached
 	}
-	apply := func(kind, data string) {
+	apply := func(kind history.EventKind, data string) {
 		t.Helper()
 		if _, err := state.Apply(history.Event{Kind: kind, Data: []byte(data)}); err != nil {
 			t.Fatal(err)

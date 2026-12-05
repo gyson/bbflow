@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 
+	"bbflow/internal/history"
 	"bbflow/internal/protocol"
 	"bbflow/internal/terminal"
 )
@@ -17,9 +18,11 @@ type savedScreen struct {
 }
 
 func (s *Server) saveScreen(r *runningSession) error {
-	r.mu.Lock()
-	view, runID := r.terminal.View(), r.runID
-	r.mu.Unlock()
+	view, runID := func() (*terminal.View, history.RunID) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return r.terminal.View(), r.runID
+	}()
 	data, err := json.Marshal(savedScreen{Format: 1, View: view})
 	if err != nil {
 		return err
@@ -29,7 +32,7 @@ func (s *Server) saveScreen(r *runningSession) error {
 
 // loadScreen returns the final view of one run. A session can have several runs, one
 // after another. Each run has its own terminal.
-func (s *Server) loadScreen(id, runID string) (*terminal.View, error) {
+func (s *Server) loadScreen(id history.SessionID, runID history.RunID) (*terminal.View, error) {
 	data, err := s.store.Screen(id, runID)
 	if err != nil {
 		return nil, err
@@ -54,7 +57,7 @@ func (s *Server) loadScreen(id, runID string) (*terminal.View, error) {
 // The server emulates interrupted recordings, recordings without a final cache, and the
 // terminals that a fork inherits only in part. It sends no historical query replies or
 // input to a process or client.
-func (s *Server) replayScreen(id, runID string, through int64) (*terminal.View, error) {
+func (s *Server) replayScreen(id history.SessionID, runID history.RunID, through int64) (*terminal.View, error) {
 	state := terminal.New(protocol.Size{Cols: 80, Rows: 24})
 	var after int64
 	for {

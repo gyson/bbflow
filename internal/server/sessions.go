@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"os/exec"
@@ -12,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"bbflow/internal/guard"
 	"bbflow/internal/history"
 	"bbflow/internal/protocol"
 	agent "bbflow/internal/runtime"
@@ -21,7 +23,7 @@ import (
 // The server owns the active session. Attachments are replaceable views. Their
 // cancellation must never cancel the process or recording.
 type runningSession struct {
-	id        string
+	id        history.SessionID
 	controls  chan agent.Control
 	cancel    context.CancelFunc
 	done      chan struct{}
@@ -31,7 +33,7 @@ type runningSession struct {
 	controlMu sync.Mutex  // Orders accepted controls and size owner changes.
 	terminal  *terminal.State
 	revision  int64
-	runID     string
+	runID     history.RunID
 	tool      string // The tool of the run. It does not change.
 	toolID    string // The tool ID of the run, or empty for Shell. It does not change.
 	ended     bool
@@ -45,7 +47,7 @@ type runningSession struct {
 	quiet func(seq int64) error
 	// logRows adds the rows that left the screen to the row log of the run. It can be
 	// nil, for a side terminal or a fixture. See rows.go.
-	logRows func(run string, first, seq int64, update history.RowUpdate) error
+	logRows func(run history.RunID, first, seq int64, update history.RowUpdate) error
 	// rowsNext is the number of the next row of the row log. rowsDone tells that the end
 	// of the terminal completed the log. rowsFailed tells that a write of the log
 	// failed, so the log has not each row. They require mu.
@@ -180,16 +182,36 @@ func (a *attachment) inputAck(id string, err error) {
 func (r *runningSession) control(a *attachment, message protocol.Message) {
 	r.controlMu.Lock()
 	defer r.controlMu.Unlock()
+	controls, burst := r.accept(a, message)
+	// A view action ends a burst before the PTY gets the control, so the comparison
+	// does not include an echo or a redraw. The application does not always echo.
+	if burst {
+		r.settleNow(true)
+	}
+	for _, control := range controls {
+		select {
+		case r.controls <- control:
+		case <-r.done:
+			return
+		case <-a.closed:
+			return
+		}
+	}
+}
+
+// accept is the part of control that needs r.mu. It returns the controls for the PTY,
+// and whether the view action ends a burst. A view that left, or an ended terminal,
+// gives no control.
+func (r *runningSession) accept(a *attachment, message protocol.Message) (controls []agent.Control, burst bool) {
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	_, present := r.clients[a]
 	if !present || r.ended {
-		r.mu.Unlock()
-		return
+		return nil, false
 	}
 	if message.Type == "resize" {
 		a.size = message.Size
 	}
-	var controls []agent.Control
 	translated, report := a.report(message)
 	if report {
 		message.Data = translated
@@ -238,22 +260,7 @@ func (r *runningSession) control(a *attachment, message protocol.Message) {
 	if action {
 		r.activity.viewAction(time.Now())
 	}
-	burst := action && r.burst != nil
-	r.mu.Unlock()
-	// A view action ends a burst before the PTY gets the control, so the comparison
-	// does not include an echo or a redraw. The application does not always echo.
-	if burst {
-		r.settleNow(true)
-	}
-	for _, control := range controls {
-		select {
-		case r.controls <- control:
-		case <-r.done:
-			return
-		case <-a.closed:
-			return
-		}
-	}
+	return controls, action && r.burst != nil
 }
 
 // publish gives a recorded event to the emulator and wakes the views. Output of a
@@ -271,6 +278,17 @@ func (r *runningSession) publish(event history.Event) ([]byte, error) {
 func (r *runningSession) publishAt(event history.Event, now time.Time) ([]byte, error) {
 	r.classifyMu.Lock()
 	defer r.classifyMu.Unlock()
+	// A panic below can come after the emulator gave rows to apply and before the row
+	// log has them. The log then has not each row. The mark makes the end of the
+	// terminal build the log from the recorded events. See finishRows.
+	complete := false
+	defer func() {
+		if !complete {
+			r.mu.Lock()
+			r.rowsFailed = true
+			r.mu.Unlock()
+		}
+	}()
 	responses, quiet, left, err := r.apply(event, now)
 	if err == nil {
 		// apply took the rows out of the emulator. Write them also when a quiet flag
@@ -278,6 +296,7 @@ func (r *runningSession) publishAt(event history.Event, now time.Time) ([]byte, 
 		r.writeRows(event, left)
 		err = r.markQuiet(quiet)
 	}
+	complete = true
 	return responses, err
 }
 
@@ -289,7 +308,7 @@ func (r *runningSession) apply(event history.Event, now time.Time) (responses []
 		r.terminal = terminal.New(protocol.Size{Cols: 80, Rows: 24})
 	}
 	switch {
-	case event.Kind != "output" || r.side:
+	case event.Kind != history.EventOutput || r.side:
 		// A start or a size change. The size change ends a burst before its redraw.
 		quiet = r.endBurst()
 		responses, err = r.terminal.Apply(event)
@@ -359,22 +378,30 @@ func (r *runningSession) endBurst() []int64 {
 func (r *runningSession) settle(now time.Time, end bool) error {
 	r.classifyMu.Lock()
 	defer r.classifyMu.Unlock()
+	return r.markQuiet(r.settleBurst(now, end))
+}
+
+// settleBurst is the part of settle that needs r.mu. It returns the events of a burst
+// that ended as quiet.
+func (r *runningSession) settleBurst(now time.Time, end bool) []int64 {
 	r.mu.Lock()
-	var quiet []int64
-	if b := r.burst; b != nil {
-		lasted := now.Sub(b.start) >= settleTime && !r.terminal.SameAsMark()
-		if end || lasted || now.Sub(b.last) >= settleTime {
-			quiet = r.endBurst()
-		} else if r.settler != nil {
-			next := b.start.Add(settleTime)
-			if !now.Before(next) {
-				next = b.last.Add(settleTime)
-			}
-			r.settler.Reset(next.Sub(now))
-		}
+	defer r.mu.Unlock()
+	b := r.burst
+	if b == nil {
+		return nil
 	}
-	r.mu.Unlock()
-	return r.markQuiet(quiet)
+	lasted := now.Sub(b.start) >= settleTime && !r.terminal.SameAsMark()
+	if end || lasted || now.Sub(b.last) >= settleTime {
+		return r.endBurst()
+	}
+	if r.settler != nil {
+		next := b.start.Add(settleTime)
+		if !now.Before(next) {
+			next = b.last.Add(settleTime)
+		}
+		r.settler.Reset(next.Sub(now))
+	}
+	return nil
 }
 
 // settleNow calls settle at the current time. A flag that settle cannot write stays in
@@ -416,13 +443,13 @@ func (r *runningSession) markQuiet(events []int64) error {
 
 // finish ends the terminal. Each view gets the exit code, the recorded run status, and
 // the run ID.
-func (r *runningSession) finish(code int, status string, err error) {
+func (r *runningSession) finish(code int, status history.RunStatus, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.ended = true
 	r.sizeOwner = nil
 	r.revision++
-	r.exit = protocol.Message{Type: "exit", Code: code, Status: status, Run: r.runID}
+	r.exit = protocol.Message{Type: "exit", Code: code, Status: string(status), Run: r.runID}
 	if err != nil {
 		r.exit.Error = err.Error()
 	}
@@ -432,40 +459,50 @@ func (r *runningSession) finish(code int, status string, err error) {
 }
 
 func (s *Server) sessionAttachment(ctx context.Context, conn *protocol.Conn, session history.Session, run *agent.Launch, notice string) func() {
-	s.mu.Lock()
 	runContext, cancel := context.WithCancel(ctx)
+	task := fmt.Sprintf("session %s: terminal", session.ID)
 	r := &runningSession{id: session.ID, controls: make(chan agent.Control, 16), cancel: cancel, done: make(chan struct{}), terminal: terminal.New(run.Size), revision: 1, tool: run.Tool, toolID: run.ToolID, activity: activity{output: time.Now()}}
 	r.received = func(id string, data []byte) { s.titleAfterReceipt(session.ID, id, data) }
 	r.quiet = s.store.MarkQuiet
 	r.terminal.LogRows()
 	r.logRows = s.store.AppendRows
-	r.settler = time.AfterFunc(settleTime, func() { r.settleNow(false) })
+	r.settler = time.AfterFunc(settleTime, func() { guard.Run(task+" settle", func() { r.settleNow(false) }) })
 	r.settler.Stop()
+	s.mu.Lock()
 	s.sessions[session.ID] = r
 	s.mu.Unlock()
 	launch := func() {
 		s.wg.Add(1)
-		go func() {
+		guard.Go(task, func() {
 			defer s.wg.Done()
 			defer cancel()
-			code, err := agent.Run(runContext, s.store, session, *run, r.controls, r.publish)
-			s.removeFirstMessage(session.ID)
-			// Each quiet flag must be final before the terminal leaves the sessions. A flag
-			// that this cannot write keeps quiet 0, so the output counts.
+			// The terminal leaves the sessions also after a panic in a step below. A
+			// session that stays there cannot start a new terminal.
+			defer func() {
+				s.mu.Lock()
+				delete(s.sessions, session.ID)
+				s.mu.Unlock()
+				close(r.done)
+				s.compactLater()
+			}()
+			code := 1
+			var err error
+			failure := guard.Run(task, func() {
+				code, err = agent.Run(runContext, s.store, session, *run, r.controls, r.publish)
+				s.removeFirstMessage(session.ID)
+				// Each quiet flag must be final before the terminal leaves the sessions. A flag
+				// that this cannot write keeps quiet 0, so the output counts.
+				r.settler.Stop()
+				err = errors.Join(err, r.settle(time.Now(), true), s.saveScreen(r), s.finishRows(r))
+			})
 			r.settler.Stop()
-			err = errors.Join(err, r.settle(time.Now(), true), s.saveScreen(r), s.finishRows(r))
 			// A run that failed before its start event has no recorded status.
-			status := ""
+			var status history.RunStatus
 			if run, lookupErr := s.store.SessionRun(session.ID, r.run()); lookupErr == nil {
 				status = run.Status
 			}
-			r.finish(code, status, err)
-			s.mu.Lock()
-			delete(s.sessions, session.ID)
-			s.mu.Unlock()
-			close(r.done)
-			s.compactLater()
-		}()
+			r.finish(code, status, errors.Join(err, failure))
+		})
 	}
 	return func() { s.attach(conn, r, run.Size, launch, notice) }
 }
@@ -512,13 +549,13 @@ func serverShell() (string, []string, error) {
 }
 
 // run returns the ID of the run, or an empty string before its process starts.
-func (r *runningSession) run() string {
+func (r *runningSession) run() history.RunID {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.runID
 }
 
-func (s *Server) running(id string) *runningSession {
+func (s *Server) running(id history.SessionID) *runningSession {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.sessions[id]
@@ -528,7 +565,7 @@ func (s *Server) running(id string) *runningSession {
 // runID. A view joins a live terminal. Other terminals show their saved final screen. A
 // view of an earlier terminal never attaches to the live process, and the process
 // continues.
-func (s *Server) resumeSession(conn *protocol.Conn, id, runID string, size protocol.Size) {
+func (s *Server) resumeSession(conn *protocol.Conn, id history.SessionID, runID history.RunID, size protocol.Size) {
 	if !terminal.ValidSize(size) {
 		s.reply(conn, nil, errors.New("terminal size must be 2–512 columns and 1–256 rows"))
 		return
@@ -551,9 +588,9 @@ func (s *Server) resumeSession(conn *protocol.Conn, id, runID string, size proto
 		}
 		run = &earlier
 	}
-	status := "ended"
+	status := string(protocol.StatusEnded)
 	if run != nil {
-		status, runID = run.Status, run.ID
+		status, runID = string(run.Status), run.ID
 	}
 	if err = conn.Send(protocol.Message{Type: "session", Session: id, Status: status}); err != nil {
 		return
@@ -600,17 +637,17 @@ func (s *Server) attach(conn *protocol.Conn, r *runningSession, size protocol.Si
 		return
 	}
 	// Each live view gets the session status now and after each change.
-	status := ""
+	var status protocol.SessionStatus
 	sendStatus := func() error {
 		if r.side {
 			return nil
 		}
 		next := r.status(time.Now())
-		if next == status || next == "ended" {
+		if next == status || next == protocol.StatusEnded {
 			return nil
 		}
 		status = next
-		return conn.Send(protocol.Message{Type: "status", Status: status})
+		return conn.Send(protocol.Message{Type: "status", Status: string(status)})
 	}
 	if sendStatus() != nil {
 		return
@@ -620,7 +657,7 @@ func (s *Server) attach(conn *protocol.Conn, r *runningSession, size protocol.Si
 	}
 	incoming := make(chan protocol.Message, 16)
 	readerDone := make(chan struct{})
-	go func() {
+	guard.Go(fmt.Sprintf("session %s: view reader", r.id), func() {
 		defer close(readerDone)
 		defer a.close()
 		for {
@@ -635,7 +672,7 @@ func (s *Server) attach(conn *protocol.Conn, r *runningSession, size protocol.Si
 				return
 			}
 		}
-	}()
+	})
 	defer func() { a.close(); <-readerDone }()
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
@@ -647,30 +684,35 @@ func (s *Server) attach(conn *protocol.Conn, r *runningSession, size protocol.Si
 	saved := false
 	for {
 		if dirty && sent == acked && (previous == nil || time.Since(sentAt) >= 50*time.Millisecond) {
-			r.mu.Lock()
-			revision, ended, exit := r.revision, r.ended, r.exit
 			var next *terminal.View
-			switch {
-			case saved:
-			case r.awaitsResize(a):
-				// The emulator resize wakes the view.
-			case revision != sent || previous == nil:
-				next = r.terminal.ViewFor(a.size, &a.history)
-			case ended && !r.side:
-				// A view of another size shows a crop or a padding of the screen. Its last
-				// frame is the saved screen, as a reload shows it.
-				if screen := r.terminal.View(); screen.Size != previous.Size {
-					screen.TrimHistory()
-					next, revision, saved = screen, sent+1, true
+			// The deferred unlock keeps r.mu free after a panic of the emulator.
+			revision, ended, exit := func() (int64, bool, protocol.Message) {
+				r.mu.Lock()
+				defer r.mu.Unlock()
+				revision, ended := r.revision, r.ended
+				switch {
+				case saved:
+				case r.awaitsResize(a):
+					// The emulator resize wakes the view.
+				case revision != sent || previous == nil:
+					next = r.terminal.ViewFor(a.size, &a.history)
+				case ended && !r.side:
+					// A view of another size shows a crop or a padding of the screen. Its last
+					// frame is the saved screen, as a reload shows it.
+					if screen := r.terminal.View(); screen.Size != previous.Size {
+						screen.TrimHistory()
+						next, revision, saved = screen, sent+1, true
+					}
 				}
-			}
-			r.mu.Unlock()
+				return revision, ended, r.exit
+			}()
 			if next != nil {
 				data, full := next.Render(previous)
 				if err := conn.Send(protocol.Message{Type: "frame", Data: data, Size: next.Size, Revision: revision, Full: full}); err != nil {
 					return
 				}
-				a.endsGesture = full || previous.Reports.Tracking != next.Reports.Tracking
+				// The first frame of a view has no earlier frame, and it is full.
+				a.endsGesture = full || previous == nil || previous.Reports.Tracking != next.Reports.Tracking
 				previous, sent, sentAt = next, revision, time.Now()
 				a.pending = &next.Reports
 			} else if ended {
@@ -783,14 +825,14 @@ func (s *Server) orderFilter(filter history.SessionFilter) (history.SessionFilte
 
 // classified returns the classified sequence of each live terminal that published an
 // event. Before its first event, a terminal has no output, so it needs no entry.
-func (s *Server) classified() map[string]int64 {
+func (s *Server) classified() map[history.SessionID]int64 {
 	s.mu.Lock()
 	sessions := make([]*runningSession, 0, len(s.sessions))
 	for _, r := range s.sessions {
 		sessions = append(sessions, r)
 	}
 	s.mu.Unlock()
-	classified := make(map[string]int64, len(sessions))
+	classified := make(map[history.SessionID]int64, len(sessions))
 	for _, r := range sessions {
 		r.mu.Lock()
 		if r.classified > 0 {
@@ -804,11 +846,11 @@ func (s *Server) classified() map[string]int64 {
 // archiveSession archives or restores a session. Archive of a top-level session also
 // archives its sub-sessions. members are the sub-sessions that the user confirmed. Nil
 // confirms none. See history.Store.SetSessionArchived for the rules.
-func (s *Server) archiveSession(id string, archived bool, members []string) error {
+func (s *Server) archiveSession(id history.SessionID, archived bool, members []history.SessionID) error {
 	// Serialize archive changes with launch to prevent a race with a new PTY or worktree.
 	s.launchMu.Lock()
 	defer s.launchMu.Unlock()
-	ids, err := s.store.SetSessionArchived(id, archived, func(id string) bool { return s.running(id) != nil }, members)
+	ids, err := s.store.SetSessionArchived(id, archived, func(id history.SessionID) bool { return s.running(id) != nil }, members)
 	if err != nil || !archived {
 		return err
 	}
@@ -827,14 +869,14 @@ func (s *Server) archiveSession(id string, archived bool, members []string) erro
 // nothing stops. A member without a live terminal is skipped, for example one that ended
 // after the confirmation. Other live sessions of the family continue. stopped is true when
 // the request ended at least one terminal. Side terminals continue.
-func (s *Server) stopSession(id string, members []string) (any, error) {
+func (s *Server) stopSession(id history.SessionID, members []history.SessionID) (any, error) {
 	family := members != nil
 	if family {
 		if err := s.checkFamily(id, members); err != nil {
 			return nil, err
 		}
 	} else {
-		members = []string{id}
+		members = []history.SessionID{id}
 	}
 	var stopping []*runningSession
 	for _, member := range members {
@@ -864,7 +906,7 @@ func (s *Server) stopSession(id string, members []string) (any, error) {
 
 // checkFamily reports an error unless id is a top-level session and each member is id or
 // a sub-session of id.
-func (s *Server) checkFamily(id string, members []string) error {
+func (s *Server) checkFamily(id history.SessionID, members []history.SessionID) error {
 	root, err := s.store.Session(id)
 	if err != nil {
 		return err
