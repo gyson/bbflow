@@ -355,27 +355,30 @@ func keepStarting(conn *protocol.Conn) func() {
 }
 
 func (s *Server) startPrepared(ctx context.Context, conn *protocol.Conn, request *protocol.Request) {
-	stop := keepStarting(conn)
-	problem, err := s.refreshPreparedBase(ctx, request.Session, request.Revision)
-	if err != nil {
-		stop()
-		s.reply(conn, nil, err)
-		return
-	}
-	attach, err := func() (func(), error) {
-		s.launchMu.Lock()
-		defer s.launchMu.Unlock()
-		session, run, err := s.launchPrepared(ctx, request.Session, request.Revision, request.Message, request.Size)
-		if err != nil {
-			return nil, err
-		}
-		return s.sessionAttachment(ctx, conn, session, run, baseNotice(problem, session.Worktree)), nil
-	}()
-	// Stop the statuses outside launchMu. A slow view must not delay other launches.
-	stop()
+	attach, err := s.prepareStart(ctx, conn, request)
 	if err != nil {
 		s.reply(conn, nil, err)
 		return
 	}
 	attach()
+}
+
+// prepareStart prepares the launch of a draft and returns the function that attaches
+// the view. The view gets the start statuses until prepareStart returns, also after a
+// panic.
+func (s *Server) prepareStart(ctx context.Context, conn *protocol.Conn, request *protocol.Request) (func(), error) {
+	// The deferred calls run in reverse order. Thus the statuses stop outside launchMu,
+	// and a slow view does not delay other launches.
+	defer keepStarting(conn)()
+	problem, err := s.refreshPreparedBase(ctx, request.Session, request.Revision)
+	if err != nil {
+		return nil, err
+	}
+	s.launchMu.Lock()
+	defer s.launchMu.Unlock()
+	session, run, err := s.launchPrepared(ctx, request.Session, request.Revision, request.Message, request.Size)
+	if err != nil {
+		return nil, err
+	}
+	return s.sessionAttachment(ctx, conn, session, run, baseNotice(problem, session.Worktree)), nil
 }

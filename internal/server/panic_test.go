@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"bbflow/internal/guard"
 	"bbflow/internal/history"
 	"bbflow/internal/protocol"
 )
@@ -82,5 +83,37 @@ func TestPanicInATerminalEndsOnlyThatSession(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the session list did not answer after the panic")
+	}
+}
+
+// A panic in the preparation of a start must stop the start statuses. The sender does
+// not stop by itself: it ignores a closed connection.
+func TestPanicInAStartStopsTheStartStatuses(t *testing.T) {
+	writer := log.Writer()
+	log.SetOutput(io.Discard)
+	t.Cleanup(func() { log.SetOutput(writer) })
+	previous := startKeepalive
+	startKeepalive = 20 * time.Millisecond
+	t.Cleanup(func() { startKeepalive = previous })
+	conn, peer := attachmentPair(t)
+	// A server without a store panics when the start reads the session.
+	s := &Server{}
+	failure := guard.Run("fixture", func() {
+		s.startPrepared(context.Background(), conn, &protocol.Request{Session: "fixture"})
+	})
+	if failure == nil {
+		t.Fatal("the start did not panic")
+	}
+	// A status that the sender wrote before the panic can still arrive. Then no status
+	// comes for ten intervals.
+	for received := 0; ; received++ {
+		peer.SetReadDeadline(time.Now().Add(10 * startKeepalive))
+		var message protocol.Message
+		if err := peer.ReadJSON(&message); err != nil {
+			return
+		}
+		if received == 3 {
+			t.Fatalf("the view still gets start statuses after the panic: %+v", message)
+		}
 	}
 }

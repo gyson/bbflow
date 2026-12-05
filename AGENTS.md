@@ -191,8 +191,9 @@ it.
 ### Structure
 
 - Keep bbflow conversation IDs independent of native CLI session and turn IDs.
-- Give each ID and each state a named Go type. Do not pass them as plain strings. See
-  [Lint tools](docs/DEVELOPMENT.md#lint-tools).
+- Give each new ID and each new state a named Go type, as the session, run, and
+  project IDs have. See [Lint tools](docs/DEVELOPMENT.md#lint-tools) and the list of
+  the named types in [Go core](docs/SPEC.md#go-core).
 - Keep runtime adapters, history importers, workspace management, and context
   preparation separate. Keep provider-specific formats and protocol versions inside
   adapters and importers.

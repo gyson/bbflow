@@ -278,6 +278,17 @@ func (r *runningSession) publish(event history.Event) ([]byte, error) {
 func (r *runningSession) publishAt(event history.Event, now time.Time) ([]byte, error) {
 	r.classifyMu.Lock()
 	defer r.classifyMu.Unlock()
+	// A panic below can come after the emulator gave rows to apply and before the row
+	// log has them. The log then has not each row. The mark makes the end of the
+	// terminal build the log from the recorded events. See finishRows.
+	complete := false
+	defer func() {
+		if !complete {
+			r.mu.Lock()
+			r.rowsFailed = true
+			r.mu.Unlock()
+		}
+	}()
 	responses, quiet, left, err := r.apply(event, now)
 	if err == nil {
 		// apply took the rows out of the emulator. Write them also when a quiet flag
@@ -285,6 +296,7 @@ func (r *runningSession) publishAt(event history.Event, now time.Time) ([]byte, 
 		r.writeRows(event, left)
 		err = r.markQuiet(quiet)
 	}
+	complete = true
 	return responses, err
 }
 

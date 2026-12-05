@@ -85,14 +85,25 @@ executable embeds the web UI, so the deployed binary needs no other files.
   for its question. Synthetic test agents also use it.
 - SQLite through the pure Go `github.com/ncruces/go-sqlite3` driver. No CGO in
   deployment builds.
-- Each ID and each state has a named Go type. `internal/history/types.go` defines
-  `SessionID`, `RunID`, `ProjectID`, `RunStatus`, `PreparationState`, `WorktreeState`,
-  and `EventKind`. `internal/protocol` defines `SessionStatus` and `UpdateState`.
+- These IDs and states have a named Go type:
+
+  | Type | Value |
+  | --- | --- |
+  | `history.SessionID`, `history.RunID`, `history.ProjectID` | The ID of a session, a run, or a project. |
+  | `history.RunStatus` | The stored status of a run. |
+  | `history.PreparationState`, `history.WorktreeState` | The stored state of a draft and its launch, or of a managed worktree. |
+  | `history.EventKind` | The kind of an event. |
+  | `protocol.SessionStatus` | The status of a session that the UI shows. |
+  | `protocol.UpdateState` | The state of an update offer. |
+
 - The compiler rejects one of these types in the place of another. Their values in
   SQLite and in JSON are plain strings.
-- These values are plain Go strings: a tool ID, a group key of a session list, the
-  `status` of a message, and the IDs in the storage report. The `status` of a message
-  is a session status in some messages and a run status in others.
+- Each other ID and state is a plain Go string. Examples are a tool ID, a prompt ID, a
+  prompt group, a group key of a session list, the state of a file side, the `type`
+  and the `status` of a message, and the IDs in the storage report. The compiler does
+  not tell these values apart.
+- The `status` of a message is a session status in some messages and a run status in
+  others.
 
 ### Frontend build
 
@@ -5144,10 +5155,13 @@ contains a panic in the place where it occurs:
 | A step at the end of a session terminal, such as the saved screen or the row log | The terminal leaves the live sessions. Its views get the exit message with an error. |
 | A side terminal | The side terminal ends. |
 | The reader of a view | The view closes. |
-| A background job | The job ends. |
+| The start of a session from a draft, before its terminal | The start statuses stop, and the connection closes. |
+| A release check | The check fails. The state shows the internal error and no check in progress. The check job continues. |
+| An update | The update fails. The offer is available again, with the internal error as the failure. |
+| Another background job | The job ends. |
 
-The background jobs are the release check, the replay of row logs, the compaction of
-ended terminals, a title request, and an update.
+The other background jobs are the replay of row logs, the compaction of ended
+terminals, and a title request.
 
 - After a panic in the start or the control of a terminal, the server also sends
   SIGKILL to the foreground process group of the PTY. It then closes the PTY and waits
@@ -5155,6 +5169,10 @@ ended terminals, a title request, and an update.
   no event of the terminal comes later.
 - A terminal that panics before the emulator gets its start event sends an exit
   message without `status` and `run`, as each terminal that fails before that event.
+- A panic while the server publishes an event can come after the emulator gave rows
+  and before the row log has them. The server then marks the row log as not complete.
+  The end of the terminal builds the log from the recorded events, so search finds
+  those rows.
 - The server writes the task, the panic, and its stack to `server.log`.
 - The error for a view or for a run names the task and `server.log`. It does not show
   the cause.
@@ -5169,7 +5187,7 @@ ended terminals, a title request, and an update.
 - Containment does not repair data. The data of the goroutine stays as the panic left
   it.
 - A background job that ends after a panic does not start again before the next server
-  start. This applies to the release check, the replay of row logs, and the compaction.
+  start. This applies to the replay of row logs and the compaction.
 - Go cannot recover each failure. A concurrent write to a map, a stack overflow, and
   memory exhaustion still end the server.
 - A section that only reads or writes fields under a mutex unlocks without a deferred
@@ -5762,6 +5780,15 @@ errors. The temporary server and shell exited after validation.
 - A server fixture panics in the write of a quiet flag of a real terminal. The view
   gets the exit message with the internal error and the status `failed`. The session
   leaves the live sessions, and the session list still answers.
+- A row log fixture panics in the write of a row that left the screen. The log then
+  gives no rows to search. After the end of the terminal, the log has the row from the
+  recorded events, and search finds it. Without the mark, this fixture failed.
+- A release fixture panics in an update and in a check, with a fake provider. The
+  update shows as failed with the offer available, and a second update starts. The
+  check shows the internal error and no check in progress, and the next request runs a
+  check. Without the recovery, this fixture failed.
+- A start fixture panics in the preparation of a start. The view then gets no start
+  status for ten intervals. Without the stop in a deferred call, this fixture failed.
 - Go integration tests use temporary instances, real server processes, synthetic shell
   commands, and WebSocket views. They cover raw bytes, arguments, resize, Ctrl+C, exit
   status, closed views, and background capture. They also cover reconnect to the same

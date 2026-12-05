@@ -237,7 +237,13 @@ func (s *Server) checkReleases(ctx context.Context) {
 	for {
 		start, enabled := s.updates.next(due)
 		if start {
-			offer, err := s.releases.Check(ctx)
+			var offer *protocol.Update
+			var err error
+			// A panic of the check is a failed check. The state then shows no check, and
+			// the next request starts a new one.
+			if failure := guard.Run("release check", func() { offer, err = s.releases.Check(ctx) }); failure != nil {
+				offer, err = nil, failure
+			}
 			if ctx.Err() != nil {
 				return
 			}
@@ -291,7 +297,12 @@ func (s *Server) startUpdate(version string, revision int64) error {
 	s.jobs.Add(1)
 	guard.Go("update", func() {
 		defer s.jobs.Done()
-		ended, err := s.releases.Update(s.ctx, offer, s.info.Instance)
+		var ended <-chan error
+		var err error
+		// A panic of the update is a failed update. The offer is then available again.
+		if failure := guard.Run("update", func() { ended, err = s.releases.Update(s.ctx, offer, s.info.Instance) }); failure != nil {
+			err = failure
+		}
 		if err != nil {
 			s.updates.failed(version, err)
 			return
