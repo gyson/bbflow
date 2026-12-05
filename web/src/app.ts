@@ -21,7 +21,7 @@ import { ActionMenu } from './action-menu.js';
 import { RowMenus } from './row-menu.js';
 import type { RowAction } from './row-menu.js';
 import { SessionSplit } from './session-split.js';
-import { followKeyboard, keyboardShown } from './keyboard.js';
+import { followKeyboard, hideKeyboard, keyboardShown } from './keyboard.js';
 import { followCursor, showCursor } from './terminal-clip.js';
 import { fitEndedRows } from './ended-fit.js';
 import { touchScroll } from './terminal-touch.js';
@@ -1485,6 +1485,11 @@ async function showSession(session: SessionView, open: number, launch?: Launch, 
   // before the first fit, so that the size in the request is already the final size.
   messageNav.select(session.id ?? '');
   messageNav.window(terminalPicker.shown());
+  // The first fit gives the size of the request. The on-screen keyboard must not make it
+  // lower, so the fit waits until the keyboard goes away. leaveView took the focus from
+  // the message editor, so the wait is usually short.
+  await hideKeyboard();
+  current(open);
   const view = makeTerminal();
   let request: StreamRequest;
   if (launch?.kind === 'start' && session.id && session.preparation) {

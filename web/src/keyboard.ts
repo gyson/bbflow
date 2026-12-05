@@ -18,10 +18,31 @@ export function keyboardHeight(pageHeight: number, view: { height: number; scale
 }
 
 let shown = false;
+// The calls of hideKeyboard that wait until the keyboard goes away.
+const waits = new Set<() => void>();
 
 // keyboardShown tells whether the on-screen keyboard covers a part of the page.
 export function keyboardShown(): boolean {
   return shown;
+}
+
+// hideKeyboard takes the focus from the control that has it, so that the on-screen
+// keyboard goes away. It resolves when the page has its full height again, or after
+// limit milliseconds. While the keyboard shows, a fit cannot measure the terminal area,
+// because the terminal keeps its rows.
+export function hideKeyboard(limit = 1000): Promise<void> {
+  if (!shown) return Promise.resolve();
+  const active = document.activeElement;
+  if (active instanceof HTMLElement) active.blur();
+  return new Promise(resolve => {
+    const done = () => {
+      clearTimeout(timer);
+      waits.delete(done);
+      resolve();
+    };
+    const timer = setTimeout(done, limit);
+    waits.add(done);
+  });
 }
 
 // followKeyboard sets the `keyboard` class of the root element while the on-screen
@@ -44,6 +65,7 @@ export function followKeyboard(): void {
       root.style.removeProperty('--viewport-top');
     }
     root.classList.toggle('keyboard', shown);
+    if (!shown) for (const done of [...waits]) done();
   };
   view.addEventListener('resize', update);
   view.addEventListener('scroll', update);
