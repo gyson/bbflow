@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
+	"bbflow/internal/guard"
 	"github.com/ncruces/go-sqlite3"
 	_ "github.com/ncruces/go-sqlite3/driver"
 )
@@ -72,8 +74,14 @@ type Event struct {
 }
 
 type Store struct {
-	db   *sql.DB
-	Path string
+	db         *sql.DB
+	Path       string
+	stmts      statements
+	writes     chan writeRequest
+	closing    chan struct{}
+	writerDone chan struct{}
+	closeOnce  sync.Once
+	closeErr   error
 }
 
 func ID() string {
@@ -107,10 +115,27 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	return &Store{db: db, Path: path}, nil
+	stmts, err := prepareStatements(db)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	s := &Store{db: db, Path: path, stmts: stmts, writes: make(chan writeRequest), closing: make(chan struct{}), writerDone: make(chan struct{})}
+	guard.Go("the history writer", s.runWriter)
+	return s, nil
 }
 
-func (s *Store) Close() error { return s.db.Close() }
+// Close stops the writer after its current batch, then closes the database. A write
+// after Close fails.
+func (s *Store) Close() error {
+	s.closeOnce.Do(func() {
+		close(s.closing)
+		<-s.writerDone
+		s.stmts.close()
+		s.closeErr = s.db.Close()
+	})
+	return s.closeErr
+}
 
 // Port returns the loopback port that the server of this archive last used. It returns
 // 0 when no server has saved a port.

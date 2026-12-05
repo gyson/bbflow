@@ -5151,6 +5151,10 @@ different ports.
 Each status change of a run saves its `runs` row and appends its `run` event in one
 transaction. Thus a reader never sees an ended run without the event of its end.
 
+Terminal events, quiet flags, and row log updates go through one writer. Writes that
+wait during a commit share the next transaction, and a failed write undoes only its own
+changes. A caller gets its result after the commit.
+
 ### Panics
 
 A panic in one goroutine of a Go process ends the process. The server owns the process
@@ -5161,6 +5165,7 @@ contains a panic in the place where it occurs:
 | --- | --- |
 | A call on a shared connection | The call gets an error. The connection and its other calls continue. |
 | An operation on a connection of its own | The connection closes. |
+| A write of the history writer | The write gets an error. The other writes of its transaction and later writes continue. |
 | The emulator | The view starts again blank. See [Emulator panic](#emulator-panic). |
 | The start, the capture, or the control of a session terminal | The terminal ends. Its process groups get SIGKILL, and its run gets the status `failed`. |
 | A step at the end of a session terminal, such as the saved screen or the row log | The terminal leaves the live sessions. Its views get the exit message with an error. |
@@ -5479,6 +5484,10 @@ interruption recovery or serving requests. A pinned SQLite connection uses
 as one transaction after column, index, and foreign-key checks. Any failure rolls back
 the entire upgrade and stops startup. A failed SQL step reports its migration number.
 WAL is enabled after the schema transaction commits.
+
+SQLite 3.54.1 and later remove the JSON type from a subquery value. Thus the runner
+wraps the `json_group_array` subqueries of migrations 9 and 17 in `json(...)` when it
+loads them. The embedded files stay as released.
 
 #### Formats
 
@@ -7940,6 +7949,9 @@ The final display kept its recorded width. This check did not run a real agent C
   its source and its cutoff when the archive opens again. A `fork_cutoff` column that
   exists before the upgrade rolls back migration 29.
   Four concurrent opens upgrade a format 19, 20, 21, 23, 24, 26, 27, or 28 archive once.
+- Concurrent appends from several terminals keep the order of each terminal. A failed
+  write in a shared transaction undoes only its own changes. A panic in a write fails
+  only that write.
 - Fixtures compare original blobs, archive flags, metadata, and event allocation state.
   They test rollback of the entire upgrade after SQL, schema, or foreign-key failures.
   They also cover repeated opens, concurrent upgrades, and unsupported formats.

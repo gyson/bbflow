@@ -6,6 +6,7 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 const (
@@ -19,6 +20,50 @@ const (
 //
 //go:embed migrations/*.sql
 var migrations embed.FS
+
+// subqueryRepairs wrap the JSON subqueries of released scripts in json(...). Since SQLite
+// 3.54.1, a subquery value loses its JSON type, so the unchanged scripts would store an
+// array as a string. Keep the released files unchanged.
+var subqueryRepairs = []struct {
+	format   int
+	from, to string
+}{
+	{9, "json_set(data, '$.tools', (\n    SELECT json_group_array(", "json_set(data, '$.tools', json((\n    SELECT json_group_array("},
+	{9, "AS tool\n))\nWHERE id = 1", "AS tool\n)))\nWHERE id = 1"},
+	{17, "json_set(data, '$.tools', (\n  SELECT json_group_array(json(tool)) FROM (", "json_set(data, '$.tools', json((\n  SELECT json_group_array(json(tool)) FROM ("},
+	{17, "FROM json_each(data, '$.tools') ORDER BY key))) WHERE id=1;", "FROM json_each(data, '$.tools') ORDER BY key)))) WHERE id=1;"},
+	{17, "  '$.tools', (\n    SELECT json_group_array(json(tool)) FROM (", "  '$.tools', json((\n    SELECT json_group_array(json(tool)) FROM ("},
+	{17, "ORDER BY tier, position)),\n", "ORDER BY tier, position))),\n"},
+}
+
+// migrationScript returns the script of a format with its subquery repairs.
+func migrationScript(format int) (string, error) {
+	data, err := migrations.ReadFile(fmt.Sprintf("migrations/%03d.sql", format))
+	if err != nil {
+		return "", fmt.Errorf("read history migration %d: %w", format, err)
+	}
+	return repairScript(format, string(data))
+}
+
+// repairScript applies the subquery repairs of a format. A checkout can have CRLF line
+// endings, so the repairs use the line ending of the script.
+func repairScript(format int, script string) (string, error) {
+	lineEnd := "\n"
+	if strings.Contains(script, "\r\n") {
+		lineEnd = "\r\n"
+	}
+	for _, repair := range subqueryRepairs {
+		if repair.format != format {
+			continue
+		}
+		from := strings.ReplaceAll(repair.from, "\n", lineEnd)
+		if strings.Count(script, from) != 1 {
+			return "", fmt.Errorf("read history migration %d: the script does not contain the text of a subquery repair exactly once", format)
+		}
+		script = strings.Replace(script, from, strings.ReplaceAll(repair.to, "\n", lineEnd), 1)
+	}
+	return script, nil
+}
 
 func initialize(db *sql.DB) error {
 	if err := migrate(db); err != nil {
@@ -65,12 +110,11 @@ func migrate(db *sql.DB) error {
 		next = oldestSchemaVersion
 	}
 	for ; next <= schemaVersion; next++ {
-		name := fmt.Sprintf("migrations/%03d.sql", next)
-		script, err := migrations.ReadFile(name)
+		script, err := migrationScript(next)
 		if err != nil {
-			return fmt.Errorf("read history migration %d: %w", next, err)
+			return err
 		}
-		if _, err = conn.ExecContext(ctx, string(script)); err != nil {
+		if _, err = conn.ExecContext(ctx, script); err != nil {
 			return fmt.Errorf("apply history migration %d (upgrade rolled back): %w", next, err)
 		}
 		if _, err = conn.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version=%d", next)); err != nil {
