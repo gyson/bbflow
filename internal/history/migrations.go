@@ -42,15 +42,25 @@ func migrationScript(format int) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("read history migration %d: %w", format, err)
 	}
-	script := string(data)
+	return repairScript(format, string(data))
+}
+
+// repairScript applies the subquery repairs of a format. A checkout can have CRLF line
+// endings, so the repairs use the line ending of the script.
+func repairScript(format int, script string) (string, error) {
+	lineEnd := "\n"
+	if strings.Contains(script, "\r\n") {
+		lineEnd = "\r\n"
+	}
 	for _, repair := range subqueryRepairs {
 		if repair.format != format {
 			continue
 		}
-		if strings.Count(script, repair.from) != 1 {
+		from := strings.ReplaceAll(repair.from, "\n", lineEnd)
+		if strings.Count(script, from) != 1 {
 			return "", fmt.Errorf("read history migration %d: the script does not contain the text of a subquery repair exactly once", format)
 		}
-		script = strings.Replace(script, repair.from, repair.to, 1)
+		script = strings.Replace(script, from, strings.ReplaceAll(repair.to, "\n", lineEnd), 1)
 	}
 	return script, nil
 }

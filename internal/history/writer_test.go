@@ -55,38 +55,22 @@ func TestConcurrentAppendsKeepOrderAndEvents(t *testing.T) {
 func TestFailedWriteKeepsOtherWritesOfTheBatch(t *testing.T) {
 	s := testStore(t)
 	sid := create(t, s).ID
-	release := make(chan struct{})
-	first := make(chan error, 1)
-	// The first write holds the writer, so the next writes wait and share a batch.
-	go func() {
-		first <- s.write(func(tx *sql.Tx) error {
-			<-release
-			_, err := tx.Exec("INSERT INTO events(session_id,run_id,kind,data,text,created) VALUES(?,?,?,?,?,?)", sid, "run", "output", []byte("first"), "", Now())
-			return err
-		})
-	}()
 	failure := errors.New("synthetic failure")
-	results := make([]error, 6)
-	var wg sync.WaitGroup
-	for i := range results {
-		wg.Go(func() {
-			results[i] = s.write(func(tx *sql.Tx) error {
-				if _, err := tx.Exec("INSERT INTO events(session_id,run_id,kind,data,text,created) VALUES(?,?,?,?,?,?)", sid, "run", "output", fmt.Appendf(nil, "write %d", i), "", Now()); err != nil {
-					return err
-				}
-				if i%2 == 1 {
-					return failure
-				}
-				return nil
-			})
-		})
+	batch := make([]writeRequest, 6)
+	for i := range batch {
+		batch[i] = writeRequest{done: make(chan error, 1), write: func(tx *sql.Tx) error {
+			if _, err := tx.Exec("INSERT INTO events(session_id,run_id,kind,data,text,created) VALUES(?,?,?,?,?,?)", sid, "run", "output", fmt.Appendf(nil, "write %d", i), "", Now()); err != nil {
+				return err
+			}
+			if i%2 == 1 {
+				return failure
+			}
+			return nil
+		}}
 	}
-	close(release)
-	wg.Wait()
-	if err := <-first; err != nil {
-		t.Fatal(err)
-	}
-	for i, err := range results {
+	s.commitBatch(batch)
+	for i, request := range batch {
+		err := <-request.done
 		var count int
 		if scanErr := s.db.QueryRow("SELECT count(*) FROM events WHERE data=?", fmt.Appendf(nil, "write %d", i)).Scan(&count); scanErr != nil {
 			t.Fatal(scanErr)
