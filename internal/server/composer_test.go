@@ -16,7 +16,7 @@ import (
 	"bbflow/internal/protocol"
 )
 
-func composerServer(t *testing.T) (*Server, string) {
+func composerServer(t *testing.T) (*Server, history.SessionID) {
 	t.Helper()
 	dir := t.TempDir()
 	store, err := history.Open(filepath.Join(dir, "history.sqlite"))

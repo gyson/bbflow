@@ -556,7 +556,7 @@ func TestServerStartCompactsEndedTerminals(t *testing.T) {
 	store.Close()
 	startTestServer(t, directory)
 	store = archive(t, directory)
-	result, err := store.Query(context.Background(), "SELECT (SELECT blocks FROM runs), (SELECT count(*) FROM events WHERE kind='output'), (SELECT count(*) FROM terminal_events('"+run.ID+"'))")
+	result, err := store.Query(context.Background(), "SELECT (SELECT blocks FROM runs), (SELECT count(*) FROM events WHERE kind='output'), (SELECT count(*) FROM terminal_events('"+string(run.ID)+"'))")
 	if err != nil || !reflect.DeepEqual(result.Rows, [][]any{{int64(history.BlockFormat), int64(0), int64(500)}}) {
 		t.Fatal("the start did not compact the terminal", result, err)
 	}

@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -123,11 +124,11 @@ func TestPinnedSessionsListInTheirOwnGroupAcrossRestart(t *testing.T) {
 			}
 		}
 	}
-	list := func(group string) []string {
+	list := func(group string) []history.SessionID {
 		t.Helper()
 		var page protocol.SessionPage
 		rpc(protocol.Request{Operation: "session-list", Limit: history.MaxPinned, Groups: []string{group}}, &page)
-		ids := []string{}
+		ids := []history.SessionID{}
 		for _, session := range page.Sessions {
 			if session.Pinned != (group == history.PinnedGroup && session.ParentID == "") {
 				t.Fatal("wrong pin in a summary", session)
@@ -150,10 +151,10 @@ func TestPinnedSessionsListInTheirOwnGroupAcrossRestart(t *testing.T) {
 	if !reply["pinned"] {
 		t.Fatal("wrong reply", reply)
 	}
-	if got := list(history.PinnedGroup); strings.Join(got, ",") != first.ID+","+child.ID {
+	if got := list(history.PinnedGroup); !slices.Equal(got, []history.SessionID{first.ID, child.ID}) {
 		t.Fatal("wrong Pinned group", got)
 	}
-	if got := list(project.ID); strings.Join(got, ",") != second.ID {
+	if got := list(string(project.ID)); !slices.Equal(got, []history.SessionID{second.ID}) {
 		t.Fatal("a pinned family stayed in its project group", got)
 	}
 	if output, err := testCommand("server", "restart").CombinedOutput(); err != nil {
@@ -164,7 +165,7 @@ func TestPinnedSessionsListInTheirOwnGroupAcrossRestart(t *testing.T) {
 	if !detail.Pinned {
 		t.Fatal("lost the pin after a restart", detail)
 	}
-	rpc(protocol.Request{Operation: "session-archive", Session: first.ID, Archived: true, Members: []string{child.ID}}, nil)
+	rpc(protocol.Request{Operation: "session-archive", Session: first.ID, Archived: true, Members: []history.SessionID{child.ID}}, nil)
 	rpc(protocol.Request{Operation: "session-archive", Session: first.ID, Archived: false}, nil)
 	rpc(protocol.Request{Operation: "session-config", Session: first.ID}, &detail)
 	if detail.Pinned || len(list(history.PinnedGroup)) != 0 {

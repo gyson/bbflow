@@ -17,7 +17,7 @@ func preparationConfig(p history.Preparation) protocol.PreparationConfig {
 	return protocol.PreparationConfig{Revision: p.Revision, ToolID: p.ToolID, Worktree: p.Worktree, Base: p.Base, Branch: p.Branch}
 }
 
-func projectStartRequest(t *testing.T, project, title string, size protocol.Size) protocol.Request {
+func projectStartRequest(t *testing.T, project history.ProjectID, title string, size protocol.Size) protocol.Request {
 	t.Helper()
 	target := client.Target{Dir: os.Getenv("BBFLOW_DIR")}
 	data, err := target.Call(protocol.Request{Operation: "project-draft", Project: project})

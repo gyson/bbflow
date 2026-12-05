@@ -15,6 +15,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"bbflow/internal/guard"
 	"bbflow/internal/history"
 	"bbflow/internal/protocol"
 )
@@ -22,13 +23,13 @@ import (
 const maxAttachment = 4 << 20
 const maxDraft = 64 << 10
 
-func (s *Server) composer(sid string, draft *protocol.Draft) (protocol.Composer, error) {
+func (s *Server) composer(sid history.SessionID, draft *protocol.Draft) (protocol.Composer, error) {
 	return s.saveComposer(sid, draft, s.store.SaveDraft)
 }
 
 // saveComposer reads the latest draft of the session, or saves draft with save. save is
 // SaveDraft or SaveLatestDraft of the store.
-func (s *Server) saveComposer(sid string, draft *protocol.Draft, save func(sid string, base int64, data []byte) (int64, error)) (protocol.Composer, error) {
+func (s *Server) saveComposer(sid history.SessionID, draft *protocol.Draft, save func(sid history.SessionID, base int64, data []byte) (int64, error)) (protocol.Composer, error) {
 	result := protocol.Composer{Draft: protocol.Draft{Attachments: []int64{}}, Attachments: []protocol.Attachment{}}
 	if _, err := s.store.Session(sid); err != nil {
 		return result, err
@@ -91,7 +92,7 @@ const sentPage = 20
 // newest first. The status is derived from the next draft revision. The editor clears
 // the draft only after an input receipt. Any other next revision, or none, leaves the
 // delivery unconfirmed.
-func (s *Server) sentMessages(sid string, before int64) (protocol.SentPage, error) {
+func (s *Server) sentMessages(sid history.SessionID, before int64) (protocol.SentPage, error) {
 	page := protocol.SentPage{Messages: []protocol.SentMessage{}}
 	if _, err := s.store.Session(sid); err != nil {
 		return page, err
@@ -116,7 +117,7 @@ func (s *Server) sentMessages(sid string, before int64) (protocol.SentPage, erro
 
 // sentMessage converts one pending draft revision. With restore, it also writes the
 // attachment cache files, so that their paths can be read.
-func (s *Server) sentMessage(sid string, sent history.SentDraft, restore bool) (protocol.SentMessage, error) {
+func (s *Server) sentMessage(sid history.SessionID, sent history.SentDraft, restore bool) (protocol.SentMessage, error) {
 	var draft protocol.Draft
 	if err := json.Unmarshal(sent.Data, &draft); err != nil {
 		return protocol.SentMessage{}, fmt.Errorf("read draft revision %d: %w", sent.Seq, err)
@@ -155,7 +156,7 @@ func (w *draftWatcher) offer(state protocol.Composer) {
 	}
 }
 
-func (s *Server) publishDraft(sid string, state protocol.Composer) {
+func (s *Server) publishDraft(sid history.SessionID, state protocol.Composer) {
 	s.watchMu.Lock()
 	defer s.watchMu.Unlock()
 	for w := range s.watchers[sid] {
@@ -166,12 +167,12 @@ func (s *Server) publishDraft(sid string, state protocol.Composer) {
 // watchComposer sends the latest draft of a session, then each newer saved draft. The
 // view must send ping at least every 30 seconds. Closing the view only removes the
 // watcher.
-func (s *Server) watchComposer(ctx context.Context, conn *protocol.Conn, sid string) {
+func (s *Server) watchComposer(ctx context.Context, conn *protocol.Conn, sid history.SessionID) {
 	// A draft that was never saved has revision 0. Start below it.
 	w := &draftWatcher{latest: protocol.Composer{Draft: protocol.Draft{Revision: -1}}, changed: make(chan struct{}, 1)}
 	s.watchMu.Lock()
 	if s.watchers == nil {
-		s.watchers = make(map[string]map[*draftWatcher]struct{})
+		s.watchers = make(map[history.SessionID]map[*draftWatcher]struct{})
 	}
 	if s.watchers[sid] == nil {
 		s.watchers[sid] = make(map[*draftWatcher]struct{})
@@ -196,7 +197,7 @@ func (s *Server) watchComposer(ctx context.Context, conn *protocol.Conn, sid str
 	incoming := make(chan protocol.Message)
 	readerDone := make(chan struct{})
 	closed := make(chan struct{})
-	go func() {
+	guard.Go(fmt.Sprintf("session %s: draft watch reader", sid), func() {
 		defer close(readerDone)
 		for {
 			conn.SetReadDeadline(time.Now().Add(30 * time.Second))
@@ -210,7 +211,7 @@ func (s *Server) watchComposer(ctx context.Context, conn *protocol.Conn, sid str
 				return
 			}
 		}
-	}()
+	})
 	defer func() { close(closed); conn.Close(); <-readerDone }()
 	sent := int64(-1)
 	for {
@@ -241,7 +242,7 @@ func (s *Server) watchComposer(ctx context.Context, conn *protocol.Conn, sid str
 	}
 }
 
-func (s *Server) upload(sid string, upload *protocol.Upload) (protocol.Attachment, error) {
+func (s *Server) upload(sid history.SessionID, upload *protocol.Upload) (protocol.Attachment, error) {
 	var attachment protocol.Attachment
 	if _, err := s.store.Session(sid); err != nil {
 		return attachment, err
@@ -263,7 +264,7 @@ func (s *Server) upload(sid string, upload *protocol.Upload) (protocol.Attachmen
 	return s.attachment(sid, event.Seq, true)
 }
 
-func (s *Server) attachment(sid string, id int64, restore bool) (protocol.Attachment, error) {
+func (s *Server) attachment(sid history.SessionID, id int64, restore bool) (protocol.Attachment, error) {
 	var attachment protocol.Attachment
 	var event history.Event
 	var err error

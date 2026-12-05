@@ -72,20 +72,22 @@ procedure, the simulated data, and the limits. Agents load it as a project skill
 ```sh
 make test
 make check
+make race
 make web-check
 make skill-check
-go test -race ./...
 ```
 
 | Command | Check |
 | --- | --- |
 | `make test` | Go tests with `CGO_ENABLED=0`. `TestDemo` builds both executables, then seeds and cleans real servers. `go test -short` skips it. |
-| `make check` | `go vet` and a syntax check of the shell scripts. |
+| `make check` | `go vet`, the [lint tools](#lint-tools), the goroutine rule, and a syntax check of the shell scripts. |
+| `make race` | Go tests with the race detector. |
 | `make web-check` | Frontend fixtures. It compiles modules into the ignored `web/dist/`. |
 | `make skill-check` | Fixture checks of the project skill scripts. It needs `jq` and no network access. |
-| `go test -race ./...` | Go tests with the race detector, for concurrent runtime changes. |
 
-- `make test` and `make check` build the frontend first.
+- `make test`, `make check`, and `make race` build the frontend first.
+- The Checks workflow runs `make test`, `make check`, `make race`, and `make web-check`
+  for each pull request, on a macOS runner. See `.github/workflows/checks.yml`.
 - The race detector needs CGO for tests. Deployment builds do not need CGO.
 - The `cmd/bbflow` tests run the server and the CLI in subprocesses. With the race
   detector, each subprocess writes its race reports to a file. A report fails the
@@ -106,6 +108,33 @@ go test -race ./...
 - Tests use temporary data directories. Stop each temporary server and agent process
   that you start for a check.
 - See [validation](SPEC.md#validation) for the record of fixtures and manual checks.
+
+### Lint tools
+
+`make check` runs three lint tools after `go vet`. Their versions are fixed in
+`tools/go.mod`, a module of its own, so that `go.mod` has only the modules of bbflow.
+The first run downloads and builds the tools. It needs network access.
+
+| Tool | Check |
+| --- | --- |
+| staticcheck | Bugs, unused code, and deprecated calls. `staticcheck.conf` turns off the check of the first letter of an error text. |
+| exhaustive | A `switch` on a type with named constants has a case for each constant, or a `default` case. |
+| nilaway | A value that can be nil is not used before a nil check. It checks the packages of bbflow without the test files. |
+
+- Give each new ID and each new state a named type with constants, as in
+  `internal/history/types.go`. Convert to `string` only at a boundary, such as a file
+  path or SQL text.
+- In a `switch` on a state of bbflow, list each value. Then a new value fails the check
+  until each such `switch` handles it. Use `default` only when the other values need
+  no action.
+- When nilaway reports a use that an earlier check makes safe, first try a clear nil
+  check. Otherwise add `//nolint:nilaway` with the reason, on the line or on the line
+  before it.
+- To change the version of a tool, run `go get -tool <package>@<version>` in `tools/`.
+
+The goroutine rule rejects a `go` statement in `internal/server` and
+`internal/runtime`. Start a goroutine there with `guard.Go`. See
+[Panics](SPEC.md#panics).
 
 ## Logo
 

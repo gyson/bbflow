@@ -248,7 +248,7 @@ func newOwnerFixture(t *testing.T) *ownerFixture {
 	return &ownerFixture{t, r, &Server{}}
 }
 
-func (f *ownerFixture) publish(kind string, data []byte) {
+func (f *ownerFixture) publish(kind history.EventKind, data []byte) {
 	f.t.Helper()
 	if _, err := f.r.publish(history.Event{RunID: "run-fixture", Kind: kind, Data: data}); err != nil {
 		f.t.Fatal(err)
@@ -714,7 +714,10 @@ func TestEachRunReplaysOnlyItsOwnTerminal(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, check := range []struct{ run, want, other string }{{"first", "FIRST TERMINAL", "SECOND"}, {"second", "SECOND TERMINAL", "FIRST"}} {
+	for _, check := range []struct {
+		run         history.RunID
+		want, other string
+	}{{"first", "FIRST TERMINAL", "SECOND"}, {"second", "SECOND TERMINAL", "FIRST"}} {
 		view, err := s.loadScreen(session.ID, check.run)
 		if err != nil {
 			t.Fatal(err)

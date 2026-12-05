@@ -45,10 +45,10 @@ func TestPinnedFamiliesFormTheirOwnGroup(t *testing.T) {
 		t.Fatal(titles)
 	}
 	// A pinned family is not in the group of its project.
-	if titles, _ = f.list(t, SessionFilter{Groups: []string{f.work.ID}}); !reflect.DeepEqual(titles, []string{"Older"}) {
+	if titles, _ = f.list(t, SessionFilter{Groups: []string{string(f.work.ID)}}); !reflect.DeepEqual(titles, []string{"Older"}) {
 		t.Fatal(titles)
 	}
-	if titles, _ = f.list(t, SessionFilter{Groups: []string{f.elsewhere.ID}}); len(titles) != 0 {
+	if titles, _ = f.list(t, SessionFilter{Groups: []string{string(f.elsewhere.ID)}}); len(titles) != 0 {
 		t.Fatal(titles)
 	}
 	// The limit and the offset count the families of the Pinned group too.
@@ -61,10 +61,10 @@ func TestPinnedFamiliesFormTheirOwnGroup(t *testing.T) {
 		t.Fatal(titles)
 	}
 	// An included pinned session comes only with a request for the Pinned group.
-	if titles, _ = f.list(t, SessionFilter{Limit: 1, Groups: []string{f.work.ID}, Include: f.ids["Reviewer"]}); !reflect.DeepEqual(titles, []string{"Older"}) {
+	if titles, _ = f.list(t, SessionFilter{Limit: 1, Groups: []string{string(f.work.ID)}, Include: f.ids["Reviewer"]}); !reflect.DeepEqual(titles, []string{"Older"}) {
 		t.Fatal(titles)
 	}
-	titles, _ = f.list(t, SessionFilter{Limit: 1, Groups: []string{PinnedGroup, f.work.ID}, Include: f.ids["Reviewer"]})
+	titles, _ = f.list(t, SessionFilter{Limit: 1, Groups: []string{PinnedGroup, string(f.work.ID)}, Include: f.ids["Reviewer"]})
 	if want := []string{"Parent", "-Reviewer", "-Docs", "Older"}; !reflect.DeepEqual(titles, want) {
 		t.Fatal(titles)
 	}
@@ -90,7 +90,7 @@ func TestPinnedFamiliesFormTheirOwnGroup(t *testing.T) {
 	if _, err := f.SetSessionArchived(f.ids["Docs"], true, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if titles, _ = f.list(t, SessionFilter{Groups: []string{f.work.ID}, Archived: true}); !reflect.DeepEqual(titles, []string{"~Parent", "-Docs"}) {
+	if titles, _ = f.list(t, SessionFilter{Groups: []string{string(f.work.ID)}, Archived: true}); !reflect.DeepEqual(titles, []string{"~Parent", "-Docs"}) {
 		t.Fatal(titles)
 	}
 	if titles, _ = f.list(t, SessionFilter{Groups: []string{PinnedGroup}, Archived: true}); len(titles) != 0 {
@@ -103,7 +103,7 @@ func TestPinnedFamiliesFormTheirOwnGroup(t *testing.T) {
 	if err := f.SetSessionPinned(f.ids["Solo"], false); err != nil {
 		t.Fatal(err)
 	}
-	if titles, _ = f.list(t, SessionFilter{Groups: []string{f.work.ID}}); !reflect.DeepEqual(titles, []string{"Solo", "Older"}) {
+	if titles, _ = f.list(t, SessionFilter{Groups: []string{string(f.work.ID)}}); !reflect.DeepEqual(titles, []string{"Solo", "Older"}) {
 		t.Fatal(titles)
 	}
 	// A pinned session of a removed project stays in the Pinned group.
@@ -151,8 +151,8 @@ func TestPinRules(t *testing.T) {
 	}
 	// The schema rejects a pin of a sub-session or an archived session.
 	for _, statement := range []string{
-		"UPDATE sessions SET pinned_at='2026-02-01T00:00:00Z' WHERE id='" + f.ids["Reviewer"] + "'",
-		"UPDATE sessions SET archived=1,pinned_at='2026-02-01T00:00:00Z' WHERE id='" + f.ids["Older"] + "'",
+		"UPDATE sessions SET pinned_at='2026-02-01T00:00:00Z' WHERE id='" + string(f.ids["Reviewer"]) + "'",
+		"UPDATE sessions SET archived=1,pinned_at='2026-02-01T00:00:00Z' WHERE id='" + string(f.ids["Older"]) + "'",
 	} {
 		if _, err := f.db.Exec(statement); err == nil || !strings.Contains(err.Error(), "CHECK") {
 			t.Fatal("accepted an invalid pin", statement, err)
@@ -206,7 +206,7 @@ func TestNewestPinComesFirst(t *testing.T) {
 	if err := f.SetSessionPinned(f.ids["Solo"], true); err != nil {
 		t.Fatal(err)
 	}
-	if got := sqlRows(t, f.db, "SELECT pinned_at FROM sessions WHERE id='"+f.ids["Solo"]+"'")[0][0]; got != "2999-01-01T00:00:00.000000001Z" {
+	if got := sqlRows(t, f.db, "SELECT pinned_at FROM sessions WHERE id='"+string(f.ids["Solo"])+"'")[0][0]; got != "2999-01-01T00:00:00.000000001Z" {
 		t.Fatal("wrong time of a pin after the latest pin", got)
 	}
 	titles, _ = f.list(t, SessionFilter{Groups: []string{PinnedGroup}})

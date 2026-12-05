@@ -18,7 +18,7 @@ const timeout = 30 * time.Second
 // terminal is one view of a terminal stream, as a browser tab is. It acknowledges each
 // frame, as the protocol requires.
 type terminal struct {
-	session  string
+	session  history.SessionID
 	conn     *protocol.Conn
 	receipts chan protocol.Message
 	exited   chan struct{}
@@ -30,7 +30,9 @@ type terminal struct {
 func open(target client.Target, request protocol.Request) *terminal {
 	request.Size = size
 	conn, err := target.Connect(request)
-	check(err)
+	if err != nil {
+		panic(failure{err})
+	}
 	first, err := awaitSession(conn)
 	if err != nil {
 		conn.Close()
@@ -145,11 +147,11 @@ func (t *terminal) close() {
 
 // output waits until the recorded output of a session contains text count times. It
 // reads the recording, because rendered frames repeat the text of a changed row.
-func output(target client.Target, session, text string, count int) {
+func output(target client.Target, session history.SessionID, text string, count int) {
 	// terminal_events reads the output of each terminal of the session, also of an ended
 	// terminal that the server compacted.
 	sql := "SELECT CAST(e.data AS TEXT) FROM runs AS r, terminal_events(r.id) AS e WHERE r.session_id='" +
-		strings.ReplaceAll(session, "'", "''") + "' AND e.kind='output' ORDER BY e.seq"
+		strings.ReplaceAll(string(session), "'", "''") + "' AND e.kind='output' ORDER BY e.seq"
 	for deadline := time.Now().Add(timeout); time.Now().Before(deadline); time.Sleep(150 * time.Millisecond) {
 		var recorded strings.Builder
 		for _, row := range call[history.QueryResult](target, protocol.Request{Operation: "query", SQL: sql}).Rows {

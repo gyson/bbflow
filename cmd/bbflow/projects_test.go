@@ -37,7 +37,7 @@ func TestProjectsLaunchAndRemovalThroughServer(t *testing.T) {
 	rpc(protocol.Request{Operation: "project-add", Name: "Kept", Workspace: t.TempDir()}, &kept)
 	rpc(protocol.Request{Operation: "project-add", Name: "Custom", Workspace: t.TempDir()}, &custom)
 	var views []*sessionView
-	var customID string
+	var customID history.SessionID
 	for _, project := range []history.Project{kept, custom} {
 		view := openSessionView(t, projectStartRequest(t, project.ID, project.Name, protocol.Size{Rows: 24, Cols: 80}))
 		views = append(views, view)

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"bbflow/internal/desktop"
+	"bbflow/internal/guard"
 	"bbflow/internal/history"
 	"bbflow/internal/instance"
 	"bbflow/internal/protocol"
@@ -33,10 +34,10 @@ type Server struct {
 	wg       sync.WaitGroup
 	mu       sync.Mutex
 	launchMu sync.Mutex
-	sessions map[string]*runningSession
-	sides    map[string]*runningSession // Side terminals by session ID.
+	sessions map[history.SessionID]*runningSession
+	sides    map[history.SessionID]*runningSession // Side terminals by session ID.
 	watchMu  sync.Mutex
-	watchers map[string]map[*draftWatcher]struct{} // Draft watchers by session ID.
+	watchers map[history.SessionID]map[*draftWatcher]struct{} // Draft watchers by session ID.
 	// ctx ends at server stop. Background jobs use it, and Serve waits for them before
 	// the caller closes the archive.
 	ctx  context.Context
@@ -74,7 +75,7 @@ func Serve(ctx context.Context, listener net.Listener, store *history.Store, ver
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	executable, _ := os.Executable()
-	s := &Server{ctx: ctx, store: store, cancel: cancel, sessions: make(map[string]*runningSession), sides: make(map[string]*runningSession), info: protocol.ServerInfo{
+	s := &Server{ctx: ctx, store: store, cancel: cancel, sessions: make(map[history.SessionID]*runningSession), sides: make(map[history.SessionID]*runningSession), info: protocol.ServerInfo{
 		Protocol: protocol.Version, Instance: history.ID(), PID: os.Getpid(),
 		DataDir: filepath.Dir(store.Path), Port: listener.Addr().(*net.TCPAddr).Port,
 		Executable: executable,
@@ -93,21 +94,21 @@ func Serve(ctx context.Context, listener net.Listener, store *history.Store, ver
 	}
 	if releases != nil {
 		s.jobs.Add(1)
-		go func() {
+		guard.Go("release check", func() {
 			defer s.jobs.Done()
 			s.checkReleases(ctx)
-		}()
+		})
 	}
 	s.jobs.Add(2)
-	go func() {
+	guard.Go("row log replay", func() {
 		defer s.jobs.Done()
 		s.fillRowLogs(ctx)
-	}()
+	})
 	s.compactLater()
-	go func() {
+	guard.Go("terminal compaction", func() {
 		defer s.jobs.Done()
 		s.compactTerminals(ctx)
-	}()
+	})
 	upgrader := websocket.Upgrader{HandshakeTimeout: 5 * time.Second}
 	// The default origin check compares only the host of the Origin. A remote upgrade
 	// needs the complete HTTPS origin of its Host, which remote access admitted.
@@ -176,7 +177,7 @@ func Serve(ctx context.Context, listener net.Listener, store *history.Store, ver
 		mux.ServeHTTP(w, r)
 	})
 	httpServer := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
-	go func() { <-ctx.Done(); httpServer.Close() }()
+	guard.Go("server stop", func() { <-ctx.Done(); httpServer.Close() })
 	err := httpServer.Serve(listener)
 	s.mu.Lock()
 	cancel()
@@ -517,11 +518,11 @@ func (c call) read(read func(context.Context) (any, error)) {
 func oneCall(ctx context.Context, conn *protocol.Conn) (call, func()) {
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
-	go func() {
+	guard.Go("call reader", func() {
 		defer close(done)
 		conn.Receive()
 		cancel()
-	}()
+	})
 	return call{conn: conn, ctx: ctx}, func() {
 		conn.Close()
 		<-done
@@ -596,7 +597,7 @@ func (s *Server) serveCalls(ctx context.Context, conn *protocol.Conn) {
 		running[id] = cancel
 		wg.Add(1)
 		mu.Unlock()
-		go func() {
+		guard.Go(request.Operation, func() {
 			defer wg.Done()
 			defer func() {
 				// net/http recovers a panic only in its own handler goroutine. A call runs in
@@ -614,6 +615,6 @@ func (s *Server) serveCalls(ctx context.Context, conn *protocol.Conn) {
 				}
 			}()
 			s.answer(ctx, call{conn: conn, id: id, ctx: callContext}, request)
-		}()
+		})
 	}
 }

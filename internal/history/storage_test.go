@@ -10,14 +10,14 @@ import (
 	"testing"
 )
 
-func storageEvent(t *testing.T, s *Store, sid, rid, kind string, data []byte, text string) {
+func storageEvent(t *testing.T, s *Store, sid SessionID, rid RunID, kind EventKind, data []byte, text string) {
 	t.Helper()
 	if _, err := s.Append(sid, rid, kind, data, text); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func storageRun(t *testing.T, s *Store, sid string) string {
+func storageRun(t *testing.T, s *Store, sid SessionID) RunID {
 	t.Helper()
 	run, err := s.NewRun(sid)
 	if err != nil {
@@ -79,7 +79,7 @@ func TestStorageReportGroupsEventsBySessionProjectKindAndDay(t *testing.T) {
 		t.Fatalf("sessions: %+v", report.Sessions)
 	}
 	first, second := report.Sessions[0], report.Sessions[1]
-	if first.ID != large.ID || first.Title != "Large" || first.Project != "Orbit" || first.Terminals != 3 || first.Events != 9 {
+	if first.ID != string(large.ID) || first.Title != "Large" || first.Project != "Orbit" || first.Terminals != 3 || first.Events != 9 {
 		t.Fatalf("largest session: %+v", first)
 	}
 	if !reflect.DeepEqual(first.Tools, []string{"Codex", "Claude"}) {
@@ -88,14 +88,14 @@ func TestStorageReportGroupsEventsBySessionProjectKindAndDay(t *testing.T) {
 	if len(first.Kinds) != 3 || first.Kinds[0].Kind != "output" || first.Kinds[0].Data != 3000 || first.Kinds[0].Text != 1500 {
 		t.Fatalf("session kinds: %+v", first.Kinds)
 	}
-	if second.ID != small.ID || second.ProjectID != "" || !reflect.DeepEqual(second.Tools, []string{""}) {
+	if second.ID != string(small.ID) || second.ProjectID != "" || !reflect.DeepEqual(second.Tools, []string{""}) {
 		t.Fatalf("standalone session: %+v", second)
 	}
 	if diff := first.Disk + second.Disk - report.Total.Disk; diff < -2 || diff > 2 {
 		t.Fatalf("session estimates add up to %d, total %d", first.Disk+second.Disk, report.Total.Disk)
 	}
 
-	if len(report.Projects) != 2 || report.Projects[0].ID != project.ID || report.Projects[0].Sessions != 1 || report.Projects[0].Terminals != 3 {
+	if len(report.Projects) != 2 || report.Projects[0].ID != string(project.ID) || report.Projects[0].Sessions != 1 || report.Projects[0].Terminals != 3 {
 		t.Fatalf("projects: %+v", report.Projects)
 	}
 	if standalone := report.Projects[1]; standalone.ID != "" || standalone.Sessions != 2 || standalone.Events != 2 {
@@ -167,7 +167,7 @@ func TestStorageReportUsesThePreparationToolForTheFirstTerminal(t *testing.T) {
 // The reply lists the top sessions only, so its size does not grow with the archive.
 func TestStorageReportListsOnlyTheLargestSessions(t *testing.T) {
 	s := testStore(t)
-	projects := []string{""}
+	projects := []ProjectID{""}
 	for _, name := range []string{"A", "B", "C", "D"} {
 		project, err := s.CreateProject(name, t.TempDir())
 		if err != nil {
@@ -190,7 +190,7 @@ func TestStorageReportListsOnlyTheLargestSessions(t *testing.T) {
 		for range i {
 			storageEvent(t, s, session.ID, "", "output", []byte("0123456789"), "")
 		}
-		fixtures = append(fixtures, fixture{session.ID, project, i})
+		fixtures = append(fixtures, fixture{string(session.ID), string(project), i})
 	}
 	report, err := s.StorageReport(context.Background())
 	if err != nil {

@@ -26,10 +26,10 @@ type ListedSession struct {
 // session and its sub-sessions. The page lists the most recent families of each selected
 // group. With Offset, the page lists one window of one group.
 type SessionFilter struct {
-	Limit    int      // The number of families in each group. Zero selects 10.
-	Groups   []string // The group keys to list. Nil selects all groups.
-	Offset   int      // The families to skip. It needs exactly one group.
-	Include  string   // A session ID whose family is listed outside its group limit. It needs no Offset.
+	Limit    int       // The number of families in each group. Zero selects 10.
+	Groups   []string  // The group keys to list. Nil selects all groups.
+	Offset   int       // The families to skip. It needs exactly one group.
+	Include  SessionID // A session ID whose family is listed outside its group limit. It needs no Offset.
 	Archived bool
 	Query    string
 	// Bounds keeps output out of the order until its quiet flag is final. Nil counts all
@@ -46,7 +46,7 @@ type OutputBounds struct {
 	Recorded int64
 	// Classified gives, for a live terminal, the sequence of the latest event whose quiet
 	// flag is final.
-	Classified map[string]int64
+	Classified map[SessionID]int64
 }
 
 // SessionPage lists matching families, most recent first. Each family lists its
@@ -126,7 +126,7 @@ func (s *Store) ListSessions(filter SessionFilter) (SessionPage, error) {
 		beyond bool
 	}
 	var listed []listedRow
-	included := ""
+	var included SessionID
 	for rows.Next() {
 		var row listedRow
 		item := &row.item
@@ -173,7 +173,7 @@ func (s *Store) ListSessions(filter SessionFilter) (SessionPage, error) {
 }
 
 // family returns the ID of the top-level session of the family of a session.
-func family(session Session) string {
+func family(session Session) SessionID {
 	if session.ParentID != "" {
 		return session.ParentID
 	}
@@ -245,20 +245,20 @@ const listSessionsSQL = `WITH listed AS (
 // the session that are not archived are exactly these. A sub-session has none. Thus a
 // view that listed the family earlier cannot archive a sub-session that another view
 // added.
-func (s *Store) SetSessionArchived(id string, archived bool, live func(id string) bool, members []string) ([]string, error) {
+func (s *Store) SetSessionArchived(id SessionID, archived bool, live func(id SessionID) bool, members []SessionID) ([]SessionID, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
-	var parent string
+	var parent SessionID
 	err = tx.QueryRow("SELECT COALESCE(parent_id,'') FROM sessions WHERE id=?", id).Scan(&parent)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	} else if err != nil {
 		return nil, err
 	}
-	ids := []string{id}
+	ids := []SessionID{id}
 	var rows *sql.Rows
 	if parent == "" {
 		rows, err = tx.Query("SELECT id FROM sessions WHERE parent_id=? AND archived<>? ORDER BY rowid", id, archived)
@@ -270,7 +270,7 @@ func (s *Store) SetSessionArchived(id string, archived bool, live func(id string
 	}
 	if rows != nil {
 		for rows.Next() {
-			var member string
+			var member SessionID
 			if err = rows.Scan(&member); err != nil {
 				rows.Close()
 				return nil, err
@@ -286,7 +286,7 @@ func (s *Store) SetSessionArchived(id string, archived bool, live func(id string
 	if archived {
 		// ids holds only the session itself for a sub-session.
 		confirmed := slices.Clone(members)
-		children := slices.Clone(ids[1:])
+		children := slices.Clone(ids[1:]) //nolint:nilaway // ids starts with the session.
 		slices.Sort(confirmed)
 		slices.Sort(children)
 		if !slices.Equal(slices.Compact(confirmed), children) {
@@ -322,7 +322,7 @@ func (s *Store) SetSessionArchived(id string, archived bool, live func(id string
 // puts the family first in the Pinned group: its time is after the latest pin, also when
 // the clock moved back. A pin of a pinned session and an unpin of a session without a
 // pin change nothing. At most MaxPinned sessions have a pin.
-func (s *Store) SetSessionPinned(id string, pinned bool) error {
+func (s *Store) SetSessionPinned(id SessionID, pinned bool) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -370,7 +370,7 @@ func (s *Store) SetSessionPinned(id string, pinned bool) error {
 var ErrFamilyChanged = errors.New("the sub-sessions of this family changed; check the list again")
 
 // checkParent accepts a top-level session that is not archived and is in the project.
-func checkParent(tx *sql.Tx, parent string, project sql.NullString) error {
+func checkParent(tx *sql.Tx, parent SessionID, project sql.NullString) error {
 	var parentProject, grandparent sql.NullString
 	var archived bool
 	err := tx.QueryRow("SELECT project_id,parent_id,archived FROM sessions WHERE id=?", parent).Scan(&parentProject, &grandparent, &archived)
@@ -389,7 +389,7 @@ func checkParent(tx *sql.Tx, parent string, project sql.NullString) error {
 	return nil
 }
 
-func (s *Store) Session(id string) (Session, error) {
+func (s *Store) Session(id SessionID) (Session, error) {
 	session, err := scanSession(s.db.QueryRow("SELECT "+sessionColumns+" FROM sessions WHERE id=?", id))
 	if err == nil {
 		err = s.launchMetadata(&session)
@@ -400,7 +400,7 @@ func (s *Store) Session(id string) (Session, error) {
 	return session, err
 }
 
-func (s *Store) LatestRun(id string) (*Run, error) {
+func (s *Store) LatestRun(id SessionID) (*Run, error) {
 	r, err := scanRun(s.db.QueryRow("SELECT "+runColumns+" FROM runs WHERE session_id=? ORDER BY rowid DESC LIMIT 1", id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -420,7 +420,7 @@ type RunRecord struct {
 
 // Runs returns the runs of a session in start order. A session has one live run at most.
 // Later runs continue the same session in a new terminal.
-func (s *Store) Runs(sid string) ([]RunRecord, error) {
+func (s *Store) Runs(sid SessionID) ([]RunRecord, error) {
 	rows, err := s.db.Query(runsSQL, sid)
 	if err != nil {
 		return nil, err
@@ -458,7 +458,7 @@ type RunStart struct {
 }
 
 // RunStarts lists runs in start order. Each start event uses an indexed run lookup.
-func (s *Store) RunStarts(sid string) ([]RunStart, error) {
+func (s *Store) RunStarts(sid SessionID) ([]RunStart, error) {
 	rows, err := s.db.Query(runStartsSQL, sid)
 	if err != nil {
 		return nil, err
@@ -481,7 +481,7 @@ const runStartsSQL = `SELECT ` + runColumns + `,
 
 // SessionRun returns one run of a session. It returns ErrRunNotFound when the session
 // has no run with this ID.
-func (s *Store) SessionRun(sid, id string) (Run, error) {
+func (s *Store) SessionRun(sid SessionID, id RunID) (Run, error) {
 	r, err := scanRun(s.db.QueryRow("SELECT "+runColumns+" FROM runs WHERE id=? AND session_id=?", id, sid))
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrRunNotFound
@@ -489,14 +489,14 @@ func (s *Store) SessionRun(sid, id string) (Run, error) {
 	return r, err
 }
 
-func (s *Store) CreateSession(title, workspace, projectID string) (Session, error) {
-	session := Session{ID: ID(), Title: title, Workspace: workspace, Created: Now(), ProjectID: projectID}
+func (s *Store) CreateSession(title, workspace string, projectID ProjectID) (Session, error) {
+	session := Session{ID: SessionID(ID()), Title: title, Workspace: workspace, Created: Now(), ProjectID: projectID}
 	_, err := s.db.Exec("INSERT INTO sessions(id,title,workspace,created,project_id) VALUES(?,?,?,?,NULLIF(?,''))", session.ID, session.Title, session.Workspace, session.Created, projectID)
 	return session, err
 }
 
-func (s *Store) NewRun(sid string) (*Run, error) {
-	r := &Run{ID: ID(), SessionID: sid, Status: "starting", Started: Now()}
+func (s *Store) NewRun(sid SessionID) (*Run, error) {
+	r := &Run{ID: RunID(ID()), SessionID: sid, Status: RunStarting, Started: Now()}
 	_, err := s.db.Exec("INSERT INTO runs(id,session_id,status,started) VALUES(?,?,?,?)", r.ID, sid, r.Status, r.Started)
 	return r, err
 }

@@ -19,6 +19,25 @@ const maxMessage = 16 << 20
 
 var ErrMessageTooLarge = errors.New("protocol message exceeds 16 MiB")
 
+// SessionStatus is the one status that the UI shows for a session. The server derives
+// it. See SessionInfo.
+type SessionStatus string
+
+const (
+	StatusDraft   SessionStatus = "draft"
+	StatusRunning SessionStatus = "running"
+	StatusIdle    SessionStatus = "idle"
+	StatusEnded   SessionStatus = "ended"
+)
+
+// UpdateState is the state of an update offer. See Update.
+type UpdateState string
+
+const (
+	UpdateAvailable UpdateState = "available"
+	UpdateUpdating  UpdateState = "updating"
+)
+
 type Size struct {
 	Rows uint16 `json:"rows"`
 	Cols uint16 `json:"cols"`
@@ -54,25 +73,25 @@ type Request struct {
 	Revision    int64              `json:"revision,omitempty"`
 	// Message is the draft revision that session-start passes to the agent as its first
 	// message, in the startup command. Zero starts the session without a message.
-	Message int64  `json:"message,omitempty"`
-	Project string `json:"project,omitempty"`
-	Parent  string `json:"parent,omitempty"` // The parent session of a new sub-session draft.
+	Message int64             `json:"message,omitempty"`
+	Project history.ProjectID `json:"project,omitempty"`
+	Parent  history.SessionID `json:"parent,omitempty"` // The parent session of a new sub-session draft.
 	// Members are the sessions of a family that the user confirmed. For session-archive,
 	// they are the sub-sessions. Nil confirms none, and the archive fails if the session
 	// has other sub-sessions. For session-stop, they are the sessions to stop, and they can
 	// include Session. Nil stops only Session.
-	Members   []string `json:"members,omitempty"`
-	Name      string   `json:"name,omitempty"`
-	Workspace string   `json:"workspace,omitempty"`
-	Protocol  string   `json:"protocol"`
-	Operation string   `json:"operation"`
-	Instance  string   `json:"instance,omitempty"`
-	SQL       string   `json:"sql,omitempty"`
-	Session   string   `json:"session,omitempty"`
-	LatestRun string   `json:"latestRun,omitempty"` // The latest run that the view saw.
-	Run       string   `json:"run,omitempty"`       // An earlier run to show. Empty shows the latest run.
-	Shell     string   `json:"shell,omitempty"`     // A side terminal shell. Empty selects the live shell.
-	Tool      string   `json:"tool,omitempty"`      // A tool ID from Settings. Empty selects Shell.
+	Members   []history.SessionID `json:"members,omitempty"`
+	Name      string              `json:"name,omitempty"`
+	Workspace string              `json:"workspace,omitempty"`
+	Protocol  string              `json:"protocol"`
+	Operation string              `json:"operation"`
+	Instance  string              `json:"instance,omitempty"`
+	SQL       string              `json:"sql,omitempty"`
+	Session   history.SessionID   `json:"session,omitempty"`
+	LatestRun history.RunID       `json:"latestRun,omitempty"` // The latest run that the view saw.
+	Run       history.RunID       `json:"run,omitempty"`       // An earlier run to show. Empty shows the latest run.
+	Shell     string              `json:"shell,omitempty"`     // A side terminal shell. Empty selects the live shell.
+	Tool      string              `json:"tool,omitempty"`      // A tool ID from Settings. Empty selects Shell.
 	// Model, Effort, and Permission are the choices of session-continue for the new
 	// terminal. An empty value selects the default of the CLI, as in a draft.
 	Model      string   `json:"model,omitempty"`
@@ -287,19 +306,19 @@ type Handoff struct {
 // when the start event of an older run has no tool. ToolID is the tool ID of Settings,
 // and empty for Shell. It is nil when the start event of an older run has no tool ID.
 type Terminal struct {
-	Number  int     `json:"number"`
-	Run     string  `json:"run"`
-	Tool    string  `json:"tool"`
-	ToolID  *string `json:"toolId,omitempty"`
-	Status  string  `json:"status"`
-	Started string  `json:"started"`
-	Ended   string  `json:"ended"`
+	Number  int               `json:"number"`
+	Run     history.RunID     `json:"run"`
+	Tool    string            `json:"tool"`
+	ToolID  *string           `json:"toolId,omitempty"`
+	Status  history.RunStatus `json:"status"`
+	Started string            `json:"started"`
+	Ended   string            `json:"ended"`
 }
 
 // SessionDetail is a session with its Status.
 type SessionDetail struct {
 	history.Session
-	Status string `json:"status"`
+	Status SessionStatus `json:"status"`
 }
 
 // SessionPage lists the most recent sessions of the requested project groups, or one
@@ -317,18 +336,18 @@ type SessionPage struct {
 type SessionInfo struct {
 	Archived    bool                 `json:"archived"`
 	Pinned      bool                 `json:"pinned"`
-	ParentID    string               `json:"parentId"`
+	ParentID    history.SessionID    `json:"parentId"`
 	Context     bool                 `json:"context,omitempty"`
 	Preparation *history.Preparation `json:"preparation,omitempty"`
 	Worktree    *history.Worktree    `json:"worktree,omitempty"`
-	ProjectID   string               `json:"projectId"`
-	ID          string               `json:"id"`
+	ProjectID   history.ProjectID    `json:"projectId"`
+	ID          history.SessionID    `json:"id"`
 	Title       string               `json:"title"`
 	AutoTitle   string               `json:"autoTitle"`
 	Workspace   string               `json:"workspace"`
 	Updated     string               `json:"updated"`
-	Status      string               `json:"status"`
-	RunStatus   string               `json:"runStatus,omitempty"` // The stored status of the latest run. Empty without a run.
+	Status      SessionStatus        `json:"status"`
+	RunStatus   history.RunStatus    `json:"runStatus,omitempty"` // The stored status of the latest run. Empty without a run.
 	Viewers     int                  `json:"viewers"`
 }
 
@@ -413,11 +432,11 @@ type UpdateFailure struct {
 // the executable already has that release, so the update only restarts the server.
 // State is "available" or "updating". Release.Failed tells why an update failed.
 type Update struct {
-	Revision  int64  `json:"revision"`
-	Version   string `json:"version"`
-	Available string `json:"available"`
-	Installed bool   `json:"installed,omitempty"`
-	State     string `json:"state"`
+	Revision  int64       `json:"revision"`
+	Version   string      `json:"version"`
+	Available string      `json:"available"`
+	Installed bool        `json:"installed,omitempty"`
+	State     UpdateState `json:"state"`
 }
 
 type ServerInfo struct {
@@ -434,30 +453,32 @@ type ServerInfo struct {
 // or idle for each session that has a live terminal. In a statuses message, Revision
 // counts session title changes, and Release has the release check state. Run
 // identifies the run that an exit message is about. ID identifies the input of an
-// input-ack, or a call on a shared connection.
+// input-ack, or a call on a shared connection. Status is a SessionStatus in a status
+// message and a history.RunStatus in an exit message. In a session message of an ended
+// terminal it is the status of the run, or ended without a run.
 type Message struct {
-	Type     string            `json:"type"`
-	Revision int64             `json:"revision,omitempty"`
-	Full     bool              `json:"full,omitempty"`
-	ID       string            `json:"id,omitempty"`
-	Request  *Request          `json:"request,omitempty"`
-	Server   *ServerInfo       `json:"server,omitempty"`
-	Session  string            `json:"session,omitempty"`
-	Active   bool              `json:"active,omitempty"`
-	Status   string            `json:"status,omitempty"`
-	Statuses map[string]string `json:"statuses,omitempty"`
-	Data     []byte            `json:"data,omitempty"`
-	Report   bool              `json:"report,omitempty"` // The input is a focus report or a mouse report of the view.
-	Size     Size              `json:"size,omitempty"`
-	Signal   int               `json:"signal,omitempty"`
-	Code     int               `json:"code,omitempty"`
-	Run      string            `json:"run,omitempty"`
-	Shell    string            `json:"shell,omitempty"` // Identifies a side terminal shell.
-	Error    string            `json:"error,omitempty"`
-	Notice   string            `json:"notice,omitempty"` // A warning for the view that started a session.
-	Composer *Composer         `json:"composer,omitempty"`
-	Release  *Release          `json:"release,omitempty"`
-	Result   json.RawMessage   `json:"result,omitempty"`
+	Type     string                              `json:"type"`
+	Revision int64                               `json:"revision,omitempty"`
+	Full     bool                                `json:"full,omitempty"`
+	ID       string                              `json:"id,omitempty"`
+	Request  *Request                            `json:"request,omitempty"`
+	Server   *ServerInfo                         `json:"server,omitempty"`
+	Session  history.SessionID                   `json:"session,omitempty"`
+	Active   bool                                `json:"active,omitempty"`
+	Status   string                              `json:"status,omitempty"`
+	Statuses map[history.SessionID]SessionStatus `json:"statuses,omitempty"`
+	Data     []byte                              `json:"data,omitempty"`
+	Report   bool                                `json:"report,omitempty"` // The input is a focus report or a mouse report of the view.
+	Size     Size                                `json:"size,omitempty"`
+	Signal   int                                 `json:"signal,omitempty"`
+	Code     int                                 `json:"code,omitempty"`
+	Run      history.RunID                       `json:"run,omitempty"`
+	Shell    string                              `json:"shell,omitempty"` // Identifies a side terminal shell.
+	Error    string                              `json:"error,omitempty"`
+	Notice   string                              `json:"notice,omitempty"` // A warning for the view that started a session.
+	Composer *Composer                           `json:"composer,omitempty"`
+	Release  *Release                            `json:"release,omitempty"`
+	Result   json.RawMessage                     `json:"result,omitempty"`
 }
 
 type Conn struct {

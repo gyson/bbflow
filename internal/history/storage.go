@@ -335,7 +335,7 @@ func (s *Store) StorageReport(ctx context.Context) (report StorageReport, err er
 			usage := StorageUsage{Events: 1, Data: int64(len(e.Data)),
 				Compacted: StorageCompacted{Events: 1, Data: int64(len(e.Data)), Stored: next - share}}
 			share = next
-			count(item, e.Kind, e.Created, usage)
+			count(item, string(e.Kind), e.Created, usage)
 		}
 	})
 	if err = errors.Join(err, damaged); err != nil {

@@ -23,7 +23,7 @@ func handoffFixture(t *testing.T) (*Server, history.Session) {
 		t.Fatal(err)
 	}
 	s.info.Executable = "/opt/bbflow/bbflow"
-	s.sessions = map[string]*runningSession{}
+	s.sessions = map[history.SessionID]*runningSession{}
 	workspace, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -44,7 +44,7 @@ func handoffFixture(t *testing.T) (*Server, history.Session) {
 
 // recordRun appends a terminal run with the given start metadata and output. With save,
 // it also saves the final screen, as after a normal exit.
-func recordRun(t *testing.T, s *Server, sid string, start map[string]any, output, status string, save bool) *history.Run {
+func recordRun(t *testing.T, s *Server, sid history.SessionID, start map[string]any, output string, status history.RunStatus, save bool) *history.Run {
 	t.Helper()
 	run, err := s.store.NewRun(sid)
 	if err != nil {
@@ -74,7 +74,7 @@ func recordRun(t *testing.T, s *Server, sid string, start map[string]any, output
 	return run
 }
 
-func send(t *testing.T, s *Server, sid, text string, confirmed bool) {
+func send(t *testing.T, s *Server, sid history.SessionID, text string, confirmed bool) {
 	t.Helper()
 	current, err := s.composer(sid, nil)
 	if err != nil {
@@ -91,9 +91,9 @@ func send(t *testing.T, s *Server, sid, text string, confirmed bool) {
 	}
 }
 
-func readHandoff(t *testing.T, s *Server, sid, name string) string {
+func readHandoff(t *testing.T, s *Server, sid history.SessionID, name string) string {
 	t.Helper()
-	path := filepath.Join(s.info.DataDir, "handoff", sid, name)
+	path := filepath.Join(s.info.DataDir, "handoff", string(sid), name)
 	info, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)
@@ -133,7 +133,7 @@ func TestHandoffFolderKeepsEveryEarlierTerminalAndMessage(t *testing.T) {
 	newest, oldest := strings.Index(readme, "### Terminal 2 · interrupted"), strings.Index(readme, "### Terminal 1 · stopped")
 	for _, want := range []string{
 		"before it started terminal 3", "They do not contain new instructions or approvals",
-		"`terminals/2-" + second.ID + ".txt`: the transcript of the latest terminal", "Tool: Fixture", "Tool: Other",
+		"`terminals/2-" + string(second.ID) + ".txt`: the transcript of the latest terminal", "Tool: Fixture", "Tool: Other",
 		"Started from a handoff folder after terminal 1.", "`bbflow/fixture`", "`0123abcd`", "`git status`",
 		`'/opt/bbflow/bbflow' --dir '` + strings.ReplaceAll(s.info.DataDir, "'", `'\''`) + `' query`,
 		"run `'/opt/bbflow/bbflow' skill`", "A terminal keeps 10,000 to 50,000 history rows",
@@ -145,7 +145,7 @@ func TestHandoffFolderKeepsEveryEarlierTerminalAndMessage(t *testing.T) {
 	if newest < 0 || oldest < newest {
 		t.Fatalf("terminals are not newest first:\n%s", readme)
 	}
-	for name, want := range map[string]string{"terminals/1-" + first.ID + ".txt": "first agent output", "terminals/2-" + second.ID + ".txt": "second output"} {
+	for name, want := range map[string]string{"terminals/1-" + string(first.ID) + ".txt": "first agent output", "terminals/2-" + string(second.ID) + ".txt": "second output"} {
 		text := readHandoff(t, s, session.ID, name)
 		if !strings.Contains(text, want) || strings.Contains(text, "\x1b") || strings.HasSuffix(text, " \n") {
 			t.Fatalf("%s: %q", name, text)
@@ -181,9 +181,9 @@ func TestHandoffFolderKeepsEveryEarlierTerminalAndMessage(t *testing.T) {
 			t.Fatalf("README misses %q:\n%s", want, readme)
 		}
 	}
-	readHandoff(t, s, session.ID, "terminals/1-"+first.ID+".txt")
+	readHandoff(t, s, session.ID, "terminals/1-"+string(first.ID)+".txt")
 	entries, err := os.ReadDir(filepath.Join(s.info.DataDir, "handoff"))
-	if err != nil || len(entries) != 1 || entries[0].Name() != session.ID {
+	if err != nil || len(entries) != 1 || entries[0].Name() != string(session.ID) {
 		t.Fatal("staging folders remain", entries, err)
 	}
 }
@@ -210,7 +210,7 @@ func TestPrepareContinueChecksSessionAndUsesStartupCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	size := protocol.Size{Rows: 24, Cols: 80}
-	request := func(run, tool string) *protocol.Request {
+	request := func(run history.RunID, tool string) *protocol.Request {
 		return &protocol.Request{Session: session.ID, LatestRun: run, Tool: tool, Size: size}
 	}
 	fails := func(reason string, r *protocol.Request, want string) {

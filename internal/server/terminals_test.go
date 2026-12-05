@@ -75,7 +75,7 @@ func TestResumeShowsAnEarlierTerminalWhileTheLatestRuns(t *testing.T) {
 	}
 	foreign := recordRun(t, s, other.ID, map[string]any{"tool": "Other"}, "OTHER SESSION\r\n", "exited", true)
 
-	resume := func(run string) []protocol.Message {
+	resume := func(run history.RunID) []protocol.Message {
 		t.Helper()
 		conn, peer := attachmentPair(t)
 		done := make(chan struct{})
@@ -125,13 +125,13 @@ func TestResumeShowsAnEarlierTerminalWhileTheLatestRuns(t *testing.T) {
 	if views != 0 {
 		t.Fatalf("the earlier terminal view joined the live terminal: %d views", views)
 	}
-	for _, run := range []string{"", second.ID} {
+	for _, run := range []history.RunID{"", second.ID} {
 		latest := resume(run)
 		if latest[0].Type != "session" || !latest[0].Active {
 			t.Fatalf("run %q does not join the live terminal: %+v", run, latest)
 		}
 	}
-	for _, run := range []string{foreign.ID, "missing"} {
+	for _, run := range []history.RunID{foreign.ID, "missing"} {
 		rejected := resume(run)
 		if last := rejected[len(rejected)-1]; last.Type != "error" || last.Error != history.ErrRunNotFound.Error() || frameText(rejected) != "" {
 			t.Fatalf("run %q: %+v", run, rejected)

@@ -25,7 +25,7 @@ type rowsFixture struct {
 func newRowsFixture(t *testing.T, log bool) *rowsFixture {
 	t.Helper()
 	s, sid := composerServer(t)
-	s.sessions = map[string]*runningSession{}
+	s.sessions = map[history.SessionID]*runningSession{}
 	run, err := s.store.NewRun(sid)
 	if err != nil {
 		t.Fatal(err)
@@ -45,7 +45,7 @@ func newRowsFixture(t *testing.T, log bool) *rowsFixture {
 	return f
 }
 
-func (f *rowsFixture) publish(kind, data string) {
+func (f *rowsFixture) publish(kind history.EventKind, data string) {
 	f.t.Helper()
 	recorded, err := f.s.store.Append(f.r.id, f.run.ID, kind, []byte(data), "")
 	if err != nil {
@@ -261,7 +261,7 @@ func TestFillRowLogsReplaysEndedTerminals(t *testing.T) {
 func TestRowLogRepairsAFailedWriteAtTheEnd(t *testing.T) {
 	f := newRowsFixture(t, true)
 	writes, fail := 0, true
-	f.r.logRows = func(run string, first, seq int64, update history.RowUpdate) error {
+	f.r.logRows = func(run history.RunID, first, seq int64, update history.RowUpdate) error {
 		writes++
 		if fail && len(update.Rows) > 0 {
 			fail = false

@@ -25,7 +25,10 @@ func TestStorageCLIPrintsReportAndRedactsNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, event := range []struct{ kind, data string }{{"start", `{"tool":"Codex"}`}, {"output", "SECRET-OUTPUT-BYTES"}, {"input", "k"}} {
+	for _, event := range []struct {
+		kind history.EventKind
+		data string
+	}{{"start", `{"tool":"Codex"}`}, {"output", "SECRET-OUTPUT-BYTES"}, {"input", "k"}} {
 		if _, err = store.Append(session.ID, run.ID, event.kind, []byte(event.data), ""); err != nil {
 			t.Fatal(err)
 		}
@@ -37,7 +40,7 @@ func TestStorageCLIPrintsReportAndRedactsNames(t *testing.T) {
 		t.Fatalf("storage: %v\n%s", err, text)
 	}
 	for _, want := range []string{"# bbflow storage report", "## Used space by column", "## Top 10 sessions",
-		"| `" + session.ID[:8] + "` | Secret \\| plan", "Private Orbit", "Codex", "## Growth by day (UTC)", "## Method"} {
+		"| `" + string(session.ID[:8]) + "` | Secret \\| plan", "Private Orbit", "Codex", "## Growth by day (UTC)", "## Method"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("report has no %q:\n%s", want, text)
 		}
@@ -49,7 +52,7 @@ func TestStorageCLIPrintsReportAndRedactsNames(t *testing.T) {
 	output, err = testCommand("storage", "--redact").Output()
 	text = string(output)
 	if err != nil || strings.Contains(text, "Secret") || strings.Contains(text, "Private Orbit") ||
-		!strings.Contains(text, "session "+session.ID[:8]) || !strings.Contains(text, "project "+project.ID[:8]) {
+		!strings.Contains(text, "session "+string(session.ID[:8])) || !strings.Contains(text, "project "+string(project.ID[:8])) {
 		t.Fatalf("redacted report: %v\n%s", err, text)
 	}
 	if output, err = testCommand("storage", "extra").CombinedOutput(); err == nil {

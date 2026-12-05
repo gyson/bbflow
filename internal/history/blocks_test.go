@@ -17,13 +17,13 @@ import (
 // events, the status events, and the saved screen. The output has escape sequences and
 // characters that two chunks share, and its text comes from the parser, as at record
 // time. It returns the ended run.
-func recordedRun(t *testing.T, s *Store, sid string, chunks int) *Run {
+func recordedRun(t *testing.T, s *Store, sid SessionID, chunks int) *Run {
 	t.Helper()
 	run, err := s.NewRun(sid)
 	if err != nil {
 		t.Fatal(err)
 	}
-	add := func(kind string, data []byte, text string, quiet bool) {
+	add := func(kind EventKind, data []byte, text string, quiet bool) {
 		t.Helper()
 		if _, err := s.append(sid, run.ID, kind, data, text, quiet); err != nil {
 			t.Fatal(err)
@@ -70,7 +70,7 @@ type recordingRow struct {
 }
 
 // terminalEventRows reads terminal_events of a run through bbflow query, in parts.
-func terminalEventRows(t *testing.T, s *Store, run string) []recordingRow {
+func terminalEventRows(t *testing.T, s *Store, run RunID) []recordingRow {
 	t.Helper()
 	var rows []recordingRow
 	var after int64
@@ -90,7 +90,7 @@ func terminalEventRows(t *testing.T, s *Store, run string) []recordingRow {
 }
 
 // recordingRows reads the recording events of a run that are rows.
-func recordingRows(t *testing.T, s *Store, run string) []recordingRow {
+func recordingRows(t *testing.T, s *Store, run RunID) []recordingRow {
 	t.Helper()
 	rows, err := s.db.Query("SELECT seq,kind,created,quiet,data,text FROM events WHERE run_id=? AND kind IN "+recordingKinds.sql()+" ORDER BY seq", run)
 	if err != nil {
@@ -414,7 +414,7 @@ func TestTerminalEventsBounds(t *testing.T) {
 	a, b := rows[40].Seq, rows[200].Seq
 	seqs := func(where string) []int64 {
 		t.Helper()
-		result, err := s.Query(context.Background(), "SELECT seq FROM terminal_events('"+run.ID+"') "+where)
+		result, err := s.Query(context.Background(), "SELECT seq FROM terminal_events('"+string(run.ID)+"') "+where)
 		if err != nil {
 			t.Fatal(where, err)
 		}
@@ -565,7 +565,7 @@ func TestCompactEndedSkipsLiveSessionsAndContinues(t *testing.T) {
 	first, second := create(t, s), create(t, s)
 	recordedRun(t, s, first.ID, 30)
 	ended := recordedRun(t, s, second.ID, 30)
-	live := func(id string) bool { return id == second.ID }
+	live := func(id SessionID) bool { return id == second.ID }
 	if _, runs, err := s.CompactEnded(context.Background(), live); err != nil || runs != 1 {
 		t.Fatal("wrong pass with a live session", runs, err)
 	}
@@ -602,7 +602,7 @@ func TestTerminalEventsWithALargeRow(t *testing.T) {
 	if _, err = s.CompactRun(context.Background(), *run); err != nil {
 		t.Fatal(err)
 	}
-	result, err := s.Query(context.Background(), "SELECT count(*), max(seq) FROM terminal_events('"+run.ID+"')")
+	result, err := s.Query(context.Background(), "SELECT count(*), max(seq) FROM terminal_events('"+string(run.ID)+"')")
 	if err != nil || result.Rows[0][0] != int64(len(recordingRows(t, s, run.ID))+int(mustCount(t, s, run.ID))) {
 		t.Fatal(result, err)
 	}
@@ -615,7 +615,7 @@ func TestTerminalEventsWithALargeRow(t *testing.T) {
 }
 
 // mustCount counts the events in the blocks of a run.
-func mustCount(t *testing.T, s *Store, run string) int64 {
+func mustCount(t *testing.T, s *Store, run RunID) int64 {
 	t.Helper()
 	var n int64
 	if err := s.db.QueryRow("SELECT coalesce(sum(events),0) FROM terminal_blocks WHERE run_id=?", run).Scan(&n); err != nil {

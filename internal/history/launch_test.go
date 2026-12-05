@@ -301,7 +301,7 @@ func TestRunsListEachTerminalOfASessionInOrder(t *testing.T) {
 	if runs, err := store.Runs(session.ID); err != nil || len(runs) != 0 {
 		t.Fatal(runs, err)
 	}
-	var ids []string
+	var ids []RunID
 	var last int64
 	for i := range 3 {
 		run, err := store.NewRun(session.ID)
@@ -353,14 +353,14 @@ func TestRunStartsAndSessionRunStayInOneSession(t *testing.T) {
 	if runs, err := store.RunStarts(session.ID); err != nil || len(runs) != 0 {
 		t.Fatal(runs, err)
 	}
-	record := func(sid string, events ...string) Run {
+	record := func(sid SessionID, events ...string) Run {
 		t.Helper()
 		run, err := store.NewRun(sid)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, data := range events {
-			kind := "output"
+			kind := EventKind("output")
 			if strings.HasPrefix(data, "{") {
 				kind = "start"
 			}
@@ -379,7 +379,8 @@ func TestRunStartsAndSessionRunStayInOneSession(t *testing.T) {
 		t.Fatal(runs, err)
 	}
 	for i, want := range []struct {
-		id, start string
+		id    RunID
+		start string
 	}{{first.ID, `{}`}, {second.ID, `{"tool":"Agent"}`}, {third.ID, ""}} {
 		if runs[i].ID != want.id || runs[i].SessionID != session.ID || string(runs[i].Start) != want.start {
 			t.Fatalf("run %d: %+v", i, runs[i])
@@ -388,7 +389,7 @@ func TestRunStartsAndSessionRunStayInOneSession(t *testing.T) {
 	if run, err := store.SessionRun(session.ID, second.ID); err != nil || run.ID != second.ID {
 		t.Fatal(run, err)
 	}
-	for _, id := range []string{foreign.ID, "missing", ""} {
+	for _, id := range []RunID{foreign.ID, "missing", ""} {
 		if _, err := store.SessionRun(session.ID, id); !errors.Is(err, ErrRunNotFound) {
 			t.Fatalf("run %q: %v", id, err)
 		}

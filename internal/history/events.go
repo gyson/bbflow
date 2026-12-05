@@ -1,16 +1,16 @@
 package history
 
-func (s *Store) Append(sid, rid, kind string, data []byte, text string) (Event, error) {
+func (s *Store) Append(sid SessionID, rid RunID, kind EventKind, data []byte, text string) (Event, error) {
 	return s.append(sid, rid, kind, data, text, false)
 }
 
 // AppendQuiet records an event that is not session activity, such as a focus report of a
 // view. The order of the session list skips it.
-func (s *Store) AppendQuiet(sid, rid, kind string, data []byte, text string) (Event, error) {
+func (s *Store) AppendQuiet(sid SessionID, rid RunID, kind EventKind, data []byte, text string) (Event, error) {
 	return s.append(sid, rid, kind, data, text, true)
 }
 
-func (s *Store) append(sid, rid, kind string, data []byte, text string, quiet bool) (Event, error) {
+func (s *Store) append(sid SessionID, rid RunID, kind EventKind, data []byte, text string, quiet bool) (Event, error) {
 	if data == nil {
 		data = []byte{}
 	}
@@ -38,7 +38,7 @@ func (s *Store) MarkQuiet(seq int64) error {
 }
 
 // lastRunEventData returns the data of the latest event of one kind in one run.
-func (s *Store) lastRunEventData(session, run, kind string) ([]byte, error) {
+func (s *Store) lastRunEventData(session SessionID, run RunID, kind EventKind) ([]byte, error) {
 	rows, err := s.db.Query("SELECT data FROM events WHERE session_id=? AND run_id=? AND kind=? ORDER BY seq DESC LIMIT 1", session, run, kind)
 	if err != nil {
 		return nil, err

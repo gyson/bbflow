@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"log"
+
+	"bbflow/internal/history"
 )
 
 // compactTerminals compacts the ended terminals in the background: each terminal after
@@ -24,7 +26,7 @@ func (s *Server) compactTerminals(ctx context.Context) {
 // of the database file to the system. A terminal that is still in the sessions can set
 // quiet flags and save its screen, so its runs wait. Its end asks for the next pass.
 func (s *Server) compactPass(ctx context.Context) {
-	live := func(id string) bool { return s.running(id) != nil }
+	live := func(id history.SessionID) bool { return s.running(id) != nil }
 	if _, _, err := s.store.CompactEnded(ctx, live); err != nil {
 		if ctx.Err() != nil {
 			return

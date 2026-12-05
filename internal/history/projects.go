@@ -9,10 +9,10 @@ import (
 )
 
 type Project struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Workspace string `json:"workspace"`
-	Created   string `json:"created"`
+	ID        ProjectID `json:"id"`
+	Name      string    `json:"name"`
+	Workspace string    `json:"workspace"`
+	Created   string    `json:"created"`
 }
 
 func validName(name string) (string, error) {
@@ -41,7 +41,7 @@ func (s *Store) Projects() ([]Project, error) {
 	return result, rows.Err()
 }
 
-func (s *Store) Project(id string) (Project, error) {
+func (s *Store) Project(id ProjectID) (Project, error) {
 	var p Project
 	err := s.db.QueryRow("SELECT id,name,workspace,created FROM projects WHERE id=?", id).Scan(&p.ID, &p.Name, &p.Workspace, &p.Created)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -55,7 +55,7 @@ func (s *Store) CreateProject(name, workspace string) (Project, error) {
 	if err != nil {
 		return Project{}, err
 	}
-	p := Project{ID: ID(), Name: name, Workspace: workspace, Created: Now()}
+	p := Project{ID: ProjectID(ID()), Name: name, Workspace: workspace, Created: Now()}
 	_, err = s.db.Exec("INSERT INTO projects(id,name,workspace,created) VALUES(?,?,?,?)", p.ID, p.Name, p.Workspace, p.Created)
 	return p, err
 }
@@ -71,7 +71,7 @@ func changedRow(result sql.Result, err error) error {
 	return err
 }
 
-func (s *Store) RenameProject(id, name string) error {
+func (s *Store) RenameProject(id ProjectID, name string) error {
 	name, err := validName(name)
 	if err != nil {
 		return err
@@ -80,13 +80,13 @@ func (s *Store) RenameProject(id, name string) error {
 }
 
 // Foreign keys detach sessions without deleting their history or workspace paths.
-func (s *Store) RemoveProject(id string) error {
+func (s *Store) RemoveProject(id ProjectID) error {
 	return changedRow(s.db.Exec("DELETE FROM projects WHERE id=?", id))
 }
 
 // RenameSession sets the user title. An empty title removes it, and the session shows
 // its derived title again.
-func (s *Store) RenameSession(id, title string) error {
+func (s *Store) RenameSession(id SessionID, title string) error {
 	var err error
 	if strings.TrimSpace(title) == "" {
 		title = ""

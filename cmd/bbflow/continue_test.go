@@ -112,7 +112,7 @@ func TestContinueWorktreeSessionInNewTerminal(t *testing.T) {
 	if !later.Available || later.Prompt != handoff.Prompt || later.Folder != handoff.Folder {
 		t.Fatal("handoff prompt is not available later", later)
 	}
-	transcript, err := os.ReadFile(filepath.Join(handoff.Folder, "terminals", "1-"+firstRun.ID+".txt"))
+	transcript, err := os.ReadFile(filepath.Join(handoff.Folder, "terminals", "1-"+string(firstRun.ID)+".txt"))
 	if err != nil || !strings.Contains(string(transcript), "START_run") {
 		t.Fatal(string(transcript), err)
 	}
@@ -158,7 +158,7 @@ func TestContinueWorktreeSessionInNewTerminal(t *testing.T) {
 	if two < 0 || one < two || !strings.Contains(text, "Started from a handoff folder after terminal 1.") || !strings.Contains(text, "Tool: Fixture") {
 		t.Fatal(text)
 	}
-	transcript, err = os.ReadFile(filepath.Join(handoff.Folder, "terminals", "2-"+secondRun.ID+".txt"))
+	transcript, err = os.ReadFile(filepath.Join(handoff.Folder, "terminals", "2-"+string(secondRun.ID)+".txt"))
 	if err != nil || !strings.Contains(string(transcript), "START_run") {
 		t.Fatal(string(transcript), err)
 	}
@@ -173,8 +173,8 @@ func TestContinueWorktreeSessionInNewTerminal(t *testing.T) {
 	var query history.QueryResult
 	rpc(protocol.Request{Operation: "query", SQL: fmt.Sprintf("SELECT run_id,CAST(data AS TEXT) FROM %s WHERE kind='input' ORDER BY seq", recording(session.ID))}, &query)
 	if len(query.Rows) != 4 ||
-		query.Rows[0][0] != firstRun.ID || query.Rows[1][0] != firstRun.ID ||
-		query.Rows[2][0] != secondRun.ID || query.Rows[3][0] != secondRun.ID ||
+		query.Rows[0][0] != string(firstRun.ID) || query.Rows[1][0] != string(firstRun.ID) ||
+		query.Rows[2][0] != string(secondRun.ID) || query.Rows[3][0] != string(secondRun.ID) ||
 		query.Rows[0][1] != query.Rows[2][1] ||
 		!strings.Contains(query.Rows[1][1].(string), "echo first request") ||
 		!strings.Contains(query.Rows[3][1].(string), "IN_%s") {

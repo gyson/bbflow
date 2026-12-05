@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"bbflow/internal/client"
+	"bbflow/internal/guard"
 	"bbflow/internal/install"
 	"bbflow/internal/protocol"
 	"bbflow/internal/server"
@@ -332,10 +333,11 @@ func (r releases) Update(ctx context.Context, offer protocol.Update, instance st
 		return nil, err
 	}
 	ended := make(chan error, 1)
-	go func() {
+	// This goroutine runs in the server process.
+	guard.Go("updater exit", func() {
 		err := cmd.Wait()
 		ended <- fmt.Errorf("bbflow %s is installed, but the server restart failed (%v); see %s", release, err, logFile.Name())
-	}()
+	})
 	return ended, nil
 }
 

@@ -9,7 +9,7 @@ import (
 // connSource reads one run of a read connection, for bbflow query and search.
 type connSource struct {
 	conn *sqlite3.Conn
-	run  string
+	run  RunID
 }
 
 // rows reads the data of a row only when it fits the value limit of the connection. A
@@ -24,7 +24,7 @@ func (s connSource) rows(kinds kindSet, after, through int64) ([]recorded, error
 	defer stmt.Close()
 	var result []recorded
 	for stmt.Step() {
-		e := recorded{Seq: stmt.ColumnInt64(0), Kind: stmt.ColumnText(1), Created: stmt.ColumnText(2),
+		e := recorded{Seq: stmt.ColumnInt64(0), Kind: EventKind(stmt.ColumnText(1)), Created: stmt.ColumnText(2),
 			Quiet: stmt.ColumnBool(3), Data: stmt.ColumnBlob(4, []byte{}), Text: stmt.ColumnText(5)}
 		e.tooLarge = stmt.ColumnType(4) == sqlite3.NULL
 		result = append(result, e)
@@ -53,7 +53,7 @@ func (s connSource) find(query string, args ...any) (*storedBlock, error) {
 
 // eventCreated returns the time of an event of a run, from its row or from its block. It
 // returns an empty string for an event that the archive does not have.
-func eventCreated(conn *sqlite3.Conn, run string, seq int64) (string, error) {
+func eventCreated(conn *sqlite3.Conn, run RunID, seq int64) (string, error) {
 	stmt, err := searchStatement(conn, "SELECT created FROM events WHERE seq=?", seq)
 	if err != nil {
 		return "", err
@@ -110,7 +110,7 @@ const (
 // of its blocks and its rows. The text of an output event in a block is derived again
 // from the bytes of the run.
 func registerTerminalEvents(conn *sqlite3.Conn) error {
-	return sqlite3.CreateModule(conn, "terminal_events", nil,
+	return conn.CreateModule("terminal_events", nil,
 		func(db *sqlite3.Conn, _, _, _ string, _ ...string) (terminalEvents, error) {
 			err := db.DeclareVTab(`CREATE TABLE x(seq INTEGER, kind TEXT, created TEXT, quiet INTEGER, data BLOB, text TEXT, run_id HIDDEN)`)
 			if err == nil {
@@ -177,7 +177,7 @@ type eventCursor struct {
 }
 
 func (c *eventCursor) Filter(idxNum int, _ string, arg ...sqlite3.Value) error {
-	c.src = connSource{c.conn, arg[0].Text()}
+	c.src = connSource{c.conn, RunID(arg[0].Text())} //nolint:nilaway // BestIndex requires the run_id argument.
 	c.from, c.through = 0, math.MaxInt64
 	// A bound only skips events, and SQLite checks each constraint again. A value that
 	// is not a number, such as text, leaves the range open, because SQLite compares
@@ -191,6 +191,7 @@ func (c *eventCursor) Filter(idxNum int, _ string, arg ...sqlite3.Value) error {
 			return float64(v.Int64()), true
 		case sqlite3.FLOAT:
 			return v.Float(), true
+		case sqlite3.TEXT, sqlite3.BLOB, sqlite3.NULL:
 		}
 		return 0, false
 	}
@@ -259,7 +260,7 @@ func (c *eventCursor) advance(after int64) error {
 		e := c.page[c.at]
 		after = e.Seq
 		c.derived = e.Text
-		if c.text != nil && e.Kind == "output" {
+		if c.text != nil && e.Kind == EventOutput {
 			text := c.text.Push(e.Data)
 			if e.inBlock {
 				c.derived = text
@@ -284,7 +285,7 @@ func (c *eventCursor) Column(ctx sqlite3.Context, n int) error {
 	case eventsSeq:
 		ctx.ResultInt64(e.Seq)
 	case eventsKind:
-		ctx.ResultText(e.Kind)
+		ctx.ResultText(string(e.Kind))
 	case eventsCreated:
 		ctx.ResultText(e.Created)
 	case eventsQuiet:
@@ -298,7 +299,7 @@ func (c *eventCursor) Column(ctx sqlite3.Context, n int) error {
 	case eventsText:
 		ctx.ResultText(c.derived)
 	case eventsRun:
-		ctx.ResultText(c.src.run)
+		ctx.ResultText(string(c.src.run))
 	}
 	return nil
 }

@@ -47,7 +47,7 @@ func TestStartPassesTheFirstMessageInTheStartupCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	file := filepath.Join(s.info.DataDir, firstMessageDirectory, draft.ID+".txt")
+	file := filepath.Join(s.info.DataDir, firstMessageDirectory, string(draft.ID)+".txt")
 	if want := program + ` -- "$(cat '` + file + `')"`; run.Command != want {
 		t.Fatalf("startup command %q, want %q", run.Command, want)
 	}
@@ -300,7 +300,7 @@ func TestStartKeepsTheNewestDraftOfAView(t *testing.T) {
 		t.Fatal(err)
 	}
 	standInClaude(t, s)
-	save := func(sid string, draft protocol.Draft) protocol.Draft {
+	save := func(sid history.SessionID, draft protocol.Draft) protocol.Draft {
 		t.Helper()
 		draft.Attachments = []int64{}
 		state, err := s.composer(sid, &draft)
@@ -324,7 +324,7 @@ func TestStartKeepsTheNewestDraftOfAView(t *testing.T) {
 		save(draft.ID, protocol.Draft{Revision: message.Revision, Text: "Draft of the second view"})
 		return session, run
 	}
-	latest := func(sid string) protocol.Draft {
+	latest := func(sid history.SessionID) protocol.Draft {
 		t.Helper()
 		state, err := s.composer(sid, nil)
 		if err != nil {

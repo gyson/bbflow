@@ -19,7 +19,7 @@ rules. A "Limits" sub-section gives the limits of one feature.
 | [Web client](#web-client) | Each feature of the web UI. See the second table. |
 | [Terminal runtime](#terminal-runtime) | Launch, recording, signals, exit, and scrollback of a terminal. |
 | [Session views](#session-views) | Shared views, the size owner, frames, and the order of the session list. |
-| [Concurrency and recovery](#concurrency-and-recovery) | Shared workspaces, SQLite access, and recovery after a crash. |
+| [Concurrency and recovery](#concurrency-and-recovery) | Shared workspaces, SQLite access, panics, and recovery after a crash. |
 | [History and storage](#history-and-storage) | The archive, the row log, compacted terminals, database upgrades, read-only SQL, the storage report, and data handling. |
 | [Limitations](#limitations) | The limits that apply to bbflow as a whole. |
 | [Validation](#validation) | The checks of each feature, in the order of the feature sections. |
@@ -85,6 +85,14 @@ executable embeds the web UI, so the deployed binary needs no other files.
   for its question. Synthetic test agents also use it.
 - SQLite through the pure Go `github.com/ncruces/go-sqlite3` driver. No CGO in
   deployment builds.
+- Each ID and each state has a named Go type. `internal/history/types.go` defines
+  `SessionID`, `RunID`, `ProjectID`, `RunStatus`, `PreparationState`, `WorktreeState`,
+  and `EventKind`. `internal/protocol` defines `SessionStatus` and `UpdateState`.
+- The compiler rejects one of these types in the place of another. Their values in
+  SQLite and in JSON are plain strings.
+- These values are plain Go strings: a tool ID, a group key of a session list, the
+  `status` of a message, and the IDs in the storage report. The `status` of a message
+  is a session status in some messages and a run status in others.
 
 ### Frontend build
 
@@ -118,6 +126,8 @@ executable embeds the web UI, so the deployed binary needs no other files.
   such as `CLAUDECODE`, `CODEX_THREAD_ID`, and `BBFLOW_DIR`, so that the demo sessions
   do not inherit them. It keeps the other variables. It restarts only an instance that
   it seeded. Releases do not include it.
+- The lint tools of `make check` have fixed versions in `tools/go.mod`, a module of its
+  own. Thus `go.mod` and the license notices do not include them.
 - [DEVELOPMENT.md](DEVELOPMENT.md) gives the build, check, and release commands.
 
 ### Storage and history package
@@ -4772,8 +4782,10 @@ Normal exit drains output, stops the launched process group and foreground shell
 records final state, and sends the exit status to connected views. Signal exits use 128
 plus the signal number. Explicit session stop and server shutdown send SIGHUP and
 escalate to SIGKILL after two seconds. Capture failures stop the process and report an
-error. Server shutdown allows five seconds for view completion before closing stalled
-connections.
+error. After a capture failure, the server reads the rest of the output without a
+record. On macOS, a process that ends with unread output in its PTY waits for a reader,
+so the terminal would not end. Server shutdown allows five seconds for view completion
+before closing stalled connections.
 
 Closing a view or losing its connection leaves work and capture running. Server
 stop/restart cancels every run, including sessions without viewers, and waits for
@@ -5094,8 +5106,9 @@ time, status, archive flag, view count, and a context flag.
 ## Concurrency and recovery
 
 Sessions can share a workspace, and bbflow uses no workspace locks. One server owns
-each data directory. After a crash, the next start marks the open runs as interrupted.
-It never replays input and never stops a process from a stored PID.
+each data directory. A panic in the work of one terminal or one job ends only that
+work. After a crash, the next start marks the open runs as interrupted. It never
+replays input and never stops a process from a stored PID.
 
 ### Shared workspaces
 
@@ -5115,6 +5128,48 @@ different ports.
 
 Each status change of a run saves its `runs` row and appends its `run` event in one
 transaction. Thus a reader never sees an ended run without the event of its end.
+
+### Panics
+
+A panic in one goroutine of a Go process ends the process. The server owns the process
+of each live terminal, so the end of the server stops all of them. Thus the server
+contains a panic in the place where it occurs:
+
+| Place of the panic | Result |
+| --- | --- |
+| A call on a shared connection | The call gets an error. The connection and its other calls continue. |
+| An operation on a connection of its own | The connection closes. |
+| The emulator | The view starts again blank. See [Emulator panic](#emulator-panic). |
+| The capture or the control of a session terminal | The terminal ends. Its process groups get SIGKILL, and its run gets the status `failed`. |
+| A step at the end of a session terminal, such as the saved screen or the row log | The terminal leaves the live sessions. Its views get the exit message with an error. |
+| A side terminal | The side terminal ends. |
+| The reader of a view | The view closes. |
+| A background job | The job ends. |
+
+The background jobs are the release check, the replay of row logs, the compaction of
+ended terminals, a title request, and an update.
+
+- The server writes the task, the panic, and its stack to `server.log`.
+- The error for a view or for a run names the task and `server.log`. It does not show
+  the cause.
+- `internal/guard` has the functions for this: `Run` calls a function, and `Go` starts
+  a goroutine. Each goroutine that bbflow starts in the server process uses `guard.Go`.
+- `make check` rejects a `go` statement in `internal/server` and `internal/runtime`.
+- Code that holds a mutex while it calls the emulator, the store, or Git unlocks the
+  mutex in a deferred call. Thus the mutex is free after a panic.
+
+#### Limits of panic containment
+
+- Containment does not repair data. The data of the goroutine stays as the panic left
+  it.
+- A background job that ends after a panic does not start again before the next server
+  start. This applies to the release check, the replay of row logs, and the compaction.
+- Go cannot recover each failure. A concurrent write to a map, a stack overflow, and
+  memory exhaustion still end the server.
+- A section that only reads or writes fields under a mutex unlocks without a deferred
+  call.
+- The CLI commands and the menu process do not contain panics. A panic there ends only
+  that process.
 
 ### Crash recovery
 
@@ -5682,6 +5737,21 @@ checked with direct terminal input, message submission, automatic reconnect afte
 pausing the server, and stopped-session reload. The browser reported no
 errors. The temporary server and shell exited after validation.
 
+- `make check` passes with `go vet`, staticcheck, exhaustive, and nilaway on the Go
+  code. `make race` passes. A switch on `RunStatus` without two of its values failed
+  the exhaustive check in a manual run.
+- Fixtures of `internal/guard` check that `Run` returns a panic as an error, writes the
+  panic and its stack to the log, and runs the deferred calls. They also check that a
+  panic in a goroutine of `Go` does not end the process.
+- A runtime fixture panics in `publish` for a real shell, once in the reader of the PTY
+  and once in the control loop. Each time the run gets the status `failed` with the
+  internal error, and the process of the shell ends.
+- Before the server read the rest of the output after a capture failure, that fixture
+  did not end in about 1 of 150 runs under load. The shell had its prompt in the PTY.
+  With the read, 600 runs under load passed with the race detector.
+- A server fixture panics in the write of a quiet flag of a real terminal. The view
+  gets the exit message with the internal error and the status `failed`. The session
+  leaves the live sessions, and the session list still answers.
 - Go integration tests use temporary instances, real server processes, synthetic shell
   commands, and WebSocket views. They cover raw bytes, arguments, resize, Ctrl+C, exit
   status, closed views, and background capture. They also cover reconnect to the same

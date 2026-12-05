@@ -286,7 +286,7 @@ func (d *demo) sessions(port int) {
 	// pinned sessions are in their own group. Archived has no pinned group.
 	groups := []string{history.PinnedGroup, ""}
 	for _, project := range call[[]history.Project](d.target, protocol.Request{Operation: "project-list"}) {
-		groups = append(groups, project.ID)
+		groups = append(groups, string(project.ID))
 	}
 	var sessions []protocol.SessionInfo
 	for _, archived := range []bool{false, true} {
@@ -303,11 +303,11 @@ func (d *demo) sessions(port int) {
 		if session.Context {
 			continue
 		}
-		state := session.Status
+		state := string(session.Status)
 		if session.Archived {
 			state = "archived"
 		}
-		fmt.Printf("  %-9s%-36s%s/sessions/%s\n", state, cmp.Or(session.Title, session.AutoTitle), address, url.PathEscape(session.ID))
+		fmt.Printf("  %-9s%-36s%s/sessions/%s\n", state, cmp.Or(session.Title, session.AutoTitle), address, url.PathEscape(string(session.ID)))
 	}
 }
 

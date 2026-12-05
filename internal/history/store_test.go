@@ -29,7 +29,7 @@ func create(t *testing.T, s *Store) Session {
 	return item
 }
 
-func appendText(t *testing.T, s *Store, sid, text string) Event {
+func appendText(t *testing.T, s *Store, sid SessionID, text string) Event {
 	t.Helper()
 	e, err := s.Append(sid, "fixture", "output", []byte(text), text)
 	if err != nil {
@@ -77,7 +77,7 @@ func TestSQLiteReopenPreservesSessionRunAndEvidence(t *testing.T) {
 	output := []byte("\x1b[32msaved café\x1b[0m\r\n")
 	parser := &Text{}
 	for _, item := range []struct {
-		kind string
+		kind EventKind
 		raw  []byte
 		text string
 	}{
@@ -121,7 +121,7 @@ func TestSQLiteReopenPreservesSessionRunAndEvidence(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(after, before) {
 		t.Fatalf("lost recorded evidence: %+v %v", after, err)
 	}
-	matches, err := reopened.Query(context.Background(), "SELECT seq FROM events WHERE session_id='"+session.ID+"' AND text LIKE '%saved café%'")
+	matches, err := reopened.Query(context.Background(), "SELECT seq FROM events WHERE session_id='"+string(session.ID)+"' AND text LIKE '%saved café%'")
 	if err != nil || len(matches.Rows) != 1 || matches.Rows[0][0] != before[2].Seq {
 		t.Fatalf("lost search evidence: %+v %v", matches, err)
 	}
@@ -129,8 +129,8 @@ func TestSQLiteReopenPreservesSessionRunAndEvidence(t *testing.T) {
 
 func TestStartupMarksUnfinishedRunsWithoutRepeatingNotices(t *testing.T) {
 	s := testStore(t)
-	for _, status := range []string{"starting", "running", "exited"} {
-		t.Run(status, func(t *testing.T) {
+	for _, status := range []RunStatus{"starting", "running", "exited"} {
+		t.Run(string(status), func(t *testing.T) {
 			item := create(t, s)
 			run, err := s.NewRun(item.ID)
 			if err != nil {
@@ -211,15 +211,15 @@ func TestConcurrentFirstOpen(t *testing.T) {
 }
 
 // Read evidence through the same SQL path used by the CLI.
-func recordedEvents(t *testing.T, store *Store, id string) ([]Event, error) {
+func recordedEvents(t *testing.T, store *Store, id SessionID) ([]Event, error) {
 	t.Helper()
-	result, err := store.Query(context.Background(), "SELECT "+eventColumns+" FROM events WHERE session_id='"+id+"' ORDER BY seq")
+	result, err := store.Query(context.Background(), "SELECT "+eventColumns+" FROM events WHERE session_id='"+string(id)+"' ORDER BY seq")
 	if err != nil {
 		return nil, err
 	}
 	events := make([]Event, 0, len(result.Rows))
 	for _, row := range result.Rows {
-		events = append(events, Event{Seq: row[0].(int64), SessionID: row[1].(string), RunID: row[2].(string), Kind: row[3].(string), Data: row[4].([]byte), Text: row[5].(string), Created: row[6].(string)})
+		events = append(events, Event{Seq: row[0].(int64), SessionID: SessionID(row[1].(string)), RunID: RunID(row[2].(string)), Kind: EventKind(row[3].(string)), Data: row[4].([]byte), Text: row[5].(string), Created: row[6].(string)})
 	}
 	return events, nil
 }

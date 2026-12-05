@@ -38,7 +38,7 @@ func git(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd.WaitDelay = 2 * time.Second
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(string(out)))
+		return "", fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(string(out))) //nolint:nilaway // Each caller gives a Git command.
 	}
 	return strings.TrimSpace(string(out)), nil
 }
@@ -297,7 +297,7 @@ func baseNotice(problem string, w *history.Worktree) string {
 	return fmt.Sprintf("%s The worktree uses the local commit %.12s.", problem, w.Commit)
 }
 
-func (s *Server) createWorktree(ctx context.Context, id, source, base, branch string) (string, history.Worktree, error) {
+func (s *Server) createWorktree(ctx context.Context, id history.SessionID, source, base, branch string) (string, history.Worktree, error) {
 	var w history.Worktree
 	repo := inspectRepository(ctx, source)
 	if !repo.Available {
@@ -345,20 +345,20 @@ func (s *Server) createWorktree(ctx context.Context, id, source, base, branch st
 	if canonical != parent {
 		return "", w, errors.New("managed worktree directory must not be a symlink")
 	}
-	w = history.Worktree{Path: filepath.Join(parent, name), Repository: repo.Root, Base: base, Commit: commit, Branch: branch, State: "creating"}
+	w = history.Worktree{Path: filepath.Join(parent, name), Repository: repo.Root, Base: base, Commit: commit, Branch: branch, State: history.WorktreeCreating}
 	if err = s.store.SaveWorktree(id, w); err != nil {
 		return "", w, err
 	}
 	_, err = git(ctx, repo.Root, "worktree", "add", "-b", branch, "--", w.Path, commit)
 	if err != nil {
 		if _, statErr := os.Lstat(w.Path); os.IsNotExist(statErr) {
-			w.State = "removed"
+			w.State = history.WorktreeRemoved
 		} else {
-			w.State = "failed"
+			w.State = history.WorktreeFailed
 		}
 		return "", w, errors.Join(err, s.store.SaveWorktree(id, w))
 	}
-	w.State = "ready"
+	w.State = history.WorktreeReady
 	if err = s.store.SaveWorktree(id, w); err != nil {
 		return "", w, err
 	}
@@ -376,7 +376,7 @@ func (s *Server) createWorktree(ctx context.Context, id, source, base, branch st
 	return cwd, w, nil
 }
 
-func (s *Server) removeWorktree(ctx context.Context, id string) error {
+func (s *Server) removeWorktree(ctx context.Context, id history.SessionID) error {
 	s.launchMu.Lock()
 	defer s.launchMu.Unlock()
 	session, err := s.store.Session(id)
@@ -384,7 +384,7 @@ func (s *Server) removeWorktree(ctx context.Context, id string) error {
 		return err
 	}
 	w := session.Worktree
-	if w == nil || w.State == "removed" {
+	if w == nil || w.State == history.WorktreeRemoved {
 		return errors.New("no managed worktree to remove")
 	}
 	dataDir, err := agent.Canonical(s.info.DataDir)
@@ -396,7 +396,7 @@ func (s *Server) removeWorktree(ctx context.Context, id string) error {
 	}
 	// Include sessions opened manually in this checkout or any of its subfolders.
 	s.mu.Lock()
-	ids := make([]string, 0, len(s.sessions)+len(s.sides))
+	ids := make([]history.SessionID, 0, len(s.sessions)+len(s.sides))
 	for sid := range s.sessions {
 		ids = append(ids, sid)
 	}
@@ -455,6 +455,6 @@ func (s *Server) removeWorktree(ctx context.Context, id string) error {
 	if _, err = git(ctx, w.Repository, "worktree", "remove", "--", w.Path); err != nil {
 		return err
 	}
-	w.State = "removed"
+	w.State = history.WorktreeRemoved
 	return s.store.SaveWorktree(id, *w)
 }

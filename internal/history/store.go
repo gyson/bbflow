@@ -37,11 +37,11 @@ var ErrRunNotFound = errors.New("terminal not found in this session")
 type Session struct {
 	Archived    bool         `json:"archived"`
 	Pinned      bool         `json:"pinned"`
-	ProjectID   string       `json:"projectId"`
-	ParentID    string       `json:"parentId"`
-	ForkSource  string       `json:"forkSource"`
+	ProjectID   ProjectID    `json:"projectId"`
+	ParentID    SessionID    `json:"parentId"`
+	ForkSource  SessionID    `json:"forkSource"`
 	ForkCutoff  int64        `json:"forkCutoff"`
-	ID          string       `json:"id"`
+	ID          SessionID    `json:"id"`
 	Title       string       `json:"title"`
 	AutoTitle   string       `json:"autoTitle"`
 	Workspace   string       `json:"workspace"`
@@ -52,23 +52,23 @@ type Session struct {
 }
 
 type Run struct {
-	ID        string `json:"id"`
-	SessionID string `json:"sessionId"`
-	Status    string `json:"status"`
-	Started   string `json:"started"`
-	Ended     string `json:"ended"`
-	PID       int    `json:"pid"`
-	Detail    string `json:"detail"`
+	ID        RunID     `json:"id"`
+	SessionID SessionID `json:"sessionId"`
+	Status    RunStatus `json:"status"`
+	Started   string    `json:"started"`
+	Ended     string    `json:"ended"`
+	PID       int       `json:"pid"`
+	Detail    string    `json:"detail"`
 }
 
 type Event struct {
-	Seq       int64  `json:"seq"`
-	SessionID string `json:"sessionId"`
-	RunID     string `json:"runId"`
-	Kind      string `json:"kind"`
-	Data      []byte `json:"data"`
-	Text      string `json:"text"`
-	Created   string `json:"created"`
+	Seq       int64     `json:"seq"`
+	SessionID SessionID `json:"sessionId"`
+	RunID     RunID     `json:"runId"`
+	Kind      EventKind `json:"kind"`
+	Data      []byte    `json:"data"`
+	Text      string    `json:"text"`
+	Created   string    `json:"created"`
 }
 
 type Store struct {

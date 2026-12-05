@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"bbflow/internal/history"
 	"bbflow/internal/protocol"
 	agent "bbflow/internal/runtime"
 )
@@ -27,7 +28,7 @@ func htmlFile(path string) bool {
 // browser of the user. The browser loads it as a file: page. Such a page has an opaque
 // origin, and the server rejects WebSocket connections from it. Thus a report that an
 // agent wrote cannot control bbflow.
-func (s *Server) workspaceOpen(ctx context.Context, id string, request *protocol.DiffRequest) error {
+func (s *Server) workspaceOpen(ctx context.Context, id history.SessionID, request *protocol.DiffRequest) error {
 	if request == nil {
 		return errors.New("missing diff request")
 	}
@@ -58,7 +59,7 @@ func (s *Server) workspaceOpen(ctx context.Context, id string, request *protocol
 
 // workspaceReveal shows a current file of the session workspace in Finder. Finder
 // selects the file and does not open it.
-func (s *Server) workspaceReveal(ctx context.Context, id string, request *protocol.DiffRequest) error {
+func (s *Server) workspaceReveal(ctx context.Context, id history.SessionID, request *protocol.DiffRequest) error {
 	if request == nil {
 		return errors.New("missing diff request")
 	}
@@ -81,7 +82,7 @@ func (s *Server) workspaceReveal(ctx context.Context, id string, request *protoc
 // workspaceEntry returns the absolute path of an entry of the session workspace. The
 // caller checks the relative path with workspacePath first. No part of the path can be
 // a symbolic link, so the path cannot lead out of the workspace.
-func (s *Server) workspaceEntry(id, relative string) (string, fs.FileInfo, error) {
+func (s *Server) workspaceEntry(id history.SessionID, relative string) (string, fs.FileInfo, error) {
 	session, err := s.store.Session(id)
 	if err != nil {
 		return "", nil, err

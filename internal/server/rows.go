@@ -44,6 +44,19 @@ func (r *runningSession) writeRows(event history.Event, left leftRows) {
 	}
 }
 
+// lastRows takes the rows that the emulator did not give to the row log, and closes the
+// log of the terminal for more rows. It returns the run, the number of the first of
+// these rows, the last published sequence, the rows, and whether a write of the log
+// failed.
+func (r *runningSession) lastRows() (run history.RunID, first, seq int64, rows []history.TerminalRow, failed bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	run, first, seq, rows, failed = r.runID, r.rowsNext, r.published, r.terminal.UnloggedRows(), r.rowsFailed
+	r.rowsNext += int64(len(rows))
+	r.rowsDone = true
+	return run, first, seq, rows, failed
+}
+
 // finishRows completes the row log at the end of a terminal. A terminal that failed
 // before its start event has no run and no log.
 func (s *Server) finishRows(r *runningSession) error {
@@ -51,11 +64,7 @@ func (s *Server) finishRows(r *runningSession) error {
 	// the terminal before this, and from the log after this, never from both.
 	r.classifyMu.Lock()
 	defer r.classifyMu.Unlock()
-	r.mu.Lock()
-	run, first, seq, rows, failed := r.runID, r.rowsNext, r.published, r.terminal.UnloggedRows(), r.rowsFailed
-	r.rowsNext += int64(len(rows))
-	r.rowsDone = true
-	r.mu.Unlock()
+	run, first, seq, rows, failed := r.lastRows()
 	if run == "" {
 		return nil
 	}
@@ -72,7 +81,7 @@ func (s *Server) finishRows(r *runningSession) error {
 
 // liveRows returns the rows that the screen of a live terminal shows and that its row
 // log does not have yet. See history.LiveRows.
-func (s *Server) liveRows(session, run string) ([]history.TerminalRow, int64, bool) {
+func (s *Server) liveRows(session history.SessionID, run history.RunID) ([]history.TerminalRow, int64, bool) {
 	r := s.running(session)
 	if r == nil {
 		return nil, 0, false

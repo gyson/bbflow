@@ -5,6 +5,7 @@ import (
 	"maps"
 	"time"
 
+	"bbflow/internal/guard"
 	"bbflow/internal/history"
 	"bbflow/internal/protocol"
 )
@@ -59,19 +60,19 @@ type burst struct {
 	events      []int64   // The sequences of the output events that changed the screen.
 }
 
-func (a *activity) status(now time.Time) string {
+func (a *activity) status(now time.Time) protocol.SessionStatus {
 	if now.Sub(a.output) < IdleAfter {
-		return "running"
+		return protocol.StatusRunning
 	}
-	return "idle"
+	return protocol.StatusIdle
 }
 
 // status returns running or idle for a live terminal, and ended after its process ends.
-func (r *runningSession) status(now time.Time) string {
+func (r *runningSession) status(now time.Time) protocol.SessionStatus {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.ended {
-		return "ended"
+		return protocol.StatusEnded
 	}
 	return r.activity.status(now)
 }
@@ -79,21 +80,22 @@ func (r *runningSession) status(now time.Time) string {
 // sessionStatus derives the one status that the UI shows for a session: draft,
 // running, idle, or ended. The stored run and preparation states do not change.
 // Worktree creation and process start show as running.
-func (s *Server) sessionStatus(session history.Session, now time.Time) string {
+func (s *Server) sessionStatus(session history.Session, now time.Time) protocol.SessionStatus {
 	if r := s.running(session.ID); r != nil {
-		if status := r.status(now); status != "ended" {
+		if status := r.status(now); status != protocol.StatusEnded {
 			return status
 		}
 	}
 	if session.Run == nil && session.Preparation != nil {
 		switch session.Preparation.State {
-		case "draft":
-			return "draft"
-		case "creating":
-			return "running"
+		case history.PreparationDraft:
+			return protocol.StatusDraft
+		case history.PreparationCreating:
+			return protocol.StatusRunning
+		case history.PreparationLaunched, history.PreparationInterrupted:
 		}
 	}
-	return "ended"
+	return protocol.StatusEnded
 }
 
 func (s *Server) sessionDetail(session history.Session) protocol.SessionDetail {
@@ -101,16 +103,16 @@ func (s *Server) sessionDetail(session history.Session) protocol.SessionDetail {
 }
 
 // liveStatuses returns running or idle for each session that has a live terminal.
-func (s *Server) liveStatuses(now time.Time) map[string]string {
+func (s *Server) liveStatuses(now time.Time) map[history.SessionID]protocol.SessionStatus {
 	s.mu.Lock()
 	sessions := make([]*runningSession, 0, len(s.sessions))
 	for _, r := range s.sessions {
 		sessions = append(sessions, r)
 	}
 	s.mu.Unlock()
-	statuses := make(map[string]string, len(sessions))
+	statuses := make(map[history.SessionID]protocol.SessionStatus, len(sessions))
 	for _, r := range sessions {
-		if status := r.status(now); status != "ended" {
+		if status := r.status(now); status != protocol.StatusEnded {
 			statuses[r.id] = status
 		}
 	}
@@ -135,7 +137,7 @@ func same[T comparable](a, b *T) bool {
 // only removes the watch.
 func (s *Server) watchStatus(ctx context.Context, conn *protocol.Conn) {
 	closed := make(chan struct{})
-	go func() {
+	guard.Go("status watch reader", func() {
 		defer close(closed)
 		for {
 			conn.SetReadDeadline(time.Now().Add(30 * time.Second))
@@ -144,11 +146,11 @@ func (s *Server) watchStatus(ctx context.Context, conn *protocol.Conn) {
 				return
 			}
 		}
-	}()
+	})
 	defer func() { conn.Close(); <-closed }()
 	ticker := time.NewTicker(watchInterval)
 	defer ticker.Stop()
-	var sent map[string]string
+	var sent map[history.SessionID]protocol.SessionStatus
 	var titles int64
 	var shown protocol.Release
 	for {

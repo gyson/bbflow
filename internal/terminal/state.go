@@ -390,7 +390,7 @@ func (s *State) apply(event history.Event) (responses []byte, err error) {
 		}
 	}()
 	switch event.Kind {
-	case "start", "resize":
+	case history.EventStart, history.EventResize:
 		var size protocol.Size
 		if err := json.Unmarshal(event.Data, &size); err != nil || !ValidSize(size) {
 			return nil, fmt.Errorf("unsupported terminal size at event %d (2–512 columns, 1–256 rows)", event.Seq)
@@ -399,8 +399,10 @@ func (s *State) apply(event history.Event) (responses []byte, err error) {
 		if int(size.Cols) != s.term.Cols() || int(size.Rows) != s.term.Rows() {
 			s.resize(int(size.Cols), int(size.Rows))
 		}
-	case "output":
+	case history.EventOutput:
 		s.term.Write(event.Data)
+	default:
+		// The other kinds do not change the screen.
 	}
 	s.trackBuffer()
 	s.collectRows()

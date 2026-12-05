@@ -10,10 +10,11 @@ import (
 	"time"
 
 	"bbflow/internal/client"
+	"bbflow/internal/history"
 	"bbflow/internal/protocol"
 )
 
-func sideView(t *testing.T, operation, id string) *sessionView {
+func sideView(t *testing.T, operation string, id history.SessionID) *sessionView {
 	t.Helper()
 	return openSessionView(t, protocol.Request{Operation: operation, Session: id, Size: protocol.Size{Rows: 24, Cols: 80}})
 }
@@ -38,7 +39,7 @@ func sideCall(t *testing.T, request protocol.Request) (map[string]bool, error) {
 }
 
 // noSide checks that the session has no live side terminal.
-func noSide(t *testing.T, id string) {
+func noSide(t *testing.T, id history.SessionID) {
 	t.Helper()
 	view := sideView(t, "side-terminal-resume", id)
 	select {
@@ -72,7 +73,7 @@ func TestSideTerminalIsSeparateFromTheSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool {
-		return strings.Contains(side.text(), "IN-WORKSPACE") && strings.Contains(side.text(), "SIDE-"+id)
+		return strings.Contains(side.text(), "IN-WORKSPACE") && strings.Contains(side.text(), "SIDE-"+string(id))
 	})
 	if strings.Contains(main.text(), "SIDE-") {
 		t.Fatal("side terminal output reached the session terminal")
@@ -95,11 +96,11 @@ func TestSideTerminalIsSeparateFromTheSession(t *testing.T) {
 
 	// A second open joins the same shell. A closed view leaves the shell running.
 	second := sideView(t, "side-terminal-open", id)
-	waitFor(t, func() bool { return strings.Contains(second.text(), "SIDE-"+id) })
+	waitFor(t, func() bool { return strings.Contains(second.text(), "SIDE-"+string(id)) })
 	side.Close()
 	second.Close()
 	resumed := sideView(t, "side-terminal-resume", id)
-	waitFor(t, func() bool { return strings.Contains(resumed.text(), "SIDE-"+id) })
+	waitFor(t, func() bool { return strings.Contains(resumed.text(), "SIDE-"+string(id)) })
 
 	// Stop session ends the session terminal only.
 	stopTestSession(t, id)

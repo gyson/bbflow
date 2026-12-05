@@ -12,7 +12,7 @@ import (
 type familyStore struct {
 	*Store
 	work, elsewhere Project
-	ids             map[string]string
+	ids             map[string]SessionID
 }
 
 func newFamilyStore(t *testing.T) *familyStore {
@@ -22,7 +22,7 @@ func newFamilyStore(t *testing.T) *familyStore {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	f := &familyStore{Store: s, ids: map[string]string{}}
+	f := &familyStore{Store: s, ids: map[string]SessionID{}}
 	if f.work, err = s.CreateProject("Work", "/work"); err != nil {
 		t.Fatal(err)
 	}
@@ -101,37 +101,37 @@ func TestFamiliesListTogetherAndPageAsOne(t *testing.T) {
 	f.touch(t, "Parent", "2026-01-04T00:00:00Z")
 	// The activity of a sub-session moves its family. The sub-sessions keep their
 	// creation order.
-	titles, more := f.list(t, SessionFilter{Groups: []string{f.work.ID}})
+	titles, more := f.list(t, SessionFilter{Groups: []string{string(f.work.ID)}})
 	if want := []string{"Parent", "-Reviewer", "-Docs", "Solo", "Older"}; !reflect.DeepEqual(titles, want) || len(more) != 0 {
 		t.Fatal(titles, more)
 	}
 	f.touch(t, "Solo", "2026-01-05T00:00:00Z")
 	f.touch(t, "Docs", "2026-01-06T00:00:00Z")
-	titles, _ = f.list(t, SessionFilter{Groups: []string{f.work.ID}})
+	titles, _ = f.list(t, SessionFilter{Groups: []string{string(f.work.ID)}})
 	if want := []string{"Parent", "-Reviewer", "-Docs", "Solo", "Older"}; !reflect.DeepEqual(titles, want) {
 		t.Fatal(titles)
 	}
 	f.touch(t, "Older", "2026-01-07T00:00:00Z")
 	// The limit and the offset count families, not sessions.
-	titles, more = f.list(t, SessionFilter{Limit: 1, Groups: []string{f.work.ID}})
-	if want := []string{"Older"}; !reflect.DeepEqual(titles, want) || !reflect.DeepEqual(more, []string{f.work.ID}) {
+	titles, more = f.list(t, SessionFilter{Limit: 1, Groups: []string{string(f.work.ID)}})
+	if want := []string{"Older"}; !reflect.DeepEqual(titles, want) || !reflect.DeepEqual(more, []string{string(f.work.ID)}) {
 		t.Fatal(titles, more)
 	}
-	titles, more = f.list(t, SessionFilter{Limit: 1, Groups: []string{f.work.ID}, Offset: 1})
-	if want := []string{"Parent", "-Reviewer", "-Docs"}; !reflect.DeepEqual(titles, want) || !reflect.DeepEqual(more, []string{f.work.ID}) {
+	titles, more = f.list(t, SessionFilter{Limit: 1, Groups: []string{string(f.work.ID)}, Offset: 1})
+	if want := []string{"Parent", "-Reviewer", "-Docs"}; !reflect.DeepEqual(titles, want) || !reflect.DeepEqual(more, []string{string(f.work.ID)}) {
 		t.Fatal(titles, more)
 	}
-	titles, more = f.list(t, SessionFilter{Limit: 2, Groups: []string{f.work.ID}, Offset: 1})
+	titles, more = f.list(t, SessionFilter{Limit: 2, Groups: []string{string(f.work.ID)}, Offset: 1})
 	if want := []string{"Parent", "-Reviewer", "-Docs", "Solo"}; !reflect.DeepEqual(titles, want) || len(more) != 0 {
 		t.Fatal(titles, more)
 	}
 	// An included sub-session brings its whole family outside the limit.
-	titles, _ = f.list(t, SessionFilter{Limit: 1, Groups: []string{f.work.ID}, Include: f.ids["Reviewer"]})
+	titles, _ = f.list(t, SessionFilter{Limit: 1, Groups: []string{string(f.work.ID)}, Include: f.ids["Reviewer"]})
 	if want := []string{"Older", "Parent", "-Reviewer", "-Docs"}; !reflect.DeepEqual(titles, want) {
 		t.Fatal(titles)
 	}
 	// Groups stay separate.
-	titles, _ = f.list(t, SessionFilter{Groups: []string{f.elsewhere.ID}})
+	titles, _ = f.list(t, SessionFilter{Groups: []string{string(f.elsewhere.ID)}})
 	if want := []string{"Other"}; !reflect.DeepEqual(titles, want) {
 		t.Fatal(titles)
 	}
@@ -161,11 +161,11 @@ func TestFamilyArchive(t *testing.T) {
 	// Archive of a sub-session changes only that session. The archived list shows its
 	// parent as context.
 	ids, err := f.SetSessionArchived(f.ids["Reviewer"], true, nil, nil)
-	if err != nil || !reflect.DeepEqual(ids, []string{f.ids["Reviewer"]}) {
+	if err != nil || !reflect.DeepEqual(ids, []SessionID{f.ids["Reviewer"]}) {
 		t.Fatal(ids, err)
 	}
 	// "Docs" is newer than "Solo", so its family comes first.
-	titles, _ := f.list(t, SessionFilter{Groups: []string{f.work.ID}})
+	titles, _ := f.list(t, SessionFilter{Groups: []string{string(f.work.ID)}})
 	if want := []string{"Parent", "-Docs", "Solo", "Older"}; !reflect.DeepEqual(titles, want) {
 		t.Fatal(titles)
 	}
@@ -179,14 +179,14 @@ func TestFamilyArchive(t *testing.T) {
 		t.Fatal(titles)
 	}
 	// A live member blocks the archive of the family.
-	live := func(id string) bool { return id == f.ids["Docs"] }
-	if _, err = f.SetSessionArchived(f.ids["Parent"], true, live, []string{f.ids["Docs"]}); err == nil || !strings.Contains(err.Error(), "every session of this family") {
+	live := func(id SessionID) bool { return id == f.ids["Docs"] }
+	if _, err = f.SetSessionArchived(f.ids["Parent"], true, live, []SessionID{f.ids["Docs"]}); err == nil || !strings.Contains(err.Error(), "every session of this family") {
 		t.Fatal(err)
 	}
 	if _, err = f.db.Exec("UPDATE preparations SET state='creating' WHERE session_id=?", f.ids["Docs"]); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = f.SetSessionArchived(f.ids["Parent"], true, nil, []string{f.ids["Docs"]}); err == nil || err == ErrFamilyChanged {
+	if _, err = f.SetSessionArchived(f.ids["Parent"], true, nil, []SessionID{f.ids["Docs"]}); err == nil || err == ErrFamilyChanged {
 		t.Fatal("archived a family with an unfinished launch claim", err)
 	}
 	if _, err = f.db.Exec("UPDATE preparations SET state='draft' WHERE session_id=?", f.ids["Docs"]); err != nil {
@@ -194,7 +194,7 @@ func TestFamilyArchive(t *testing.T) {
 	}
 	// A family archive checks the sub-sessions that the user confirmed. An archived
 	// sub-session is not a member of the archive.
-	for _, members := range [][]string{nil, {}, {f.ids["Docs"], f.ids["Reviewer"]}, {f.ids["Reviewer"]}} {
+	for _, members := range [][]SessionID{nil, {}, {f.ids["Docs"], f.ids["Reviewer"]}, {f.ids["Reviewer"]}} {
 		if _, err = f.SetSessionArchived(f.ids["Parent"], true, nil, members); err != ErrFamilyChanged {
 			t.Fatal(members, err)
 		}
@@ -203,17 +203,17 @@ func TestFamilyArchive(t *testing.T) {
 		t.Fatal("a rejected family archive changed the parent", session, err)
 	}
 	// Archive of the parent archives the family.
-	ids, err = f.SetSessionArchived(f.ids["Parent"], true, nil, []string{f.ids["Docs"]})
-	if err != nil || !reflect.DeepEqual(ids, []string{f.ids["Parent"], f.ids["Docs"]}) {
+	ids, err = f.SetSessionArchived(f.ids["Parent"], true, nil, []SessionID{f.ids["Docs"]})
+	if err != nil || !reflect.DeepEqual(ids, []SessionID{f.ids["Parent"], f.ids["Docs"]}) {
 		t.Fatal(ids, err)
 	}
-	titles, _ = f.list(t, SessionFilter{Archived: true, Groups: []string{f.work.ID}})
+	titles, _ = f.list(t, SessionFilter{Archived: true, Groups: []string{string(f.work.ID)}})
 	if want := []string{"Parent", "-Reviewer", "-Docs"}; !reflect.DeepEqual(titles, want) {
 		t.Fatal(titles)
 	}
 	// Restore of a sub-session also restores its parent.
 	ids, err = f.SetSessionArchived(f.ids["Docs"], false, nil, nil)
-	if err != nil || !reflect.DeepEqual(ids, []string{f.ids["Docs"], f.ids["Parent"]}) {
+	if err != nil || !reflect.DeepEqual(ids, []SessionID{f.ids["Docs"], f.ids["Parent"]}) {
 		t.Fatal(ids, err)
 	}
 	titles, _ = f.list(t, SessionFilter{Archived: true})
@@ -221,11 +221,11 @@ func TestFamilyArchive(t *testing.T) {
 		t.Fatal(titles)
 	}
 	// Restore of the parent restores all of its archived sub-sessions.
-	if _, err = f.SetSessionArchived(f.ids["Parent"], true, nil, []string{f.ids["Docs"]}); err != nil {
+	if _, err = f.SetSessionArchived(f.ids["Parent"], true, nil, []SessionID{f.ids["Docs"]}); err != nil {
 		t.Fatal(err)
 	}
 	ids, err = f.SetSessionArchived(f.ids["Parent"], false, nil, nil)
-	if err != nil || !reflect.DeepEqual(ids, []string{f.ids["Parent"], f.ids["Reviewer"], f.ids["Docs"]}) {
+	if err != nil || !reflect.DeepEqual(ids, []SessionID{f.ids["Parent"], f.ids["Reviewer"], f.ids["Docs"]}) {
 		t.Fatal(ids, err)
 	}
 }
@@ -246,7 +246,7 @@ func TestSubSessionDraftRules(t *testing.T) {
 	} {
 		parent, known := f.ids[test.parent]
 		if !known {
-			parent = test.parent
+			parent = SessionID(test.parent)
 		}
 		if _, err := f.CreateSubPreparation(parent, f.work.Workspace, f.work.ID, Preparation{}); err == nil || !strings.Contains(err.Error(), test.message) {
 			t.Errorf("under %q: %v", test.parent, err)
@@ -270,7 +270,7 @@ func TestSubSessionDraftRules(t *testing.T) {
 // event of the archive at the fork, and later events do not change it.
 func TestForkDraftRules(t *testing.T) {
 	f := newFamilyStore(t)
-	fails := func(reason, source, want string) {
+	fails := func(reason string, source SessionID, want string) {
 		t.Helper()
 		if _, err := f.CreateFork(source, "", f.work.Workspace, f.work.ID, Preparation{}); err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("%s: %v", reason, err)

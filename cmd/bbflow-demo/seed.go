@@ -197,7 +197,7 @@ func (d *demo) addTools() (demoAgent, detailAgent, busyAgent string) {
 
 // draft creates a draft session and saves its launch choices. tool is a tool ID, or
 // empty for Shell.
-func (d *demo) draft(project, name, tool string, change func(*protocol.PreparationConfig)) protocol.SessionDetail {
+func (d *demo) draft(project history.ProjectID, name, tool string, change func(*protocol.PreparationConfig)) protocol.SessionDetail {
 	session := call[protocol.SessionDetail](d.target, protocol.Request{Operation: "project-draft", Project: project})
 	if session.Preparation == nil {
 		fail("draft %s has no preparation", session.ID)
@@ -211,7 +211,7 @@ func (d *demo) draft(project, name, tool string, change func(*protocol.Preparati
 
 // subDraft creates a sub-session draft of a session and saves its launch choices. tool
 // is a tool ID, or empty for Shell.
-func (d *demo) subDraft(parent, name, tool string, change func(*protocol.PreparationConfig)) protocol.SessionDetail {
+func (d *demo) subDraft(parent history.SessionID, name, tool string, change func(*protocol.PreparationConfig)) protocol.SessionDetail {
 	session := call[protocol.SessionDetail](d.target, protocol.Request{Operation: "project-draft", Parent: parent})
 	if session.Preparation == nil || session.ParentID != parent {
 		fail("sub-session draft %s has no preparation or another parent", session.ID)
@@ -237,13 +237,13 @@ func (d *demo) send(t *terminal, text string) {
 	d.composer(t.session, &protocol.Draft{Revision: pending.Draft.Revision, Attachments: []int64{}})
 }
 
-func (d *demo) saveDraft(session, text string) {
+func (d *demo) saveDraft(session history.SessionID, text string) {
 	current := d.composer(session, nil)
 	d.composer(session, &protocol.Draft{Revision: current.Draft.Revision, Text: text, Attachments: []int64{}})
 }
 
 // composer reads the draft of a session, or saves draft when it is not nil.
-func (d *demo) composer(session string, draft *protocol.Draft) protocol.Composer {
+func (d *demo) composer(session history.SessionID, draft *protocol.Draft) protocol.Composer {
 	composer := call[protocol.Composer](d.target, protocol.Request{Operation: "composer-draft", Session: session, Draft: draft})
 	if composer.Rejected {
 		fail("the server rejected the draft of session %s", session)

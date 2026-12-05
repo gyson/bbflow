@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"bbflow/internal/guard"
 	"bbflow/internal/history"
 	"bbflow/internal/protocol"
 )
@@ -142,7 +143,7 @@ func (u *updates) ended(offer *protocol.Update, err error, at time.Time) {
 	defer u.mu.Unlock()
 	u.checking, u.checks = u.recheck, u.checks+1
 	result := checkResult{offer: offer, err: err, at: at}
-	if u.offer == nil || u.offer.State != "updating" {
+	if u.offer == nil || u.offer.State != protocol.UpdateUpdating {
 		u.record(result)
 		return
 	}
@@ -177,7 +178,7 @@ func (u *updates) record(result checkResult) {
 			u.offers++
 			offer.Revision = u.offers
 		}
-		offer.State = "available"
+		offer.State = protocol.UpdateAvailable
 	}
 	u.offer = offer
 }
@@ -189,14 +190,14 @@ func (u *updates) start(version string, revision int64) (protocol.Update, error)
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	switch {
-	case u.offer != nil && u.offer.State == "updating":
+	case u.offer != nil && u.offer.State == protocol.UpdateUpdating:
 		return protocol.Update{}, fmt.Errorf("the update to bbflow %s is already in progress", u.offer.Available)
 	case u.offer == nil || u.offer.Available != version:
 		return protocol.Update{}, fmt.Errorf("bbflow %s is not available now; reload the page to see the current offer", version)
 	case u.offer.Revision != revision:
 		return protocol.Update{}, fmt.Errorf("the offer for bbflow %s changed after you opened it; open the update again and confirm the new offer", version)
 	}
-	u.offer.State, u.updateFailed = "updating", nil
+	u.offer.State, u.updateFailed = protocol.UpdateUpdating, nil
 	return *u.offer, nil
 }
 
@@ -205,20 +206,22 @@ func (u *updates) start(version string, revision int64) (protocol.Update, error)
 // that ended during the update apply. A stale offer also asks for a new check, which
 // replaces the offer.
 func (u *updates) failed(version string, err error) {
-	u.mu.Lock()
-	if u.offer != nil && u.offer.Available == version {
-		u.offer.State = "available"
-	}
-	for _, result := range u.held {
-		u.record(result)
-	}
-	u.held = nil
-	u.updateFailed = &protocol.UpdateFailure{Available: version, Error: err.Error()}
 	stale := errors.Is(err, ErrStaleOffer)
-	if stale {
-		u.recheck, u.checking = true, true
-	}
-	u.mu.Unlock()
+	func() {
+		u.mu.Lock()
+		defer u.mu.Unlock()
+		if u.offer != nil && u.offer.Available == version {
+			u.offer.State = protocol.UpdateAvailable
+		}
+		for _, result := range u.held {
+			u.record(result)
+		}
+		u.held = nil
+		u.updateFailed = &protocol.UpdateFailure{Available: version, Error: err.Error()}
+		if stale {
+			u.recheck, u.checking = true, true
+		}
+	}()
 	if stale {
 		u.notify()
 	}
@@ -286,7 +289,7 @@ func (s *Server) startUpdate(version string, revision int64) error {
 		return err
 	}
 	s.jobs.Add(1)
-	go func() {
+	guard.Go("update", func() {
 		defer s.jobs.Done()
 		ended, err := s.releases.Update(s.ctx, offer, s.info.Instance)
 		if err != nil {
@@ -295,12 +298,12 @@ func (s *Server) startUpdate(version string, revision int64) error {
 		}
 		// The updater stops this server when it succeeds. Do not wait for it in a job,
 		// because shutdown waits for the jobs.
-		go func() {
+		guard.Go("update result", func() {
 			err := <-ended
 			if s.ctx.Err() == nil {
 				s.updates.failed(version, err)
 			}
-		}()
-	}()
+		})
+	})
 	return nil
 }

@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"bbflow/internal/history"
 )
 
 func TestProjectWorkspaceResolution(t *testing.T) {
@@ -30,7 +32,7 @@ func TestProjectWorkspaceResolution(t *testing.T) {
 	if err != nil || draft.Workspace != p.Workspace || draft.ProjectID != p.ID {
 		t.Fatalf("project preparation: %+v %v", draft, err)
 	}
-	for _, id := range []string{"", "missing"} {
+	for _, id := range []history.ProjectID{"", "missing"} {
 		if _, err = s.prepareProject(context.Background(), id, ""); err == nil {
 			t.Fatal("accepted missing project")
 		}

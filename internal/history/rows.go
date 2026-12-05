@@ -48,7 +48,7 @@ type LoggedRow struct {
 
 // AppendRows applies the update of one event to the row log of a live run. The first
 // added row gets the number first.
-func (s *Store) AppendRows(run string, first, seq int64, update RowUpdate) error {
+func (s *Store) AppendRows(run RunID, first, seq int64, update RowUpdate) error {
 	if len(update.Rows) == 0 && !update.Erased && update.Retract == 0 {
 		return nil
 	}
@@ -57,12 +57,12 @@ func (s *Store) AppendRows(run string, first, seq int64, update RowUpdate) error
 
 // FinishRows adds the rows that the screen showed at the end of a run. Then it marks the
 // row log of the run as complete.
-func (s *Store) FinishRows(run string, first, seq int64, rows []TerminalRow) error {
+func (s *Store) FinishRows(run RunID, first, seq int64, rows []TerminalRow) error {
 	return s.writeRows(run, false, 0, numbered(first, seq, rows), true)
 }
 
 // ReplaceRows stores the complete row log of an ended run in place of its earlier rows.
-func (s *Store) ReplaceRows(run string, rows []LoggedRow) error {
+func (s *Store) ReplaceRows(run RunID, rows []LoggedRow) error {
 	return s.writeRows(run, true, 0, rows, true)
 }
 
@@ -74,7 +74,7 @@ func numbered(first, seq int64, rows []TerminalRow) []LoggedRow {
 	return logged
 }
 
-func (s *Store) writeRows(run string, erase bool, retract int, rows []LoggedRow, complete bool) error {
+func (s *Store) writeRows(run RunID, erase bool, retract int, rows []LoggedRow, complete bool) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err

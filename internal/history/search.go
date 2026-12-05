@@ -28,8 +28,8 @@ const (
 type SearchFilter struct {
 	Query     string        `json:"query"`
 	Scope     string        `json:"scope"`
-	Session   string        `json:"session,omitempty"`
-	Project   string        `json:"project,omitempty"`
+	Session   SessionID     `json:"session,omitempty"`
+	Project   ProjectID     `json:"project,omitempty"`
 	MatchCase bool          `json:"matchCase"`
 	Limit     int           `json:"limit,omitempty"`
 	Cursor    *SearchCursor `json:"cursor,omitempty"`
@@ -40,12 +40,12 @@ type SearchFilter struct {
 // the wrapped rows after its row. Text is the matched text. A row of a live screen can
 // change, so a later read checks that the anchor still has this text.
 type SearchAnchor struct {
-	Session string `json:"session"`
-	Run     string `json:"run"`
-	Row     int64  `json:"row"`
-	Offset  int    `json:"offset"`
-	Length  int    `json:"length"`
-	Text    string `json:"text"`
+	Session SessionID `json:"session"`
+	Run     RunID     `json:"run"`
+	Row     int64     `json:"row"`
+	Offset  int       `json:"offset"`
+	Length  int       `json:"length"`
+	Text    string    `json:"text"`
 }
 
 // ContextRequest asks for the rows around a match. Before and After count rows.
@@ -98,7 +98,7 @@ type SearchPage struct {
 // LiveRows returns the rows that the screen of a live terminal shows and that its row
 // log does not have yet. first is the number that the first of them gets in the log. ok
 // is false for a terminal that is not live.
-type LiveRows func(session, run string) (rows []TerminalRow, first int64, ok bool)
+type LiveRows func(session SessionID, run RunID) (rows []TerminalRow, first int64, ok bool)
 
 // Search finds text in the row logs. It uses a separate read-only connection. Each
 // terminal gives its rows in order, and a match stays in one line: a row and the wrapped
@@ -191,9 +191,11 @@ func (s *Store) search(parent context.Context, filter SearchFilter, live LiveRow
 		needle[i] = searchFold(r, filter.MatchCase)
 	}
 	type scopedRun struct {
-		position                      int64
-		id, session, title, workspace string
-		complete                      bool
+		position         int64
+		id               RunID
+		session          SessionID
+		title, workspace string
+		complete         bool
 	}
 	// Read the terminals of the scope first. The rows of one terminal then use their own
 	// statement, and a terminal that starts during the scan does not move the others.
@@ -204,7 +206,7 @@ func (s *Store) search(parent context.Context, filter SearchFilter, live LiveRow
 	}
 	var runs []scopedRun
 	for stmt.Step() {
-		runs = append(runs, scopedRun{stmt.ColumnInt64(0), stmt.ColumnText(1), stmt.ColumnText(2), stmt.ColumnText(3), stmt.ColumnText(4), stmt.ColumnInt(5) == RowLogFormat})
+		runs = append(runs, scopedRun{stmt.ColumnInt64(0), RunID(stmt.ColumnText(1)), SessionID(stmt.ColumnText(2)), stmt.ColumnText(3), stmt.ColumnText(4), stmt.ColumnInt(5) == RowLogFormat})
 	}
 	err = stmt.Err()
 	stmt.Close()
@@ -311,6 +313,7 @@ func findInLine(line []LoggedRow, needle []rune, matchCase bool) (row, offset in
 		}
 	}
 	for i := 0; i+len(needle) <= len(text); i++ {
+		//nolint:nilaway // The loop condition gives text these characters.
 		if text[i] == needle[0] && slices.Equal(text[i:i+len(needle)], needle) {
 			row = len(starts) - 1
 			for starts[row] > i {
@@ -338,6 +341,7 @@ func lineContext(line []LoggedRow, row, offset, length int) SearchContext {
 			rest = append(rest, []rune(r.Text)...)
 		}
 	}
+	//nolint:nilaway // The caller found the match in these rows, so rest has its characters.
 	return SearchContext{Before: string(before), Match: string(rest[:length]), After: string(rest[length:])}
 }
 
@@ -407,13 +411,13 @@ var errNoMatch = errors.New("history match no longer exists")
 // of a live terminal still shows.
 type rowSource struct {
 	conn   *sqlite3.Conn
-	run    string
+	run    RunID
 	live   bool // The terminal is live, and screen has the rows of its screen.
 	screen []LoggedRow
 	limit  int64 // The log gives the rows below this number. The screen gives the others.
 }
 
-func newRowSource(conn *sqlite3.Conn, session, run string, live LiveRows) *rowSource {
+func newRowSource(conn *sqlite3.Conn, session SessionID, run RunID, live LiveRows) *rowSource {
 	source := &rowSource{conn: conn, run: run, limit: 1<<63 - 1}
 	if live == nil {
 		return source
@@ -531,7 +535,8 @@ func (s *rowSource) context(a SearchAnchor, before, after int) (result SearchCon
 	for _, row := range match {
 		line = append(line, []rune(row.Text)...)
 	}
-	result.Match = string(line[a.Offset : a.Offset+a.Length])
+	// The rows of match have at least a.Offset+a.Length characters. See needed.
+	result.Match = string(line[a.Offset : a.Offset+a.Length]) //nolint:nilaway
 	if result.Match != a.Text {
 		return SearchContext{}, errNoMatch
 	}
@@ -555,12 +560,12 @@ type searchRunInfo struct {
 
 type searchReader struct {
 	conn *sqlite3.Conn
-	runs map[string]*searchRunInfo
+	runs map[RunID]*searchRunInfo
 }
 
 // run returns the terminal number and the tool of a run. It reads only the runs that
 // have a result.
-func (r *searchReader) run(sid, rid string) (*searchRunInfo, error) {
+func (r *searchReader) run(sid SessionID, rid RunID) (*searchRunInfo, error) {
 	if run := r.runs[rid]; run != nil {
 		return run, nil
 	}
@@ -594,7 +599,7 @@ func (r *searchReader) run(sid, rid string) (*searchRunInfo, error) {
 	}
 	run.tool = RunTool(start, run.number == 1, &preparation)
 	if r.runs == nil {
-		r.runs = map[string]*searchRunInfo{}
+		r.runs = map[RunID]*searchRunInfo{}
 	}
 	r.runs[rid] = run
 	return run, nil
@@ -611,6 +616,12 @@ func searchStatement(conn *sqlite3.Conn, sql string, args ...any) (*sqlite3.Stmt
 		switch value := arg.(type) {
 		case string:
 			err = stmt.BindText(i+1, value)
+		case SessionID:
+			err = stmt.BindText(i+1, string(value))
+		case RunID:
+			err = stmt.BindText(i+1, string(value))
+		case ProjectID:
+			err = stmt.BindText(i+1, string(value))
 		case int64:
 			err = stmt.BindInt64(i+1, value)
 		default:

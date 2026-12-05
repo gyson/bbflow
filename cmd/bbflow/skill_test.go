@@ -106,7 +106,7 @@ func TestSkillExamplesRun(t *testing.T) {
 	for _, example := range examples {
 		command := exec.Command("/bin/sh", "-c", example[1])
 		command.Env = append(os.Environ(), "BBFLOW_TEST_CLI=1", "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
-			"BBFLOW_DIR="+directory, "BBFLOW_SESSION="+session.ID)
+			"BBFLOW_DIR="+directory, "BBFLOW_SESSION="+string(session.ID))
 		output, err := command.Output()
 		var result history.QueryResult
 		if err != nil || json.Unmarshal(output, &result) != nil || len(result.Columns) == 0 {

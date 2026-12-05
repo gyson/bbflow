@@ -16,7 +16,7 @@ import (
 func TestActivityFollowsApplicationOutput(t *testing.T) {
 	start := time.Unix(1000, 0)
 	a := activity{output: start}
-	check := func(reason string, after time.Duration, want string) {
+	check := func(reason string, after time.Duration, want protocol.SessionStatus) {
 		t.Helper()
 		if got := a.status(start.Add(after)); got != want {
 			t.Fatalf("%s: status after %v is %s, expected %s", reason, after, got, want)
@@ -47,7 +47,7 @@ func TestActivityFollowsApplicationOutput(t *testing.T) {
 func TestSessionStatusHasFourValues(t *testing.T) {
 	s, session := handoffFixture(t)
 	now := time.Now()
-	check := func(reason, want string) {
+	check := func(reason string, want protocol.SessionStatus) {
 		t.Helper()
 		current, err := s.store.Session(session.ID)
 		if err != nil {
@@ -56,12 +56,15 @@ func TestSessionStatusHasFourValues(t *testing.T) {
 		if got := s.sessionStatus(current, now); got != want {
 			t.Fatalf("%s: status is %s, expected %s", reason, got, want)
 		}
-		listed, err := s.listSessions(history.SessionFilter{Query: session.ID})
+		listed, err := s.listSessions(history.SessionFilter{Query: string(session.ID)})
 		if err != nil || len(listed.Sessions) != 1 || listed.Sessions[0].Status != want {
 			t.Fatalf("%s: list is %+v, %v, expected %s", reason, listed, err, want)
 		}
 		data, _ := json.Marshal(s.sessionDetail(current))
-		var detail struct{ ID, Status string }
+		var detail struct {
+			ID     history.SessionID
+			Status protocol.SessionStatus
+		}
 		if err = json.Unmarshal(data, &detail); err != nil || detail.ID != session.ID || detail.Status != want {
 			t.Fatalf("%s: detail is %s, expected %s", reason, data, want)
 		}
@@ -90,12 +93,12 @@ func TestSessionStatusHasFourValues(t *testing.T) {
 	delete(s.sessions, session.ID)
 
 	// The stored status of the latest run does not change the four values.
-	for _, status := range []string{"exited", "stopped", "failed", "interrupted"} {
+	for _, status := range []history.RunStatus{"exited", "stopped", "failed", "interrupted"} {
 		run.Status, run.Ended = status, history.Now()
 		if err := s.store.SaveRun(run); err != nil {
 			t.Fatal(err)
 		}
-		check("a run that "+status, "ended")
+		check("a run that "+string(status), "ended")
 	}
 	s.sessions[session.ID] = &runningSession{id: session.ID, activity: activity{output: now}}
 	check("a new terminal in an ended session", "running")
@@ -107,7 +110,7 @@ func TestOnlyChangedResizeStartsEchoWindow(t *testing.T) {
 	for _, test := range []struct {
 		name string
 		size protocol.Size
-		want string
+		want protocol.SessionStatus
 	}{
 		{"an unchanged size", size, "running"},
 		{"a changed size", protocol.Size{Cols: 40, Rows: 10}, "idle"},
@@ -143,7 +146,7 @@ func TestOutputThatChangesNothingIsQuiet(t *testing.T) {
 	idle := now.Add(-time.Minute)
 	r.activity = activity{output: idle, view: idle}
 	// publish gives the event to the server, and then the screen stays the same.
-	publish := func(reason string, event history.Event, status string, marked ...int64) {
+	publish := func(reason string, event history.Event, status protocol.SessionStatus, marked ...int64) {
 		t.Helper()
 		if _, err := r.publishAt(event, now); err != nil {
 			t.Fatal(err)
@@ -208,7 +211,7 @@ func TestChangeThatIsChangedBackIsQuiet(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	check := func(reason, status string, classified int64, marked ...int64) {
+	check := func(reason string, status protocol.SessionStatus, classified int64, marked ...int64) {
 		t.Helper()
 		r.mu.Lock()
 		got := r.classified
@@ -340,7 +343,7 @@ func TestViewActionEndsABurst(t *testing.T) {
 			t.Fatalf("the runtime got %+v", control)
 		}
 	}
-	check := func(reason, status string, classified int64, marked ...int64) {
+	check := func(reason string, status protocol.SessionStatus, classified int64, marked ...int64) {
 		t.Helper()
 		r.mu.Lock()
 		got := r.classified
@@ -426,7 +429,7 @@ func TestSessionListWaitsForTheQuietFlag(t *testing.T) {
 	live := &runningSession{id: session.ID, terminal: terminal.New(protocol.Size{Cols: 80, Rows: 24}),
 		quiet: func(seq int64) error { close(marking); <-release; return s.store.MarkQuiet(seq) }}
 	s.sessions[session.ID] = live
-	record := func(id, kind, data string) history.Event {
+	record := func(id history.SessionID, kind history.EventKind, data string) history.Event {
 		t.Helper()
 		event, err := s.store.Append(id, "run", kind, []byte(data), "")
 		if err != nil {
@@ -440,7 +443,7 @@ func TestSessionListWaitsForTheQuietFlag(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	first := func(reason, want string) {
+	first := func(reason string, want history.SessionID) {
 		t.Helper()
 		page, err := s.listSessions(history.SessionFilter{Limit: 10})
 		if err != nil {
@@ -495,7 +498,7 @@ func newTerminalDuringListRead(t *testing.T, populated bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	record := func(id, kind, data string) history.Event {
+	record := func(id history.SessionID, kind history.EventKind, data string) history.Event {
 		t.Helper()
 		event, err := s.store.Append(id, "run", kind, []byte(data), "")
 		if err != nil {
@@ -546,7 +549,7 @@ func newTerminalDuringListRead(t *testing.T, populated bool) {
 
 func TestLiveStatusesOmitEndedTerminals(t *testing.T) {
 	now := time.Now()
-	s := &Server{sessions: map[string]*runningSession{
+	s := &Server{sessions: map[history.SessionID]*runningSession{
 		"running": {id: "running", activity: activity{output: now}},
 		"idle":    {id: "idle", activity: activity{output: now.Add(-IdleAfter)}},
 		"ended":   {id: "ended", activity: activity{output: now}, ended: true},

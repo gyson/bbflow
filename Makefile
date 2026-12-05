@@ -1,6 +1,9 @@
-.PHONY: build release release-assets test check skill-check web-build web-check
+.PHONY: build release release-assets test race check skill-check web-build web-check
 
 VERSION ?= dev
+
+# The lint tools have fixed versions in tools/go.mod, apart from the modules of bbflow.
+LINT = go tool -modfile=tools/go.mod
 
 build: web-build
 	CGO_ENABLED=0 go build -trimpath -o bin/bbflow ./cmd/bbflow
@@ -15,8 +18,15 @@ release-assets: web-build
 test: web-build
 	CGO_ENABLED=0 go test ./...
 
+race: web-build
+	go test -race ./...
+
 check: web-build
 	go vet ./...
+	$(LINT) staticcheck ./...
+	$(LINT) exhaustive -d ./...
+	$(LINT) nilaway -include-pkgs=bbflow -test=false ./...
+	@if grep -nE '^[[:space:]]*go ' internal/server/*.go internal/runtime/*.go | grep -v '_test\.go:'; then echo 'Start each goroutine of the server process with guard.Go. See "Panics" in docs/SPEC.md.'; exit 1; fi
 	for script in internal/install/install.sh scripts/package-release.sh scripts/smoke-release.sh .agents/skills/review-loop/scripts/wait-for-pr.sh .agents/skills/review-loop/scripts/wait-for-pr.test.sh cmd/bbflow-demo/demo-agent.sh; do sh -n "$$script" || exit 1; done
 
 skill-check:

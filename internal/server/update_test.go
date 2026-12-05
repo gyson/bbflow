@@ -57,7 +57,7 @@ func (f *fakeReleases) Check(context.Context) (*protocol.Update, error) {
 func (f *fakeReleases) Update(_ context.Context, offer protocol.Update, instance string) (<-chan error, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.updates = append(f.updates, offer.Available+" "+offer.State+" "+instance)
+	f.updates = append(f.updates, offer.Available+" "+string(offer.State)+" "+instance)
 	return f.ended, f.fail
 }
 

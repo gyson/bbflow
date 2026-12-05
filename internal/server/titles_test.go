@@ -264,7 +264,7 @@ func editorInput(text string) []byte {
 
 // submit saves a send as the message editor does: a pending revision, then, after an
 // input receipt, an empty revision. receipt false leaves the send without a receipt.
-func submit(t *testing.T, s *Server, sid, text string, receipt bool) int64 {
+func submit(t *testing.T, s *Server, sid history.SessionID, text string, receipt bool) int64 {
 	t.Helper()
 	pending, err := s.composer(sid, &protocol.Draft{Revision: mustLatest(t, s, sid), Text: text, Attachments: []int64{}, Pending: true})
 	if err != nil {
@@ -512,7 +512,7 @@ func TestSessionFromBeforeUpgradeGetsNoTitle(t *testing.T) {
 	}
 }
 
-func mustLatest(t *testing.T, s *Server, sid string) int64 {
+func mustLatest(t *testing.T, s *Server, sid history.SessionID) int64 {
 	t.Helper()
 	state, err := s.composer(sid, nil)
 	if err != nil {
