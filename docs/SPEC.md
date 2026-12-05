@@ -98,10 +98,9 @@ executable embeds the web UI, so the deployed binary needs no other files.
 
 - The compiler rejects one of these types in the place of another. Their values in
   SQLite and in JSON are plain strings.
-- Each other ID and state is a plain Go string. Examples are a tool ID, a prompt ID, a
-  prompt group, a group key of a session list, the state of a file side, the `type`
-  and the `status` of a message, and the IDs in the storage report. The compiler does
-  not tell these values apart.
+- These values are plain Go strings, and the compiler does not tell them apart: a tool
+  ID, a prompt ID, a prompt group, a group key of a session list, the state of a file
+  side, the `type` and the `status` of a message, and the IDs in the storage report.
 - The `status` of a message is a session status in some messages and a run status in
   others.
 
