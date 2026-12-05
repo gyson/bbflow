@@ -7589,8 +7589,9 @@ repository, and a folder outside Git, each with a shell session.
     `resize`.
   - The search field of the sidebar had the keyboard, and a tap opened the live session
     of the Busy agent. Before the wait, the join had 5 rows. The view joined as the size
-    owner, so the PTY went from 100 × 30 to 5 × 42, and the keyboard stayed. With the
-    wait, the keyboard went away first, and the join had 22 rows and 42 columns.
+    owner. Thus the PTY went from 30 rows and 100 columns to 5 rows and 42 columns, and
+    the keyboard stayed. With the wait, the keyboard went away first, and the join had
+    22 rows and 42 columns.
 - A connection fixture checks that a view sends each size once. A second fit with the
   same size before the frame of that size arrives sends nothing. A return to the size of
   the request before that frame sends that size. After a reconnect, the size of the new
