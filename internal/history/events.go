@@ -1,5 +1,7 @@
 package history
 
+import "database/sql"
+
 func (s *Store) Append(sid SessionID, rid RunID, kind EventKind, data []byte, text string) (Event, error) {
 	return s.append(sid, rid, kind, data, text, false)
 }
@@ -15,11 +17,13 @@ func (s *Store) append(sid SessionID, rid RunID, kind EventKind, data []byte, te
 		data = []byte{}
 	}
 	e := Event{SessionID: sid, RunID: rid, Kind: kind, Data: data, Text: text, Created: Now()}
-	result, err := s.db.Exec("INSERT INTO events(session_id,run_id,kind,data,text,created,quiet) VALUES(?,?,?,?,?,?,?)", sid, rid, kind, data, text, e.Created, quiet)
-	if err != nil {
-		return e, err
-	}
-	e.Seq, err = result.LastInsertId()
+	err := s.write(func(tx *sql.Tx) error {
+		result, err := tx.Stmt(s.stmts.insertEvent).Exec(sid, rid, kind, data, text, e.Created, quiet)
+		if err == nil {
+			e.Seq, err = result.LastInsertId()
+		}
+		return err
+	})
 	return e, err
 }
 
@@ -33,8 +37,10 @@ func (s *Store) LastEvent() (int64, error) {
 // MarkQuiet records that a recorded event is not session activity. The server decides
 // this for output after it records the output, see AppendQuiet.
 func (s *Store) MarkQuiet(seq int64) error {
-	_, err := s.db.Exec("UPDATE events SET quiet=1 WHERE seq=?", seq)
-	return err
+	return s.write(func(tx *sql.Tx) error {
+		_, err := tx.Stmt(s.stmts.markQuiet).Exec(seq)
+		return err
+	})
 }
 
 // lastRunEventData returns the data of the latest event of one kind in one run.
