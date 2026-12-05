@@ -5140,7 +5140,7 @@ contains a panic in the place where it occurs:
 | A call on a shared connection | The call gets an error. The connection and its other calls continue. |
 | An operation on a connection of its own | The connection closes. |
 | The emulator | The view starts again blank. See [Emulator panic](#emulator-panic). |
-| The capture or the control of a session terminal | The terminal ends. Its process groups get SIGKILL, and its run gets the status `failed`. |
+| The start, the capture, or the control of a session terminal | The terminal ends. Its process groups get SIGKILL, and its run gets the status `failed`. |
 | A step at the end of a session terminal, such as the saved screen or the row log | The terminal leaves the live sessions. Its views get the exit message with an error. |
 | A side terminal | The side terminal ends. |
 | The reader of a view | The view closes. |
@@ -5149,6 +5149,12 @@ contains a panic in the place where it occurs:
 The background jobs are the release check, the replay of row logs, the compaction of
 ended terminals, a title request, and an update.
 
+- After a panic in the start or the control of a terminal, the server also sends
+  SIGKILL to the foreground process group of the PTY. It then closes the PTY and waits
+  for the reader of the PTY and for the process. Only then does it record the run, so
+  no event of the terminal comes later.
+- A terminal that panics before the emulator gets its start event sends an exit
+  message without `status` and `run`, as each terminal that fails before that event.
 - The server writes the task, the panic, and its stack to `server.log`.
 - The error for a view or for a run names the task and `server.log`. It does not show
   the cause.
@@ -5743,9 +5749,13 @@ errors. The temporary server and shell exited after validation.
 - Fixtures of `internal/guard` check that `Run` returns a panic as an error, writes the
   panic and its stack to the log, and runs the deferred calls. They also check that a
   panic in a goroutine of `Go` does not end the process.
-- A runtime fixture panics in `publish` for a real shell, once in the reader of the PTY
-  and once in the control loop. Each time the run gets the status `failed` with the
-  internal error, and the process of the shell ends.
+- A runtime fixture panics in `publish` for a real shell: at the start event, in the
+  reader of the PTY, and in the control loop. Each time the run gets the status
+  `failed` with the internal error, and `publish` gets no event after the return. At
+  the start event, no process starts. In the other cases, the process of the shell
+  ends. In the control loop case, a foreground job with a process group of its own
+  ignores SIGHUP and writes output, and it ends too. Without the SIGKILL to the
+  foreground group, this case failed.
 - Before the server read the rest of the output after a capture failure, that fixture
   did not end in about 1 of 150 runs under load. The shell had its prompt in the PTY.
   With the read, 600 runs under load passed with the race detector.
