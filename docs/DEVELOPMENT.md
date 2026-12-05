@@ -86,8 +86,12 @@ make skill-check
 | `make skill-check` | Fixture checks of the project skill scripts. It needs `jq` and no network access. |
 
 - `make test`, `make check`, and `make race` build the frontend first.
-- The Checks workflow runs `make test`, `make check`, `make race`, and `make web-check`
-  for each pull request, on a macOS runner. See `.github/workflows/checks.yml`.
+- The Checks workflow runs `make test`, `make check`, `make race`, `make web-check`, and
+  `make skill-check` for each pull request and each push to `main`, on a macOS runner.
+  See `.github/workflows/checks.yml`.
+- The "Protect main" ruleset of the GitHub repository requires the `checks` job to pass
+  before a pull request can merge. It does not require the branch to be up to date with
+  `main`. The run for the push to `main` checks the merged commit instead.
 - The race detector needs CGO for tests. Deployment builds do not need CGO.
 - The `cmd/bbflow` tests run the server and the CLI in subprocesses. With the race
   detector, each subprocess writes its race reports to a file. A report fails the

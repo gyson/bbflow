@@ -2,6 +2,8 @@ name: Checks
 
 on:
   pull_request:
+  push:
+    branches: [main]
 
 permissions:
   contents: read
@@ -24,3 +26,4 @@ jobs:
       - run: make check
       - run: make race
       - run: make web-check
+      - run: make skill-check
