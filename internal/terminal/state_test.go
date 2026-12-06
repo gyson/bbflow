@@ -164,6 +164,63 @@ func TestHistoryLimitFollowsWidth(t *testing.T) {
 	limit("reset", 80)
 }
 
+// A resize keeps the bottom row of the screen in place, also with rows below the cursor,
+// as native terminals do. Claude Code keeps status rows below its cursor and draws the
+// rows that it expects again after a resize. More rows move history rows back to the
+// screen, and fewer rows move the top rows into the history.
+func TestResizeKeepsTheBottomRowWithRowsBelowTheCursor(t *testing.T) {
+	state := New(protocol.Size{Cols: 20, Rows: 4})
+	apply := func(kind history.EventKind, data string) {
+		t.Helper()
+		if _, err := state.Apply(history.Event{Kind: kind, Data: []byte(data)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(step string, scrollback, screen []string, cursorY int) {
+		t.Helper()
+		view := state.View()
+		text := func(rows []string) []string {
+			var out []string
+			for _, row := range rows {
+				var parser history.Text
+				out = append(out, strings.TrimRight(parser.Push([]byte(row)), " "))
+			}
+			return out
+		}
+		if got := text(view.History); !slices.Equal(got, scrollback) {
+			t.Fatalf("%s: history %q, want %q", step, got, scrollback)
+		}
+		if got := text(view.Lines); !slices.Equal(got, screen) {
+			t.Fatalf("%s: screen %q, want %q", step, got, screen)
+		}
+		if view.CursorY != cursorY {
+			t.Fatalf("%s: cursor row %d, want %d", step, view.CursorY, cursorY)
+		}
+	}
+	// The status row is below the cursor, which is on the row of a6.
+	apply("output", "a1\r\na2\r\na3\r\na4\r\na5\r\na6\r\nstatus\x1b[3;1H")
+	check("start", []string{"a1", "a2", "a3"}, []string{"a4", "a5", "a6", "status"}, 2)
+	apply("resize", `{"cols":20,"rows":6}`)
+	check("more rows", []string{"a1"}, []string{"a2", "a3", "a4", "a5", "a6", "status"}, 4)
+	apply("resize", `{"cols":20,"rows":4}`)
+	check("fewer rows", []string{"a1", "a2", "a3"}, []string{"a4", "a5", "a6", "status"}, 2)
+}
+
+// The empty rows at the end of a screen that never scrolled go first, so that the first
+// rows of a shell stay on the screen.
+func TestFewerRowsKeepTheTopOfAScreenThatNeverScrolled(t *testing.T) {
+	state := New(protocol.Size{Cols: 20, Rows: 6})
+	if _, err := state.Apply(history.Event{Kind: "output", Data: []byte("first\r\nprompt")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := state.Apply(history.Event{Kind: "resize", Data: []byte(`{"cols":20,"rows":3}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if view := state.View(); len(view.History) != 0 || view.PlainText() != "first\nprompt\n" || view.CursorY != 1 {
+		t.Fatalf("history %d rows, text %q, cursor row %d", len(view.History), view.PlainText(), view.CursorY)
+	}
+}
+
 // xterm-go widens all rows before it joins wrapped rows. A resize from the narrowest to
 // the widest terminal must not allocate cells for all 50,000 narrow rows.
 func TestWiderResizeLimitsAllocation(t *testing.T) {

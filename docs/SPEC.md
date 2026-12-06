@@ -5279,10 +5279,24 @@ more columns, the server thus keeps at most 5,120,000 history cells: 10,000 rows
 columns. A resize from a very narrow to a very wide terminal can thus drop wrapped rows
 that the new limit could keep.
 
+A resize keeps the bottom row of the normal screen in place, as native terminals do.
+This also applies when rows are below the cursor, such as the status rows of Claude
+Code. The emulator alone moves rows only while no row is below the cursor.
+
+- A resize to more rows moves history rows back to the top of the screen.
+- A resize to fewer rows moves the top rows of the screen into the history. The rows
+  below the cursor stay on the screen.
+- A screen that never scrolled first drops its empty rows at the end. Thus its first
+  rows stay, for example the first prompt of a shell.
+
+Claude Code erases its screen after a resize and draws again the rows that it expects
+there. When the screen has other rows, its text shows twice or a part of it is lost. A
+change of the width still makes Claude Code wrap its text again. Then the rows in the
+history can differ from the rows that it draws.
+
 #### Views and saved screens
 
-Each view keeps the limit of its own width. A view wider than the terminal gets only the
-newest rows of its smaller limit. The 8 MiB budget of rendered rows can keep fewer rows.
+Each view keeps the limit of the terminal width. The 8 MiB budget of rendered rows can keep fewer rows.
 Before the browser parses a full frame, it sets the xterm.js scrollback to the limit of
 the frame width. A saved final screen keeps the rows of its terminal. When the server
 reads a saved screen, it keeps the newest rows within the limit of the saved width.
@@ -8478,6 +8492,10 @@ repository, and a folder outside Git, each with a shell session.
   hidden terminal joined at 24 rows and 80 columns.
 - Terminal tests cover the row limit of each width, the allocation of a resize to more
   columns, the scrollback size budget, and frames at the message limit.
+- A terminal test resizes a screen with a status row below the cursor to more rows and
+  back. History rows move back to the top of the screen, the status row stays the last
+  row, and the cursor stays on its text. Another test checks that fewer rows keep the
+  first rows of a screen that never scrolled.
 - Terminal tests verify shared history snapshots across full and partial cache drops,
   including garbage collection of dropped rows once no view references them.
 - Terminal tests also verify rendered SGR styles, combined runes, and cropped wide
