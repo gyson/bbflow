@@ -5,6 +5,8 @@ import { joinRows, rowAt } from './message-marks.js';
 // the match, the match, and the text after it. before and after are the lines around
 // that line, nearest last and nearest first. cutStart and cutEnd tell that the line can
 // have more text before lead or after tail, because the context of the result ends there.
+// later is the number of copies of the target below it in the same terminal. See
+// sameText.
 export interface RowTarget {
   session: string;
   run: string;
@@ -18,9 +20,27 @@ export interface RowTarget {
   after: readonly string[];
   cutStart?: boolean;
   cutEnd?: boolean;
+  later?: number;
 }
 
+// The text of a target that locateRow looks for.
+type TargetText = Pick<RowTarget, 'before' | 'lead' | 'match' | 'tail' | 'after' | 'cutStart' | 'cutEnd'>;
+
 const spaces = /\s+/g;
+const strip = (text: string) => text.replace(spaces, '');
+
+// The parts of the text of a target, without spaces and line breaks.
+function parts(target: TargetText): { lead: string; line: string; before: string; after: string } {
+  const lead = strip(target.lead);
+  return { lead, line: lead + strip(target.match) + strip(target.tail), before: target.before.map(strip).join(''), after: target.after.map(strip).join('') };
+}
+
+// sameText tells whether two targets are copies: locateRow finds them at the same places
+// of a terminal.
+export function sameText(a: TargetText, b: TargetText): boolean {
+  const x = parts(a), y = parts(b);
+  return x.lead === y.lead && x.line === y.line && x.before === y.before && x.after === y.after && !a.cutStart === !b.cutStart && !a.cutEnd === !b.cutEnd;
+}
 
 // locateRow returns the row of the terminal that shows the match of a target, or -1.
 // rows are the text rows of the terminal from the oldest row.
@@ -29,16 +49,15 @@ const spaces = /\s+/g;
 // can indent a row. Thus the search ignores all spaces and line breaks. It looks first
 // for the line with the lines around it, then with the lines of one side, then for the
 // line alone. It takes the last place, because an application that draws its output
-// again leaves earlier copies above the current one.
+// again leaves earlier copies above the current one. For a target with later copies, it
+// skips one place for each copy. A form with too few places goes to the next form.
 //
 // The line of the target must be all of a line of the terminal: it starts at the start
 // of a row and ends at the end of a row. Thus the line `cat` is not in a row with
 // `catalog`. A side that the context of the result cut has no such rule.
-export function locateRow(rows: readonly string[], target: Pick<RowTarget, 'before' | 'lead' | 'match' | 'tail' | 'after' | 'cutStart' | 'cutEnd'>): number {
-  const strip = (text: string) => text.replace(spaces, '');
-  const lead = strip(target.lead), line = lead + strip(target.match) + strip(target.tail);
+export function locateRow(rows: readonly string[], target: TargetText & Pick<RowTarget, 'later'>): number {
+  const { lead, line, before, after } = parts(target);
   if (!line) return -1;
-  const before = target.before.map(strip).join(''), after = target.after.map(strip).join('');
   const joined = joinRows(rows);
   // The offsets in the joined text where a row starts. The end of a row is the start of
   // the next one.
@@ -49,9 +68,12 @@ export function locateRow(rows: readonly string[], target: Pick<RowTarget, 'befo
     const needle = above + line + below;
     if (tried.has(needle)) continue;
     tried.add(needle);
+    let skip = target.later ?? 0;
     for (let offset = joined.text.lastIndexOf(needle); offset >= 0; offset = offset > 0 ? joined.text.lastIndexOf(needle, offset - 1) : -1) {
       const start = offset + above.length, end = start + line.length;
-      if ((target.cutStart || edges.has(start)) && (target.cutEnd || edges.has(end))) return rowAt(joined.starts, start + lead.length);
+      if (!(target.cutStart || edges.has(start)) || !(target.cutEnd || edges.has(end))) continue;
+      if (skip === 0) return rowAt(joined.starts, start + lead.length);
+      skip--;
     }
   }
   return -1;
@@ -89,8 +111,10 @@ export interface RowJumpHost {
 // the result when the view shows another one. Then it finds the row by its text and
 // scrolls to it.
 //
-// A newer click stops an older one. Another open of the session view, and a move in the
-// shown terminal, also stop a jump that did not scroll yet. See cancel.
+// A newer click stops an older one. The newer click waits until the open of the older
+// click ends, so that the page does not refuse its own open. Thus the last click decides
+// the session, the terminal, and the row. Another open of the session view, and a move
+// in the shown terminal, also stop a jump that did not scroll yet. See cancel.
 //
 // A view that opens a terminal can fit its size after the first frame, for example
 // when the terminal selector takes a row. The server then sends a full frame, and a full
@@ -100,6 +124,7 @@ const holdTime = 2000;
 
 export class RowJump {
   private clicks = 0;
+  private opening: Promise<unknown> = Promise.resolve(); // The open of the last click.
   // The jump that waits for the first frame of its terminal.
   private waiting: { target: RowTarget; open: number } | null = null;
   // The last jump, the first row of the view after it, and the end of its hold.
@@ -117,11 +142,14 @@ export class RowJump {
     const click = ++this.clicks;
     this.waiting = this.placed = null;
     this.host.reveal();
+    await this.opening;
+    if (click !== this.clicks) return;
     if (this.host.session() === target.session && this.host.shownRun() === target.run && this.host.drawn()) {
       this.seek(target, true);
       return;
     }
-    const open = await this.host.open(target);
+    const opening = this.opening = this.host.open(target);
+    const open = await opening;
     if (open === null || click !== this.clicks || this.host.opens() !== open) return;
     this.waiting = { target, open };
     if (this.host.drawn()) this.rendered();
