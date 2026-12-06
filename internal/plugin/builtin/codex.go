@@ -25,7 +25,28 @@ func (Codex) Manifest() plugin.Manifest {
 		ID:         CodexID,
 		Name:       "Codex",
 		Program:    "codex",
-		PresetArgs: []string{"--no-alt-screen"},
+		Session: &plugin.SessionSpec{
+			PresetArgs: []string{"--no-alt-screen"},
+			Permissions: []plugin.Permission{
+				{Value: "ask", Label: "Ask for approval", Args: []string{"--sandbox", "workspace-write", "--ask-for-approval", "on-request", "-c", "approvals_reviewer=user"}},
+				{Value: "approve-for-me", Label: "Approve for me", Args: []string{"--approve-for-me"}},
+				{Value: "read-only", Label: "Read Only", Args: []string{"--sandbox", "read-only", "--ask-for-approval", "on-request", "-c", "approvals_reviewer=user"}},
+				{Value: "full-access", Label: "Full Access", Args: []string{"--sandbox", "danger-full-access", "--ask-for-approval", "never"}},
+			},
+			FirstMessage: &plugin.FirstMessageSpec{Style: plugin.FirstPositionalAfterDash},
+		},
+		Title: &plugin.TitleSpec{
+			Name: "Codex",
+			ArgsPrefix: []string{
+				"exec", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "--ignore-rules",
+				"--sandbox", "read-only", "--disable", "shell_tool", "--disable", "unified_exec", "--disable", "view_image", "--disable", "code_mode_host",
+				"--disable", "apps", "--disable", "plugins", "--disable", "hooks", "--disable", "multi_agent", "--disable", "browser_use", "--disable", "computer_use",
+				"--disable", "image_generation", "--disable", "mentions_v2", "-c", "web_search=disabled",
+			},
+			ArgsSuffix:    []string{"-"},
+			DefaultModel:  "gpt-6-luna",
+			DefaultEffort: "low",
+		},
 		Models: &plugin.ModelSpec{
 			Source: plugin.SourceCommand,
 			Flag:   []string{"--model", "{model}"},
@@ -35,29 +56,7 @@ func (Codex) Manifest() plugin.Manifest {
 				DefaultChoices: slices.Clone(codexEfforts),
 			},
 		},
-		Permissions: []plugin.Permission{
-			{Value: "ask", Label: "Ask for approval", Args: []string{"--sandbox", "workspace-write", "--ask-for-approval", "on-request", "-c", "approvals_reviewer=user"}},
-			{Value: "approve-for-me", Label: "Approve for me", Args: []string{"--approve-for-me"}},
-			{Value: "read-only", Label: "Read Only", Args: []string{"--sandbox", "read-only", "--ask-for-approval", "on-request", "-c", "approvals_reviewer=user"}},
-			{Value: "full-access", Label: "Full Access", Args: []string{"--sandbox", "danger-full-access", "--ask-for-approval", "never"}},
-		},
-		FirstMessage: &plugin.FirstMessageSpec{Style: plugin.FirstPositionalAfterDash},
-		Usage:        &plugin.UsageSpec{},
-	}
-}
-
-func (Codex) TitleSpec() plugin.TitleSpec {
-	return plugin.TitleSpec{
-		Name: "Codex",
-		ArgsPrefix: []string{
-			"exec", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "--ignore-rules",
-			"--sandbox", "read-only", "--disable", "shell_tool", "--disable", "unified_exec", "--disable", "view_image", "--disable", "code_mode_host",
-			"--disable", "apps", "--disable", "plugins", "--disable", "hooks", "--disable", "multi_agent", "--disable", "browser_use", "--disable", "computer_use",
-			"--disable", "image_generation", "--disable", "mentions_v2", "-c", "web_search=disabled",
-		},
-		ArgsSuffix:    []string{"-"},
-		DefaultModel:  "gpt-6-luna",
-		DefaultEffort: "low",
+		Usage: &plugin.UsageSpec{},
 	}
 }
 

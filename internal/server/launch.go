@@ -244,6 +244,9 @@ func (s *Server) launchPrepared(ctx context.Context, id history.SessionID, revis
 			return session, nil, fmt.Errorf("plugin %q is not installed; edit the draft and choose another tool before starting", p.ToolType)
 		}
 		m := plug.Manifest()
+		if !m.HasSession() {
+			return session, nil, fmt.Errorf("%s does not support interactive sessions; edit the draft and choose another tool before starting", m.Name)
+		}
 		if err = plugin.ValidateChoices(m, p.Model, p.Effort, p.Permission); err != nil {
 			return session, nil, fmt.Errorf("the launch options of this draft are no longer valid for %s: %w; review and save the draft before starting", m.Name, err)
 		}

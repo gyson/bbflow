@@ -65,34 +65,39 @@ func TestValidateID(t *testing.T) {
 }
 
 func TestParseManifestStrict(t *testing.T) {
-	// Minimal valid external manifest has 4 required fields.
-	minimal := `{"apiVersion":1,"id":"acme/minimal","name":"Minimal","program":"minimal"}`
-	m, err := ParseManifest([]byte(minimal))
-	if err != nil {
-		t.Fatalf("minimal manifest failed: %v", err)
+	// Minimal session-only, title-only, and session+title external manifests are all valid.
+	validCases := []string{
+		`{"apiVersion":1,"id":"acme/session-only","name":"Session Only","program":"minimal","session":{}}`,
+		`{"apiVersion":1,"id":"acme/title-only","name":"Title Only","program":"/usr/local/bin/titler","title":{"argsPrefix":["--short"]}}`,
+		`{"apiVersion":1,"id":"acme/both","name":"Both","program":"both","session":{"presetArgs":["-i"]},"title":{"name":"Both Short","argsPrefix":["-p"],"argsSuffix":["-"],"defaultModel":"m1"},"models":{"source":"static","flag":["--model","{model}"],"items":[{"id":"m1","name":"M1"}]}}`,
 	}
-	if m.ID != "acme/minimal" || m.Name != "Minimal" || m.Program != "minimal" {
-		t.Fatalf("unexpected manifest: %+v", m)
+	for _, body := range validCases {
+		if _, err := ParseManifest([]byte(body)); err != nil {
+			t.Fatalf("valid manifest %s failed: %v", body, err)
+		}
 	}
 
-	// Unknown fields are rejected so typos (such as "permission" instead of "permissions")
-	// cannot silently drop launch flags.
+	// Unknown fields and invalid capability combinations are rejected.
 	badCases := map[string]string{
-		"unknown field": `{"apiVersion":1,"id":"acme/x","name":"X","program":"x","permission":[]}`,
-		"bad version":   `{"apiVersion":2,"id":"acme/x","name":"X","program":"x"}`,
-		"bare id":       `{"apiVersion":1,"id":"codex","name":"X","program":"x"}`,
-		"reserved ns":   `{"apiVersion":1,"id":"bbflow/x","name":"X","program":"x"}`,
-		"trailing json": `{"apiVersion":1,"id":"acme/x","name":"X","program":"x"} {}`,
-		"empty static":  `{"apiVersion":1,"id":"acme/x","name":"X","program":"x","models":{"source":"static","flag":["--model","{model}"],"items":[]}}`,
-		"missing cmd":   `{"apiVersion":1,"id":"acme/x","name":"X","program":"x","models":{"source":"command","flag":["--model","{model}"]}}`,
-		"bad quote":     `{"apiVersion":1,"id":"acme/x","name":"X","program":"x","presetArgs":["it's"]}`,
-		"bad backslash": `{"apiVersion":1,"id":"acme/x","name":"X","program":"x","presetArgs":["a\\b"]}`,
-		"bad program":   `{"apiVersion":1,"id":"acme/x","name":"X","program":"x; id"}`,
-		"rel program":   `{"apiVersion":1,"id":"acme/x","name":"X","program":"./x"}`,
-		"model-suffix":  `{"apiVersion":1,"id":"acme/x","name":"X","program":"x","models":{"source":"static","flag":["--model","{model}"],"items":[{"id":"m","name":"M"}],"effort":{"style":"model-suffix"}}}`,
-		"empty usage":   `{"apiVersion":1,"id":"acme/x","name":"X","program":"x","usage":{}}`,
-		"bad first":     `{"apiVersion":1,"id":"acme/x","name":"X","program":"x","firstMessage":{"style":"positional"}}`,
-		"bad flag":      `{"apiVersion":1,"id":"acme/x","name":"X","program":"x","firstMessage":{"style":"flag-equals","flag":"prompt"}}`,
+		"no capability":    `{"apiVersion":1,"id":"acme/x","name":"X","program":"x"}`,
+		"unknown field":    `{"apiVersion":1,"id":"acme/x","name":"X","program":"x","session":{},"permission":[]}`,
+		"bad version":      `{"apiVersion":2,"id":"acme/x","name":"X","program":"x","session":{}}`,
+		"bare id":          `{"apiVersion":1,"id":"codex","name":"X","program":"x","session":{}}`,
+		"reserved ns":      `{"apiVersion":1,"id":"bbflow/x","name":"X","program":"x","session":{}}`,
+		"trailing json":    `{"apiVersion":1,"id":"acme/x","name":"X","program":"x","session":{}} {}`,
+		"empty static":     `{"apiVersion":1,"id":"acme/x","name":"X","program":"x","session":{},"models":{"source":"static","flag":["--model","{model}"],"items":[]}}`,
+		"missing cmd":      `{"apiVersion":1,"id":"acme/x","name":"X","program":"x","session":{},"models":{"source":"command","flag":["--model","{model}"]}}`,
+		"bad quote":        `{"apiVersion":1,"id":"acme/x","name":"X","program":"x","session":{"presetArgs":["it's"]}}`,
+		"bad backslash":    `{"apiVersion":1,"id":"acme/x","name":"X","program":"x","session":{"presetArgs":["a\\b"]}}`,
+		"bad title quote":  `{"apiVersion":1,"id":"acme/x","name":"X","program":"x","title":{"argsPrefix":["it's"]}}`,
+		"title bad model":  `{"apiVersion":1,"id":"acme/x","name":"X","program":"x","title":{"defaultModel":"m1"}}`,
+		"usage title-only": `{"apiVersion":1,"id":"acme/x","name":"X","program":"x","title":{},"usage":{"command":"echo ok"}}`,
+		"bad program":      `{"apiVersion":1,"id":"acme/x","name":"X","program":"x; id","session":{}}`,
+		"rel program":      `{"apiVersion":1,"id":"acme/x","name":"X","program":"./x","session":{}}`,
+		"model-suffix":     `{"apiVersion":1,"id":"acme/x","name":"X","program":"x","session":{},"models":{"source":"static","flag":["--model","{model}"],"items":[{"id":"m","name":"M"}],"effort":{"style":"model-suffix"}}}`,
+		"empty usage":      `{"apiVersion":1,"id":"acme/x","name":"X","program":"x","session":{},"usage":{}}`,
+		"bad first":        `{"apiVersion":1,"id":"acme/x","name":"X","program":"x","session":{"firstMessage":{"style":"positional"}}}`,
+		"bad flag":         `{"apiVersion":1,"id":"acme/x","name":"X","program":"x","session":{"firstMessage":{"style":"flag-equals","flag":"prompt"}}}`,
 	}
 	for name, body := range badCases {
 		if _, err := ParseManifest([]byte(body)); err == nil {
@@ -150,17 +155,25 @@ func TestBuildCommandAndWithMessage(t *testing.T) {
 		"id": "acme/demo",
 		"name": "Demo",
 		"program": "demo",
-		"presetArgs": ["--flag", "name=~/x"],
+		"session": {
+			"presetArgs": ["--flag", "name=~/x"],
+			"permissions": [
+				{"value": "read-only", "label": "Read Only", "args": ["--mode", "read only"]}
+			],
+			"firstMessage": {"style": "flag-equals", "flag": "--prompt"}
+		},
+		"title": {
+			"argsPrefix": ["title", "--no-tools"],
+			"argsSuffix": ["-"],
+			"defaultModel": "m1",
+			"defaultEffort": "low"
+		},
 		"models": {
 			"source": "static",
 			"flag": ["--model", "{model}"],
 			"items": [{"id": "m1", "name": "M1", "efforts": ["low", "high"], "default": "low"}],
 			"effort": {"style": "separate", "flag": ["--effort", "{effort}"], "defaultChoices": ["low", "high"]}
-		},
-		"permissions": [
-			{"value": "read-only", "label": "Read Only", "args": ["--mode", "read only"]}
-		],
-		"firstMessage": {"style": "flag-equals", "flag": "--prompt"}
+		}
 	}`))
 	if err != nil {
 		t.Fatal(err)
@@ -176,6 +189,25 @@ func TestBuildCommandAndWithMessage(t *testing.T) {
 	withMsg, ok := WithMessage(m, full, "'/tmp/msg.txt'")
 	if !ok || withMsg != full+` --prompt="$(cat '/tmp/msg.txt')"` {
 		t.Fatalf("WithMessage = %q, %v", withMsg, ok)
+	}
+	titleCmd, ok := TitleCommand(m, "/opt/demo", "m1", "high")
+	if !ok || titleCmd != "/opt/demo title --no-tools --model m1 --effort high -" {
+		t.Fatalf("TitleCommand = %q, %v", titleCmd, ok)
+	}
+
+	// Title-only plugin ignores any path argument and keeps manifest.Program.
+	titleOnly, err := ParseManifest([]byte(`{
+		"apiVersion": 1,
+		"id": "acme/titler",
+		"name": "Titler",
+		"program": "/usr/local/bin/titler",
+		"title": {"argsPrefix": ["--once"]}
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cmd, ok := TitleCommand(titleOnly, "/other/bin", "", ""); !ok || cmd != "/usr/local/bin/titler --once" {
+		t.Fatalf("title-only TitleCommand = %q, %v", cmd, ok)
 	}
 }
 
@@ -197,6 +229,7 @@ func TestExternalCommandsAndValidation(t *testing.T) {
 		"id": "acme/runner",
 		"name": "Runner",
 		"program": "runner",
+		"session": {},
 		"models": {
 			"source": "command",
 			"flag": ["--model", "{model}"],

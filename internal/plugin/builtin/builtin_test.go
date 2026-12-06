@@ -23,24 +23,24 @@ func TestBuiltinRegistryAndDescriptors(t *testing.T) {
 		t.Fatalf("unexpected built-in order: %v", ids)
 	}
 
-	// Verify Apple descriptor: minimal session tool, title pinned to /usr/bin/fm.
+	// Verify Apple descriptor: title-only built-in plugin pinned to /usr/bin/fm.
 	apple := reg.Get(AppleID)
 	if apple == nil {
 		t.Fatal("missing apple built-in")
 	}
 	desc := plugin.Describe(apple)
-	if desc.Program != "/usr/bin/fm" || desc.Models != nil || len(desc.Permissions) != 0 || desc.FirstMessage || desc.HasUsage || !desc.HasTitle || desc.TitleUsesPath {
+	if desc.Program != "/usr/bin/fm" || desc.HasSession || desc.Models != nil || len(desc.Permissions) != 0 || desc.FirstMessage || desc.HasUsage || !desc.HasTitle || desc.TitleUsesPath {
 		t.Fatalf("unexpected apple descriptor: %+v", desc)
 	}
-	if got := plugin.BaseCommand(apple.Manifest(), ""); got != "/usr/bin/fm chat" {
-		t.Fatalf("apple base command = %q", got)
+	if len(reg.SessionPlugins()) != 3 {
+		t.Fatalf("got %d session built-ins, want 3 (codex, claude, agy)", len(reg.SessionPlugins()))
 	}
-	if got := plugin.BaseCommand(apple.Manifest(), "/opt/custom/fm"); got != "/opt/custom/fm chat" {
-		t.Fatalf("apple overridden session command = %q", got)
+	if len(reg.TitlePlugins()) != 3 {
+		t.Fatalf("got %d title built-ins, want 3 (codex, claude, apple)", len(reg.TitlePlugins()))
 	}
-	// Session CLI path override must NEVER redirect Apple automatic titles.
+	// Title-only Apple ignores any path override and stays pinned to /usr/bin/fm.
 	wantAppleTitle := "/usr/bin/fm respond --model system --guardrails permissive-content-transformations --greedy --no-stream"
-	if got, ok := plugin.TitleCommand(apple, "/opt/custom/fm", "", ""); !ok || got != wantAppleTitle {
+	if got, ok := plugin.TitleCommand(apple.Manifest(), "/opt/custom/fm", "", ""); !ok || got != wantAppleTitle {
 		t.Fatalf("apple title command = %q (%v), want %q", got, ok, wantAppleTitle)
 	}
 }
@@ -78,7 +78,6 @@ func TestBuiltinCommandEquivalence(t *testing.T) {
 		{AgyID, "agy", "gemini-pro-orchestrator-neon", "", "", "agy --model gemini-pro-orchestrator-neon"},
 		{AgyID, "agy", "gemini-4-neon", "high", "plan", "agy --model gemini-4-neon-high --mode plan"},
 		{AgyID, "agy", "", "", "skip-permissions", "agy --dangerously-skip-permissions"},
-		{AppleID, "/usr/bin/fm chat", "", "", "", "/usr/bin/fm chat"},
 	} {
 		m := get(tc.id)
 		if got := plugin.BuildCommand(m, tc.base, tc.model, tc.effort, tc.permission); got != tc.wantCommand {
@@ -88,11 +87,11 @@ func TestBuiltinCommandEquivalence(t *testing.T) {
 
 	// Title command equivalence for Claude and Codex.
 	claude := reg.Get(ClaudeID)
-	if got, ok := plugin.TitleCommand(claude, "", "haiku", ""); !ok || got != `claude -p --model haiku --restricted --tools "" --strict-mcp-config` {
+	if got, ok := plugin.TitleCommand(claude.Manifest(), "", "haiku", ""); !ok || got != `claude -p --model haiku --restricted --tools "" --strict-mcp-config` {
 		t.Fatalf("claude title = %q (%v)", got, ok)
 	}
 	codex := reg.Get(CodexID)
-	if got, ok := plugin.TitleCommand(codex, "/opt/codex", "gpt-6-luna", "low"); !ok ||
+	if got, ok := plugin.TitleCommand(codex.Manifest(), "/opt/codex", "gpt-6-luna", "low"); !ok ||
 		!strings.HasPrefix(got, "/opt/codex exec --skip-git-repo-check ") ||
 		!strings.HasSuffix(got, " -c web_search=disabled --model gpt-6-luna -c model_reasoning_effort=low -") {
 		t.Fatalf("codex title = %q (%v)", got, ok)

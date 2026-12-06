@@ -12,6 +12,10 @@ let ordered: PluginDescriptor[] = [];
 let inflight: { instance: string; revision: number; promise: Promise<PluginDescriptor[]> } | null = null;
 const listeners = new Set<() => void>();
 
+export function hasSession(plugin: PluginDescriptor | undefined): boolean {
+  return !!plugin?.hasSession;
+}
+
 export function hasModels(plugin: PluginDescriptor | undefined): boolean {
   return !!plugin?.models;
 }

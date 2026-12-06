@@ -2109,7 +2109,8 @@ and are stored locally in the same unencrypted archive as terminal input.
 
 #### Built-in tools
 
-Each instance has **Shell** and one built-in plugin tool for each built-in agent CLI:
+Each instance has **Shell** and one built-in session tool for each built-in coding agent
+CLI:
 
 | Name | Command without a CLI path | Type |
 | --- | --- | --- |
@@ -2117,7 +2118,9 @@ Each instance has **Shell** and one built-in plugin tool for each built-in agent
 | **Codex** | `codex --no-alt-screen` | `codex` |
 | **Claude Code** | `claude` | `claude` |
 | **Antigravity** | `agy` | `agy` |
-| **Apple Foundation Models** | `/usr/bin/fm chat` | `apple` |
+
+**Apple** (`/usr/bin/fm`) is a built-in **title-only** plugin. It has no row in
+**Tools** and appears only in **Automatic titles** and `bbflow plugin list`.
 
 Each tool is on or off, also a tool that the user added. A tool that is off stays
 saved. It is not a choice in the **Tool** menu of a draft, the **Continue in new
@@ -2149,24 +2152,29 @@ line follows, then the custom tools that are on, in their saved order. The **Bui
 plugin tools** table in Settings is sorted by name too. The custom tools keep the order of
 **↑** and **↓**.
 
-At each server start, the server reconciles the built-in plugins against saved settings.
-If a built-in plugin has no row yet (for example **Apple Foundation Models** after an
-upgrade from an earlier format), the server adds its row and checks whether its CLI is
-available. At its first start, the server checks which built-in CLIs it finds, through
-its shell. See [Tool program](#tool-program). It turns on each built-in tool whose CLI it
-finds. It runs this check once per new built-in tool, before it takes requests, and it
-keeps the settings revision. Later starts do not turn a tool on or off. A failed check
-turns on no tool. The check finds only the CLI. It does not tell if the user is signed
-in.
+At each server start, the server reconciles session-capable built-in plugins against
+saved settings. If a session-capable built-in plugin has no row yet, the server adds its
+row and checks whether its CLI is available. At its first start, the server checks which
+built-in CLIs it finds, through its shell. See [Tool program](#tool-program). It turns on
+each session-capable built-in tool whose CLI it finds. It runs this check once per new
+built-in tool, before it takes requests, and it keeps the settings revision. Later starts
+do not turn a tool on or off. A failed check turns on no tool. The check finds only the
+CLI. It does not tell if the user is signed in.
 
 #### CLI plugins
 
-All built-in agent CLIs (`codex`, `claude`, `agy`, and `apple`) and all third-party CLI
-plugins implement the same plugin contract in `internal/plugin`. Built-in plugins live in
-`internal/plugin/builtin`. Third-party plugin manifests are JSON objects stored in SQLite
-inside `settings.plugins` and managed live with [`bbflow plugin`](COMMANDS.md#manage-plugins).
+All built-in agent CLIs (`codex`, `claude`, `agy`, and title-only `apple`) and all
+third-party CLI plugins implement the same plugin contract in `internal/plugin`. Built-in
+plugins live in `internal/plugin/builtin`. Third-party plugin manifests are JSON objects
+stored in SQLite inside `settings.plugins` and managed live with
+[`bbflow plugin`](COMMANDS.md#manage-plugins).
 
-A third-party manifest must be one JSON object of at most 128 KiB with no unknown fields:
+Every plugin can support **interactive sessions**, **automatic titles**, or **both**.
+Built-in and third-party plugins have equal capabilities, except managed-worktree folder
+trust (`WorktreeTruster`), which stays a built-in-only Go interface for Antigravity.
+
+A third-party manifest must be one JSON object of at most 128 KiB with no unknown fields,
+and must declare `session`, `title`, or both:
 
 | Field | Rule |
 | --- | --- |
@@ -2174,26 +2182,32 @@ A third-party manifest must be one JSON object of at most 128 KiB with no unknow
 | `id` | Lowercase ASCII `<namespace>/<name>`, at most 93 bytes (so `plugin-<id>` fits the 100-byte tool ID limit). Namespaces `bbflow` and `builtin` are reserved. |
 | `name` | Display name, 1 to 200 Unicode characters without control characters. |
 | `program` | Default executable name or path starting with `/` or `~/`. Uses the [CLI path](#tool-program) character rules. |
-| `presetArgs` | Optional literal arguments placed after the program. Tokens must be valid UTF-8 without control characters, single quotes (`'`), or backslashes (`\`). |
-| `models` | Optional `{ source, flag, items, command, effort }`. `source` is `static` (requires non-empty `items`) or `command` (requires `command`). `flag` is an argument array containing `{model}` once. `effort` supports `style: "separate"` with `flag` containing `{effort}` once and optional `defaultChoices`. |
-| `permissions` | Optional list of `{ value, label, args }`. `value` is lowercase ASCII slug (1–50 bytes). `args` uses the same token rules as `presetArgs`. |
-| `firstMessage` | Optional `{ style, flag }`. `style` is `positional-after-dash` (`-- "$(cat 'FILE')"`) or `flag-equals` (`FLAG="$(cat 'FILE')"`). Only dash-safe forms are allowed. |
-| `usage` | Optional `{ command }` shell command that prints a JSON usage report. |
+| `session` | Optional `{ presetArgs, permissions, firstMessage }`. Presence enables interactive sessions and creates a protected row in `settings.tools`. `presetArgs` tokens and `permissions[].args` must be valid UTF-8 without control characters, single quotes (`'`), or backslashes (`\`). `permissions[].value` is a lowercase ASCII slug (1–50 bytes). `firstMessage` is `{ style, flag }` with dash-safe style `positional-after-dash` or `flag-equals`. |
+| `title` | Optional `{ name, argsPrefix, argsSuffix, defaultModel, defaultEffort }`. Presence enables automatic session titles (`title-tools`, Settings → **Automatic titles**, and `bbflow title-tool`). The server sends the prompt on standard input and parses a line starting with `bbflow-title:` on standard output. `argsPrefix` and `argsSuffix` follow the same token rules as `presetArgs`. Model and effort flags from `models` go between `argsPrefix` and `argsSuffix`. |
+| `models` | Optional `{ source, flag, items, command, effort }` shared by sessions and automatic titles. `source` is `static` (requires non-empty `items`) or `command` (requires `command`). `flag` is an argument array containing `{model}` once. `effort` supports `style: "separate"` with `flag` containing `{effort}` once and optional `defaultChoices`. |
+| `usage` | Optional `{ command }` shell command that prints a JSON usage report. Requires `session`. |
 
-- Only built-in plugins can implement `TitleProvider` (automatic titles) and
-  `WorktreeTruster` (Antigravity managed-worktree folder trust). External manifests
-  cannot declare title commands or worktree trust options.
+- Only built-in Antigravity implements `WorktreeTruster` (managed-worktree folder trust).
+  External manifests cannot declare worktree trust options.
 - `bbflow plugin add` installs or updates an external plugin without restarting the
-  server. A newly added plugin starts off unless `--enable` is passed. Updating an
-  installed plugin keeps its saved CLI path, defaults, and enabled state, and fails if
-  the update invalidates saved defaults unless `--reset-invalid-defaults` is passed.
+  server. A new session-capable plugin starts off unless `--enable` is passed; `--enable`
+  is rejected for title-only plugins. Title-only plugins have no row in `settings.tools`
+  and stay pinned to `manifest.program`.
+- Updating an installed plugin keeps its saved CLI path, defaults, and enabled state. It
+  fails unless `--reset-invalid-defaults` is passed if the update invalidates saved tool
+  defaults, removes `session` from a tool with saved defaults, removes `title` while the
+  plugin is the active automatic title tool, or invalidates saved title model/effort
+  options.
+- Removing an installed plugin deletes its manifest and any `settings.tools` row (falling
+  back `defaultTool` if needed) and resets automatic titles to `none` if it was the
+  active title tool.
 - `settings-save` preserves `settings.plugins` unchanged. Only `plugin-add` and
   `plugin-remove` modify installed manifests.
 - After each plugin addition, update, or removal, the server rebuilds its live plugin
   registry, clears cached model lists and usage reports for that plugin, increments
   `pluginsRevision`, and broadcasts it on `status-watch`. Open browser tabs reload
-  `plugin-list`, clear stale model caches (dropping in-flight replies from older
-  revisions), and reload any open picker.
+  `plugin-list` and `title-tools`, clear stale model caches (dropping in-flight replies
+  from older revisions), and reload any open picker.
 - One Go command builder (`internal/plugin/command.go`) builds every startup and title
   command. Clients call `tool-preview` instead of assembling shell lines. Argument tokens
   that contain whitespace, shell metacharacters, `~`, or a leading `=` are single-quoted,
@@ -2206,70 +2220,76 @@ A third-party manifest must be one JSON object of at most 128 KiB with no unknow
   and 1 MiB for usage. External usage commands must return finite `used` values in `0..100`
   (out-of-range values return an error instead of clamping).
 - Drafts store `resolvedOptions` (the formatted option arguments from the saved
-  configuration). At Start, the server checks that the plugin is still installed and that
-  its current manifest produces the same `resolvedOptions`. If the plugin was removed or
-  updated in a way that changes option arguments (including keeping a permission name
-  while changing its `args`, or removing and reinstalling with different `args`), Start
-  fails and leaves the draft editable. The draft UI shows the change and requires the
-  user to click **Accept updated command** (or choose another tool) before starting.
+  configuration). At Start, the server checks that the plugin is still installed with
+  session support and that its current manifest produces the same `resolvedOptions`. If
+  the plugin was removed, became title-only, or was updated so option arguments changed
+  (including keeping a permission name while changing its `args`, or removing and
+  reinstalling with different `args`), Start fails and leaves the draft editable. The
+  draft UI shows the change and requires the user to click **Accept updated command** (or
+  choose another tool) before starting.
 
 #### Limits of CLI plugins
 
 - An instance holds at most 50 installed third-party plugins.
-- External plugins have no automatic title tool and no managed-worktree trust option.
-- External plugins support only `effort.style: "separate"`; `model-suffix` is reserved for
-  built-in Antigravity.
-- Removing an external plugin deletes its tool row and saved defaults from Settings, as
-  `bbflow tool remove` does for a custom tool. Existing drafts keep their snapshot and
-  stay editable.
-- Dynamic `models.command` and `usage.command` execute arbitrary commands declared in the
-  installed manifest with the user's server environment. Install manifests only from
-  sources that you trust, and inspect them with `bbflow plugin validate`.
+- External plugins have no managed-worktree trust option, and support only
+  `effort.style: "separate"` (`model-suffix` is reserved for built-in Antigravity).
+- `usage` requires `session`, because usage checks run for enabled tools in Settings →
+  **Tools**.
+- Removing an external plugin deletes its tool row and saved defaults from Settings, and
+  resets automatic titles to `none` if it was active. Existing drafts keep their snapshot
+  and stay editable.
+- Dynamic `models.command`, `usage.command`, and `title` commands execute commands
+  declared in the installed manifest with the user's server environment. Unlike built-in
+  title tools, bbflow cannot verify that an external `title` command disables agent tools
+  or file access. Install manifests only from sources that you trust, and inspect them
+  with `bbflow plugin validate`.
 
 #### Tool program
 
-A built-in or external plugin tool has an optional **CLI path**. The program of a plugin
-is this path, or its manifest program when the path is empty (`codex`, `claude`, `agy`,
+A session-capable built-in or external plugin tool has an optional **CLI path**. The
+program of a plugin is this path (when the plugin supports sessions), or its manifest
+program when the path is empty or the plugin is title-only (`codex`, `claude`, `agy`,
 `/usr/bin/fm`, or the external plugin's `program`). bbflow runs the program in up to five
 places, depending on the plugin's capabilities:
 
-- The sessions of the plugin tool. Its base command is the program followed by its
-  `presetArgs` (for example `--no-alt-screen` for Codex and `chat` for Apple Foundation
-  Models). The launch adds any model, effort, and permission options. In a managed
-  worktree, it also adds the trust option of Antigravity. See
-  [Tool types and models](#tool-types-and-models).
+- The sessions of a session-capable plugin tool. Its base command is the program followed
+  by its `session.presetArgs` (for example `--no-alt-screen` for Codex). The launch adds
+  any model, effort, and permission options. In a managed worktree, it also adds the
+  trust option of Antigravity. See [Tool types and models](#tool-types-and-models).
 
 - The [model list](#model-lists) of plugins with a dynamic list command, for example
   `/opt/homebrew/bin/codex debug models` or `BBFLOW_PROGRAM` in an external plugin's
   `models.command`. Static lists such as Claude Code run no command.
-- The check for the CLI: at the first start, and for the **NOT FOUND** mark. A plain
-  name must be on the PATH of the server. A path must name an executable file.
-- The [title tool](#title-models) of Claude and Codex. The start of its command is the
-  program. Antigravity and external plugins have no title tool. Automatic titles for
-  Apple always run `/usr/bin/fm` and ignore the CLI path of the Apple session tool, so
-  overriding Apple's session CLI path cannot redirect automatic titles.
+- The check for the CLI: at the first start, for the **NOT FOUND** mark in **Tools**, and
+  for **(not found)** in **Automatic titles**. A plain name must be on the PATH of the
+  server. A path must name an executable file.
+- The [title tool](#title-models) of plugins that declare `title`. For plugins with both
+  `session` and `title` (such as Codex, Claude Code, and session+title external plugins),
+  the CLI path also applies to automatic titles. Title-only plugins (such as Apple
+  `/usr/bin/fm`) have no session row in Settings and always run `manifest.program`.
 - The [usage check](#checks-of-each-cli) of plugins that support usage limits.
 
 A session runs in the shell of the session, which reads the startup files of the user.
 The other checks run in the shell of the server without them. So a plain name can work in
-a session and fail in the check. A CLI path serves all of them except Apple automatic
-titles.
+a session and fail in the check. A CLI path serves all of them for session-capable
+plugins.
 
 A CLI path has at most 500 characters: letters, digits, and `_ . / ~ + @ -`, without
 spaces. So the shell does not interpret it, except a `~` at its start. A path with a
 folder starts with `/` or `~/`. Sessions, the model lists, the check, the title tools,
 and the usage checks run in different folders, so a relative path would name different
-files. Only a built-in or external plugin tool has a CLI path. After a save with another
-path, the page reads the model lists, the check, and the title commands again.
+files. Only a session-capable built-in or external plugin tool has a CLI path. After a
+save with another path, the page reads the model lists, the check, and the title commands
+again.
 
 #### Tool types and models
 
-Each tool has a type. A built-in tool has its plugin ID (`codex`, `claude`, `agy`, or
-`apple`). An external plugin tool has its namespaced plugin ID (`namespace/name`). Each
-tool that the user adds is **Custom**, saved as `custom`, also when its command starts an
-agent. A save of a tool of the user with another type fails. A plugin tool keeps defaults
-only for the capabilities that its manifest declares. An empty value selects the default
-of the CLI and adds no option.
+Each session tool has a type. A built-in session tool has its plugin ID (`codex`,
+`claude`, or `agy`). A session-capable external plugin tool has its namespaced plugin ID
+(`namespace/name`). Each tool that the user adds is **Custom**, saved as `custom`, also
+when its command starts an agent. A save of a tool of the user with another type fails. A
+plugin tool keeps defaults only for the capabilities that its manifest declares. An empty
+value selects the default of the CLI and adds no option.
 
 The launch adds the options at the end of the command, so the command must end with the
 agent call:
@@ -2279,7 +2299,6 @@ agent call:
 | Codex | `--model MODEL` | `-c model_reasoning_effort=EFFORT` |
 | Claude Code | `--model MODEL` | `--effort EFFORT` |
 | Antigravity | `--model MODEL-EFFORT`, or `--model MODEL` without an effort | Part of the model ID |
-| Apple Foundation Models | None | None |
 | External plugin | Manifest `models.flag` with `{model}` replaced (when `models` is set) | Manifest `models.effort.flag` with `{effort}` replaced (when `effort` is set) |
 | Custom | None | None |
 
@@ -2324,7 +2343,6 @@ folder:
 | Codex | `codex debug models` | The models with `visibility` `list`, with the efforts of each model and its default effort. |
 | Antigravity | `agy models` | Lines of an ID, a tab, and a name. IDs such as `gemini-4-neon-high` join to the model `gemini-4-neon` with its efforts. |
 | Claude Code | None | A built-in static list of the aliases `fable`, `opus`, `sonnet`, and `haiku`, and full model names. |
-| Apple Foundation Models | None | No model menu. `/usr/bin/fm chat` uses the on-device system model. |
 | External plugin | Manifest `models.command` (when `source` is `command`) | JSON catalog `{ models, efforts }`, or static `models.items` when `source` is `static`. |
 
 The server keeps each list in memory until **Refresh list** or a server restart. A failed
@@ -2373,11 +2391,11 @@ effort is part of the model ID.
 
 #### Permission modes
 
-The **Permissions** menu chooses how the agent asks before it acts. A plugin tool that
-declares `permissions` has it in the tool editor as **Default permissions**, in a draft,
-and in the **Continue in new terminal** dialog. Shell, a Custom tool, **Apple Foundation
-Models**, and plugins without `permissions` have no menu. A Custom tool keeps its options
-in its command.
+The **Permissions** menu chooses how the agent asks before it acts. A session-capable
+plugin tool that declares `session.permissions` has it in the tool editor as **Default
+permissions**, in a draft, and in the **Continue in new terminal** dialog. Shell, a
+Custom tool, and plugins without `session.permissions` have no menu. A Custom tool keeps
+its options in its command.
 
 The first choice is **CLI default**. It adds no option, so the CLI uses its own
 setting, for example `approval_policy` in `~/.codex/config.toml`. The other choices are
@@ -2439,12 +2457,11 @@ Each plugin tool that declares `firstMessage` has this choice in its tool editor
 | **Pass in the startup command** | `argument` | It adds the message to the startup command, as the prompt argument of the agent. This is the default for plugins that support it. |
 | **Keep in the message editor** | `manual` | It starts the session without the message. The message stays in the editor, and the user sends it with **Send**. |
 
-A Custom tool, Shell, **Apple Foundation Models**, and plugins without `firstMessage`
-have no such field, so their message always stays in the editor. The choice applies also
-to a plugin tool that is off, which an earlier draft can keep. bbflow never sends the
-message by itself after the start, because it has no signal that an agent is ready for
-input. A startup question of the agent, such as trust in a folder, could take the
-message.
+A Custom tool, Shell, and plugins without `session.firstMessage` have no such field, so
+their message always stays in the editor. The choice applies also to a plugin tool that
+is off, which an earlier draft can keep. bbflow never sends the message by itself after
+the start, because it has no signal that an agent is ready for input. A startup question
+of the agent, such as trust in a folder, could take the message.
 
 For **Pass in the startup command**, the server writes the message to the file
 `start-message/SESSION.txt` in the instance directory, where `SESSION` is the session
@@ -2571,8 +2588,7 @@ and the options of that owner inside:
 
 **Model**, **Thinking effort**, and **Permissions**
 are shown only when the selected plugin declares that capability, and are hidden for
-Shell, Custom tools, and plugins without them (such as **Apple Foundation Models**). A
-change of the model, the effort, or the permission mode applies only to the draft. The
+Shell, Custom tools, and plugins without them. A change of the model, the effort, or the permission mode applies only to the draft. The
 draft shows no notes about the model list or the options. Only a failed model list shows
 its error in the draft, with **Refresh list**. In Settings, the model field also shows
 **Loading the model list…** and **Refresh list**, and the effort notes of Antigravity
@@ -2693,11 +2709,11 @@ no history.
 
 #### Usage dialog
 
-- The dialog has one section for each plugin tool that has a check and is on: built-in
-  **Codex**, **Claude Code**, and **Antigravity**, and any enabled external plugin that
-  declares `usage.command`, sorted by name. Shell, **Apple Foundation Models**, custom
-  tools, and plugins without a usage check have no section. Without such a tool, the
-  dialog tells the user to turn one on in Settings.
+- The dialog has one section for each session-capable plugin tool that has a check and is
+  on: built-in **Codex**, **Claude Code**, and **Antigravity**, and any enabled external
+  plugin that declares `usage.command`, sorted by name. Shell, custom tools, title-only
+  plugins (such as Apple), and plugins without a usage check have no section. Without
+  such a tool, the dialog tells the user to turn one on in Settings.
 - Without a tool that has a check, **Usage** is hidden. The page reads the settings
   when it loads. A read or a save of the settings in the tab, in Settings or in the
   dialog, shows or hides **Usage** again. If the read at load fails, **Usage** stays
@@ -3211,8 +3227,8 @@ the model only the request text:
   with Apple silicon and Apple Intelligence.
   - The command uses this full path, so no other program named `fm` on the PATH of the
     server gets the message. The command also works when the PATH of the server does
-    not include `/usr/bin`. Editing the **CLI path** of the **Apple Foundation Models**
-    session tool in Settings never redirects automatic titles.
+    not include `/usr/bin`. Because Apple is a title-only plugin with no session row in
+    Settings, `/usr/bin/fm` cannot be overridden.
   - Without a prompt argument, `fm` reads the prompt from standard input.
   - `--model system` selects the on-device model, so the request stays on the Mac.
   - The command adds no image, tool, or transcript, so the model gets only the request
@@ -5836,9 +5852,10 @@ loads them. The embedded files stay as released.
   - Settings gains `plugins: []` for installed third-party CLI plugin manifests.
   - Existing tool IDs, names, commands, options, order, settings revision, and
     preparation revisions stay unchanged.
-  - On startup after the upgrade, `ReconcileBuiltins` adds any newly shipped built-in
-    plugin that has no row yet (such as **Apple Foundation Models**), checks whether its
-    CLI is installed, and turns it on when found.
+  - On startup after the upgrade, `ReconcileBuiltins` adds any newly shipped
+    session-capable built-in plugin that has no row yet, checks whether its CLI is
+    installed, and turns it on when found. Title-only built-ins (such as Apple) do not
+    add rows to `tools`.
 - Format 30 opens without running scripts or rewriting history, settings, or metadata.
 
 #### Preserved data
@@ -6765,42 +6782,51 @@ marked apart from a transport failure.
   again after a revision conflict.
 
 CLI plugin fixtures in `internal/plugin` and `internal/plugin/builtin` verify manifest
-decoding (including rejecting unknown fields, trailing JSON, reserved namespaces,
-overlong IDs above 93 bytes, single quotes, and backslashes), cross-shell command
-building and quoting (including tokens with `~` or leading `=`), exact command
-equivalence for Codex, Claude Code, Antigravity, and Apple Foundation Models, external
-model and usage runners (`BBFLOW_PLUGIN_API`, `BBFLOW_PLUGIN_ID`, `BBFLOW_PROGRAM` with
-tilde expansion, `BBFLOW_NOW`), and rejection of out-of-range `used` percentages instead
-of clamping.
+decoding (including session-only, title-only, and session+title manifests, rejecting
+manifests with neither capability, rejecting `usage` on title-only plugins, unknown
+fields, trailing JSON, reserved namespaces, overlong IDs above 93 bytes, single quotes,
+and backslashes), cross-shell command building and quoting (including tokens with `~` or
+leading `=`), exact command equivalence for Codex, Claude Code, Antigravity, and Apple
+automatic titles, external model and usage runners (`BBFLOW_PLUGIN_API`,
+`BBFLOW_PLUGIN_ID`, `BBFLOW_PROGRAM` with tilde expansion, `BBFLOW_NOW`), and rejection
+of out-of-range `used` percentages instead of clamping.
 
-Server plugin fixtures verify `plugin-list`, `plugin-add` (starting off by default,
-enabling with `enable`, updating without restart, and rejecting default-invalidating
-updates without `resetInvalidDefaults`), `plugin-remove` (with default-tool fallback),
-`tool-preview` (for startup and title commands), `settings-save` preserving installed
-manifests, `status-watch` publishing `pluginsRevision`, Apple automatic titles staying
-pinned to `/usr/bin/fm` even when Apple's session CLI path is overridden, and
-`Preparation.ResolvedOptions` draft protection (blocking Start on missing plugins,
-removed permissions, or updated manifests that change permission arguments for the same
+Server plugin fixtures verify `plugin-list`, `plugin-add` (starting off by default for
+session plugins, rejecting `--enable` on title-only plugins, updating without restart,
+and rejecting default- or active-title-invalidating updates without
+`resetInvalidDefaults`), `plugin-remove` (with default-tool fallback and resetting active
+external automatic titles to `none`), `tool-preview` (for session and built-in/external
+title commands, rejecting session preview on title-only plugins), `settings-save`
+preserving installed manifests, `status-watch` publishing `pluginsRevision`, Apple as a
+title-only built-in pinned to `/usr/bin/fm` without a row in `settings.tools`, external
+title-only and session+title plugins (including model selection, CLI path sharing, and
+concurrent-edit protection during `title-tool-set`), and `Preparation.ResolvedOptions`
+draft protection (blocking Start on missing plugins, title-only plugins, removed
+permissions, or updated manifests that change permission arguments for the same
 permission name, including remove-and-reinstall).
 
-CLI fixtures verify `bbflow plugin list`, `add` (with `--enable` and
-`--reset-invalid-defaults`), `remove`, and offline `validate` (including
-`--test-commands`). Web fixtures verify descriptor-driven hiding of unsupported fields,
-the **PLUGIN** badge and namespaced ID, `tool-preview` updates, `pluginsRevision` model
-cache invalidation (including dropping stale in-flight replies when a picker is open),
-and the draft **Accept updated command** review prompt when permission arguments change.
+CLI fixtures verify `bbflow plugin list` (with capabilities column and `—` for title-only
+plugins), `add` (with `--enable` and `--reset-invalid-defaults`), `remove` (including
+automatic title reset), offline `validate` (including `--test-commands`), and
+`bbflow title-tool list|set|show` with an external title-only plugin. Web fixtures verify
+descriptor-driven hiding of unsupported fields, the **PLUGIN** badge and namespaced ID,
+`tool-preview` updates, `pluginsRevision` model cache invalidation (including dropping
+stale in-flight replies when a picker is open), live Automatic titles dropdown updates on
+`refreshPlugins`, blocking Start for title-only plugins, and the draft **Accept updated
+command** review prompt when permission arguments change.
 
 Controlled live CLI checks on macOS 27 verified:
 
-- `/usr/bin/fm chat --help` and `bbflow title-tool set apple` against the installed
-  on-device `/usr/bin/fm` (producing a title from the sample message).
+- `bbflow title-tool set apple` against the installed on-device `/usr/bin/fm` (producing
+  a title from the sample message), and absence of Apple from `bbflow tool list`.
 - `bbflow plugin validate --test-commands` and live `plugin add`, `plugin add --enable`,
-  `plugin list`, `tool list`, and `plugin remove` against a temporary server with an
-  external `community/code-puppy` manifest calling `code-puppy` 0.0.969 (`"$BBFLOW_PROGRAM"
-  --setup model list --json | jq ...`), returning its real model catalog.
+  `plugin list`, `tool list`, `title-tool list|set|show`, and `plugin remove` against a
+  temporary server with a session external manifest (`community/code-puppy` calling
+  `code-puppy` 0.0.969 via `"$BBFLOW_PROGRAM" --setup model list --json | jq ...`) and a
+  title-only external manifest.
 - Auto-detection of built-in `codex` (0.174.0), `claude` (2.1.337), `agy` (1.5.25), and
-  `apple` (`/usr/bin/fm`) at first server start. No interactive session was started
-  against a remote provider model.
+  title-only `apple` (`/usr/bin/fm`) at first server start. No interactive session was
+  started against a remote provider model.
 
 Browser checks with a temporary instance verified settings, project drafts, saved
 preparations after refresh, and startup in a timestamped worktree. They verified

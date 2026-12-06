@@ -88,7 +88,7 @@ func TestTitleToolCommandTestsBeforeItSaves(t *testing.T) {
 	if before.TitleTool != "claude" || before.TitleModel != "sonnet" || before.TitleEffort != "" {
 		t.Fatalf("saved: %+v", before)
 	}
-	fails("only the title tools of Claude and Codex take a model and an effort", "set", "apple", "--effort", "high")
+	fails("only title tools with model support take a model and an effort", "set", "apple", "--effort", "high")
 	fails("after TOOL, give --model MODEL", "set", "claude", "--model")
 	fails("after TOOL, give --model MODEL", "set", "claude", "--model", "a", "--model", "b")
 

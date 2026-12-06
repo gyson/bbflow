@@ -207,53 +207,67 @@ const MinPort = 1024
 // the "bad ports" of the port blocking section of the Fetch Standard.
 var blockedPorts = []int{1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080}
 
-// TitleTools lists the valid values of Settings.TitleTool, derived from the built-in
-// TitleProvider plugins plus none and custom.
+// TitleTools lists the valid built-in values of Settings.TitleTool plus none and custom.
 var TitleTools = builtinTitleTools()
 
 func builtinTitleTools() []string {
 	tools := []string{"none"}
 	for _, p := range builtin.All() {
-		if _, ok := p.(plugin.TitleProvider); ok {
+		if p.Manifest().HasTitle() {
 			tools = append(tools, string(p.Manifest().ID))
 		}
 	}
 	return append(tools, "custom")
 }
 
-// TitlePlugin returns the built-in plugin providing the named title tool, or nil.
-func TitlePlugin(id string) plugin.Plugin {
+// TitleToolsFor returns all valid values of Settings.TitleTool for reg: none, every
+// built-in and external plugin that declares Title, and custom.
+func TitleToolsFor(reg *plugin.Registry) []string {
+	if reg == nil {
+		return slices.Clone(TitleTools)
+	}
+	tools := []string{"none"}
+	for _, p := range reg.TitlePlugins() {
+		tools = append(tools, string(p.Manifest().ID))
+	}
+	return append(tools, "custom")
+}
+
+// TitlePlugin returns the plugin in reg (or the built-in plugins when reg is nil) that
+// provides the named automatic title tool, or nil.
+func TitlePlugin(reg *plugin.Registry, id string) plugin.Plugin {
+	if reg != nil {
+		if p := reg.Get(plugin.ID(id)); p != nil && p.Manifest().HasTitle() {
+			return p
+		}
+		return nil
+	}
 	for _, p := range builtin.All() {
-		if string(p.Manifest().ID) == id {
-			if _, ok := p.(plugin.TitleProvider); ok {
-				return p
-			}
+		if string(p.Manifest().ID) == id && p.Manifest().HasTitle() {
+			return p
 		}
 	}
 	return nil
 }
 
 // TitleHasModels reports whether the title tool accepts model and effort options.
-func TitleHasModels(id string) bool {
-	p := TitlePlugin(id)
+func TitleHasModels(reg *plugin.Registry, id string) bool {
+	p := TitlePlugin(reg, id)
 	return p != nil && p.Manifest().Models != nil
 }
 
-// TitleUsesPath reports whether the title tool uses the session CLI Path of its built-in
-// plugin. Apple stays pinned to /usr/bin/fm and returns false.
-func TitleUsesPath(id string) bool {
-	p := TitlePlugin(id)
-	if p == nil {
-		return false
-	}
-	tp, ok := p.(plugin.TitleProvider)
-	return ok && tp.TitleSpec().FixedProgram == ""
+// TitleUsesPath reports whether the title tool uses the session CLI Path of its plugin.
+// Title-only plugins (such as Apple, or a title-only external plugin) have no session
+// row in settings.tools and return false.
+func TitleUsesPath(reg *plugin.Registry, id string) bool {
+	p := TitlePlugin(reg, id)
+	return p != nil && p.Manifest().HasSession()
 }
 
 // TitleType returns the plugin ID of a title tool that accepts a model choice, or empty
 // for a title tool without a model choice (such as none, apple, or custom).
-func TitleType(tool string) string {
-	if TitleHasModels(tool) {
+func TitleType(reg *plugin.Registry, tool string) string {
+	if TitleHasModels(reg, tool) {
 		return tool
 	}
 	return ""
@@ -340,6 +354,13 @@ func resolvePreparation(reg *plugin.Registry, p *Preparation, existing *Preparat
 		return fmt.Errorf("plugin %q is not installed; choose another tool", p.ToolType)
 	}
 	m := plug.Manifest()
+	if !m.HasSession() {
+		if unchangedChoice {
+			p.ResolvedOptions = existing.ResolvedOptions
+			return nil
+		}
+		return fmt.Errorf("%s does not support interactive sessions; choose another tool", m.Name)
+	}
 	if err := plugin.ValidateChoices(m, p.Model, p.Effort, p.Permission); err != nil {
 		if unchangedChoice {
 			p.ResolvedOptions = existing.ResolvedOptions
@@ -459,8 +480,8 @@ func (s *Store) SaveSettings(settings Settings) (Settings, error) {
 				return settings, err
 			}
 			plug := reg.Get(plugin.ID(original.Type))
-			if plug == nil {
-				return settings, fmt.Errorf("plugin %q is not installed", original.Type)
+			if plug == nil || !plug.Manifest().HasSession() {
+				return settings, fmt.Errorf("plugin %q is not available for sessions", original.Type)
 			}
 			m := plug.Manifest()
 			tool.Origin = original.Origin
@@ -598,7 +619,8 @@ func freeToolName(tools []Tool, preferred, label, skipID string) string {
 	}
 }
 
-// MissingBuiltins returns the built-in plugins that do not yet have a row in settings.Tools.
+// MissingBuiltins returns the session-capable built-in plugins that do not yet have a
+// row in settings.Tools. Title-only built-ins (such as Apple) have no row in Tools.
 func MissingBuiltins(settings Settings) []plugin.Plugin {
 	have := map[plugin.ID]bool{}
 	for _, tool := range settings.Tools {
@@ -608,6 +630,9 @@ func MissingBuiltins(settings Settings) []plugin.Plugin {
 	}
 	var missing []plugin.Plugin
 	for _, p := range builtin.All() {
+		if !p.Manifest().HasSession() {
+			continue
+		}
 		if !have[p.Manifest().ID] {
 			missing = append(missing, p)
 		}
@@ -673,13 +698,18 @@ func (s *Store) FinishToolCheck(installed func(kind string) bool) (Settings, err
 }
 
 // AddPlugin installs a new third-party plugin manifest or updates an existing one in
-// SQLite without requiring a server restart. New plugins start disabled unless enable is
-// true. Updating a manifest preserves the existing tool row's ID, path, enabled state,
-// and valid defaults; if the update invalidates saved defaults, AddPlugin returns an
-// error unless resetInvalidDefaults is true.
+// SQLite without requiring a server restart. Session-capable plugins start disabled
+// unless enable is true; title-only plugins have no row in settings.Tools and reject
+// enable. Updating a manifest preserves any existing tool row's ID, path, enabled state,
+// and valid defaults; if the update invalidates saved tool defaults or an active
+// automatic title tool configuration, AddPlugin returns an error unless
+// resetInvalidDefaults is true.
 func (s *Store) AddPlugin(m plugin.Manifest, enable, resetInvalidDefaults bool) (Settings, bool, error) {
 	if err := plugin.ValidateManifest(m, plugin.OriginExternal); err != nil {
 		return Settings{}, false, err
+	}
+	if enable && !m.HasSession() {
+		return Settings{}, false, errors.New("--enable applies only to plugins with session support")
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -704,51 +734,83 @@ func (s *Store) AddPlugin(m plugin.Manifest, enable, resetInvalidDefaults bool) 
 	toolIdx := slices.IndexFunc(settings.Tools, func(t Tool) bool {
 		return t.Origin == plugin.OriginExternal && plugin.ID(t.Type) == m.ID
 	})
-	if toolIdx < 0 {
-		first, err := plugin.ValidateFirstMessage(m, "")
-		if err != nil {
-			return Settings{}, false, err
-		}
-		settings.Tools = append(settings.Tools, Tool{
-			ID:           freeToolID(settings.Tools, "plugin-"+string(m.ID)),
-			Name:         freeToolName(settings.Tools, m.Name, "plugin", ""),
-			Command:      plugin.BaseCommand(m, ""),
-			Type:         string(m.ID),
-			Origin:       plugin.OriginExternal,
-			Enabled:      enable,
-			FirstMessage: first,
-		})
-	} else {
-		row := &settings.Tools[toolIdx]
-		row.Name = freeToolName(settings.Tools, m.Name, "plugin", row.ID)
-		row.Command = plugin.BaseCommand(m, row.Path)
-		if m.FirstMessage == nil {
-			row.FirstMessage = plugin.FirstManual
-		} else if row.FirstMessage == "" {
-			row.FirstMessage = plugin.FirstArgument
-		}
-		if err := plugin.ValidateChoices(m, row.Model, row.Effort, row.Permission); err != nil {
-			if !resetInvalidDefaults {
-				return Settings{}, false, fmt.Errorf("updated manifest invalidates saved defaults of %q (%w); pass --reset-invalid-defaults to clear them", row.Name, err)
-			}
-			if m.Models == nil {
-				row.Model, row.Effort = "", ""
-			} else if m.Models.Effort == nil {
-				row.Effort = ""
-			} else if m.Models.Effort.Style == plugin.EffortModelSuffix && row.Model == "" {
-				row.Effort = ""
-			}
-			if row.Permission != "" && plugin.ValidateChoices(m, "", "", row.Permission) != nil {
-				row.Permission = ""
-			}
-			if err := plugin.ValidateChoices(m, row.Model, row.Effort, row.Permission); err != nil {
+	if m.HasSession() {
+		if toolIdx < 0 {
+			first, err := plugin.ValidateFirstMessage(m, "")
+			if err != nil {
 				return Settings{}, false, err
 			}
+			settings.Tools = append(settings.Tools, Tool{
+				ID:           freeToolID(settings.Tools, "plugin-"+string(m.ID)),
+				Name:         freeToolName(settings.Tools, m.Name, "plugin", ""),
+				Command:      plugin.BaseCommand(m, ""),
+				Type:         string(m.ID),
+				Origin:       plugin.OriginExternal,
+				Enabled:      enable,
+				FirstMessage: first,
+			})
+		} else {
+			row := &settings.Tools[toolIdx]
+			row.Name = freeToolName(settings.Tools, m.Name, "plugin", row.ID)
+			row.Command = plugin.BaseCommand(m, row.Path)
+			if m.Session == nil || m.Session.FirstMessage == nil {
+				row.FirstMessage = plugin.FirstManual
+			} else if row.FirstMessage == "" {
+				row.FirstMessage = plugin.FirstArgument
+			}
+			if err := plugin.ValidateChoices(m, row.Model, row.Effort, row.Permission); err != nil {
+				if !resetInvalidDefaults {
+					return Settings{}, false, fmt.Errorf("updated manifest invalidates saved defaults of %q (%w); pass --reset-invalid-defaults to clear them", row.Name, err)
+				}
+				if m.Models == nil {
+					row.Model, row.Effort = "", ""
+				} else if m.Models.Effort == nil {
+					row.Effort = ""
+				} else if m.Models.Effort.Style == plugin.EffortModelSuffix && row.Model == "" {
+					row.Effort = ""
+				}
+				if row.Permission != "" && plugin.ValidateChoices(m, "", "", row.Permission) != nil {
+					row.Permission = ""
+				}
+				if err := plugin.ValidateChoices(m, row.Model, row.Effort, row.Permission); err != nil {
+					return Settings{}, false, err
+				}
+			}
+			if enable {
+				row.Enabled = true
+			}
 		}
-		if enable {
-			row.Enabled = true
+	} else if toolIdx >= 0 {
+		row := settings.Tools[toolIdx]
+		hasDefaults := row.Model != "" || row.Effort != "" || row.Permission != "" || row.Path != ""
+		if hasDefaults && !resetInvalidDefaults {
+			return Settings{}, false, fmt.Errorf("updated manifest removes session support and invalidates saved defaults of %q; pass --reset-invalid-defaults to remove its session tool", row.Name)
+		}
+		if settings.DefaultTool == row.ID {
+			fallback, ok := FallbackTool(settings, row.ID)
+			if !ok {
+				return Settings{}, false, fmt.Errorf("%q is the only tool that is on; turn on another tool or Shell first", row.Name)
+			}
+			settings.DefaultTool = fallback
+		}
+		settings.Tools = append(settings.Tools[:toolIdx], settings.Tools[toolIdx+1:]...)
+	}
+
+	if settings.TitleTool == string(m.ID) {
+		if !m.HasTitle() {
+			if !resetInvalidDefaults {
+				return Settings{}, false, fmt.Errorf("updated manifest removes title support while %q is the active automatic title tool; pass --reset-invalid-defaults to reset automatic titles to none", m.Name)
+			}
+			settings.TitleTool, settings.TitleModel, settings.TitleEffort = "none", "", ""
+		} else if err := plugin.ValidateChoices(m, settings.TitleModel, settings.TitleEffort, ""); err != nil {
+			if !resetInvalidDefaults {
+				return Settings{}, false, fmt.Errorf("updated manifest invalidates saved automatic title options of %q (%w); pass --reset-invalid-defaults to reset them", m.Name, err)
+			}
+			settings.TitleModel = m.Title.DefaultModel
+			settings.TitleEffort = m.Title.DefaultEffort
 		}
 	}
+
 	sortToolsByOrigin(settings.Tools)
 	data, err := json.Marshal(settings)
 	if err != nil {
@@ -764,24 +826,25 @@ func (s *Store) AddPlugin(m plugin.Manifest, enable, resetInvalidDefaults bool) 
 	return settings, added, nil
 }
 
-// RemovePlugin removes an installed third-party plugin manifest and its row from
-// settings.Tools without requiring a server restart.
-func (s *Store) RemovePlugin(id plugin.ID) (Settings, string, error) {
+// RemovePlugin removes an installed third-party plugin manifest, its row from
+// settings.Tools (if session-capable), and resets automatic titles to none if it was the
+// active title tool.
+func (s *Store) RemovePlugin(id plugin.ID) (Settings, string, bool, error) {
 	if err := plugin.ValidateID(id, plugin.OriginBuiltin); err == nil {
-		return Settings{}, "", fmt.Errorf("built-in plugin %q cannot be removed; turn it off instead", id)
+		return Settings{}, "", false, fmt.Errorf("built-in plugin %q cannot be removed; turn it off instead", id)
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
-		return Settings{}, "", err
+		return Settings{}, "", false, err
 	}
 	defer tx.Rollback()
 	settings, err := scanSettings(tx.QueryRow("SELECT revision,data FROM settings WHERE id=1"))
 	if err != nil {
-		return Settings{}, "", err
+		return Settings{}, "", false, err
 	}
 	pluginIdx := slices.IndexFunc(settings.Plugins, func(m plugin.Manifest) bool { return m.ID == id })
 	if pluginIdx < 0 {
-		return Settings{}, "", fmt.Errorf("plugin %q is not installed", id)
+		return Settings{}, "", false, fmt.Errorf("plugin %q is not installed", id)
 	}
 	removedName := settings.Plugins[pluginIdx].Name
 	settings.Plugins = append(settings.Plugins[:pluginIdx], settings.Plugins[pluginIdx+1:]...)
@@ -795,24 +858,29 @@ func (s *Store) RemovePlugin(id plugin.ID) (Settings, string, error) {
 		if settings.DefaultTool == row.ID {
 			fallback, ok := FallbackTool(settings, row.ID)
 			if !ok {
-				return Settings{}, "", fmt.Errorf("%q is the only tool that is on; turn on another tool or Shell first", row.Name)
+				return Settings{}, "", false, fmt.Errorf("%q is the only tool that is on; turn on another tool or Shell first", row.Name)
 			}
 			settings.DefaultTool = fallback
 		}
 		settings.Tools = append(settings.Tools[:toolIdx], settings.Tools[toolIdx+1:]...)
 	}
+	titleReset := false
+	if settings.TitleTool == string(id) {
+		settings.TitleTool, settings.TitleModel, settings.TitleEffort = "none", "", ""
+		titleReset = true
+	}
 	data, err := json.Marshal(settings)
 	if err != nil {
-		return Settings{}, "", err
+		return Settings{}, "", false, err
 	}
 	if _, err = tx.Exec("UPDATE settings SET revision=revision+1,data=? WHERE id=1 AND revision=?", string(data), settings.Revision); err != nil {
-		return Settings{}, "", err
+		return Settings{}, "", false, err
 	}
 	if err = tx.Commit(); err != nil {
-		return Settings{}, "", err
+		return Settings{}, "", false, err
 	}
 	settings.Revision++
-	return settings, removedName, nil
+	return settings, removedName, titleReset, nil
 }
 
 // validRemoteHost returns the saved form of Settings.RemoteHost: lower case, without
@@ -865,17 +933,18 @@ func validRemoteLogin(login string) (string, error) {
 }
 
 // TitleChoice is a selected title tool, the saved custom command, and the model and the
-// effort. Command is empty for a change to a built-in tool or none, because such a change
+// effort. Command is empty for a change to a plugin tool or none, because such a change
 // keeps the saved custom command.
 //
-// Path is the CLI path of the built-in tool that a test ran, for SetTitleTool (empty when
-// TitleUsesPath is false, such as Apple, none, or custom).
+// Path is the CLI path of the session-capable plugin tool that a test ran, and
+// TestedCommand is the exact command that passed the test (empty for direct store calls).
 type TitleChoice struct {
-	Tool    string
-	Command string
-	Model   string
-	Effort  string
-	Path    string
+	Tool          string
+	Command       string
+	Model         string
+	Effort        string
+	Path          string
+	TestedCommand string
 }
 
 // BuiltinPath returns the CLI path of the built-in tool of a plugin ID, or empty.
@@ -904,54 +973,100 @@ func (s Settings) Choice() TitleChoice {
 	return TitleChoice{Tool: s.TitleTool, Command: s.TitleCommand, Model: s.TitleModel, Effort: s.TitleEffort}
 }
 
-// ErrTitleChanged reports that another change of the title tool or the custom command
-// saved first. SetTitleTool then saves nothing.
+// ErrTitleChanged reports that another change of the title tool, custom command, CLI
+// path, or plugin manifest saved first. SetTitleTool then saves nothing.
 var ErrTitleChanged = errors.New("the title tool changed during the test")
 
-// SetTitleTool saves next, with a new revision, and returns the saved settings. It
-// saves only while the settings still have the title tool, the custom command, the
-// model, and the effort of from. For a title tool whose command uses its session CLI path
-// (Codex and Claude, not Apple), it also saves only while that built-in tool still has
-// next.Path.
+// SetTitleTool saves next, with a new revision, and returns the saved settings. It saves
+// only while the settings still have the title tool, custom command, model, and effort of
+// from. For a plugin title tool, it also verifies that any session CLI path (next.Path)
+// and resolved title command (next.TestedCommand, when set) did not change during the test.
 func (s *Store) SetTitleTool(next, from TitleChoice) (Settings, error) {
-	if !slices.Contains(TitleTools, next.Tool) {
-		return Settings{}, fmt.Errorf("title tool must be one of %s", strings.Join(TitleTools, ", "))
+	tx, err := s.db.Begin()
+	if err != nil {
+		return Settings{}, err
 	}
-	if plug := TitlePlugin(next.Tool); plug != nil {
-		if err := plugin.ValidateChoices(plug.Manifest(), next.Model, next.Effort, ""); err != nil {
-			return Settings{}, fmt.Errorf("invalid model or effort for title tool %s: %w", plug.Manifest().Name, err)
+	defer tx.Rollback()
+	settings, err := scanSettings(tx.QueryRow("SELECT revision,data FROM settings WHERE id=1"))
+	if err != nil {
+		return Settings{}, err
+	}
+	reg, err := settings.Registry()
+	if err != nil {
+		return Settings{}, err
+	}
+	validTools := TitleToolsFor(reg)
+	if !slices.Contains(validTools, next.Tool) {
+		// If the plugin was removed during a test, treat it as a concurrent change when
+		// TestedCommand is set; otherwise report the valid tool list.
+		if next.TestedCommand != "" {
+			return Settings{}, ErrTitleChanged
 		}
-	} else if next.Model != "" || next.Effort != "" {
-		return Settings{}, errors.New("only title tools with model support take a model and an effort")
+		return Settings{}, fmt.Errorf("title tool must be one of %s", strings.Join(validTools, ", "))
 	}
-	var row *sql.Row
-	const program = " AND coalesce((SELECT json_extract(t.value,'$.path') FROM json_each(data,'$.tools') AS t" +
-		" WHERE json_extract(t.value,'$.origin')='builtin' AND json_extract(t.value,'$.type')=?),'')=?"
-	const unchanged = " WHERE id=1 AND json_extract(data,'$.titleTool')=? AND json_extract(data,'$.titleCommand')=?" +
-		" AND json_extract(data,'$.titleModel')=? AND json_extract(data,'$.titleEffort')=?" + program + " RETURNING revision,data"
-	pathType, pathValue := "", ""
-	if TitleUsesPath(next.Tool) {
-		pathType, pathValue = next.Tool, next.Path
-	}
-	from4 := []any{from.Tool, from.Command, from.Model, from.Effort, pathType, pathValue}
-	if next.Tool != "custom" {
+	plug := TitlePlugin(reg, next.Tool)
+	if plug != nil {
+		if err := plugin.ValidateChoices(plug.Manifest(), next.Model, next.Effort, ""); err != nil {
+			return Settings{}, fmt.Errorf("invalid model or effort for title tool %s: %w", plug.Manifest().TitleDisplayName(), err)
+		}
 		if next.Command != "" {
 			return Settings{}, errors.New("only the custom title tool takes a command")
 		}
-		row = s.db.QueryRow("UPDATE settings SET revision=revision+1,data=json_set(data,'$.titleTool',?,'$.titleModel',?,'$.titleEffort',?)"+unchanged,
-			append([]any{next.Tool, next.Model, next.Effort}, from4...)...)
 	} else {
-		if err := ValidateTitleCommand(next.Command); err != nil {
-			return Settings{}, err
+		if next.Model != "" || next.Effort != "" {
+			return Settings{}, errors.New("only title tools with model support take a model and an effort")
 		}
-		row = s.db.QueryRow("UPDATE settings SET revision=revision+1,data=json_set(data,'$.titleTool',?,'$.titleCommand',?,'$.titleModel','','$.titleEffort','')"+unchanged,
-			append([]any{next.Tool, next.Command}, from4...)...)
+		if next.Tool == "custom" {
+			if err := ValidateTitleCommand(next.Command); err != nil {
+				return Settings{}, err
+			}
+		} else if next.Command != "" {
+			return Settings{}, errors.New("only the custom title tool takes a command")
+		}
 	}
-	settings, err := scanSettings(row)
-	if errors.Is(err, sql.ErrNoRows) {
+	if settings.Choice() != from {
 		return Settings{}, ErrTitleChanged
 	}
-	return settings, err
+	if plug != nil {
+		m := plug.Manifest()
+		if m.HasSession() && settings.PluginPath(m.ID) != next.Path {
+			return Settings{}, ErrTitleChanged
+		}
+		if next.TestedCommand != "" {
+			currentCmd, _ := plugin.TitleCommand(m, settings.PluginPath(m.ID), next.Model, next.Effort)
+			if currentCmd != next.TestedCommand {
+				return Settings{}, ErrTitleChanged
+			}
+		}
+	}
+	if next.Tool == "custom" {
+		settings.TitleTool = "custom"
+		settings.TitleCommand = next.Command
+		settings.TitleModel = ""
+		settings.TitleEffort = ""
+	} else {
+		settings.TitleTool = next.Tool
+		settings.TitleModel = next.Model
+		settings.TitleEffort = next.Effort
+	}
+	data, err := json.Marshal(settings)
+	if err != nil {
+		return Settings{}, err
+	}
+	result, err := tx.Exec("UPDATE settings SET revision=revision+1,data=? WHERE id=1 AND revision=?", string(data), settings.Revision)
+	if err != nil {
+		return Settings{}, err
+	}
+	if n, err := result.RowsAffected(); err != nil {
+		return Settings{}, err
+	} else if n == 0 {
+		return Settings{}, ErrTitleChanged
+	}
+	if err = tx.Commit(); err != nil {
+		return Settings{}, err
+	}
+	settings.Revision++
+	return settings, nil
 }
 
 // ValidateTitleCommand checks a custom title command. It follows the rules of a tool

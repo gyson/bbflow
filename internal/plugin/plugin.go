@@ -102,19 +102,51 @@ type UsageReport struct {
 	Groups []UsageGroup `json:"groups"`
 }
 
-// Manifest declares the metadata, launch options, and optional dynamic commands of a CLI
-// plugin. Built-in-only features (TitleProvider and WorktreeTruster) are Go interfaces
-// rather than JSON manifest fields.
+// Manifest declares the metadata, capabilities, launch options, title command, and
+// optional dynamic commands of a CLI plugin. A plugin must declare session, title, or
+// both. Built-in-only managed-worktree trust stays a Go interface (WorktreeTruster).
 type Manifest struct {
-	APIVersion   int               `json:"apiVersion"`
-	ID           ID                `json:"id"`
-	Name         string            `json:"name"`
-	Program      string            `json:"program"`
+	APIVersion int          `json:"apiVersion"`
+	ID         ID           `json:"id"`
+	Name       string       `json:"name"`
+	Program    string       `json:"program"`
+	Session    *SessionSpec `json:"session,omitempty"`
+	Title      *TitleSpec   `json:"title,omitempty"`
+	Models     *ModelSpec   `json:"models,omitempty"`
+	Usage      *UsageSpec   `json:"usage,omitempty"`
+}
+
+// HasSession reports whether the plugin can run interactive sessions.
+func (m Manifest) HasSession() bool { return m.Session != nil }
+
+// HasTitle reports whether the plugin can generate automatic session titles.
+func (m Manifest) HasTitle() bool { return m.Title != nil }
+
+// TitleDisplayName returns the display name used for the plugin in Automatic titles.
+func (m Manifest) TitleDisplayName() string {
+	if m.Title != nil && m.Title.Name != "" {
+		return m.Title.Name
+	}
+	return m.Name
+}
+
+// SessionSpec describes interactive session launch options for a plugin.
+type SessionSpec struct {
 	PresetArgs   []string          `json:"presetArgs,omitempty"`
-	Models       *ModelSpec        `json:"models,omitempty"`
 	Permissions  []Permission      `json:"permissions,omitempty"`
 	FirstMessage *FirstMessageSpec `json:"firstMessage,omitempty"`
-	Usage        *UsageSpec        `json:"usage,omitempty"`
+}
+
+// TitleSpec describes an automatic session title command for a plugin. The server sends
+// the prompt on standard input and parses a line starting with "bbflow-title:" on
+// standard output. Model and effort flags from Models are placed between ArgsPrefix and
+// ArgsSuffix.
+type TitleSpec struct {
+	Name          string   `json:"name,omitempty"`
+	ArgsPrefix    []string `json:"argsPrefix,omitempty"`
+	ArgsSuffix    []string `json:"argsSuffix,omitempty"`
+	DefaultModel  string   `json:"defaultModel,omitempty"`
+	DefaultEffort string   `json:"defaultEffort,omitempty"`
 }
 
 // ModelSpec describes model selection and optional thinking effort for a plugin.
@@ -177,24 +209,28 @@ type Descriptor struct {
 	Name          string                 `json:"name"`
 	Origin        Origin                 `json:"origin"`
 	Program       string                 `json:"program"`
+	HasSession    bool                   `json:"hasSession,omitempty"`
+	HasTitle      bool                   `json:"hasTitle,omitempty"`
+	TitleUsesPath bool                   `json:"titleUsesPath,omitempty"`
 	Models        *ModelDescriptor       `json:"models,omitempty"`
 	Permissions   []PermissionDescriptor `json:"permissions,omitempty"`
 	FirstMessage  bool                   `json:"firstMessage,omitempty"`
 	HasUsage      bool                   `json:"hasUsage,omitempty"`
-	HasTitle      bool                   `json:"hasTitle,omitempty"`
-	TitleUsesPath bool                   `json:"titleUsesPath,omitempty"`
 }
 
 // Describe returns the client-facing Descriptor of a plugin.
 func Describe(p Plugin) Descriptor {
 	m := p.Manifest()
 	d := Descriptor{
-		ID:           m.ID,
-		Name:         m.Name,
-		Origin:       p.Origin(),
-		Program:      m.Program,
-		FirstMessage: m.FirstMessage != nil,
-		HasUsage:     m.Usage != nil,
+		ID:            m.ID,
+		Name:          m.Name,
+		Origin:        p.Origin(),
+		Program:       m.Program,
+		HasSession:    m.HasSession(),
+		HasTitle:      m.HasTitle(),
+		TitleUsesPath: m.HasTitle() && m.HasSession(),
+		FirstMessage:  m.Session != nil && m.Session.FirstMessage != nil,
+		HasUsage:      m.Usage != nil,
 	}
 	if m.Models != nil {
 		md := &ModelDescriptor{Source: m.Models.Source}
@@ -208,16 +244,11 @@ func Describe(p Plugin) Descriptor {
 		}
 		d.Models = md
 	}
-	if len(m.Permissions) > 0 {
-		d.Permissions = make([]PermissionDescriptor, len(m.Permissions))
-		for i, perm := range m.Permissions {
+	if m.Session != nil && len(m.Session.Permissions) > 0 {
+		d.Permissions = make([]PermissionDescriptor, len(m.Session.Permissions))
+		for i, perm := range m.Session.Permissions {
 			d.Permissions[i] = PermissionDescriptor{Value: perm.Value, Label: perm.Label}
 		}
-	}
-	if tp, ok := p.(TitleProvider); ok {
-		spec := tp.TitleSpec()
-		d.HasTitle = true
-		d.TitleUsesPath = spec.FixedProgram == ""
 	}
 	return d
 }
@@ -242,22 +273,6 @@ type UsageChecker interface {
 // trust. External plugins must not implement it.
 type WorktreeTruster interface {
 	TrustWorktreeArgs(workspace string) ([]string, error)
-}
-
-// TitleSpec describes a built-in automatic title tool.
-type TitleSpec struct {
-	Name          string
-	FixedProgram  string // When non-empty (Apple: "/usr/bin/fm"), never overridden by session CLI Path.
-	ArgsPrefix    []string
-	ArgsSuffix    []string
-	DefaultModel  string
-	DefaultEffort string
-}
-
-// TitleProvider is a built-in-only interface for plugins that supply an automatic title
-// tool.
-type TitleProvider interface {
-	TitleSpec() TitleSpec
 }
 
 // Runner executes non-interactive CLI commands in an empty temporary folder with the

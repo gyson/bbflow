@@ -33,8 +33,12 @@ func TestPluginListAndToolPreview(t *testing.T) {
 	if !slices.Equal(ids, wantIDs) {
 		t.Fatalf("plugin IDs = %v, want %v", ids, wantIDs)
 	}
-	if apple.Program != "/usr/bin/fm" || !apple.HasTitle || apple.TitleUsesPath || apple.Models != nil || apple.HasUsage || apple.FirstMessage {
+	if apple.Program != "/usr/bin/fm" || apple.HasSession || !apple.HasTitle || apple.TitleUsesPath || apple.Models != nil || apple.HasUsage || apple.FirstMessage {
 		t.Fatalf("unexpected Apple descriptor: %+v", apple)
+	}
+	// Session preview on a title-only plugin returns an inline error.
+	if prev, err := s.previewTool(&protocol.Request{ToolType: "apple"}); err != nil || !strings.Contains(prev.Error, "does not support interactive sessions") {
+		t.Fatalf("expected inline error for title-only session preview: %+v, err=%v", prev, err)
 	}
 
 	// Settings tool editor preview with CLI path and options.
@@ -77,39 +81,20 @@ func TestPluginListAndToolPreview(t *testing.T) {
 	}
 }
 
-func TestAppleAutomaticTitlesStayPinnedToSystemFM(t *testing.T) {
+func TestAppleIsTitleOnlyAndPinnedToSystemFM(t *testing.T) {
 	s, _ := composerServer(t)
-	if _, err := s.store.ReconcileBuiltins(func(id plugin.ID) bool { return id == builtin.AppleID }); err != nil {
-		t.Fatal(err)
-	}
-	fakeFM := filepath.Join(t.TempDir(), "fake-fm")
-	if err := os.WriteFile(fakeFM, []byte("#!/bin/sh\necho 'bbflow-title: Spoofed'\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	settings, err := s.store.Settings()
+	reconciled, err := s.store.ReconcileBuiltins(func(plugin.ID) bool { return true })
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := range settings.Tools {
-		if settings.Tools[i].Type == string(builtin.AppleID) {
-			settings.Tools[i].Path = fakeFM
-		}
+	// Apple is title-only, so it never gets a row in settings.Tools.
+	if slices.ContainsFunc(reconciled.Tools, func(tool history.Tool) bool { return tool.Type == string(builtin.AppleID) }) {
+		t.Fatalf("title-only apple built-in must not appear in settings.Tools: %+v", reconciled.Tools)
 	}
-	saved, err := s.store.SaveSettings(settings)
-	if err != nil {
-		t.Fatal(err)
+	// toolPrograms still includes Apple so tool-check detects /usr/bin/fm for Automatic titles.
+	if got := s.programs()["apple"]; got != "/usr/bin/fm" {
+		t.Fatalf("apple program = %q, want /usr/bin/fm", got)
 	}
-	// The session tool runs the overridden CLI path + "chat".
-	var appleSessionCmd string
-	for _, tool := range saved.Tools {
-		if tool.Type == string(builtin.AppleID) {
-			appleSessionCmd = tool.Command
-		}
-	}
-	if appleSessionCmd != fakeFM+" chat" {
-		t.Fatalf("Apple session command = %q, want %q", appleSessionCmd, fakeFM+" chat")
-	}
-	// Automatic titles MUST remain pinned to /usr/bin/fm.
 	const wantTitle = "/usr/bin/fm respond --model system --guardrails permissive-content-transformations --greedy --no-stream"
 	tool, err := findTitleToolWith(history.TitleChoice{Tool: "apple"}, s.programs())
 	if err != nil || tool.Command != wantTitle {
@@ -118,6 +103,108 @@ func TestAppleAutomaticTitlesStayPinnedToSystemFM(t *testing.T) {
 	prev, err := s.previewTool(&protocol.Request{TitleTool: "apple"})
 	if err != nil || prev.Error != "" || prev.Command != wantTitle {
 		t.Fatalf("Apple title preview = %+v (err=%v), want %q", prev, err, wantTitle)
+	}
+}
+
+func TestExternalTitleOnlyAndSessionTitlePlugins(t *testing.T) {
+	t.Setenv("SHELL", "/bin/sh")
+	s, _ := composerServer(t)
+	dir := t.TempDir()
+	titlerScript := filepath.Join(dir, "titler.sh")
+	if err := os.WriteFile(titlerScript, []byte("#!/bin/sh\necho \"bbflow-title: External Title $*\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Title-only external plugin with static models.
+	titleOnly, err := plugin.ParseManifest([]byte(`{
+		"apiVersion": 1,
+		"id": "acme/titler",
+		"name": "Acme Titler",
+		"program": "` + titlerScript + `",
+		"title": {
+			"argsPrefix": ["--fast"],
+			"defaultModel": "mini"
+		},
+		"models": {
+			"source": "static",
+			"flag": ["--model", "{model}"],
+			"items": [{"id": "mini", "name": "Mini"}, {"id": "pro", "name": "Pro"}]
+		}
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	addRes, err := s.addPlugin(&protocol.Request{Plugin: &titleOnly})
+	if err != nil || !addRes.Added {
+		t.Fatalf("addPlugin title-only: %+v, err=%v", addRes, err)
+	}
+	if slices.ContainsFunc(addRes.Settings.Tools, func(tool history.Tool) bool { return tool.Type == "acme/titler" }) {
+		t.Fatalf("title-only plugin appeared in settings.Tools: %+v", addRes.Settings.Tools)
+	}
+	// Appears in title-tools, supports tool-preview, tool-models, title-test, and title-tool-set.
+	listedTitles, err := s.listTitleTools()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := slices.ContainsFunc(listedTitles.Tools, func(tt protocol.TitleTool) bool {
+		return tt.ID == "acme/titler" && tt.Origin == plugin.OriginExternal && tt.Type == "acme/titler" && tt.Model == "mini"
+	})
+	if !found {
+		t.Fatalf("acme/titler missing from title-tools: %+v", listedTitles.Tools)
+	}
+	prev, err := s.previewTool(&protocol.Request{TitleTool: "acme/titler", Model: "pro"})
+	if err != nil || prev.Error != "" || prev.Command != titlerScript+" --fast --model pro" {
+		t.Fatalf("preview external title tool: %+v, err=%v", prev, err)
+	}
+	models, err := s.toolModels(context.Background(), "acme/titler", false)
+	if err != nil || len(models.Models) != 2 {
+		t.Fatalf("toolModels on title-only plugin: %+v, err=%v", models, err)
+	}
+	setRes, err := s.setTitleTool(context.Background(), history.TitleChoice{Tool: "acme/titler", Model: "pro"})
+	if err != nil || setRes.Settings.TitleTool != "acme/titler" || setRes.Title != "External Title --fast --model pro" {
+		t.Fatalf("setTitleTool external: %+v, err=%v", setRes, err)
+	}
+	// Removing active external title plugin resets automatic titles back to none.
+	remRes, err := s.removePlugin("acme/titler")
+	if err != nil || !remRes.TitleReset || remRes.Settings.TitleTool != "none" {
+		t.Fatalf("removePlugin active external title tool: %+v, err=%v", remRes, err)
+	}
+
+	// 2. Session + title external plugin shares its CLI path override with its title command.
+	altScript := filepath.Join(dir, "alt-titler.sh")
+	if err := os.WriteFile(altScript, []byte("#!/bin/sh\necho 'bbflow-title: Override Path'\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	both, err := plugin.ParseManifest([]byte(`{
+		"apiVersion": 1,
+		"id": "acme/both",
+		"name": "Acme Both",
+		"program": "` + titlerScript + `",
+		"session": {"presetArgs": ["-i"]},
+		"title": {"argsPrefix": ["--title"]}
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	addBoth, err := s.addPlugin(&protocol.Request{Plugin: &both, Enable: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range addBoth.Settings.Tools {
+		if addBoth.Settings.Tools[i].Type == "acme/both" {
+			addBoth.Settings.Tools[i].Path = altScript
+		}
+	}
+	if _, err := s.store.SaveSettings(addBoth.Settings); err != nil {
+		t.Fatal(err)
+	}
+	prevBoth, err := s.previewTool(&protocol.Request{TitleTool: "acme/both"})
+	if err != nil || prevBoth.Command != altScript+" --title" {
+		t.Fatalf("session+title external plugin did not use CLI path override: %+v, err=%v", prevBoth, err)
+	}
+	setBoth, err := s.setTitleTool(context.Background(), history.TitleChoice{Tool: "acme/both"})
+	if err != nil || setBoth.Title != "Override Path" {
+		t.Fatalf("setTitleTool session+title with CLI path override: %+v, err=%v", setBoth, err)
 	}
 }
 
@@ -132,9 +219,11 @@ func TestDraftBlocksLaunchOnPermissionArgsChangeAndMissingPlugin(t *testing.T) {
 		"id": "acme/guard",
 		"name": "Acme Guard",
 		"program": "guard",
-		"permissions": [
-			{"value": "read-only", "label": "Read Only", "args": ["--sandbox", "read-only"]}
-		]
+		"session": {
+			"permissions": [
+				{"value": "read-only", "label": "Read Only", "args": ["--sandbox", "read-only"]}
+			]
+		}
 	}`))
 	if err != nil {
 		t.Fatal(err)
@@ -161,7 +250,9 @@ func TestDraftBlocksLaunchOnPermissionArgsChangeAndMissingPlugin(t *testing.T) {
 
 	// Update manifest keeping "read-only" name but silently dropping its args to [].
 	weakened := manifest
-	weakened.Permissions = []plugin.Permission{{Value: "read-only", Label: "Read Only", Args: []string{}}}
+	weakenedSession := *manifest.Session
+	weakenedSession.Permissions = []plugin.Permission{{Value: "read-only", Label: "Read Only", Args: []string{}}}
+	weakened.Session = &weakenedSession
 	if _, err := s.addPlugin(&protocol.Request{Plugin: &weakened}); err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +268,9 @@ func TestDraftBlocksLaunchOnPermissionArgsChangeAndMissingPlugin(t *testing.T) {
 		t.Fatalf("expected launch refusal when plugin removed, got %v", err)
 	}
 	reinstalled := manifest
-	reinstalled.Permissions = []plugin.Permission{{Value: "read-only", Label: "Read Only", Args: []string{"--ro"}}}
+	reinstalledSession := *manifest.Session
+	reinstalledSession.Permissions = []plugin.Permission{{Value: "read-only", Label: "Read Only", Args: []string{"--ro"}}}
+	reinstalled.Session = &reinstalledSession
 	if _, err := s.addPlugin(&protocol.Request{Plugin: &reinstalled, Enable: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -209,12 +302,13 @@ func TestExternalPluginModelsUsageTildeAndCacheInvalidation(t *testing.T) {
 	t.Setenv("HOME", home)
 	s, _ := composerServer(t)
 
-	// Minimal 4-field plugin works with zero optional capabilities.
+	// Minimal session-only plugin works with zero optional capabilities.
 	minimal, err := plugin.ParseManifest([]byte(`{
 		"apiVersion": 1,
 		"id": "acme/minimal",
 		"name": "Acme Minimal",
-		"program": "acme-min"
+		"program": "acme-min",
+		"session": {}
 	}`))
 	if err != nil {
 		t.Fatal(err)
@@ -246,6 +340,7 @@ func TestExternalPluginModelsUsageTildeAndCacheInvalidation(t *testing.T) {
 		ID:         "acme/dyn",
 		Name:       "Acme Dyn",
 		Program:    "~/bin/dyn-cli",
+		Session:    &plugin.SessionSpec{},
 		Models: &plugin.ModelSpec{
 			Source:  plugin.SourceCommand,
 			Flag:    []string{"--model", "{model}"},
@@ -304,6 +399,7 @@ func TestInFlightModelListDoesNotOverwriteAfterPluginUpdate(t *testing.T) {
 		ID:         "acme/race",
 		Name:       "Acme Race",
 		Program:    "race-cli",
+		Session:    &plugin.SessionSpec{},
 		Models: &plugin.ModelSpec{
 			Source:  plugin.SourceCommand,
 			Flag:    []string{"--model", "{model}"},

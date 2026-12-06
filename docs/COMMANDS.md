@@ -576,10 +576,11 @@ bbflow settings set default-tool Codex
 bbflow tool add 'Codex (fast)' 'codex --no-alt-screen --profile fast'
 ```
 
-Each instance has a [built-in tool](SPEC.md#built-in-tools) for Codex, Claude Code,
-Antigravity, and Apple Foundation Models. Installed third-party
-[CLI plugins](SPEC.md#cli-plugins) also have one protected tool row each. A script uses
-their names, such as `Codex`.
+Each instance has a [built-in tool](SPEC.md#built-in-tools) for Codex, Claude Code, and
+Antigravity. Installed third-party [CLI plugins](SPEC.md#cli-plugins) with session
+support also have one protected tool row each. Title-only plugins (such as Apple) appear
+in `plugin list` and `title-tool list`, not in `tool list`. A script uses tool names,
+such as `Codex`.
 
 `tool list` prints one saved tool on each line, in the saved order: the name, the startup
 command, and `on` or `off`, divided by tabs. A name and a command contain no tab, so a
@@ -641,22 +642,28 @@ SQLite, and changes apply immediately without a server restart.
 ### Subcommands
 
 - `list` prints each active built-in and external plugin on one line: ID, name, origin
-  (`builtin` or `external`), effective program (its CLI path override or manifest
-  program), and `on` or `off`, divided by tabs.
+  (`builtin` or `external`), capabilities (`session`, `title`, or `session,title`),
+  effective program (its CLI path override or manifest program), and `on`, `off`, or `—`
+  (for title-only plugins), divided by tabs.
 - `add FILE` reads one JSON manifest file of at most 128 KiB and installs or updates the
   plugin on the running server. Put `--enable` and `--reset-invalid-defaults` before
   `FILE`.
-  - A new external plugin starts off unless `--enable` is set.
+  - A plugin must declare `session`, `title`, or both.
+  - A new session-capable external plugin starts off unless `--enable` is set. `--enable`
+    is an error for a title-only plugin.
   - Updating an installed plugin replaces its manifest and updates its tool name and base
     command while keeping its saved CLI path, defaults, and enabled state (or turning it
     on with `--enable`).
-  - If an updated manifest invalidates a saved default model, effort, permission, or
-    first-message setting, the update fails unless you pass `--reset-invalid-defaults`.
+  - If an updated manifest invalidates a saved tool default, removes `session` from a
+    tool with saved defaults, removes `title` while the plugin is the active title tool,
+    or invalidates saved title model/effort options, the update fails unless you pass
+    `--reset-invalid-defaults`.
 - `remove ID` uninstalls the external plugin with the namespaced ID `namespace/name` and
-  removes its tool row from Settings. If it was the default tool, Shell or the first
-  remaining enabled tool becomes the default tool. Built-in plugins cannot be removed.
-  Existing drafts that selected the removed plugin stay editable and cannot start until
-  the plugin is reinstalled or another tool is selected.
+  removes its tool row from Settings (if session-capable). If it was the default session
+  tool, Shell or the first remaining enabled tool becomes the default tool. If it was the
+  active automatic title tool, automatic titles reset to `none`. Built-in plugins cannot
+  be removed. Existing drafts that selected the removed plugin stay editable and cannot
+  start until the plugin is reinstalled with session support or another tool is selected.
 - `validate FILE` checks one JSON manifest file offline without contacting a server. With
   `--test-commands`, it also runs any declared `models.command` and `usage.command` in an
   empty temporary folder with `BBFLOW_PLUGIN_API=1`, `BBFLOW_PLUGIN_ID`,
@@ -759,32 +766,35 @@ bbflow title-tool test
 bbflow title-tool set none
 ```
 
-The title tool makes automatic session titles. `TOOL` is `none`, `claude`, `codex`,
-`apple`, or `custom`. `apple` uses the on-device model of macOS 27. `none`
-turns automatic titles off. A new installation starts with `none`. The upgrade to SQLite
-format 10, which added automatic titles, also set `none`. Later upgrades keep the saved
-value, except format 27, which resets the removed `code-puppy` title tool to `none`.
+The title tool makes automatic session titles. `TOOL` is `none`, `codex`, `claude`,
+`apple`, any installed external plugin ID that declares `title` (such as
+`community/fast-titler`), or `custom`. `apple` is a built-in title-only plugin using the
+on-device model of macOS 27. `none` turns automatic titles off. A new installation starts
+with `none`. The upgrade to SQLite format 10, which added automatic titles, also set
+`none`. Later upgrades keep the saved value, except format 27, which resets the removed
+`code-puppy` title tool to `none`.
 
 ### Subcommands
 
-- `list` prints the ID and the exact command of each built-in tool, one tool on each
-  line. The commands come from the running server. A later release can change them.
-- `show` prints the saved tool and the command that the server runs for it. For
-  `claude` and `codex`, it also prints the model and the effort. It also
-  prints a saved custom command when another tool is selected.
+- `list` prints the ID and the exact command of each built-in and external plugin title
+  tool, one tool on each line. The commands come from the running server. A later release
+  or plugin update can change them.
+- `show` prints the saved tool and the command that the server runs for it. For a plugin
+  title tool with model support, it also prints the model and the effort. It also prints
+  a saved custom command when another tool is selected.
 - `set TOOL` runs the tool once with a fixed sample message, then saves it. Before the
   test, the command writes the tool name and its exact command to standard error. If the
   test passes, it prints that the tool is configured, with the title from the sample
   message. If the test fails, it prints that the tool is not configured, the saved tool,
   and the error. It then exits with code `1` and changes nothing. If another change of
-  the title tool saves during the test, the command also changes nothing and exits with
-  code `1`. `set none` saves without a test. An empty `TOOL` is an error.
-- `--model` and `--effort` select the model and the thinking effort of `claude` or
-  `codex`. Without them, `set` uses the default model and effort of the
-  tool, which `list` shows in the command. An empty value adds no option, so the CLI uses
-  its own default. The test runs with the chosen model, and
-  the model saves only after a passed test. See
-  [title models](SPEC.md#title-models).
+  the title tool, CLI path, or plugin manifest saves during the test, the command also
+  changes nothing and exits with code `1`. `set none` saves without a test. An empty
+  `TOOL` is an error.
+- `--model` and `--effort` select the model and the thinking effort of a title tool that
+  supports models. Without them, `set` uses the default model and effort of the tool,
+  which `list` shows in the command. An empty value adds no option, so the CLI uses its
+  own default. The test runs with the chosen model, and the model saves only after a
+  passed test. See [title models](SPEC.md#title-models).
 - `set custom COMMAND` tests `COMMAND` and saves it together with the Custom choice.
   `set custom` without `COMMAND` tests the saved custom command again. It fails when no
   custom command is saved. An empty `COMMAND` is an error, and it does not test the

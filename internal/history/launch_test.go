@@ -487,12 +487,12 @@ func TestBuiltinToolsStayAndTurnOn(t *testing.T) {
 	for _, tool := range checked.Tools {
 		on[tool.ID] = tool.Enabled
 	}
-	if want := map[string]bool{"mine": true, "builtin-codex": true, "builtin-claude": true, "builtin-agy": false, "builtin-apple": false}; !maps.Equal(on, want) {
+	if want := map[string]bool{"mine": true, "builtin-codex": true, "builtin-claude": true, "builtin-agy": false}; !maps.Equal(on, want) {
 		t.Fatal("wrong tools after the check", on)
 	}
 	// A saved tool of the user turns off and on like a built-in tool.
-	checked.Tools[4].Enabled = false
-	if checked, err = store.SaveSettings(checked); err != nil || checked.Tools[4].Enabled {
+	checked.Tools[3].Enabled = false
+	if checked, err = store.SaveSettings(checked); err != nil || checked.Tools[3].Enabled {
 		t.Fatal("a tool of the user did not turn off", checked.Tools, err)
 	}
 	// The name, the type, and the command of a built-in tool stay. The CLI path sets the
@@ -503,7 +503,7 @@ func TestBuiltinToolsStayAndTurnOn(t *testing.T) {
 	if changed, err = store.SaveSettings(changed); err != nil || changed.Tools[0].Name != "Codex" || changed.Tools[0].Command != "/opt/bin/codex --no-alt-screen" {
 		t.Fatal("a save changed the name or the command of a built-in tool", changed.Tools[0], err)
 	}
-	changed.Tools[4].Path = "/opt/bin/mine"
+	changed.Tools[3].Path = "/opt/bin/mine"
 	if _, err = store.SaveSettings(changed); err == nil || !strings.Contains(err.Error(), "only a plugin tool has a CLI path") {
 		t.Fatal("a tool of the user got a CLI path", err)
 	}
@@ -610,18 +610,30 @@ func TestToolFirstMessage(t *testing.T) {
 	if _, err = store.SaveSettings(settings); err == nil {
 		t.Fatal("accepted an unknown choice")
 	}
-	// Reconciling adds Apple, which does not support firstMessage in startup command.
-	reconciled, err := store.ReconcileBuiltins(func(plugin.ID) bool { return false })
+	// Reconciling must NOT add Apple (title-only) to settings.Tools.
+	reconciled, err := store.ReconcileBuiltins(func(plugin.ID) bool { return true })
 	if err != nil {
 		t.Fatal(err)
 	}
-	appleIdx := slices.IndexFunc(reconciled.Tools, func(tool Tool) bool { return tool.Type == "apple" })
-	if appleIdx < 0 || reconciled.Tools[appleIdx].FirstMessage != plugin.FirstManual {
-		t.Fatalf("unexpected apple tool after reconcile: %+v", reconciled.Tools)
+	if slices.ContainsFunc(reconciled.Tools, func(tool Tool) bool { return tool.Type == "apple" }) {
+		t.Fatalf("title-only apple built-in must not appear in settings.Tools: %+v", reconciled.Tools)
 	}
-	reconciled.Tools[appleIdx].FirstMessage = plugin.FirstArgument
+	// A session-only external plugin without firstMessage rejects argument.
+	noFirstManifest, err := plugin.ParseManifest([]byte(`{"apiVersion":1,"id":"acme/nofirst","name":"NoFirst","program":"nofirst","session":{}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reconciled, _, err = store.AddPlugin(noFirstManifest, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nfIdx := slices.IndexFunc(reconciled.Tools, func(tool Tool) bool { return tool.Type == "acme/nofirst" })
+	if nfIdx < 0 || reconciled.Tools[nfIdx].FirstMessage != plugin.FirstManual {
+		t.Fatalf("unexpected external tool without firstMessage: %+v", reconciled.Tools)
+	}
+	reconciled.Tools[nfIdx].FirstMessage = plugin.FirstArgument
 	if _, err = store.SaveSettings(reconciled); err == nil {
-		t.Fatal("accepted argument firstMessage on Apple plugin")
+		t.Fatal("accepted argument firstMessage on plugin without firstMessage")
 	}
 }
 
@@ -664,16 +676,18 @@ func TestExternalPluginsAddUpdateRemoveAndSaveIsolation(t *testing.T) {
 		"id": "acme/demo",
 		"name": "Acme Demo",
 		"program": "acme-demo",
+		"session": {
+			"permissions": [
+				{"value": "read-only", "label": "Read Only", "args": ["--sandbox", "read-only"]},
+				{"value": "auto", "label": "Auto", "args": ["--auto"]}
+			],
+			"firstMessage": {"style": "positional-after-dash"}
+		},
 		"models": {
 			"source": "command",
 			"flag": ["--model", "{model}"],
 			"command": "echo models"
-		},
-		"permissions": [
-			{"value": "read-only", "label": "Read Only", "args": ["--sandbox", "read-only"]},
-			{"value": "auto", "label": "Auto", "args": ["--auto"]}
-		],
-		"firstMessage": {"style": "positional-after-dash"}
+		}
 	}`))
 	if err != nil {
 		t.Fatal(err)
@@ -719,7 +733,9 @@ func TestExternalPluginsAddUpdateRemoveAndSaveIsolation(t *testing.T) {
 
 	// Updating manifest to remove "read-only" must fail unless resetInvalidDefaults is true.
 	updatedManifest := manifest
-	updatedManifest.Permissions = []plugin.Permission{{Value: "auto", Label: "Auto", Args: []string{"--auto"}}}
+	sessionCopy := *manifest.Session
+	sessionCopy.Permissions = []plugin.Permission{{Value: "auto", Label: "Auto", Args: []string{"--auto"}}}
+	updatedManifest.Session = &sessionCopy
 	if _, _, err := store.AddPlugin(updatedManifest, false, false); err == nil || !strings.Contains(err.Error(), "reset-invalid-defaults") {
 		t.Fatalf("expected error on invalidated default permission, got %v", err)
 	}
@@ -734,7 +750,7 @@ func TestExternalPluginsAddUpdateRemoveAndSaveIsolation(t *testing.T) {
 	}
 
 	// Built-in plugins cannot be removed.
-	if _, _, err := store.RemovePlugin("codex"); err == nil {
+	if _, _, _, err := store.RemovePlugin("codex"); err == nil {
 		t.Fatal("removed built-in codex plugin")
 	}
 
@@ -743,14 +759,71 @@ func TestExternalPluginsAddUpdateRemoveAndSaveIsolation(t *testing.T) {
 	if _, err := store.SaveSettings(updated); err != nil {
 		t.Fatal(err)
 	}
-	afterRemove, name, err := store.RemovePlugin("acme/demo")
-	if err != nil || name != "Acme Demo" || len(afterRemove.Plugins) != 0 || afterRemove.DefaultTool != "" {
-		t.Fatalf("RemovePlugin: name=%q err=%v settings=%+v", name, err, afterRemove)
+	afterRemove, name, titleReset, err := store.RemovePlugin("acme/demo")
+	if err != nil || name != "Acme Demo" || titleReset || len(afterRemove.Plugins) != 0 || afterRemove.DefaultTool != "" {
+		t.Fatalf("RemovePlugin: name=%q titleReset=%v err=%v settings=%+v", name, titleReset, err, afterRemove)
 	}
 	for _, tool := range afterRemove.Tools {
 		if tool.Type == "acme/demo" {
 			t.Fatalf("external tool row survived RemovePlugin: %+v", tool)
 		}
+	}
+}
+
+func TestExternalTitleOnlyAndSessionTitlePlugins(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "history.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	// Title-only external plugin gets no row in settings.Tools and rejects --enable.
+	titleOnly, err := plugin.ParseManifest([]byte(`{
+		"apiVersion": 1,
+		"id": "acme/titler",
+		"name": "Fast Titler",
+		"program": "/usr/local/bin/fast-titler",
+		"title": {"argsPrefix": ["--short"]}
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.AddPlugin(titleOnly, true, false); err == nil {
+		t.Fatal("accepted --enable on title-only plugin")
+	}
+	settings, added, err := store.AddPlugin(titleOnly, false, false)
+	if err != nil || !added {
+		t.Fatalf("AddPlugin title-only: added=%v err=%v", added, err)
+	}
+	if slices.ContainsFunc(settings.Tools, func(tool Tool) bool { return tool.Type == "acme/titler" }) {
+		t.Fatalf("title-only plugin created a row in settings.Tools: %+v", settings.Tools)
+	}
+	// Select it as the active title tool; TestedCommand mismatch must be rejected.
+	if _, err := store.SetTitleTool(TitleChoice{Tool: "acme/titler", TestedCommand: "/wrong"}, settings.Choice()); !errors.Is(err, ErrTitleChanged) {
+		t.Fatalf("expected ErrTitleChanged on mismatched TestedCommand, got %v", err)
+	}
+	settings, err = store.SetTitleTool(TitleChoice{Tool: "acme/titler", TestedCommand: "/usr/local/bin/fast-titler --short"}, settings.Choice())
+	if err != nil || settings.TitleTool != "acme/titler" {
+		t.Fatalf("SetTitleTool external title-only: %+v err=%v", settings.TitleTool, err)
+	}
+	// Updating to remove title capability while active requires --reset-invalid-defaults.
+	sessionOnly, err := plugin.ParseManifest([]byte(`{
+		"apiVersion": 1,
+		"id": "acme/titler",
+		"name": "Fast Titler",
+		"program": "/usr/local/bin/fast-titler",
+		"session": {}
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.AddPlugin(sessionOnly, false, false); err == nil {
+		t.Fatal("removed active title support without resetInvalidDefaults")
+	}
+	// Removing the active external title plugin resets automatic titles to none.
+	afterRemove, name, titleReset, err := store.RemovePlugin("acme/titler")
+	if err != nil || name != "Fast Titler" || !titleReset || afterRemove.TitleTool != "none" {
+		t.Fatalf("RemovePlugin active title tool: name=%q titleReset=%v titleTool=%q err=%v", name, titleReset, afterRemove.TitleTool, err)
 	}
 }
 
@@ -770,7 +843,9 @@ func TestPreparationSnapshotsResolvedOptionsAndStaysEditableWhenPluginRemoved(t 
 		"id": "acme/guard",
 		"name": "Guard",
 		"program": "guard",
-		"permissions": [{"value": "read-only", "label": "Read Only", "args": ["--sandbox", "read-only"]}]
+		"session": {
+			"permissions": [{"value": "read-only", "label": "Read Only", "args": ["--sandbox", "read-only"]}]
+		}
 	}`))
 	if err != nil {
 		t.Fatal(err)
@@ -786,7 +861,7 @@ func TestPreparationSnapshotsResolvedOptionsAndStaysEditableWhenPluginRemoved(t 
 	}
 
 	// Remove the plugin: renaming the draft keeps ResolvedOptions and stays editable.
-	if _, _, err := store.RemovePlugin("acme/guard"); err != nil {
+	if _, _, _, err := store.RemovePlugin("acme/guard"); err != nil {
 		t.Fatal(err)
 	}
 	edited, err := store.SavePreparation(draft.ID, "Renamed while missing", *draft.Preparation)

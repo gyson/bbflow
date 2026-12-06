@@ -40,6 +40,23 @@ func (Claude) Manifest() plugin.Manifest {
 		ID:         ClaudeID,
 		Name:       "Claude Code",
 		Program:    "claude",
+		Session: &plugin.SessionSpec{
+			Permissions: []plugin.Permission{
+				{Value: "manual", Label: "Manual", Args: []string{"--permission-mode", "manual"}},
+				{Value: "accept-edits", Label: "Accept edits", Args: []string{"--permission-mode", "acceptEdits"}},
+				{Value: "plan", Label: "Plan", Args: []string{"--permission-mode", "plan"}},
+				{Value: "auto", Label: "Auto", Args: []string{"--permission-mode", "auto"}},
+				{Value: "dont-ask", Label: "Don't Ask", Args: []string{"--permission-mode", "dontAsk"}},
+				{Value: "bypass-permissions", Label: "Bypass Permissions", Args: []string{"--permission-mode", "bypassPermissions"}},
+			},
+			FirstMessage: &plugin.FirstMessageSpec{Style: plugin.FirstPositionalAfterDash},
+		},
+		Title: &plugin.TitleSpec{
+			Name:         "Claude",
+			ArgsPrefix:   []string{"-p"},
+			ArgsSuffix:   []string{"--restricted", "--tools", "", "--strict-mcp-config"},
+			DefaultModel: "haiku",
+		},
 		Models: &plugin.ModelSpec{
 			Source: plugin.SourceStatic,
 			Flag:   []string{"--model", "{model}"},
@@ -50,25 +67,7 @@ func (Claude) Manifest() plugin.Manifest {
 				DefaultChoices: slices.Clone(claudeEfforts),
 			},
 		},
-		Permissions: []plugin.Permission{
-			{Value: "manual", Label: "Manual", Args: []string{"--permission-mode", "manual"}},
-			{Value: "accept-edits", Label: "Accept edits", Args: []string{"--permission-mode", "acceptEdits"}},
-			{Value: "plan", Label: "Plan", Args: []string{"--permission-mode", "plan"}},
-			{Value: "auto", Label: "Auto", Args: []string{"--permission-mode", "auto"}},
-			{Value: "dont-ask", Label: "Don't Ask", Args: []string{"--permission-mode", "dontAsk"}},
-			{Value: "bypass-permissions", Label: "Bypass Permissions", Args: []string{"--permission-mode", "bypassPermissions"}},
-		},
-		FirstMessage: &plugin.FirstMessageSpec{Style: plugin.FirstPositionalAfterDash},
-		Usage:        &plugin.UsageSpec{},
-	}
-}
-
-func (Claude) TitleSpec() plugin.TitleSpec {
-	return plugin.TitleSpec{
-		Name:         "Claude",
-		ArgsPrefix:   []string{"-p"},
-		ArgsSuffix:   []string{"--restricted", "--tools", "", "--strict-mcp-config"},
-		DefaultModel: "haiku",
+		Usage: &plugin.UsageSpec{},
 	}
 }
 

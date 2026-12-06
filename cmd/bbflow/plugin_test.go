@@ -16,6 +16,7 @@ func TestPluginValidateOffline(t *testing.T) {
 		"id": "acme/test-cli",
 		"name": "Acme Test",
 		"program": "acme-test",
+		"session": {},
 		"models": {
 			"source": "command",
 			"flag": ["--model", "{model}"],
@@ -37,7 +38,7 @@ func TestPluginValidateOffline(t *testing.T) {
 	}
 	// Rejects unknown JSON fields.
 	bad := filepath.Join(dir, "bad.json")
-	if err := os.WriteFile(bad, []byte(`{"apiVersion":1,"id":"acme/bad","name":"Bad","program":"bad","unknownField":true}`), 0o600); err != nil {
+	if err := os.WriteFile(bad, []byte(`{"apiVersion":1,"id":"acme/bad","name":"Bad","program":"bad","session":{},"unknownField":true}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := run([]string{"plugin", "validate", bad}); err == nil || !strings.Contains(err.Error(), "unknown") {
@@ -50,6 +51,7 @@ func TestPluginValidateOffline(t *testing.T) {
 		"id": "acme/bad-usage",
 		"name": "Bad Usage",
 		"program": "bad",
+		"session": {},
 		"usage": {"command": "echo '{\"groups\":[{\"windows\":[{\"label\":\"5h\",\"used\":4200}]}]}'"}
 	}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -79,35 +81,67 @@ func TestPluginLifecycleAgainstLiveServer(t *testing.T) {
 	}
 
 	listed := cli("plugin", "list")
-	for _, want := range []string{"codex\tCodex\tbuiltin", "claude\tClaude Code\tbuiltin", "agy\tAntigravity\tbuiltin", "apple\tApple Foundation Models\tbuiltin\t/usr/bin/fm\toff"} {
+	for _, want := range []string{
+		"codex\tCodex\tbuiltin\tsession,title\tcodex\toff",
+		"claude\tClaude Code\tbuiltin\tsession,title\tclaude\toff",
+		"agy\tAntigravity\tbuiltin\tsession\tagy\toff",
+		"apple\tApple Foundation Models\tbuiltin\ttitle\t/usr/bin/fm\t—",
+	} {
 		if !strings.Contains(listed, want) {
 			t.Fatalf("plugin list missing %q:\n%s", want, listed)
 		}
 	}
 
 	manifestPath := filepath.Join(t.TempDir(), "minimal.json")
-	if err := os.WriteFile(manifestPath, []byte(`{"apiVersion":1,"id":"acme/minimal","name":"Acme Minimal","program":"acme-min"}`), 0o600); err != nil {
+	if err := os.WriteFile(manifestPath, []byte(`{"apiVersion":1,"id":"acme/minimal","name":"Acme Minimal","program":"acme-min","session":{}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	out := cli("plugin", "add", manifestPath)
 	if !strings.Contains(out, "starts off") {
 		t.Fatalf("expected starts-off note: %q", out)
 	}
-	if got := cli("plugin", "list"); !strings.Contains(got, "acme/minimal\tAcme Minimal\texternal\tacme-min\toff") {
+	if got := cli("plugin", "list"); !strings.Contains(got, "acme/minimal\tAcme Minimal\texternal\tsession\tacme-min\toff") {
 		t.Fatalf("plugin list after add:\n%s", got)
 	}
 	fails("bbflow plugin remove acme/minimal", "tool", "remove", "Acme Minimal")
 	fails("built-in", "plugin", "remove", "codex")
 
-	// Re-add with --enable and verify removal.
-	if err := os.WriteFile(manifestPath, []byte(`{"apiVersion":1,"id":"acme/enabled","name":"Acme Enabled","program":"acme-en"}`), 0o600); err != nil {
+	// Add with --enable and add a title-only external plugin.
+	if err := os.WriteFile(manifestPath, []byte(`{"apiVersion":1,"id":"acme/enabled","name":"Acme Enabled","program":"acme-en","session":{}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if out = cli("plugin", "add", "--enable", manifestPath); !strings.Contains(out, "Added and enabled") {
 		t.Fatalf("unexpected output: %q", out)
 	}
-	if got := cli("plugin", "list"); !strings.Contains(got, "acme/enabled\tAcme Enabled\texternal\tacme-en\ton") {
+	if got := cli("plugin", "list"); !strings.Contains(got, "acme/enabled\tAcme Enabled\texternal\tsession\tacme-en\ton") {
 		t.Fatalf("plugin list after add --enable:\n%s", got)
+	}
+	titlerScript := filepath.Join(t.TempDir(), "titler.sh")
+	if err := os.WriteFile(titlerScript, []byte("#!/bin/sh\necho 'bbflow-title: CLI External Title'\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	titleOnlyPath := filepath.Join(t.TempDir(), "title-only.json")
+	if err := os.WriteFile(titleOnlyPath, []byte(`{"apiVersion":1,"id":"acme/titler","name":"Acme Titler","program":"`+titlerScript+`","title":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fails("--enable applies only to plugins with session support", "plugin", "add", "--enable", titleOnlyPath)
+	if out = cli("plugin", "add", titleOnlyPath); !strings.Contains(out, "title-only plugin") {
+		t.Fatalf("unexpected title-only output: %q", out)
+	}
+	if got := cli("plugin", "list"); !strings.Contains(got, "acme/titler\tAcme Titler\texternal\ttitle\t"+titlerScript+"\t—") {
+		t.Fatalf("plugin list missing title-only plugin:\n%s", got)
+	}
+	if got := cli("title-tool", "list"); !strings.Contains(got, "acme/titler") {
+		t.Fatalf("title-tool list missing acme/titler:\n%s", got)
+	}
+	if got := cli("title-tool", "set", "acme/titler"); !strings.Contains(got, "CLI External Title") {
+		t.Fatalf("title-tool set acme/titler:\n%s", got)
+	}
+	if got := cli("title-tool", "show"); !strings.Contains(got, "Acme Titler (plugin acme/titler)") {
+		t.Fatalf("title-tool show external:\n%s", got)
+	}
+	if got := cli("plugin", "remove", "acme/titler"); !strings.Contains(got, "Automatic titles were reset to None") {
+		t.Fatalf("plugin remove active title-only:\n%s", got)
 	}
 	cli("plugin", "remove", "acme/minimal")
 	cli("plugin", "remove", "acme/enabled")

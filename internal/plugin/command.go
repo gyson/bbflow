@@ -44,19 +44,22 @@ func ResolveProgram(m Manifest, path string) string {
 	return m.Program
 }
 
-// BaseCommand returns the startup command of a plugin before model, effort, and
-// permission options: its CLI path (or default program) followed by its fixed preset
-// arguments.
+// BaseCommand returns the startup command of a session-capable plugin before model,
+// effort, and permission options: its CLI path (or default program) followed by its fixed
+// preset arguments.
 func BaseCommand(m Manifest, path string) string {
 	program := ResolveProgram(m, path)
-	if len(m.PresetArgs) == 0 {
+	if m.Session == nil || len(m.Session.PresetArgs) == 0 {
 		return program
 	}
-	return program + " " + FormatArgs(m.PresetArgs)
+	return program + " " + FormatArgs(m.Session.PresetArgs)
 }
 
 func findPermission(m Manifest, value string) (Permission, bool) {
-	for _, perm := range m.Permissions {
+	if m.Session == nil {
+		return Permission{}, false
+	}
+	for _, perm := range m.Session.Permissions {
 		if perm.Value == value {
 			return perm, true
 		}
@@ -117,44 +120,41 @@ func BuildCommand(m Manifest, base, model, effort, permission string) string {
 // WithMessage appends the first draft message to the end of a startup command. quotedFile
 // is the shell-quoted path of a private file holding the message.
 func WithMessage(m Manifest, command, quotedFile string) (string, bool) {
-	if m.FirstMessage == nil {
+	if m.Session == nil || m.Session.FirstMessage == nil {
 		return command, false
 	}
 	argument := `"$(cat ` + quotedFile + `)"`
 	base := strings.TrimRight(command, " ")
-	switch m.FirstMessage.Style {
+	switch m.Session.FirstMessage.Style {
 	case FirstPositionalAfterDash:
 		return base + " -- " + argument, true
 	case FirstFlagEquals:
-		return base + " " + m.FirstMessage.Flag + "=" + argument, true
+		return base + " " + m.Session.FirstMessage.Flag + "=" + argument, true
 	}
 	return command, false
 }
 
-// TitleCommand builds the automatic title command of a built-in TitleProvider plugin.
-// When spec.FixedProgram is non-empty (Apple), program is ignored so session CLI path
-// overrides cannot redirect automatic titles.
-func TitleCommand(p Plugin, program, model, effort string) (string, bool) {
-	tp, ok := p.(TitleProvider)
-	if !ok {
+// TitleCommand builds the automatic title command of a plugin that declares Title. When
+// the plugin has no Session capability (such as Apple or a title-only external plugin),
+// program is ignored and m.Program is always used.
+func TitleCommand(m Manifest, program, model, effort string) (string, bool) {
+	if m.Title == nil {
 		return "", false
 	}
-	m := p.Manifest()
-	spec := tp.TitleSpec()
-	exe := spec.FixedProgram
-	if exe == "" {
+	exe := m.Program
+	if m.HasSession() {
 		exe = ResolveProgram(m, program)
 	}
 	prefix := exe
-	if len(spec.ArgsPrefix) > 0 {
-		prefix += " " + FormatArgs(spec.ArgsPrefix)
+	if len(m.Title.ArgsPrefix) > 0 {
+		prefix += " " + FormatArgs(m.Title.ArgsPrefix)
 	}
 	command := prefix
 	if m.Models != nil {
 		command = BuildCommand(m, prefix, model, effort, "")
 	}
-	if len(spec.ArgsSuffix) > 0 {
-		command += " " + FormatArgs(spec.ArgsSuffix)
+	if len(m.Title.ArgsSuffix) > 0 {
+		command += " " + FormatArgs(m.Title.ArgsSuffix)
 	}
 	return command, true
 }

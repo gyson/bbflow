@@ -2,10 +2,9 @@ package builtin
 
 import "bbflow/internal/plugin"
 
-// Apple is the built-in plugin for Apple Foundation Models (/usr/bin/fm on macOS 27).
-// Its interactive session runs `/usr/bin/fm chat` with minimal capabilities (no models,
-// permissions, first message, or usage check). Its automatic title tool stays strictly
-// pinned to /usr/bin/fm regardless of any session CLI path override.
+// Apple is the built-in title-only plugin for Apple Foundation Models (/usr/bin/fm on
+// macOS 27). It has no Session capability, so it appears only in Automatic titles (never
+// in Settings -> Tools or session menus) and stays pinned to /usr/bin/fm.
 type Apple struct{}
 
 const appleSystemBinary = "/usr/bin/fm"
@@ -18,18 +17,13 @@ func (Apple) Manifest() plugin.Manifest {
 		ID:         AppleID,
 		Name:       "Apple Foundation Models",
 		Program:    appleSystemBinary,
-		PresetArgs: []string{"chat"},
-	}
-}
-
-func (Apple) TitleSpec() plugin.TitleSpec {
-	return plugin.TitleSpec{
-		Name:         "Apple",
-		FixedProgram: appleSystemBinary,
-		ArgsPrefix: []string{
-			"respond", "--model", "system",
-			"--guardrails", "permissive-content-transformations",
-			"--greedy", "--no-stream",
+		Title: &plugin.TitleSpec{
+			Name: "Apple",
+			ArgsPrefix: []string{
+				"respond", "--model", "system",
+				"--guardrails", "permissive-content-transformations",
+				"--greedy", "--no-stream",
+			},
 		},
 	}
 }

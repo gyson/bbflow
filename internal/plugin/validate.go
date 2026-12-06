@@ -167,28 +167,41 @@ func ValidateManifest(m Manifest, origin Origin) error {
 	if err := ValidProgram(m.Program); err != nil {
 		return err
 	}
-	for _, arg := range m.PresetArgs {
-		if err := validateArgToken(arg); err != nil {
-			return fmt.Errorf("presetArgs: %w", err)
-		}
-	}
-	if err := ValidateCommand(BaseCommand(m, "")); err != nil {
-		return fmt.Errorf("base command: %w", err)
+	if m.Session == nil && m.Title == nil {
+		return errors.New("plugin must declare session, title, or both")
 	}
 	if m.Models != nil {
 		if err := validateModelSpec(m.Models, origin); err != nil {
 			return err
 		}
 	}
-	if err := validatePermissions(m.Permissions); err != nil {
-		return err
+	if m.Session != nil {
+		for _, arg := range m.Session.PresetArgs {
+			if err := validateArgToken(arg); err != nil {
+				return fmt.Errorf("session.presetArgs: %w", err)
+			}
+		}
+		if err := ValidateCommand(BaseCommand(m, "")); err != nil {
+			return fmt.Errorf("base command: %w", err)
+		}
+		if err := validatePermissions(m.Session.Permissions); err != nil {
+			return err
+		}
+		if m.Session.FirstMessage != nil {
+			if err := validateFirstMessageSpec(m.Session.FirstMessage); err != nil {
+				return err
+			}
+		}
 	}
-	if m.FirstMessage != nil {
-		if err := validateFirstMessageSpec(m.FirstMessage); err != nil {
+	if m.Title != nil {
+		if err := validateTitleSpec(m); err != nil {
 			return err
 		}
 	}
 	if m.Usage != nil {
+		if m.Session == nil {
+			return errors.New("usage requires session support")
+		}
 		if origin == OriginExternal {
 			if strings.TrimSpace(m.Usage.Command) == "" {
 				return errors.New("usage.command is required for an external plugin")
@@ -197,6 +210,36 @@ func ValidateManifest(m Manifest, origin Origin) error {
 				return fmt.Errorf("usage.command: %w", err)
 			}
 		}
+	}
+	return nil
+}
+
+func validateTitleSpec(m Manifest) error {
+	spec := m.Title
+	if spec.Name != "" {
+		if _, err := ValidName(spec.Name); err != nil {
+			return fmt.Errorf("title.name: %w", err)
+		}
+	}
+	for _, arg := range spec.ArgsPrefix {
+		if err := validateArgToken(arg); err != nil {
+			return fmt.Errorf("title.argsPrefix: %w", err)
+		}
+	}
+	for _, arg := range spec.ArgsSuffix {
+		if err := validateArgToken(arg); err != nil {
+			return fmt.Errorf("title.argsSuffix: %w", err)
+		}
+	}
+	if err := ValidateChoices(m, spec.DefaultModel, spec.DefaultEffort, ""); err != nil {
+		return fmt.Errorf("title defaults: %w", err)
+	}
+	cmd, ok := TitleCommand(m, "", spec.DefaultModel, spec.DefaultEffort)
+	if !ok {
+		return errors.New("title command is empty")
+	}
+	if err := ValidateCommand(cmd); err != nil {
+		return fmt.Errorf("title command: %w", err)
 	}
 	return nil
 }
@@ -361,12 +404,13 @@ func ValidateChoices(m Manifest, model, effort, permission string) error {
 
 // ValidateFirstMessage normalizes and checks the firstMessage setting of a plugin.
 func ValidateFirstMessage(m Manifest, value string) (string, error) {
+	hasFirst := m.Session != nil && m.Session.FirstMessage != nil
 	switch {
 	case value != "" && value != FirstArgument && value != FirstManual:
 		return "", errors.New("the first message is argument or manual")
-	case m.FirstMessage == nil && value == FirstArgument:
+	case !hasFirst && value == FirstArgument:
 		return "", fmt.Errorf("%s does not take the first message in its startup command", m.Name)
-	case m.FirstMessage == nil || value == FirstManual:
+	case !hasFirst || value == FirstManual:
 		return FirstManual, nil
 	}
 	return FirstArgument, nil

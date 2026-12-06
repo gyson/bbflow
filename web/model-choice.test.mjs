@@ -4,7 +4,7 @@ import { effortChoices, fitEffort, forgetModelLists, modelChoices, modelSummary,
 import { applyPluginsRevision, pathUsesDescription, setPlugins } from './dist/plugins.js';
 
 const codexPlugin = {
-  id: 'codex', name: 'Codex', origin: 'builtin', program: 'codex',
+  id: 'codex', name: 'Codex', origin: 'builtin', program: 'codex', hasSession: true,
   models: { source: 'command', effort: { style: 'separate', defaultChoices: ['low', 'medium', 'high', 'xhigh', 'max'] } },
   permissions: [
     { value: 'ask', label: 'Ask for approval' },
@@ -15,7 +15,7 @@ const codexPlugin = {
   firstMessage: true, hasUsage: true, hasTitle: true, titleUsesPath: true,
 };
 const claudePlugin = {
-  id: 'claude', name: 'Claude Code', origin: 'builtin', program: 'claude',
+  id: 'claude', name: 'Claude Code', origin: 'builtin', program: 'claude', hasSession: true,
   models: { source: 'static', effort: { style: 'separate', defaultChoices: ['low', 'medium', 'high', 'xhigh', 'max'] } },
   permissions: [
     { value: 'manual', label: 'Manual' },
@@ -28,7 +28,7 @@ const claudePlugin = {
   firstMessage: true, hasUsage: true, hasTitle: true, titleUsesPath: true,
 };
 const agyPlugin = {
-  id: 'agy', name: 'Antigravity', origin: 'builtin', program: 'agy',
+  id: 'agy', name: 'Antigravity', origin: 'builtin', program: 'agy', hasSession: true,
   models: { source: 'command', effort: { style: 'model-suffix' } },
   permissions: [
     { value: 'accept-edits', label: 'Accept edits' },
@@ -40,17 +40,17 @@ const agyPlugin = {
 };
 const applePlugin = {
   id: 'apple', name: 'Apple Foundation Models', origin: 'builtin', program: '/usr/bin/fm',
-  hasTitle: true, titleUsesPath: false,
+  hasSession: false, hasTitle: true, titleUsesPath: false,
 };
 const minimalExternal = {
-  id: 'acme/minimal', name: 'Acme Minimal', origin: 'external', program: 'acme-min',
+  id: 'acme/minimal', name: 'Acme Minimal', origin: 'external', program: 'acme-min', hasSession: true,
 };
 const permsOnlyExternal = {
-  id: 'acme/perms', name: 'Acme Perms', origin: 'external', program: 'acme-perms',
+  id: 'acme/perms', name: 'Acme Perms', origin: 'external', program: 'acme-perms', hasSession: true,
   permissions: [{ value: 'safe', label: 'Safe' }],
 };
 const dynamicExternal = {
-  id: 'acme/dyn', name: 'Acme Dyn', origin: 'external', program: 'acme-dyn',
+  id: 'acme/dyn', name: 'Acme Dyn', origin: 'external', program: 'acme-dyn', hasSession: true,
   models: { source: 'command' },
 };
 

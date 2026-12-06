@@ -7,12 +7,12 @@ const tool = (type, name, origin = 'builtin', enabled = true) => ({ id: `${origi
 
 test('only enabled plugin tools whose plugin declares usage get a check', () => {
   setPlugins([
-    { id: 'codex', name: 'Codex', origin: 'builtin', program: 'codex', hasUsage: true },
-    { id: 'claude', name: 'Claude Code', origin: 'builtin', program: 'claude', hasUsage: true },
-    { id: 'agy', name: 'Antigravity', origin: 'builtin', program: 'agy', hasUsage: true },
-    { id: 'apple', name: 'Apple Foundation Models', origin: 'builtin', program: '/usr/bin/fm' },
-    { id: 'acme/metered', name: 'Acme Metered', origin: 'external', program: 'acme-m', hasUsage: true },
-    { id: 'acme/minimal', name: 'Acme Minimal', origin: 'external', program: 'acme-min' },
+    { id: 'codex', name: 'Codex', origin: 'builtin', program: 'codex', hasSession: true, hasUsage: true },
+    { id: 'claude', name: 'Claude Code', origin: 'builtin', program: 'claude', hasSession: true, hasUsage: true },
+    { id: 'agy', name: 'Antigravity', origin: 'builtin', program: 'agy', hasSession: true, hasUsage: true },
+    { id: 'apple', name: 'Apple Foundation Models', origin: 'builtin', program: '/usr/bin/fm', hasSession: false, hasTitle: true },
+    { id: 'acme/metered', name: 'Acme Metered', origin: 'external', program: 'acme-m', hasSession: true, hasUsage: true },
+    { id: 'acme/minimal', name: 'Acme Minimal', origin: 'external', program: 'acme-min', hasSession: true },
   ]);
   const tools = [
     tool('codex', 'Codex'), tool('claude', 'Claude Code'), tool('agy', 'Antigravity', 'builtin', false),

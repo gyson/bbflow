@@ -294,12 +294,12 @@ See [Settings and prepared launches](#settings-and-prepared-launches).
 | `settings-save` | `settings`, including current revision | `result`, updated settings and revision. It keeps the saved `titleTool`, `titleCommand`, `titleModel`, `titleEffort`, and `plugins`. |
 | `plugin-list` | None | `result`, containing `revision` and `plugins`: the capability descriptors of all active built-in and external plugins. See [Plugins and command preview](#plugins-and-command-preview). |
 | `plugin-add` | `plugin` manifest, optional `enable`, optional `resetInvalidDefaults` | `result`, containing `settings`, `added`, and `pluginsRevision`. Installs or updates an external plugin without restarting the server. |
-| `plugin-remove` | `pluginId` | `result`, containing `settings`, `name`, and `pluginsRevision`. Removes an external plugin and its tool row. |
+| `plugin-remove` | `pluginId` | `result`, containing `settings`, `name`, optional `titleReset`, and `pluginsRevision`. Removes an external plugin, its tool row (if session-capable), and resets automatic titles to `none` if active. |
 | `tool-preview` | `toolType` (or `titleTool`), optional `path`, `base`, `model`, `effort`, `permission` | `result`, containing `command` and optional `error`. Builds the exact startup or title command with the server command builder. |
 | `tool-check` | None | `result`, containing `installed`: the plugin IDs whose [program](SPEC.md#tool-program) the server finds, such as `{"codex": true}`. It finds only the CLI. |
 | `tool-models` | `toolType`: any active plugin ID with a model list. Optional `refresh` | `result`, the model list of the plugin. See [Model lists](#model-lists). |
 | `tool-usage` | `toolType`: any active plugin ID with a usage check. Optional `refresh` | `result`, the last usage check of the plugin. See [Usage limits](#usage-limits). |
-| `title-tools` | None | `result`, containing `tools`, the built-in title tools with `id`, `name`, and the exact `command` with the default model and the [program](SPEC.md#tool-program) of the type (always `/usr/bin/fm` for `apple`), and for Claude and Codex also `type`, `model`, and `effort`, plus `sample`, the message of a title test. Custom is not in the list. |
+| `title-tools` | None | `result`, containing `tools`, the built-in and installed external plugin title tools with `id`, `name`, `origin`, and the exact `command` with the default model and the [program](SPEC.md#tool-program) of the plugin, and when the plugin supports models also `type`, `model`, and `effort`, plus `sample`, the message of a title test. Custom is not in the list. |
 | `title-test` | `settings` with `titleTool`, `titleModel` and `titleEffort`, and `titleCommand` for `custom` | `result`, containing the `title`. It runs the title tool once with the sample message and saves nothing. `custom` needs `titleCommand`. The client sends the custom command that it shows, so the test runs that command. |
 | `title-tool-set` | `settings` with `titleTool`, `titleModel` and `titleEffort`, and `titleCommand` for `custom` | `result`, containing the saved `settings` with a new revision, and the `title` of the test. See [Title tool change](#title-tool-change). |
 
@@ -855,11 +855,12 @@ current revision.
 - shellOff turns off the built-in Shell, the empty tool ID. defaultTool cannot be empty
   while shellOff is true. `session-config` and `session-continue` reject Shell that is
   off as a new choice.
-- type is a built-in plugin ID (`codex`, `claude`, `agy`, or `apple`), an installed
-  external plugin ID (`namespace/name`), or `custom` for each other tool. A save with an
-  empty type for another tool saves `custom`. model, effort, and permission of a plugin
-  tool are the defaults of new drafts and new terminals. An empty value selects the
-  default of the CLI. See [CLI plugins](SPEC.md#cli-plugins) and
+- type is a session-capable built-in plugin ID (`codex`, `claude`, or `agy`), an installed
+  session-capable external plugin ID (`namespace/name`), or `custom` for each other tool.
+  Title-only plugins (such as `apple` or title-only external plugins) have no row in
+  `tools`. A save with an empty type for another tool saves `custom`. model, effort, and
+  permission of a plugin tool are the defaults of new drafts and new terminals. An empty
+  value selects the default of the CLI. See [CLI plugins](SPEC.md#cli-plugins) and
   [Tool types and models](SPEC.md#tool-types-and-models) for the options that each plugin
   adds and for the accepted names. A save with a model, effort, or permission mode that
   the plugin does not support, or with any option for a Custom tool, fails.
@@ -914,33 +915,38 @@ current revision.
 | `name` | The display name of the plugin. |
 | `origin` | `builtin` or `external`. |
 | `program` | The default CLI executable name or path. |
+| `hasSession` | True when the plugin supports interactive sessions (and has a row in `settings.tools`). |
+| `hasTitle` | True when the plugin supports automatic session titles (and appears in `title-tools`). |
+| `titleUsesPath` | True when the plugin supports both sessions and titles, so its CLI path override also applies to its title command. False for title-only plugins such as `apple`. |
 | `models` | Optional `{ "source": "static" \| "command", "effort": { "style", "defaultChoices" } }`. |
 | `permissions` | Optional list of `{ "value", "label" }`. |
 | `firstMessage` | True when the plugin accepts the first draft message in its startup command. |
 | `hasUsage` | True when the plugin supports `tool-usage`. |
-| `hasTitle` | True when the built-in plugin provides an automatic title tool. |
-| `titleUsesPath` | True when the CLI path override of the plugin applies to its title command. False for `apple`. |
 
 `plugin-add` accepts `plugin` (a validated [plugin manifest](SPEC.md#cli-plugins)),
 optional `enable`, and optional `resetInvalidDefaults`. It installs or updates the
 plugin in SQLite, rebuilds the live server registry, clears cached model lists and usage
 reports for that plugin, increments `pluginsRevision`, and notifies `status-watch`
-streams. Updating an existing plugin rejects changes that invalidate saved defaults
+streams. `enable` is rejected for title-only plugins. Updating an existing plugin rejects
+changes that invalidate saved tool defaults, remove `session` from a tool with saved
+defaults, remove `title` while active, or invalidate saved title model/effort options
 unless `resetInvalidDefaults` is true.
 
 `plugin-remove` accepts `pluginId`, rejects built-in or unknown plugins, removes the
-manifest and its tool row from Settings, falls back `defaultTool` if needed, clears
+manifest and any tool row from Settings, falls back `defaultTool` if needed, resets
+`titleTool` to `none` if it was the active title tool (`titleReset: true`), clears
 caches, increments `pluginsRevision`, and notifies `status-watch` streams.
 
 `tool-preview` runs the server command builder and returns `{ "command": "...", "error":
 "..." }`:
 
-- With `titleTool`, it builds the exact built-in title command for `titleTool`, `model`,
-  and `effort`, using the saved CLI path (except `apple`, which stays pinned to
-  `/usr/bin/fm`).
+- With `titleTool`, it builds the exact built-in or external plugin title command for
+  `titleTool`, `model`, and `effort`, using the saved CLI path for session+title plugins
+  or `manifest.program` for title-only plugins (such as `apple`).
 - With `toolType` and optional `path`, `base`, `model`, `effort`, and `permission`, it
   builds the startup command for Settings (`path`), a draft snapshot (`base`), or
-  Continue in new terminal. Validation errors return in `error` inside `result`.
+  Continue in new terminal, and returns an inline error for title-only plugins. Validation
+  errors return in `error` inside `result`.
 
 ### Model lists
 
@@ -998,14 +1004,14 @@ server](SPEC.md#cache-of-the-server).
 - For a tool other than `none`, it first runs the same test as `title-test`. A failed
   test saves nothing. Its error tells that the tool is not configured and names the
   tool that is saved after the test.
-- A passed test saves only when the title tool and the custom command are the same as
-  at the start of the test. Otherwise another change saved during the test, and the
-  request fails without a change.
+- A passed test saves only when the title tool, custom command, model, effort, session
+  CLI path (if any), and resolved plugin title command are the same as at the start of
+  the test. Otherwise another change saved during the test, and the request fails without
+  a change.
 - `none` saves without a test, with an empty `title`. An empty `titleTool` is an error.
-- Only `claude` and `codex` take `titleModel` and `titleEffort`. An
-  empty value adds no option. The test runs with them, and
-  they save with the choice. The save applies only while the saved tool, command, model,
-  and effort are the same as at the start of the test.
+- Any built-in or installed external title plugin that declares `models` takes
+  `titleModel` and (when `effort` is declared) `titleEffort`. An empty value adds no
+  option. The test runs with them, and they save with the choice.
 - Only `custom` takes `titleCommand`. It needs one, and the command saves with the
   choice.
 - A disconnect during the test stops it and saves nothing.
@@ -1755,11 +1761,12 @@ versions.
   adds `sessions.fork_source` and `sessions.fork_cutoff`.
 - Protocol 57 adds the CLI plugin operations `plugin-list`, `plugin-add`,
   `plugin-remove`, and `tool-preview`, adds `pluginsRevision` to `statuses` messages,
-  and adds `Apple Foundation Models` (`apple`) as a fourth built-in plugin. Each tool in
-  Settings replaces `builtin` with `origin` (`builtin`, `external`, or `custom`),
-  Settings gains `plugins`, `TitleTool` removes `prefix` and `suffix`, and
-  `Preparation` gains `resolvedOptions`. SQLite format 30 converts `builtin` to `origin`
-  and adds `plugins: []` to Settings.
+  and makes session and automatic title capabilities orthogonal across built-in (`codex`,
+  `claude`, `agy`, and title-only `apple`) and external plugins. Each tool in Settings
+  replaces `builtin` with `origin` (`builtin`, `external`, or `custom`), Settings gains
+  `plugins`, `TitleTool` adds `origin` and removes `prefix` and `suffix`,
+  `PluginRemoveResult` adds `titleReset`, and `Preparation` gains `resolvedOptions`.
+  SQLite format 30 converts `builtin` to `origin` and adds `plugins: []` to Settings.
 
 ## Source files
 

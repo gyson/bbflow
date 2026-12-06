@@ -7,7 +7,7 @@ import { ConnectionError } from './dist/protocol.js';
 
 const fixturePlugins = [
   {
-    id: 'codex', name: 'Codex', origin: 'builtin', program: 'codex',
+    id: 'codex', name: 'Codex', origin: 'builtin', program: 'codex', hasSession: true,
     models: { source: 'command', effort: { style: 'separate', defaultChoices: ['low', 'medium', 'high', 'xhigh', 'max'] } },
     permissions: [
       { value: 'ask', label: 'Ask for approval' },
@@ -18,7 +18,7 @@ const fixturePlugins = [
     firstMessage: true, hasUsage: true, hasTitle: true, titleUsesPath: true,
   },
   {
-    id: 'claude', name: 'Claude Code', origin: 'builtin', program: 'claude',
+    id: 'claude', name: 'Claude Code', origin: 'builtin', program: 'claude', hasSession: true,
     models: { source: 'static', effort: { style: 'separate', defaultChoices: ['low', 'medium', 'high', 'xhigh', 'max'] } },
     permissions: [
       { value: 'manual', label: 'Manual' },
@@ -31,7 +31,7 @@ const fixturePlugins = [
     firstMessage: true, hasUsage: true, hasTitle: true, titleUsesPath: true,
   },
   {
-    id: 'agy', name: 'Antigravity', origin: 'builtin', program: 'agy',
+    id: 'agy', name: 'Antigravity', origin: 'builtin', program: 'agy', hasSession: true,
     models: { source: 'command', effort: { style: 'model-suffix' } },
     permissions: [
       { value: 'accept-edits', label: 'Accept edits' },
@@ -43,10 +43,10 @@ const fixturePlugins = [
   },
   {
     id: 'apple', name: 'Apple Foundation Models', origin: 'builtin', program: '/usr/bin/fm',
-    hasTitle: true, titleUsesPath: false,
+    hasSession: false, hasTitle: true, titleUsesPath: false,
   },
   {
-    id: 'acme/demo', name: 'Acme Demo', origin: 'external', program: 'acme-demo',
+    id: 'acme/demo', name: 'Acme Demo', origin: 'external', program: 'acme-demo', hasSession: true,
     models: { source: 'command' },
     permissions: [{ value: 'safe', label: 'Safe' }],
     firstMessage: true,
@@ -1359,4 +1359,27 @@ test('a group removal keeps the prompts first, and the other choice names and re
   const dropped = (await reply('settings-save')).settings;
   assert.deepEqual(dropped.promptGroups, []);
   assert.deepEqual(dropped.prompts.map(prompt => prompt.id), ['p1']);
+});
+
+test('refreshPlugins updates the Automatic titles dropdown when external title plugins change', async () => {
+  const { nodes, view, reply } = await setup([
+    { id: 'codex', name: 'Codex', origin: 'builtin', command: 'codex exec' },
+    { id: 'apple', name: 'Apple', origin: 'builtin', command: '/usr/bin/fm respond' },
+  ]);
+  assert.deepEqual(nodes['title-tool'].children.map(option => option.value), ['none', 'codex', 'apple', 'custom']);
+
+  const refresh = view.refreshPlugins();
+  await tick();
+  await reply('settings-get', { ...saved, revision: 5 });
+  await reply('title-tools', {
+    tools: [
+      { id: 'codex', name: 'Codex', origin: 'builtin', command: 'codex exec' },
+      { id: 'apple', name: 'Apple', origin: 'builtin', command: '/usr/bin/fm respond' },
+      { id: 'acme/titler', name: 'Fast Titler', origin: 'external', command: '/usr/local/bin/titler' },
+    ],
+    sample: 'Sample',
+  });
+  await reply('tool-check', { installed: { codex: true, apple: true, 'acme/titler': true } });
+  await refresh;
+  assert.deepEqual(nodes['title-tool'].children.map(option => option.value), ['none', 'codex', 'apple', 'acme/titler', 'custom']);
 });

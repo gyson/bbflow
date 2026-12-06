@@ -49,12 +49,13 @@ export interface PluginDescriptor {
   name: string;
   origin: PluginOrigin;
   program: string;
+  hasSession?: boolean;
+  hasTitle?: boolean;
+  titleUsesPath?: boolean;
   models?: ModelDescriptor;
   permissions?: PermissionDescriptor[];
   firstMessage?: boolean;
   hasUsage?: boolean;
-  hasTitle?: boolean;
-  titleUsesPath?: boolean;
 }
 export interface PluginList { revision: number; plugins: PluginDescriptor[] }
 export interface ToolPreview { command: string; error?: string }
@@ -102,10 +103,11 @@ export interface ToolUsage { type: string; plan?: string; groups: UsageGroup[]; 
 // tool is selected.
 // shellOff turns off the built-in Shell, the tool with the empty ID.
 export interface Settings { revision: number; appearance: string; defaultTool: string; shellOff: boolean; worktree: boolean; base: string; tools: Tool[]; titleTool: string; titleCommand: string; titleModel: string; titleEffort: string; updateCheck: boolean; port: number; remoteOn: boolean; remoteHost: string; remoteLogin: string; prompts: Prompt[]; promptGroups: PromptGroup[] }
-// The server owns the command of each built-in title tool. Settings.titleTool is none, a
-// built-in tool ID, or custom. command is the command with the default model and effort.
-// type is set for title tools that accept model and effort options.
-export interface TitleTool { id: string; name: string; command: string; type?: string; model?: string; effort?: string }
+// The server owns the command of each built-in or external plugin title tool.
+// Settings.titleTool is none, a plugin ID with title support, or custom. command is the
+// command with the default model and effort. type is set for title tools that accept
+// model and effort options.
+export interface TitleTool { id: string; name: string; origin?: PluginOrigin; command: string; type?: string; model?: string; effort?: string }
 // sample is the message that a title test sends to the title tool.
 export interface TitleTools { tools: TitleTool[]; sample: string }
 // toolType is empty for Shell. The launch adds the options of model, effort, and

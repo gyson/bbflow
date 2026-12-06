@@ -10,6 +10,7 @@ import (
 
 	"bbflow/internal/client"
 	"bbflow/internal/history"
+	"bbflow/internal/plugin"
 	"bbflow/internal/protocol"
 )
 
@@ -20,17 +21,17 @@ const titleToolUsage = `Usage:
   bbflow [--dir DIR] title-tool set custom [COMMAND]
   bbflow [--dir DIR] title-tool test
 
-TOOL is none, codex, claude, apple, or custom.
-list prints the exact command of each built-in title tool.
+TOOL is none, codex, claude, apple, any installed external plugin ID with title support, or custom.
+list prints the exact command of each built-in and external plugin title tool.
 show prints the saved title tool and the command that the server runs for it.
 set tests the tool with a sample message, then saves it. A failed test saves nothing.
 A test can take up to 90 seconds. none saves without a test.
 set custom without COMMAND tests the saved custom command again.
---model and --effort select the model and the thinking effort of claude or codex.
+--model and --effort select the model and the thinking effort of a title tool that supports models.
 Without them, set uses the default model and effort of the tool. An empty value adds no
 option, so the CLI uses its own default.
 test runs the saved title tool again and saves nothing.
-Claude and Codex send the sample message to their provider.`
+Provider-backed title tools send the sample message to their provider.`
 
 // titleTestWait is the time that the CLI waits for a title test. The server stops a
 // title test after 90 seconds, so the CLI waits a little longer. See titleTimeout in
@@ -158,8 +159,19 @@ func showTitleTool(target client.Target) error {
 	case "custom":
 		fmt.Printf("Title tool: Custom\nCommand: %s\nThis is your own command. bbflow does not limit what it can do.\n", command)
 	default:
-		fmt.Printf("Title tool: %s (built-in)\n", name)
-		if history.TitleType(settings.TitleTool) != "" {
+		var matched *protocol.TitleTool
+		for i := range tools.Tools {
+			if tools.Tools[i].ID == settings.TitleTool {
+				matched = &tools.Tools[i]
+				break
+			}
+		}
+		if matched != nil && matched.Origin == plugin.OriginExternal {
+			fmt.Printf("Title tool: %s (plugin %s)\n", name, matched.ID)
+		} else {
+			fmt.Printf("Title tool: %s (built-in)\n", name)
+		}
+		if matched != nil && matched.Type != "" {
 			fmt.Printf("Model: %s\nEffort: %s\n", orDefault(settings.TitleModel), orDefault(settings.TitleEffort))
 		}
 		fmt.Printf("Command: %s\n", command)

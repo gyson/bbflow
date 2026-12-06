@@ -29,9 +29,10 @@ Claude Code.
 1. Install the CLI of the agent. bbflow finds a CLI on the PATH of the server.
 2. Sign in to the agent in a terminal, as you do without bbflow.
 3. In bbflow, click **Settings** at the bottom of the sidebar.
-4. Find the agent in **Tools**. bbflow has built-in tools for **Codex**, **Claude
-   Code**, **Antigravity**, and **Apple Foundation Models**. At its first start, bbflow
-   turns on the tools whose CLI it finds.
+4. Find the agent in **Tools**. bbflow has built-in session tools for **Codex**, **Claude
+   Code**, and **Antigravity**. At its first start, bbflow turns on the tools whose CLI
+   it finds. **Apple** (`/usr/bin/fm`) is a built-in title-only plugin in **Automatic
+   titles**.
 5. To use an agent, turn its switch on. To hide an agent that you do not have, turn
    its switch off. A tool that is off is not a choice for new sessions. **NOT
    FOUND** tells that bbflow cannot find the CLI.
@@ -42,13 +43,14 @@ Claude Code.
 bbflow keeps the name and the command of a built-in or plugin tool. If **NOT FOUND**
 shows for a CLI that you have, click **Edit** and enter its full path in **CLI path**,
 for example `/opt/homebrew/bin/codex`. bbflow then uses this path for sessions, the
-model list, the [usage check](#check-your-usage-limits), and the automatic titles of
-Claude and Codex. Automatic titles for Apple always run `/usr/bin/fm`. For other options,
-such as `codex --search`, add a custom tool.
+model list, the [usage check](#check-your-usage-limits), and automatic titles when that
+plugin provides them. For other options, such as `codex --search`, add a custom tool.
 
-To add another agent CLI with model, permission, first-message, or usage support, install
-a CLI plugin with `bbflow plugin add FILE`. Installed plugins appear in **Built-in and
-plugin tools** with a **PLUGIN** mark and start off unless you pass `--enable`. See
+To add another agent CLI with session, automatic title, model, permission, first-message,
+or usage support, install a CLI plugin with `bbflow plugin add FILE`. A plugin can
+support sessions, automatic titles, or both. Session-capable plugins appear in **Built-in
+and plugin tools** with a **PLUGIN** mark and start off unless you pass `--enable`.
+Title-capable plugins appear in **Automatic titles**. See
 [Manage plugins](COMMANDS.md#manage-plugins) and
 [CLI plugins](SPEC.md#cli-plugins).
 
@@ -138,8 +140,8 @@ See [Project menu](SPEC.md#project-menu) for the rules.
 
 A tool that declares a startup prompt option gets the message when it starts. To change
 this, see **First message of a session** in [Add your tools](#add-your-tools). For a
-custom tool, Shell, or a tool without a startup prompt option such as **Apple Foundation
-Models**, the message stays in the editor. Click **Send** after the agent is ready.
+custom tool, Shell, or a plugin without a startup prompt option, the message stays in the
+editor. Click **Send** after the agent is ready.
 
 ## Work in a session
 

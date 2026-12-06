@@ -5,10 +5,10 @@ import { PreparationEditor } from './dist/preparation.js';
 import { VERSION } from './dist/protocol.js';
 
 const defaultPlugins = [
-  { id: 'codex', name: 'Codex', origin: 'builtin', program: 'codex', models: { source: 'command', effort: { style: 'separate' } }, permissions: [{ value: 'read-only', label: 'Read Only' }], firstMessage: true, hasUsage: true, hasTitle: true, titleUsesPath: true },
-  { id: 'claude', name: 'Claude Code', origin: 'builtin', program: 'claude', models: { source: 'static', effort: { style: 'separate' } }, permissions: [{ value: 'plan', label: 'Plan' }], firstMessage: true, hasUsage: true, hasTitle: true, titleUsesPath: true },
-  { id: 'agy', name: 'Antigravity', origin: 'builtin', program: 'agy', models: { source: 'command', effort: { style: 'model-suffix' } }, permissions: [{ value: 'plan', label: 'Plan' }], firstMessage: true, hasUsage: true },
-  { id: 'apple', name: 'Apple Foundation Models', origin: 'builtin', program: '/usr/bin/fm', hasTitle: true, titleUsesPath: false },
+  { id: 'codex', name: 'Codex', origin: 'builtin', program: 'codex', hasSession: true, models: { source: 'command', effort: { style: 'separate' } }, permissions: [{ value: 'read-only', label: 'Read Only' }], firstMessage: true, hasUsage: true, hasTitle: true, titleUsesPath: true },
+  { id: 'claude', name: 'Claude Code', origin: 'builtin', program: 'claude', hasSession: true, models: { source: 'static', effort: { style: 'separate' } }, permissions: [{ value: 'plan', label: 'Plan' }], firstMessage: true, hasUsage: true, hasTitle: true, titleUsesPath: true },
+  { id: 'agy', name: 'Antigravity', origin: 'builtin', program: 'agy', hasSession: true, models: { source: 'command', effort: { style: 'model-suffix' } }, permissions: [{ value: 'plan', label: 'Plan' }], firstMessage: true, hasUsage: true },
+  { id: 'apple', name: 'Apple Foundation Models', origin: 'builtin', program: '/usr/bin/fm', hasSession: false, hasTitle: true, titleUsesPath: false },
 ];
 
 let ports = 1234;
@@ -276,7 +276,7 @@ test('a draft with a missing plugin or changed permission args blocks Start unti
   const { editor, reads, hold, error } = fixture(t);
   hold.plugins = [
     ...defaultPlugins,
-    { id: 'acme/guard', name: 'Acme Guard', origin: 'external', program: 'guard', permissions: [{ value: 'read-only', label: 'Read Only' }] },
+    { id: 'acme/guard', name: 'Acme Guard', origin: 'external', program: 'guard', hasSession: true, permissions: [{ value: 'read-only', label: 'Read Only' }] },
   ];
   // 1. Missing plugin disables Start and shows an error while keeping the draft open.
   const missing = draft('m', 'Missing plugin draft');
@@ -310,4 +310,15 @@ test('a draft with a missing plugin or changed permission args blocks Start unti
   acceptButton.onclick();
   await settle();
   assert.equal(editor.canStart, true);
+
+  // 3. A title-only plugin (hasSession: false) cannot start a session.
+  const titleOnly = draft('t', 'Title-only draft');
+  Object.assign(titleOnly.preparation, { toolId: 'builtin-apple', toolName: 'Apple Foundation Models', toolType: 'apple', command: '/usr/bin/fm' });
+  opened = editor.open(titleOnly);
+  await settle();
+  reads.shift()();
+  await opened;
+  await settle();
+  assert.equal(editor.canStart, false);
+  assert.match(error.textContent, /does not support interactive sessions/);
 });

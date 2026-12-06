@@ -96,14 +96,29 @@ func (r *Registry) Descriptors() []Descriptor {
 	return out
 }
 
-// TitlePlugins returns built-in plugins that implement TitleProvider, in registration order.
+// SessionPlugins returns all active plugins with session support, built-ins first then externals.
+func (r *Registry) SessionPlugins() []Plugin {
+	if r == nil {
+		return nil
+	}
+	var out []Plugin
+	for _, p := range r.all {
+		if p.Manifest().HasSession() {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// TitlePlugins returns all active plugins with automatic title support, built-ins first
+// then externals.
 func (r *Registry) TitlePlugins() []Plugin {
 	if r == nil {
 		return nil
 	}
 	var out []Plugin
-	for _, p := range r.builtins {
-		if _, ok := p.(TitleProvider); ok {
+	for _, p := range r.all {
+		if p.Manifest().HasTitle() {
 			out = append(out, p)
 		}
 	}

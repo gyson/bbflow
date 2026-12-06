@@ -71,11 +71,15 @@ func (s *Server) previewTool(req *protocol.Request) (protocol.ToolPreview, error
 			}
 			return protocol.ToolPreview{Command: req.Base}, nil
 		}
-		tool, err := findTitleToolWith(history.TitleChoice{
+		reg, settings, err := s.registry()
+		if err != nil {
+			return protocol.ToolPreview{}, err
+		}
+		tool, err := findTitleToolFor(reg, history.TitleChoice{
 			Tool:   req.TitleTool,
 			Model:  req.Model,
 			Effort: req.Effort,
-		}, s.programs())
+		}, toolPrograms(settings))
 		if err != nil {
 			return protocol.ToolPreview{Error: err.Error()}, nil
 		}
@@ -99,6 +103,9 @@ func (s *Server) previewTool(req *protocol.Request) (protocol.ToolPreview, error
 		return protocol.ToolPreview{Error: fmt.Sprintf("plugin %q is not installed", req.ToolType)}, nil
 	}
 	m := plug.Manifest()
+	if !m.HasSession() {
+		return protocol.ToolPreview{Error: fmt.Sprintf("%s does not support interactive sessions", m.Name)}, nil
+	}
 	base := req.Base
 	if base != "" {
 		if err := plugin.ValidateCommand(base); err != nil {
@@ -144,7 +151,7 @@ func (s *Server) addPlugin(req *protocol.Request) (protocol.PluginAddResult, err
 // removePlugin uninstalls an external CLI plugin from SQLite, invalidates cached models
 // and usage for its ID, and advances the plugin revision for live browser views.
 func (s *Server) removePlugin(id plugin.ID) (protocol.PluginRemoveResult, error) {
-	settings, name, err := s.store.RemovePlugin(id)
+	settings, name, titleReset, err := s.store.RemovePlugin(id)
 	if err != nil {
 		return protocol.PluginRemoveResult{}, err
 	}
@@ -155,6 +162,7 @@ func (s *Server) removePlugin(id plugin.ID) (protocol.PluginRemoveResult, error)
 	return protocol.PluginRemoveResult{
 		Settings:        settings,
 		Name:            name,
+		TitleReset:      titleReset,
 		PluginsRevision: rev,
 	}, nil
 }

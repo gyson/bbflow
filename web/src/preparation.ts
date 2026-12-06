@@ -1,6 +1,6 @@
 import { element } from './dom.js';
 import { ModelPicker } from './model-choice.js';
-import { getPlugin, hasFirstMessage, hasModels, hasPermissions, loadPlugins, onPluginsChanged, PreviewRequester } from './plugins.js';
+import { getPlugin, hasFirstMessage, hasModels, hasPermissions, hasSession, loadPlugins, onPluginsChanged, PreviewRequester } from './plugins.js';
 import { call, errorMessage } from './protocol.js';
 import { fillToolMenu } from './tool-menu.js';
 import type { PreparedSession, ServerInfo, Tool } from './protocol.js';
@@ -279,11 +279,13 @@ export class PreparationEditor {
       return;
     }
     const plugin = getPlugin(type);
-    if (!plugin) {
+    if (!plugin || !hasSession(plugin)) {
       this.previewReq.cancel();
       this.needsReview = false;
-      this.previewProblem = `Plugin "${type}" is not installed. Choose another tool before starting.`;
-      this.command.textContent = base || '(plugin missing)';
+      this.previewProblem = plugin
+        ? `${plugin.name} does not support interactive sessions. Choose another tool before starting.`
+        : `Plugin "${type}" is not installed. Choose another tool before starting.`;
+      this.command.textContent = base || '(plugin unavailable)';
       this.showError(this.previewProblem);
       this.host.controls();
       return;

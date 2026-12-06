@@ -41,7 +41,7 @@ type firstMessage struct {
 // tool has the default of its type.
 func (s *Server) firstMessage(session history.Session, plug plugin.Plugin, settings history.Settings, revision int64) (*firstMessage, error) {
 	p := session.Preparation
-	if p == nil || plug == nil || plug.Manifest().FirstMessage == nil {
+	if p == nil || plug == nil || plug.Manifest().Session == nil || plug.Manifest().Session.FirstMessage == nil {
 		return nil, errors.New("this tool takes no first message at its start; start the session, then send the message")
 	}
 	for _, tool := range settings.Tools {

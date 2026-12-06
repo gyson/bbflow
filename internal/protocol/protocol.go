@@ -400,24 +400,26 @@ type PluginAddResult struct {
 	PluginsRevision int64            `json:"pluginsRevision"`
 }
 
-// PluginRemoveResult is the reply of plugin-remove.
+// PluginRemoveResult is the reply of plugin-remove. TitleReset is true when removing the
+// plugin reset automatic titles back to none.
 type PluginRemoveResult struct {
 	Settings        history.Settings `json:"settings"`
 	Name            string           `json:"name"`
+	TitleReset      bool             `json:"titleReset,omitempty"`
 	PluginsRevision int64            `json:"pluginsRevision"`
 }
 
-// TitleTool is a built-in CLI that can make automatic session titles. The server owns
-// its command. Command is the command with the default model and effort. Type is the
-// plugin ID when the title tool accepts model and effort options. Model and Effort are
-// the defaults.
+// TitleTool is a built-in or external plugin that can make automatic session titles.
+// Command is the command with the default model and effort. Type is the plugin ID when
+// the title tool accepts model and effort options. Model and Effort are the defaults.
 type TitleTool struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Command string `json:"command"`
-	Type    string `json:"type,omitempty"`
-	Model   string `json:"model,omitempty"`
-	Effort  string `json:"effort,omitempty"`
+	ID      string        `json:"id"`
+	Name    string        `json:"name"`
+	Origin  plugin.Origin `json:"origin,omitempty"`
+	Command string        `json:"command"`
+	Type    string        `json:"type,omitempty"`
+	Model   string        `json:"model,omitempty"`
+	Effort  string        `json:"effort,omitempty"`
 }
 
 // TitleTools lists the built-in title tools. Sample is the message that a title test

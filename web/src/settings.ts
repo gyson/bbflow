@@ -267,7 +267,7 @@ export class SettingsView {
     await loadPlugins(server, this.send);
     if (!this.titleTools.length) {
       ({ tools: this.titleTools, sample: this.titleSample } = await this.send(server, { operation: 'title-tools' }));
-      this.titleTool.replaceChildren(new Option('None', 'none'), ...this.titleTools.map(tool => new Option(tool.name, tool.id)), new Option('Custom', 'custom'));
+      this.renderTitleToolOptions();
     } else void this.refreshTitleTools(server);
     if (!this.pending() && !this.editorOpen() && !this.prompts.editorOpen()) {
       const settings = await this.send(server, { operation: 'settings-get' });
@@ -281,8 +281,8 @@ export class SettingsView {
     void this.checkInstalled(server);
   }
 
-  // refreshPlugins reloads Settings and installed-CLI chips when another view or the CLI
-  // adds, updates, or removes an external plugin while Settings is open.
+  // refreshPlugins reloads Settings, Automatic titles, and installed-CLI chips when
+  // another view or the CLI adds, updates, or removes an external plugin while Settings is open.
   async refreshPlugins(): Promise<void> {
     const server = this.server();
     if (!server || this.panel.hidden) return;
@@ -297,19 +297,38 @@ export class SettingsView {
     } else if (this.editing && isPluginTool(this.editing)) {
       this.editorChanged(false);
     }
+    void this.refreshTitleTools(server);
     void this.checkInstalled(server);
   }
 
-  // refreshTitleTools reads the title commands again. The CLI path of a built-in tool is
-  // the program of its title tool, so a change of that path changes them.
+  // renderTitleToolOptions updates the Automatic titles <select> list while preserving
+  // the current selection (or falling back to the saved title tool if removed).
+  private renderTitleToolOptions(): void {
+    const current = this.titleTool.value;
+    const label = (tool: TitleTool) => this.installed && !this.installed[tool.id] ? `${tool.name} (not found)` : tool.name;
+    this.titleTool.replaceChildren(
+      new Option('None', 'none'),
+      ...this.titleTools.map(tool => new Option(label(tool), tool.id)),
+      new Option('Custom', 'custom'),
+    );
+    const valid = new Set(['none', 'custom', ...this.titleTools.map(tool => tool.id)]);
+    if (current && valid.has(current)) this.titleTool.value = current;
+    else if (this.saved?.titleTool && valid.has(this.saved.titleTool)) this.titleTool.value = this.saved.titleTool;
+    else this.titleTool.value = 'none';
+  }
+
+  // refreshTitleTools reads the title commands again. The CLI path of a session+title
+  // plugin is the program of its title tool, and live plugin changes can add or remove
+  // external title tools.
   private async refreshTitleTools(server: ServerInfo): Promise<void> {
     try {
       this.titleTools = (await this.send(server, { operation: 'title-tools' })).tools;
+      this.renderTitleToolOptions();
       this.showTitleTool();
     } catch { /* The earlier commands stay. */ }
   }
 
-  // checkInstalled asks the server which agent CLIs it finds. A built-in tool then tells
+  // checkInstalled asks the server which agent CLIs it finds. A plugin tool then tells
   // when its CLI is missing. A failed check shows nothing.
   private async checkInstalled(server: ServerInfo): Promise<void> {
     try {

@@ -28,6 +28,15 @@ func (Agy) Manifest() plugin.Manifest {
 		ID:         AgyID,
 		Name:       "Antigravity",
 		Program:    "agy",
+		Session: &plugin.SessionSpec{
+			Permissions: []plugin.Permission{
+				{Value: "accept-edits", Label: "Accept edits", Args: []string{"--mode", "accept-edits"}},
+				{Value: "auto", Label: "Auto", Args: []string{"--mode", "auto"}},
+				{Value: "plan", Label: "Plan", Args: []string{"--mode", "plan"}},
+				{Value: "skip-permissions", Label: "Skip permissions", Args: []string{"--dangerously-skip-permissions"}},
+			},
+			FirstMessage: &plugin.FirstMessageSpec{Style: plugin.FirstFlagEquals, Flag: "--prompt-interactive"},
+		},
 		Models: &plugin.ModelSpec{
 			Source: plugin.SourceCommand,
 			Flag:   []string{"--model", "{model}"},
@@ -35,14 +44,7 @@ func (Agy) Manifest() plugin.Manifest {
 				Style: plugin.EffortModelSuffix,
 			},
 		},
-		Permissions: []plugin.Permission{
-			{Value: "accept-edits", Label: "Accept edits", Args: []string{"--mode", "accept-edits"}},
-			{Value: "auto", Label: "Auto", Args: []string{"--mode", "auto"}},
-			{Value: "plan", Label: "Plan", Args: []string{"--mode", "plan"}},
-			{Value: "skip-permissions", Label: "Skip permissions", Args: []string{"--dangerously-skip-permissions"}},
-		},
-		FirstMessage: &plugin.FirstMessageSpec{Style: plugin.FirstFlagEquals, Flag: "--prompt-interactive"},
-		Usage:        &plugin.UsageSpec{},
+		Usage: &plugin.UsageSpec{},
 	}
 }
 

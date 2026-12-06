@@ -373,7 +373,7 @@ func (s *Server) answer(ctx context.Context, c call, request *protocol.Request) 
 			return s.toolUsage(ctx, request.ToolType, request.Refresh)
 		})
 	case "title-tools":
-		c.reply(protocol.TitleTools{Tools: titleToolsWith(s.programs()), Sample: titleSample}, nil)
+		c.reply(s.listTitleTools())
 	case "title-test", "title-tool-set":
 		if request.Settings == nil {
 			c.reply(nil, errors.New("missing title tool"))

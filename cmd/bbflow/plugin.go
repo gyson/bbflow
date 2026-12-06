@@ -27,9 +27,9 @@ const pluginUsage = `Usage:
   bbflow [--dir DIR] plugin remove ID
   bbflow plugin validate [--test-commands] FILE
 
-list prints each active built-in and external plugin: ID, name, origin, program, and on or off, divided by tabs.
+list prints each active built-in and external plugin: ID, name, origin, capabilities (session, title, or session,title), program, and on, off, or — (for title-only plugins), divided by tabs.
 add installs or updates a third-party CLI plugin from a JSON manifest file without restarting the server.
-A newly added plugin starts off unless --enable is set.
+A newly added session-capable plugin starts off unless --enable is set.
 Put --enable and --reset-invalid-defaults before FILE.
 remove uninstalls an external plugin by its ID (namespace/name). Built-in plugins cannot be removed.
 validate checks a JSON manifest file offline without a running server.
@@ -78,11 +78,21 @@ func pluginCommand(target client.Target, args []string) error {
 			if customPath := paths[id]; customPath != "" {
 				program = customPath
 			}
-			state := "off"
-			if enabled[id] {
-				state = "on"
+			var caps []string
+			if d.HasSession {
+				caps = append(caps, "session")
 			}
-			fmt.Printf("%s\t%s\t%s\t%s\t%s\n", d.ID, d.Name, d.Origin, program, state)
+			if d.HasTitle {
+				caps = append(caps, "title")
+			}
+			state := "—"
+			if d.HasSession {
+				state = "off"
+				if enabled[id] {
+					state = "on"
+				}
+			}
+			fmt.Printf("%s\t%s\t%s\t%s\t%s\t%s\n", d.ID, d.Name, d.Origin, strings.Join(caps, ","), program, state)
 		}
 		return nil
 
@@ -122,9 +132,12 @@ func pluginCommand(target client.Target, args []string) error {
 			return err
 		}
 		if res.Added {
-			if *enable {
+			switch {
+			case !manifest.HasSession():
+				fmt.Printf("Added title-only plugin %q (%s). Select it with: bbflow title-tool set %s\n", manifest.Name, manifest.ID, manifest.ID)
+			case *enable:
 				fmt.Printf("Added and enabled plugin %q (%s).\n", manifest.Name, manifest.ID)
-			} else {
+			default:
 				fmt.Printf("Added plugin %q (%s). It starts off; turn it on with: bbflow tool enable %q\n", manifest.Name, manifest.ID, manifest.Name)
 			}
 		} else {
@@ -148,7 +161,11 @@ func pluginCommand(target client.Target, args []string) error {
 		if err = json.Unmarshal(result, &res); err != nil {
 			return err
 		}
-		fmt.Printf("Removed plugin %q (%s).\n", res.Name, id)
+		if res.TitleReset {
+			fmt.Printf("Removed plugin %q (%s). Automatic titles were reset to None.\n", res.Name, id)
+		} else {
+			fmt.Printf("Removed plugin %q (%s).\n", res.Name, id)
+		}
 		return nil
 
 	case "validate":

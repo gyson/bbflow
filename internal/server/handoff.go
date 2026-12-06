@@ -165,8 +165,8 @@ func (s *Server) continueTool(id, model, effort, permission string, workspace st
 		return tool.Name, tool.Command, nil
 	}
 	plug := reg.Get(plugin.ID(tool.Type))
-	if plug == nil {
-		return "", "", fmt.Errorf("plugin %q is not installed; choose another tool", tool.Type)
+	if plug == nil || !plug.Manifest().HasSession() {
+		return "", "", fmt.Errorf("plugin %q is not available for sessions; choose another tool", tool.Type)
 	}
 	m := plug.Manifest()
 	if err = plugin.ValidateChoices(m, model, effort, permission); err != nil {

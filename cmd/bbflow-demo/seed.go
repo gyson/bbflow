@@ -172,9 +172,8 @@ func (d *demo) addTools() (demoAgent, detailAgent, busyAgent string) {
 	detail := history.Tool{ID: history.ID(), Name: "Detail agent", Command: command + " --detail"}
 	busy := history.Tool{ID: history.ID(), Name: "Busy agent", Command: command + " --busy"}
 	settings := call[history.Settings](d.target, protocol.Request{Operation: "settings-get"})
-	// The built-in Claude Code and Codex tools are on, and Antigravity and Apple
-	// Foundation Models are off, whatever CLIs this computer has. The simulated tools
-	// follow the built-in tools.
+	// The built-in Claude Code and Codex tools are on, and Antigravity is off, whatever
+	// CLIs this computer has. The simulated tools follow the built-in tools.
 	for i := range settings.Tools {
 		tool := &settings.Tools[i]
 		tool.Enabled = tool.Type == "claude" || tool.Type == "codex"

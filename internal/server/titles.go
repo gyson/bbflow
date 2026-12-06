@@ -35,59 +35,84 @@ const (
 	titleRunes = 200
 )
 
-// titleTools holds the built-in title tools derived from built-in plugins that
-// implement plugin.TitleProvider. Settings save only the ID. Tests may replace this
-// slice.
+// titleTools holds the built-in title tools derived from built-in plugins that declare
+// Title. Settings save only the ID. Tests may replace this slice.
 var titleTools = builtinTitleTools()
 
 func builtinTitleTools() []protocol.TitleTool {
 	var tools []protocol.TitleTool
 	for _, p := range builtin.All() {
-		tp, ok := p.(plugin.TitleProvider)
-		if !ok {
-			continue
+		if t, ok := titleToolFromPlugin(p, ""); ok {
+			tools = append(tools, t)
 		}
-		m := p.Manifest()
-		spec := tp.TitleSpec()
-		cmd, _ := plugin.TitleCommand(p, "", spec.DefaultModel, spec.DefaultEffort)
-		typ := ""
-		if m.Models != nil {
-			typ = string(m.ID)
-		}
-		tools = append(tools, protocol.TitleTool{
-			ID:      string(m.ID),
-			Name:    spec.Name,
-			Command: cmd,
-			Type:    typ,
-			Model:   spec.DefaultModel,
-			Effort:  spec.DefaultEffort,
-		})
 	}
 	return tools
 }
 
-// titleToolsWith returns the title tools with the configured CLI path of each built-in
-// title tool that uses its session CLI path (Codex and Claude Code). Apple keeps its
-// fixed /usr/bin/fm path even when its session tool overrides Path.
-func titleToolsWith(programs map[string]string) []protocol.TitleTool {
+func titleToolFromPlugin(p plugin.Plugin, program string) (protocol.TitleTool, bool) {
+	m := p.Manifest()
+	if !m.HasTitle() {
+		return protocol.TitleTool{}, false
+	}
+	cmd, ok := plugin.TitleCommand(m, program, m.Title.DefaultModel, m.Title.DefaultEffort)
+	if !ok {
+		return protocol.TitleTool{}, false
+	}
+	typ := ""
+	if m.Models != nil {
+		typ = string(m.ID)
+	}
+	return protocol.TitleTool{
+		ID:      string(m.ID),
+		Name:    m.TitleDisplayName(),
+		Origin:  p.Origin(),
+		Command: cmd,
+		Type:    typ,
+		Model:   m.Title.DefaultModel,
+		Effort:  m.Title.DefaultEffort,
+	}, true
+}
+
+// titleToolsFor returns the built-in title tools (preserving any test override of
+// titleTools) followed by installed external plugins that declare Title, with the
+// configured CLI path applied for every plugin that also has a session tool.
+func titleToolsFor(reg *plugin.Registry, programs map[string]string) []protocol.TitleTool {
 	tools := slices.Clone(titleTools)
 	for i := range tools {
 		tool := &tools[i]
-		if tool.Type != "" && history.TitleUsesPath(tool.ID) {
-			tool.Command = titleCommand(*tool, programs[tool.ID], tool.Model, tool.Effort)
+		if tool.Type != "" && history.TitleUsesPath(reg, tool.ID) {
+			tool.Command = titleCommandFor(reg, *tool, programs[tool.ID], tool.Model, tool.Effort)
+		}
+	}
+	if reg != nil {
+		for _, p := range reg.Externals() {
+			m := p.Manifest()
+			if !m.HasTitle() {
+				continue
+			}
+			program := ""
+			if m.HasSession() {
+				program = programs[string(m.ID)]
+			}
+			if t, ok := titleToolFromPlugin(p, program); ok {
+				tools = append(tools, t)
+			}
 		}
 	}
 	return tools
 }
 
-// titleCommand returns the command of a title tool with a program, model, and effort.
-// Tools without a Type (such as Apple, or test overrides) keep their fixed Command.
-func titleCommand(tool protocol.TitleTool, program, model, effort string) string {
-	if tool.Type == "" {
-		return tool.Command
-	}
-	if p := history.TitlePlugin(tool.ID); p != nil {
-		if cmd, ok := plugin.TitleCommand(p, program, model, effort); ok {
+// titleCommandFor returns the command of a title tool with a program, model, and effort.
+// Tools without a Type (such as Apple, model-less external titlers, or test overrides)
+// keep their fixed Command unless a session-capable plugin overrides Path.
+func titleCommandFor(reg *plugin.Registry, tool protocol.TitleTool, program, model, effort string) string {
+	if p := history.TitlePlugin(reg, tool.ID); p != nil {
+		m := p.Manifest()
+		// Preserve test overrides of titleTools (where tool.Type is cleared on built-ins).
+		if p.Origin() == plugin.OriginBuiltin && tool.Type == "" {
+			return tool.Command
+		}
+		if cmd, ok := plugin.TitleCommand(m, program, model, effort); ok {
 			return cmd
 		}
 	}
@@ -103,22 +128,26 @@ var pathUnmask = strings.NewReplacer("\u2215", "/", "\u223c", "~")
 // customTitleTool is the name of the title tool that runs the custom command of the user.
 const customTitleTool = "Custom"
 
-// findTitleTool returns the title tool of a choice, with the command that the server
-// runs. For custom, the command is the custom command. The other tools have a command
-// from titleTools, with the model and the effort of the choice. None has no title tool.
+// findTitleTool returns the title tool of a choice using built-in title tools.
 func findTitleTool(choice history.TitleChoice) (protocol.TitleTool, error) {
-	return findTitleToolWith(choice, nil)
+	return findTitleToolFor(nil, choice, nil)
 }
 
-// findTitleToolWith is findTitleTool with the programs of the active plugins.
+// findTitleToolWith is findTitleTool with the programs of the built-in plugins.
 func findTitleToolWith(choice history.TitleChoice, programs map[string]string) (protocol.TitleTool, error) {
+	return findTitleToolFor(nil, choice, programs)
+}
+
+// findTitleToolFor resolves a title tool choice against reg (built-in + installed external
+// plugins) and the effective CLI programs.
+func findTitleToolFor(reg *plugin.Registry, choice history.TitleChoice, programs map[string]string) (protocol.TitleTool, error) {
 	id, command := choice.Tool, choice.Command
-	if plug := history.TitlePlugin(id); plug != nil && plug.Manifest().Models != nil {
+	if plug := history.TitlePlugin(reg, id); plug != nil && plug.Manifest().Models != nil {
 		if err := plugin.ValidateChoices(plug.Manifest(), choice.Model, choice.Effort, ""); err != nil {
 			return protocol.TitleTool{}, fmt.Errorf("invalid title tool options: %w", err)
 		}
 	} else if choice.Model != "" || choice.Effort != "" {
-		return protocol.TitleTool{}, errors.New("only the title tools of Claude and Codex take a model and an effort")
+		return protocol.TitleTool{}, errors.New("only title tools with model support take a model and an effort")
 	}
 	if id == "custom" {
 		if err := history.ValidateTitleCommand(command); err != nil {
@@ -126,31 +155,31 @@ func findTitleToolWith(choice history.TitleChoice, programs map[string]string) (
 		}
 		return protocol.TitleTool{ID: id, Name: customTitleTool, Command: command}, nil
 	}
-	for _, tool := range titleToolsWith(programs) {
+	for _, tool := range titleToolsFor(reg, programs) {
 		if tool.ID == id {
 			program := ""
-			if history.TitleUsesPath(id) {
+			if history.TitleUsesPath(reg, id) {
 				program = programs[id]
 			}
-			tool.Command = titleCommand(tool, program, choice.Model, choice.Effort)
+			tool.Command = titleCommandFor(reg, tool, program, choice.Model, choice.Effort)
 			return tool, nil
 		}
 	}
 	if id == "" || id == "none" {
 		return protocol.TitleTool{}, errors.New("choose a title tool")
 	}
-	return protocol.TitleTool{}, fmt.Errorf("title tool must be one of %s", strings.Join(history.TitleTools, ", "))
+	return protocol.TitleTool{}, fmt.Errorf("title tool must be one of %s", strings.Join(history.TitleToolsFor(reg), ", "))
 }
 
 // titleToolName returns the name of a title tool ID for a message, also for none.
-func titleToolName(id string) string {
+func titleToolName(reg *plugin.Registry, id string) string {
 	switch id {
 	case "", "none":
 		return "None"
 	case "custom":
 		return customTitleTool
 	}
-	for _, tool := range titleTools {
+	for _, tool := range titleToolsFor(reg, nil) {
 		if tool.ID == id {
 			return tool.Name
 		}
@@ -162,20 +191,33 @@ func titleToolName(id string) string {
 // command, and it needs one. The client sends the custom command, the model, and the
 // effort that it shows, so the test runs exactly that command, also after another client
 // saves other values.
-func chosenTitleTool(choice history.TitleChoice, programs map[string]string) (protocol.TitleTool, error) {
+func chosenTitleTool(reg *plugin.Registry, choice history.TitleChoice, programs map[string]string) (protocol.TitleTool, error) {
 	if choice.Tool != "custom" && choice.Command != "" {
 		return protocol.TitleTool{}, errors.New("only the custom title tool takes a command")
 	}
-	return findTitleToolWith(choice, programs)
+	return findTitleToolFor(reg, choice, programs)
 }
 
 // titleSample is the message of a title test. It is like a first message of a session.
 const titleSample = "The login page redirects to a blank page after sign-in. Find the cause and fix it."
 
+// listTitleTools returns all built-in and installed external title tools for title-tools.
+func (s *Server) listTitleTools() (protocol.TitleTools, error) {
+	reg, settings, err := s.registry()
+	if err != nil {
+		return protocol.TitleTools{}, err
+	}
+	return protocol.TitleTools{Tools: titleToolsFor(reg, toolPrograms(settings)), Sample: titleSample}, nil
+}
+
 // testTitleTool runs a title tool once with the sample message and returns the title. It
 // saves nothing.
 func (s *Server) testTitleTool(ctx context.Context, choice history.TitleChoice) (protocol.TitleTest, error) {
-	tool, err := chosenTitleTool(choice, s.programs())
+	reg, settings, err := s.registry()
+	if err != nil {
+		return protocol.TitleTest{}, err
+	}
+	tool, err := chosenTitleTool(reg, choice, toolPrograms(settings))
 	if err != nil {
 		return protocol.TitleTest{}, err
 	}
@@ -186,12 +228,13 @@ func (s *Server) testTitleTool(ctx context.Context, choice history.TitleChoice) 
 // setTitleTool saves the title tool of the settings. Each tool except none must first
 // pass a title test. A failed test saves nothing, and its error tells that the tool is
 // not configured. The test holds no lock, so other settings can save while it runs. The
-// save applies only when no other title tool change saved during the test. A client
-// that disconnects during the test cancels it, and the tool does not save.
+// save applies only when no other title tool change, CLI path change, or plugin update
+// saved during the test. A client that disconnects during the test cancels it, and the
+// tool does not save.
 func (s *Server) setTitleTool(ctx context.Context, choice history.TitleChoice) (protocol.TitleToolSet, error) {
 	id, command := choice.Tool, choice.Command
 	var result protocol.TitleToolSet
-	before, err := s.store.Settings()
+	reg, before, err := s.registry()
 	if err != nil {
 		return result, err
 	}
@@ -201,7 +244,7 @@ func (s *Server) setTitleTool(ctx context.Context, choice history.TitleChoice) (
 			return result, errors.New("only the custom title tool takes a command")
 		}
 	} else {
-		tool, err := chosenTitleTool(choice, toolPrograms(before))
+		tool, err := chosenTitleTool(reg, choice, toolPrograms(before))
 		if err != nil {
 			return result, err
 		}
@@ -212,21 +255,29 @@ func (s *Server) setTitleTool(ctx context.Context, choice history.TitleChoice) (
 		if err = ctx.Err(); err != nil {
 			return result, err
 		}
-	}
-	// The save names the CLI path that the test ran, so a path change during the test
-	// stops it. Apple keeps its fixed /usr/bin/fm path regardless of session CLI Path.
-	if history.TitleUsesPath(id) {
-		choice.Path = before.BuiltinPath(id)
+		if plug := history.TitlePlugin(reg, id); plug != nil {
+			if plug.Manifest().HasSession() {
+				choice.Path = before.PluginPath(plug.Manifest().ID)
+			}
+			// Guard against manifest edits or plugin removal during the test (for real
+			// plugin commands; built-in test overrides keep tool.Type empty).
+			if plug.Origin() == plugin.OriginExternal || tool.Type != "" {
+				choice.TestedCommand = tool.Command
+			}
+		}
 	}
 	result.Settings, err = s.store.SetTitleTool(choice, before.Choice())
 	if errors.Is(err, history.ErrTitleChanged) {
-		latest, readErr := s.store.Settings()
+		latestReg, latest, readErr := s.registry()
 		if readErr == nil && latest.Choice() == before.Choice() {
-			return result, fmt.Errorf("%s did not save, because the CLI path of its tool changed during the test; test it again", name)
+			if latest.PluginPath(plugin.ID(id)) != before.PluginPath(plugin.ID(id)) {
+				return result, fmt.Errorf("%s did not save, because the CLI path of its tool changed during the test; test it again", name)
+			}
+			return result, fmt.Errorf("%s did not save, because its plugin manifest changed during the test; test it again", name)
 		}
 		current := "another tool"
 		if readErr == nil {
-			current = titleToolName(latest.TitleTool)
+			current = titleToolName(latestReg, latest.TitleTool)
 		}
 		return result, fmt.Errorf("%s did not save, because another change selected %s during the test", name, current)
 	}
@@ -236,18 +287,18 @@ func (s *Server) setTitleTool(ctx context.Context, choice history.TitleChoice) (
 // notConfigured returns the error of a failed title test. It names the title tool that
 // is saved now, because another change can save during the test.
 func (s *Server) notConfigured(tool protocol.TitleTool, err error) error {
-	current, readErr := s.store.Settings()
+	reg, current, readErr := s.registry()
 	switch {
 	case readErr != nil:
 		return fmt.Errorf("%s is not configured. The test failed: %w", tool.Name, err)
-	case current.TitleTool == tool.ID && tool.ID != "custom" && titleCommand(tool, s.programs()[tool.ID], current.TitleModel, current.TitleEffort) != tool.Command:
+	case current.TitleTool == tool.ID && tool.ID != "custom" && titleCommandFor(reg, tool, toolPrograms(current)[tool.ID], current.TitleModel, current.TitleEffort) != tool.Command:
 		return fmt.Errorf("%s is still the title tool, with its saved model. The test of the new model failed: %w", tool.Name, err)
 	case current.TitleTool == tool.ID && (tool.ID != "custom" || current.TitleCommand == tool.Command):
 		return fmt.Errorf("%s is still the title tool, but its test failed: %w", tool.Name, err)
 	case tool.ID == "custom" && current.TitleTool == "custom":
 		return fmt.Errorf("Custom is not configured with the new command. The title tool is still Custom, with its saved command. The test failed: %w", err)
 	default:
-		return fmt.Errorf("%s is not configured. The title tool is still %s. The test failed: %w", tool.Name, titleToolName(current.TitleTool), err)
+		return fmt.Errorf("%s is not configured. The title tool is still %s. The test failed: %w", tool.Name, titleToolName(reg, current.TitleTool), err)
 	}
 }
 
@@ -551,7 +602,7 @@ func (s *Server) titleAfterStart(sid history.SessionID, revision int64, text str
 
 // claimFirstSend records the title event for a verified send with text. See claimTitle.
 func (s *Server) claimFirstSend(sid history.SessionID, revision int64, sent string) (text, command string, ok bool) {
-	settings, err := s.store.Settings()
+	reg, settings, err := s.registry()
 	if err != nil {
 		return "", "", false
 	}
@@ -561,7 +612,7 @@ func (s *Server) claimFirstSend(sid history.SessionID, revision int64, sent stri
 	if err != nil || session.AutoTitle == "" {
 		return "", "", false
 	}
-	tool, err := findTitleToolWith(settings.Choice(), toolPrograms(settings))
+	tool, err := findTitleToolFor(reg, settings.Choice(), toolPrograms(settings))
 	requested := err == nil && session.Title == ""
 	if claimed, err := s.store.ClaimTitle(sid, revision, settings.TitleTool, requested); err != nil || !claimed || !requested {
 		return "", "", false

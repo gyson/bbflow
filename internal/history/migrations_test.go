@@ -1576,12 +1576,12 @@ func TestPluginsUpgradeAndReconcilePreservesExistingBuiltins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if settings.CheckTools || settings.Revision != 9 || len(settings.Tools) != 5 {
+	if settings.CheckTools || settings.Revision != 9 || len(settings.Tools) != 4 {
 		t.Fatalf("unexpected settings after reconcile: %+v", settings)
 	}
-	// Existing built-in order (claude, codex, agy) stays intact; apple appends after them.
-	gotOrder := []string{settings.Tools[0].ID, settings.Tools[1].ID, settings.Tools[2].ID, settings.Tools[3].ID, settings.Tools[4].ID}
-	wantOrder := []string{"custom-claude-id", "custom-codex-id", "builtin-agy", "builtin-apple", "example"}
+	// Existing built-in order (claude, codex, agy) stays intact, and title-only apple is not added to Tools.
+	gotOrder := []string{settings.Tools[0].ID, settings.Tools[1].ID, settings.Tools[2].ID, settings.Tools[3].ID}
+	wantOrder := []string{"custom-claude-id", "custom-codex-id", "builtin-agy", "example"}
 	if !slices.Equal(gotOrder, wantOrder) {
 		t.Fatalf("reconcile changed tool IDs or order: got %v, want %v", gotOrder, wantOrder)
 	}
@@ -1593,10 +1593,5 @@ func TestPluginsUpgradeAndReconcilePreservesExistingBuiltins(t *testing.T) {
 	// Claude stayed enabled even though installed returned false for it.
 	if !settings.Tools[0].Enabled || settings.Tools[0].Path != "/opt/a/claude" {
 		t.Fatalf("reconcile turned off or changed claude row: %+v", settings.Tools[0])
-	}
-	// Apple was added with its /usr/bin/fm chat command and manual first message.
-	apple := settings.Tools[3]
-	if apple.Type != "apple" || apple.Origin != plugin.OriginBuiltin || !apple.Enabled || apple.Command != "/usr/bin/fm chat" || apple.FirstMessage != plugin.FirstManual {
-		t.Fatalf("unexpected apple row: %+v", apple)
 	}
 }
