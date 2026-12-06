@@ -321,7 +321,11 @@ h1 { margin: 0; font-size: 18px; font-weight: 600; overflow: hidden; text-overfl
 /* A vertical finger drag scrolls the terminal. See terminal-touch.ts. Thus the browser
    does not pan the page for it. */
 #terminal .xterm, #side-screen .xterm { touch-action: pan-x pinch-zoom; }
-.terminal-host { height: 100%; }
+/* The session terminal keeps the rows that it has with the lowest message editor. A
+   higher editor makes the terminal area lower, so the host is higher than the area by
+   the extra height, and the area shows the part with the cursor row. See requestFit in
+   app.ts. */
+.terminal-host { height: calc(100% + var(--editor-growth, 0px)); }
 /* The footer shows only while it has a hint, Reconnect, or Back to live terminal. */
 /* The key bar of a terminal. See key-bar.ts. It shows on a device whose main pointer is
    a finger. The keys share the width, so the bar has one row on a phone. */
@@ -343,38 +347,35 @@ h1 { margin: 0; font-size: 18px; font-weight: 600; overflow: hidden; text-overfl
 #terminal-hint { flex: 1; }
 #terminal-hint.error { color: var(--danger); }
 #terminal-hint.info { color: var(--info); }
-#session-divider { flex: 0 0 20px; display: flex; align-items: center; justify-content: center; cursor: row-resize; touch-action: none; user-select: none; }
-#session-divider > span { width: 40px; height: 4px; border-radius: 2px; background: var(--inactive); }
-#session-divider:hover > span, #session-divider:focus-visible > span, .resizing-session #session-divider > span { background: var(--accent); }
-#session-divider:focus-visible { outline: none; }
-body.resizing-session, body.resizing-session * { cursor: row-resize !important; user-select: none !important; }
-#composer { flex: 0 0 var(--editor-height, 240px); min-height: 220px; display: flex; flex-direction: column; overflow: auto; border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px 10px; background: var(--surface); box-shadow: 0 3px 12px var(--shadow-soft); }
+/* The message editor has the attached files, the text, and the action row. The text has
+   the height of its lines, from one line to the limit in --lines. See limitLines in
+   composer.ts. */
+#composer { flex: none; display: flex; flex-direction: column; gap: 6px; margin-top: 12px; border: 1px solid var(--border); border-radius: 12px; padding: 11px 10px 6px 14px; background: var(--surface); box-shadow: 0 3px 12px var(--shadow-soft); }
 #composer > :not(textarea) { flex-shrink: 0; }
-#composer-text { flex: 1; border: 0; border-radius: 0; padding: 2px 0 10px; resize: none; min-height: 60px; line-height: 1.6; background: transparent; }
+/* requestFit in app.ts needs the exact height of one line. The line height of 1.5 gives
+   whole pixels at the font sizes of 14 and 16 pixels. A browser without field-sizing
+   shows three lines. */
+#composer-text { flex: none; min-height: 1lh; max-height: calc(var(--lines, 10) * 1lh); border: 0; border-radius: 0; padding: 0 2px; resize: none; line-height: 1.5; background: transparent; field-sizing: content; }
+@supports not (field-sizing: content) { #composer-text { min-height: 3lh; } }
 /* The border of the editor card shows the focus, in place of an outline inside the card. */
 #composer-text:focus-visible { outline: none; }
 #composer:has(#composer-text:focus-visible) { border-color: var(--accent); }
-/* Forced colors replace the accent border of the card and the accent grip of the divider.
-   In that mode, a system color shows the focus. */
+/* Forced colors replace the accent border of the card. In that mode, a system color
+   shows the focus. */
 @media (forced-colors: active) {
-  #session-divider:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
   #composer:has(#composer-text:focus-visible) { border-color: Highlight; outline: 1px solid Highlight; }
 }
 /* The action row wraps to the width of the editor, also when the workspace pane makes the
    editor narrow. Send stays at the right end of its line. */
-.composer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 8px; }
+.composer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-left: -8px; }
 .composer-actions button { font-size: 12px; }
-/* The ＋ menu of the message editor opens above its button, at its left edge. The editor
-   scrolls its contents and would clip the menu. Thus the menu box has no position. The
-   menu then starts at the place of the box, outside the clip of the editor, and a
-   translation moves it above the box. */
-#composer-menu-box { position: static; }
+/* The ＋ menu of the message editor opens above its button, at its left edge. */
 #composer-menu-open { width: 32px; height: 30px; padding: 0; border-color: transparent; background: transparent; font-size: 17px; line-height: 1; }
 #composer-menu-open[aria-expanded="true"] { background: var(--selected); border-color: var(--selected-border); }
 /* The list of the saved prompts scrolls. The other items and Manage prompts stay in
    view. The flyout of a group opens at the right of the menu, so the menu does
    not clip its contents. */
-#composer-menu { top: auto; right: auto; width: 320px; max-width: calc(100vw - 32px); max-height: min(440px, 55dvh); translate: 0 calc(-100% - 6px); }
+#composer-menu { top: auto; right: auto; bottom: calc(100% + 6px); left: 0; width: 320px; max-width: calc(100vw - 32px); max-height: min(440px, 55dvh); }
 #composer-menu > *, #composer-prompts > *, #composer-flyout > * { flex-shrink: 0; }
 #composer-menu > #composer-prompts { flex: 0 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
 #composer-menu-actions { display: flex; flex-direction: column; }
@@ -393,11 +394,13 @@ body.resizing-session, body.resizing-session * { cursor: row-resize !important; 
 .action-menu button.prompt-group-item.open { background: var(--hover); border-color: var(--border); }
 .action-menu button.prompt-back-item { color: var(--accent-text); font-weight: 500; }
 #composer-status { flex: 1; color: var(--text-muted); font-size: 11px; line-height: 1.5; }
-#composer-submit { margin-left: auto; }
+#composer-submit { margin-left: auto; padding: 7px 14px; }
+@media (pointer: coarse) { #composer-submit { padding: 11px 16px; } }
 /* A device without a pointer that hovers has no Command key. */
 @media (hover: none) { .send-keys { display: none; } }
 #composer-status.form-error { color: var(--danger); }
 #composer-files { display: flex; flex-wrap: wrap; gap: 6px; }
+#composer-files:empty { display: none; }
 .composer-file { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; border: 1px solid var(--border); border-radius: 6px; padding-left: 9px; background: var(--inset); font-size: 11px; }
 .composer-file > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composer-file > button { padding: 3px 8px; background: transparent; border: 0; font-size: 17px; }
@@ -492,7 +495,7 @@ form input, form textarea, form select { margin-top: 8px; font-weight: 400; }
    editor keeps the place and the size that it has in a live session, and its button
    starts the session. The boxes are at the bottom of the space above the editor, which
    the terminal takes after the start. They scroll in that space when it is too low. */
-#preparation { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; margin-bottom: 14px; overflow-y: auto; }
+#preparation { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; }
 #launch-form { display: grid; grid-template-columns: 3fr 2fr; align-items: stretch; gap: 10px 14px; margin-top: auto; }
 #launch-error { grid-column: 1 / -1; margin: 0; }
 @media (max-width: 1000px) { #launch-form { grid-template-columns: minmax(0, 1fr); } }
@@ -1017,25 +1020,13 @@ body.resizing-file-list, body.resizing-file-list * { cursor: col-resize !importa
      lower window, the main area scrolls. */
   #page-row { min-height: 340px; }
   #page-row > #session-view { min-height: 0; padding: 10px 12px 12px; }
-  #composer { padding: 10px 12px 8px; }
-  #composer-text { padding: 2px 0 6px; }
-  .composer-actions { margin-top: 4px; }
+  #composer { margin-top: 10px; }
   /* iOS zooms the page when a text field with a smaller font gets the focus. The ID
      gives this rule the specificity of the rule of that field. */
   :is(#diff-filter, input, textarea, select) { font-size: 16px; }
-  #preparation { margin-bottom: 0; }
   #launch-name { font-size: 16px; }
   #workspace-pane { margin: 0; border: 0; border-radius: 0; }
   .diff-file { padding: 10px 12px; font-size: 13px; }
-}
-/* The message editor of the mobile layout has the height of its text, from 2 to 6
-   lines. Then the text scrolls. There is no divider. Keep these rules the same as the
-   rules of the on-screen keyboard below. */
-@media (max-width: 700px) {
-  #session-divider { display: none; }
-  #composer { flex: none; min-height: 0; margin-top: 10px; }
-  #composer-text { flex: none; height: 4.8em; min-height: 3.2em; max-height: 9.6em; }
-  @supports (field-sizing: content) { #composer-text { height: auto; field-sizing: content; } }
 }
 @media (max-width: 700px) and (prefers-reduced-motion: no-preference) {
   .sidebar { transition: translate .2s ease-out; }
@@ -1049,19 +1040,18 @@ body.resizing-file-list, body.resizing-file-list * { cursor: col-resize !importa
    above the on-screen keyboard. That button has a mark while the closed editor holds a
    draft. A draft session has no terminal and keeps its editor below the form. The
    pop-up is above the parts of xterm.js, such as its scroll bar, and below the toolbar.
-   The pop-up has a position, so it contains the ＋ menu. Thus it does not clip its
-   contents: a low pop-up is lower than the menu. The text and the files scroll in
-   their own boxes. While the menu is open, the pop-up is above the toolbar, so the
-   toolbar does not cover the top of a menu that is higher than the pop-up. */
+   The ＋ menu can be higher than a low pop-up. The text and the files scroll in their
+   own boxes. While the menu is open, the pop-up is above the toolbar, so the toolbar
+   does not cover the top of a menu that is higher than the pop-up. */
 #composer-close { display: none; }
 @media (pointer: coarse) and (max-width: 700px) {
   #session-view:has(#terminal-pane:not([hidden])) { position: relative; }
   #session-view:not(.editor-open):has(#terminal-pane:not([hidden])) #composer { display: none; }
-  #session-view.editor-open:has(#terminal-pane:not([hidden])) #composer { position: absolute; inset: 10px 12px 12px; z-index: 15; margin: 0; overflow: visible; }
+  #session-view.editor-open:has(#terminal-pane:not([hidden])) #composer { position: absolute; inset: 10px 12px 12px; z-index: 15; margin: 0; }
   #session-view.editor-open:has(#terminal-pane:not([hidden])) #composer:has(#composer-menu:not([hidden])) { z-index: 26; }
   #session-view.editor-open:has(#terminal-pane:not([hidden])) #composer-files { max-height: 30%; overflow-y: auto; }
-  #session-view.editor-open:has(#terminal-pane:not([hidden])) #composer-text { flex: 1; height: auto; min-height: 3.2em; max-height: none; field-sizing: fixed; }
-  #session-view.editor-open:has(#terminal-pane:not([hidden])) #composer-close { display: block; align-self: flex-end; margin: -6px -8px 0 0; }
+  #session-view.editor-open:has(#terminal-pane:not([hidden])) #composer-text { flex: 1; min-height: 2lh; max-height: none; field-sizing: fixed; }
+  #session-view.editor-open:has(#terminal-pane:not([hidden])) #composer-close { display: block; align-self: flex-end; margin: -7px -6px 0 0; }
   .key-bar button.marked { position: relative; }
   .key-bar button.marked::after { content: ""; position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 }
@@ -1073,13 +1063,7 @@ body.resizing-file-list, body.resizing-file-list * { cursor: col-resize !importa
 :root.keyboard body { height: var(--viewport-height); translate: 0 var(--viewport-top); }
 :root.keyboard :is(#view-switch, .view-heading) { display: none; }
 :root.keyboard :is(#page-row, #session-view, #terminal-pane) { min-height: 0; }
-/* The message editor has the height of its text at each window width, as in the mobile
-   layout. A landscape phone is wider than the mobile layout. */
-:root.keyboard #session-divider { display: none; }
-:root.keyboard #composer { flex: none; min-height: 0; margin-top: 10px; }
 :root.keyboard #composer-menu { max-height: calc(var(--viewport-height) * .55); }
-:root.keyboard #composer-text { flex: none; height: 4.8em; min-height: 3.2em; max-height: 9.6em; }
-@supports (field-sizing: content) { :root.keyboard #composer-text { height: auto; field-sizing: content; } }
 /* The message editor gives its space to the session terminal while the terminal has
    the focus. Thus the user sees more rows above the keyboard while the user types
    there. A key of the key bar keeps the focus in the terminal. The last button of the

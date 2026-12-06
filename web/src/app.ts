@@ -21,9 +21,8 @@ import { Composer } from './composer.js';
 import { ActionMenu } from './action-menu.js';
 import { RowMenus } from './row-menu.js';
 import type { RowAction } from './row-menu.js';
-import { SessionSplit } from './session-split.js';
 import { followKeyboard, hideKeyboard, keyboardShown } from './keyboard.js';
-import { followCursor, showCursor } from './terminal-clip.js';
+import { followCursor, showCursor, showRow } from './terminal-clip.js';
 import { fitEndedRows } from './ended-fit.js';
 import { touchScroll } from './terminal-touch.js';
 import { hiddenSize, smallestSize, terminalSize } from './terminal-size.js';
@@ -265,7 +264,6 @@ const composer = new Composer({
   },
   delivered: () => closeEditor(),
 });
-const sessionSplit = new SessionSplit();
 const sessionMenu = new ActionMenu('session-menu');
 const rowMenus = new RowMenus(() => renderSessions(), $('row-menu-status'));
 const usageDialog = new UsageDialog({ server: () => server, settings: showUsageButton });
@@ -353,6 +351,7 @@ const messageNav: MessageNav = new MessageNav({
   server: () => server,
   color: markColor,
   reveal: () => showTerminal(),
+  scrolled: row => showScrolled(row),
   list: () => workspacePane.show('messages'),
   // A move in the shown terminal stops a jump to another terminal that did not seek yet.
   moved: () => { messageJump.cancel(); rowJump.cancel(); },
@@ -412,6 +411,7 @@ const rowJump = new RowJump({
     // A jump to a message that did not seek yet must not move the view after this.
     messageJump.cancel();
     view.scrollToLine(row);
+    showScrolled(row);
     // Show the row for a moment, because a row near the end is not at the top.
     const buffer = view.buffer.active;
     const marker = view.registerMarker(row - buffer.baseY - buffer.cursorY);
@@ -1240,6 +1240,36 @@ function current(open: number): void {
   if (open !== opens) throw new Error('A later open replaced this open.');
 }
 
+// The session terminal keeps the rows that it has with the lowest message editor. See
+// extraHeight in composer.ts. Thus the text, the files, and the status of the editor do
+// not make the terminal application draw its screen again, and the recording does not
+// keep that output. A higher editor makes the terminal area lower. --editor-growth then makes the terminal host higher than the
+// area by the extra height, so that the fit keeps the rows. The area shows the part with
+// the cursor row. editorGrowth is the extra height of the last fit.
+let editorGrowth = 0;
+
+function holdRows(): void {
+  const growth = composer.growth;
+  if (growth === editorGrowth) return;
+  editorGrowth = growth;
+  $('terminal').style.setProperty('--editor-growth', `${growth}px`);
+}
+
+// True when the view of the session terminal is lower than the terminal and shows a
+// part of its rows.
+function clipped(): boolean {
+  return keyboardShown() || editorGrowth > 0;
+}
+
+// A jump moved the session terminal to a row of the buffer, or to the latest output
+// without a row. A view that shows a part of the rows then shows that row, or the cursor
+// row.
+function showScrolled(row?: number): void {
+  if (!terminal || !clipped()) return;
+  if (row === undefined) showCursor($('terminal'), terminal);
+  else showRow($('terminal'), terminal, row);
+}
+
 // resized tells that the size of the terminal view changed. Each frame also calls this
 // function.
 function requestFit(resized = false) {
@@ -1256,9 +1286,18 @@ function requestFit(resized = false) {
     if (!peer?.active) return;
     return resized ? showCursor($('terminal'), terminal) : followCursor($('terminal'), terminal);
   }
+  const held = editorGrowth;
+  holdRows();
   const proposed = fitSize(terminal);
   const dimensions = proposed ? terminalSize(proposed) : undefined;
   if (!dimensions) return;
+  // A view that becomes lower shows the cursor row. Then it keeps the part that a drag
+  // or a jump shows, also after a change of its height. A jump can come just before the
+  // view gets its height again, when it takes the place of the workspace pane.
+  if (editorGrowth) {
+    if (!held) showCursor($('terminal'), terminal);
+    else followCursor($('terminal'), terminal);
+  }
   // An ended terminal has no PTY and gets no more frames. The view sets its rows itself.
   if (!peer?.active) {
     const view = terminal;
@@ -1338,9 +1377,12 @@ function makeTerminal(): Terminal {
   // The hint of the earlier view goes before the fit. Its row would make the fit lower.
   hint();
   if (terminalShown()) {
+    holdRows();
     const fitted = fitSize(view);
     if (fitted) view.resize(fitted.cols, fitted.rows);
     rememberSize(size(view));
+    // The part with the cursor row replaces the part of the earlier terminal.
+    if (clipped()) showCursor($('terminal'), view);
   } else {
     const hidden = hiddenSize(shownSizes, selected?.id ?? '');
     view.resize(hidden.cols, hidden.rows);
@@ -1350,14 +1392,14 @@ function makeTerminal(): Terminal {
     // shows the last rows for typed input. A glide must not move the view after that.
     if (!input.report) {
       stopGlide();
-      if (keyboardShown()) showCursor($('terminal'), view);
+      if (clipped()) showCursor($('terminal'), view);
     }
     return !!connection?.ready && !!connection.peer?.active && connection.peer.send(input);
   }, data => terminalKeys.typed(data));
   messageNav.attach(view);
-  view.onCursorMove(() => { if (keyboardShown()) followCursor($('terminal'), view); });
+  view.onCursorMove(() => { if (clipped()) followCursor($('terminal'), view); });
   // Another view can change the PTY size. Then the rows of this view change.
-  view.onResize(() => { if (keyboardShown()) showCursor($('terminal'), view); });
+  view.onResize(() => { if (clipped()) showCursor($('terminal'), view); });
   return view;
 }
 
@@ -1478,8 +1520,6 @@ async function showSession(session: SessionView, open: number, launch?: Launch, 
   $('status').textContent = 'Connecting';
   history.replaceState(null, '', sessionURL(session.id ?? ''));
   $('terminal-pane').hidden = preparing;
-  // A draft has no divider. Its editor keeps the height of a live session.
-  sessionSplit.setEnabled(false, true);
   if (preparing && session.id) {
     $('status').textContent = session.archived ? 'Draft · Archived' : 'Draft';
     await preparation.open({ ...session, archived: !!session.archived, pinned: !!session.pinned, id: session.id, projectId: session.projectId ?? '' });
@@ -1490,7 +1530,6 @@ async function showSession(session: SessionView, open: number, launch?: Launch, 
   }
   await preparation.close();
   current(open);
-  sessionSplit.setEnabled(true);
   // The row above the terminal holds the message bar of each session terminal. Show it
   // before the first fit, so that the size in the request is already the final size.
   messageNav.select(session.id ?? '');
@@ -1765,7 +1804,6 @@ async function showHome(): Promise<void> {
   terminalPicker.update([]); terminalPicker.show('');
   messageNav.detach();
   terminal?.dispose(); terminal = null;
-  sessionSplit.setEnabled(false);
   $('session-view').hidden = true;
   home.show(true);
   heading('Home', 'bbflow');

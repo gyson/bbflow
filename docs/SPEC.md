@@ -865,7 +865,7 @@ the height of the window and shows one part at a time:
   the workspace pane. A wider window that cannot hold the session and the pane has the
   same switch.
 - The toolbar has one row.
-- The message editor has the height of its text, and no divider. See
+- On a phone, the message editor is a pop-up. See
   [message editor in the mobile layout](#message-editor-in-the-mobile-layout).
 - Each text field has a font size of 16 pixels, also the search field of Changes and
   Files. iOS zooms the page when a text field with a smaller font gets the focus, and
@@ -912,11 +912,8 @@ menu that is higher than the space below the toolbar scrolls.
 
 #### Message editor in the mobile layout
 
-- The [message editor](#message-editor) has the height of its text: from 2 lines to 6
-  lines. Longer text scrolls in the editor.
-- The editor and the terminal have no divider. The terminal gets the other height of
-  the session.
-- A wider window uses the divider again, with the editor height from before.
+- The [message editor](#message-editor) has the [layout and size](#layout-and-size) of
+  a wider window.
 - The session keeps a minimum height of 340 pixels for its terminal and its editor. In
   a lower window, the main area scrolls.
 
@@ -960,9 +957,6 @@ with the focus, and the toolbar leaves the window. Thus the page follows the key
 - The page hides the [view switch](#view-switch) and the bar above the session
   terminal while the keyboard shows. Their space goes to the shown view.
 - The session has no minimum height while the keyboard shows.
-- The [message editor](#message-editor) has the height of its text and no divider, as
-  in the [mobile layout](#message-editor-in-the-mobile-layout). This applies at each
-  window width. A phone in landscape orientation is wider than the mobile layout.
 - A touch device is a device whose main pointer is a finger. On a touch device that is
   not a phone, the page hides the message editor while the session terminal has the
   focus. Its space goes to the terminal, so the user sees more rows while the user
@@ -983,7 +977,8 @@ layout.
 A terminal keeps its PTY size while the keyboard shows. The view sends no resize
 request. A new size at each change of the keyboard would make the terminal application
 draw its screen again, and the recording keeps that output. The session terminal and
-the [side terminal](#side-terminal) both use these rules:
+the [side terminal](#side-terminal) both use these rules. The session terminal also uses
+them while the [message editor](#layout-and-size) is higher than its lowest height.
 
 - The view is lower than the terminal and shows a part of its rows.
 - The view shows the last rows of the terminal. When the cursor is above them, the
@@ -995,6 +990,11 @@ the [side terminal](#side-terminal) both use these rules:
 - Typed input in the terminal shows the cursor row again. A change of the keyboard
   does this too, and a new PTY size from another view. A drag back to the position of
   the cursor row also starts to follow the cursor again.
+- When the view gets higher and its shown part moves to the last rows, the view
+  follows the cursor again.
+- A jump to a sent message or to a result of Search history shows the row of the jump
+  first. When that row is in the last rows, the view shows the last rows. Then the
+  shown part stays, as after a drag. **Latest output** shows the cursor row again.
 - When the keyboard goes away, the view shows all rows. Then it asks for the size that
   fits, as before.
 
@@ -1614,9 +1614,9 @@ There is no global New session button. A draft has the layout of a live session 
 its terminal:
 
 - The message editor is at the bottom, with the place and the size that it has in a
-  live session, also after the user changed its height with the divider. Its button is
-  **Start session**. Command+Enter or Ctrl+Enter in the editor also starts the session,
-  and the description of the text for a screen reader says so.
+  live session. Its button is **Start session**. Command+Enter or Ctrl+Enter in the
+  editor also starts the session, and the description of the text for a screen reader
+  says so.
 - The tool box and the workspace box are directly above the editor. See
   [Preparation](#preparation). The space above the boxes is empty.
 - The name of the draft is a field in the toolbar, in the place of the session title.
@@ -3227,21 +3227,31 @@ sent messages.
 
 #### Layout and size
 
-The multiline composer stays visible below the boxes of a draft and below the terminal. A horizontal
-divider with a centered grip resizes the terminal and editor after launch. Drag it with
-a mouse or touch. Or focus it and use Up/Down to resize.
+The editor stays visible below the boxes of a draft and below the terminal. It has the
+attached files, the text, and the [action row](#action-row), in this order. The text has
+the height of its lines, from one line to ten lines. The editor takes at most 40% of the
+height of the session, but the text keeps at least one line. Longer text scrolls in the
+editor.
 
-Use Home/End to reach the limits. Both panes keep a minimum height. Editor contents
-scroll when needed. The editor size stays with the browser view across session switches
-and resets on reload. Size changes use the existing terminal viewport updates.
+The session terminal keeps the rows that it has with the lowest editor: one line of
+text, no attached files, and an action row with the height of **＋** and **Send**. Thus
+the view sends no `resize` for more lines of text, an attached file, a status of two
+lines, or **I checked the terminal · edit draft**. The terminal application then does
+not draw its screen again. A higher editor makes the terminal area lower:
+
+- The area shows a part of the rows, with the rules of the
+  [on-screen keyboard](#on-screen-keyboard). It shows the cursor row first. A later
+  change of the editor height keeps the part that a drag or a jump shows.
+- When the editor has its lowest height again, the area shows all rows.
+- A change of the window size still resizes the terminal. The new size is the size that
+  fits with the lowest editor.
 
 When the text of the editor has the focus, the border of the editor uses the accent
-color. The divider shows its focus with the accent color of its grip. Neither has a
-focus outline. In forced colors mode, both show their focus with the system highlight
-color.
+color. It has no focus outline. In forced colors mode, it shows its focus with the
+system highlight color.
 
-The [mobile layout](#mobile-layout) has no divider. Its editor has the height of its
-text. See [message editor in the mobile layout](#message-editor-in-the-mobile-layout).
+The [mobile layout](#mobile-layout) uses the same rules. On a phone, the editor is a
+pop-up. See [message editor in the mobile layout](#message-editor-in-the-mobile-layout).
 
 A viewport change resizes the PTY only from the size owner view. Direct terminal
 interaction remains available.
@@ -3252,7 +3262,8 @@ The editor has no visible label or help text. Its action row holds **＋**, the 
 status, and **Send ⌘↵**. The tooltips of these buttons explain them. The row wraps when
 the editor is narrow, for example while the workspace pane is open. **Send** stays at
 the right end of its line. A device without a pointer that hovers, such as a phone,
-shows **Send** without the key symbols.
+shows **Send** without the key symbols. A device whose main pointer is a finger shows a
+larger **Send**.
 
 #### Add to message menu
 
@@ -3545,6 +3556,10 @@ managed worktree. See [Tool types and models](#tool-types-and-models).
 
 - Each session has one shared draft. Other views update after each save, about half a
   second after typing stops. They do not show each keystroke.
+- While the editor is higher than its lowest height, the top rows of the session
+  terminal are out of view. A scroll or a jump shows them.
+- A browser without the CSS `field-sizing` property gives the text a fixed height of
+  three lines.
 - When two views edit at the same time, the latest save wins. The earlier text then
   stays only in archived draft revisions. The draft does not merge edits from two
   views.
@@ -6554,11 +6569,9 @@ Headless Chrome checks on a demo instance, at 1400 by 1000 pixels and at 390 by 
 pixels, verified the layout of a draft:
 
 - The message editor of a draft had the same position and size before and after a
-  start, 1068 by 240 pixels on the desktop. Its button read **Start session**, then
-  **Send**.
-- After the divider of a session made the editor 360 pixels high, the editor of a draft
-  in the same view had 360 pixels, before and after its start. The description of the
-  text named the start on the draft and the send after the start.
+  start, 1068 by 77 pixels on the desktop. Its button read **Start session**, then
+  **Send**. The description of the text named the start on the draft and the send after
+  the start.
 - The tool box and the workspace box were side by side above the editor on the desktop,
   and their borders and fields were at the same height. They were one column on the
   phone, without horizontal scroll of the page.
@@ -6923,19 +6936,61 @@ tab continued the session and stopped the new terminal. Both tabs then showed
 
 ### Checks of the message editor
 
-A Chrome check with a temporary shell verified divider movement, arrow keys, size
-limits, and terminal dimension updates. It also verified preservation of editor size and
-text across a project draft change. A narrow layout at 250% zoom kept the editor
-controls reachable. Reloading a stopped session restored its draft and reset the divider
-size. Touch devices and real agent CLIs were not used for this check. The temporary
-shell and server were stopped.
+A Chrome check with a temporary shell verified the preservation of the editor text
+across a project draft change. Reloading a stopped session restored its draft. Touch
+devices and real agent CLIs were not used for this check. The temporary shell and
+server were stopped.
+
+Web fixtures check the extra height of the editor that the session terminal holds: the
+lines of the text after the first line, the attached files with the space above them,
+and the height of the action row above the height of **＋** and **Send**. A hidden
+editor has no extra height.
+
+Headless Chrome checks of the editor size used a demo instance. The page counted the
+`resize` messages that it sent, and `terminal_events` gave the `resize` events of the
+archive:
+
+- At 1440 by 900 pixels, the empty editor had 77 pixels, with 21 pixels of text. Six
+  typed lines in the session of the Detail agent made the editor 182 pixels high, and
+  the terminal area 105 pixels lower. The terminal kept 30 rows. Its area showed the
+  part with the cursor row. The page sent no `resize`, and the archive recorded none.
+- With those six lines, **Earlier message** showed the row of the message at the top
+  of the area, with its highlight. **Latest output** showed the cursor row again.
+- In that width, Search history takes the place of the session. With six lines in the
+  editor, a click on a result showed the session with the row of the result at the top
+  of the area, with its highlight. The row stayed after the area got its height.
+- The Demo agent does not turn on bracketed paste, so a multiline Send showed its
+  error. A message of one line that took two lines of the editor was sent. The editor
+  then had 77 pixels again, and the terminal kept 30 rows with no `resize`.
+- A file dropped on the editor made it 111 pixels high, and its removal made it 77
+  pixels high again. The terminal kept its rows, and the page sent no `resize`, at
+  device scale factors of 1, 1.1, 1.25, 1.5, 1.75, and 2.
+- At 1100 × 902 pixels, the error of a multiline Send had two lines, and the action
+  row grew from 31 to 33 pixels. The terminal kept its rows, and the page sent no
+  `resize`, at device scale factors of 1, 1.25, and 2.
+- A second connection saved the draft with `pending: true`, as a send from another
+  view does. The page showed **I checked the terminal · edit draft**, and the action
+  row grew from 31 to 33 pixels. A click on the button made it 31 pixels again. The
+  terminal kept its rows, and the page sent no `resize`, at 1100 × 902 pixels with
+  device scale factors of 1, 1.25, and 2, and at 1440 × 900 pixels.
+- A session that opened with four lines in its draft had 30 rows, as with an empty
+  editor. A lower window then sent one `resize`, to 25 rows. The terminal host stayed
+  higher than its area by the height of three lines.
+- In a session area of 456 pixels, 14 typed lines gave an editor of 182 pixels. That is
+  40% of the area. The text showed six lines and scrolled.
+- In the session of the Busy agent, four lines kept 30 rows during continuous output,
+  and the area followed the cursor row.
+- At 512 by 320 pixels with a device scale factor of 2.5, as at 250% zoom of a window
+  of 1280 by 800 pixels, **＋**, the text, and **Send** were reachable.
+- On an emulated phone of 393 by 852 pixels, the editor was hidden until **✎** opened
+  the pop-up. The pop-up filled the session view, and the terminal kept 32 rows.
+- The browser console had no errors. No check used a real agent CLI, so the checks do
+  not show how Claude Code draws a lower view.
 
 A headless Chrome check of the focus indicators used a demo instance, with and without
 emulated forced colors. A click in the editor text gave the border of the editor the
-accent color, or the highlight color with forced colors. Shift+Tab then moved the focus
-to the divider. Its grip had the accent color, or it had a highlight outline with forced
-colors. The text and the divider had no other outline. The browser console had no
-errors.
+accent color, or the highlight color with forced colors. The text had no other outline.
+The browser console had no errors.
 
 A browser check of live draft sync used a temporary instance and two tabs on one draft.
 Text typed in either tab appeared in the other tab within two seconds, with no reload.
@@ -7662,6 +7717,12 @@ repository, and a folder outside Git, each with a shell session.
   input, a size change, or a drag back to the cursor row. Other fixtures check the
   keyboard height from the visual viewport, with a low bar and a pinch zoom, and the
   shown part of a terminal that is higher than its view.
+- Web fixtures check a jump in a lower view. The view shows the row of the jump first,
+  or the last rows when the row is in them. A frame keeps the part that a jump shows,
+  and typed input shows the cursor row again. A view that shows all rows does not
+  scroll. A higher view that moved its position to the end follows the cursor again.
+  A fixture of the message bar checks that a jump reports the row of its message, and
+  that **Latest output** reports no row.
 - A simulator check of touch input and the on-screen keyboard used a demo instance in
   Safari on an iPhone 17 simulator with iOS 27.2, in light Appearance. The simulator
   tool sent the touches and the text.
@@ -7669,8 +7730,7 @@ repository, and a folder outside Git, each with a shell session.
     fast drag of 150 points scrolled 25 rows and stopped.
   - A tap in the message editor showed the keyboard with no zoom. The toolbar stayed at
     the top. The view switch and the bar above the terminal were hidden. Seven terminal
-    rows with the cursor row, and the editor of 2 lines, showed above the keyboard.
-    Typed text of 3 lines made the editor 3 lines high.
+    rows with the cursor row, and the editor, showed above the keyboard.
   - The keyboard went away and showed again two times. Each time, the page used the
     full window and then the part above the keyboard, with the toolbar at the top.
     Safari gave `window.innerHeight` the height of the visual viewport some time after
@@ -7701,10 +7761,10 @@ repository, and a folder outside Git, each with a shell session.
     scroll position.
   - At a width of 844 pixels with 300 pixels above the keyboard, the main area had a
     height of 300 pixels and did not scroll. The toolbar ended at 96 pixels, the
-    terminal had 44 pixels, and **Send** ended at 273 pixels. The divider was hidden.
+    terminal had 32 pixels, and **Send** ended at 277 pixels.
   - At a width of 500 pixels, the search field of Changes and of Files and the message
     editor had a font size of 16 pixels. At 1280 pixels, the search field had 12
-    pixels, and the session had its divider and its editor of 240 pixels.
+    pixels, and the empty editor had 77 pixels.
 - That simulator check did not use a real phone, a Home Screen web app, Android,
   landscape orientation, dark Appearance, or a real agent CLI. A tap in the session
   terminal did not show the keyboard. A second tap in the side terminal showed it. The
@@ -7888,7 +7948,7 @@ repository, and a folder outside Git, each with a shell session.
 - A browser check used the demo session **Review test failures** at 2560 × 1200 pixels
   and a device pixel ratio of 2. Its shell printed 4,000 rows of different lengths. The
   check opened and closed the side terminal three times, made the window narrower,
-  wider, lower, and taller, and dragged the terminal divider and the workspace divider.
+  wider, lower, and taller, and dragged pane dividers.
   It ran with an idle shell, then with a status line that changed every 60 ms. It read
   the rows of the main terminal just before each paint. Before the change, 75 resizes
   gave 85 full frames. Each full frame painted an empty terminal for 164 to 383 ms, 19
@@ -7905,9 +7965,8 @@ repository, and a folder outside Git, each with a shell session.
   only the request at 21 × 130. The archive recorded 4 `resize` events: one for the
   first view of each session, because the seed starts each PTY at 30 × 100.
 - The same check opened an ended session, a Shell session, an earlier terminal, and
-  **Back to live terminal**. Each sent only its request. Steps of the divider and
-  changes of the window width and height each sent one `resize`. The other dimension
-  stayed the same.
+  **Back to live terminal**. Each sent only its request. Changes of the window width
+  and height each sent one `resize`. The other dimension stayed the same.
 - At 375 × 812 pixels, each open sent only the request at 26 × 39. The demo session
   with two terminals also sent one `resize`, to 22 × 39, when the open completed. At
   400 × 812 and at 768 × 812 pixels, the results were the same: that session sent one
