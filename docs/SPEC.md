@@ -2233,13 +2233,13 @@ line follows, then the custom tools that are on, in their saved order. The **Too
 table in Settings sorts the plugin tools by name too. The custom tools keep the order of
 **↑** and **↓**.
 
-At its first start, the server checks which built-in CLIs it finds, through its shell.
-See [Tool program](#tool-program). It turns on each built-in plugin tool whose CLI it
-finds. It runs this check once, before it takes requests, and it keeps the settings
-revision. Later starts do not turn a tool on or off. A failed check turns on no tool.
-The check finds only the CLI. It does not tell if the user is signed in. The database
-migrations add the tools of the built-in plugins with sessions. See
-[Database migrations](DEVELOPMENT.md#database-migrations).
+At its first start, the server checks which built-in CLIs it finds, with `command -v` in
+`/bin/sh`. See [Tool program](#tool-program). It turns on each built-in plugin tool
+whose CLI it finds. It runs this check once, before it takes requests, and it keeps the
+settings revision. Later starts do not turn a tool on or off. A failed check turns on no
+tool. The check finds only the CLI. It does not tell if the user is signed in. The
+database migrations add the tools of the built-in plugins with sessions. See [Database
+migrations](DEVELOPMENT.md#database-migrations).
 
 #### CLI plugins
 
@@ -2484,7 +2484,7 @@ and does not save it in its settings file. The option applies to these launches:
 The **Model** menus suggest the models of each type. The first choice is **CLI
 default**, which adds no `--model` option. The last choice is **Other…**, which shows a
 field for any model name. A saved model that the list does not have stays a choice. The
-server runs one list command for each type, through its shell, in an empty temporary
+server runs one list command for each type with `/bin/sh -c`, in an empty temporary
 folder:
 
 | Type | Command | Result |
@@ -2512,8 +2512,9 @@ The **Thinking effort** menus follow the type and the chosen model:
 - Without a chosen model, for a model outside the list, or for a model of a static list
   without efforts, the menu lists the efforts of the list after **CLI default**.
 - For Antigravity, the menu lists the efforts of the chosen model and shows no default,
-  because the effort is part of the model ID. A model without efforts has no effort
-  menu.
+  because the effort is part of the model ID. A model without efforts, or no chosen
+  model, has no effort menu. A saved effort is an exception: then the menu shows it
+  after **CLI default**, so that the user can clear it.
 
 #### Limits of tool types and models
 
@@ -2913,8 +2914,8 @@ no history.
 
 #### Checks of each CLI
 
-The server runs the `usage.command` of the manifest in the shell of the server, in an
-empty temporary folder. The command runs the [program](#tool-program) of the plugin tool:
+The server runs the `usage.command` of the manifest with `/bin/sh -c`, in an empty
+temporary folder. The command runs the [program](#tool-program) of the plugin tool:
 
 | Type | Command | Output |
 | --- | --- | --- |
@@ -7027,7 +7028,8 @@ Web fixtures verify:
 
 - The controls that a plugin descriptor declares, the **PLUGIN** mark, and the
   namespaced ID. A saved model, effort, or permission mode that the plugin lost stays in
-  the choices and shows its control.
+  the choices and shows its control. A saved Antigravity effort without a model, or for a
+  model without efforts, shows after **CLI default**.
 - `tool-preview` updates, the delay of a preview, and a late reply.
 - `plugin-list` and `pluginsRevision`: one read for a revision, an older reply, a failed
   read, and one notification after the descriptors load.
@@ -7040,6 +7042,7 @@ Web fixtures verify:
 - Settings: the categories and **Manage prompts**, the groups and marks of the tool
   table, **Set default** and **Use for titles**, and the title panel with its note,
   **Save and test** for each tool, also for Custom with a saved command, and **Cancel**.
+  A new selection of the saved Custom shows it again, with nothing to save.
 - The title tool list, which names external plugins with their ID and a missing CLI.
 - The manifest editor: the wait for a pause in the typing, the JSON error, the preview
   from `plugin-check`, **Install plugin** with **Turn on for new sessions** and the

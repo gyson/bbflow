@@ -1534,6 +1534,15 @@ test('the rows mark the default tool and the title tool, and their quick actions
   assert.deepEqual(pending.at(-1).request.settings, { titleTool: 'custom', titleCommand: 'my-llm --short', titleModel: '', titleEffort: '' });
   await reply('title-tool-set', { settings: { ...view.saves.saved, revision: view.saves.saved.revision + 1, titleTool: 'custom' }, title: 'Short title' });
   assert.equal(nodes['title-tool'].value, 'custom');
+  // A selection of the saved Custom after another tool shows it again, with nothing to
+  // save.
+  nodes['title-tool'].value = 'codex';
+  nodes['title-tool'].onchange();
+  nodes['title-tool'].value = 'custom';
+  nodes['title-tool'].onchange();
+  assert.equal(nodes['settings-status'].textContent, 'All settings saved');
+  assert.equal(nodes['title-custom-command'].value, 'my-llm --short');
+  assert.ok(nodes['title-cancel'].hidden && !nodes['title-test'].hidden);
   // None hides the panel.
   nodes['title-tool'].value = 'none';
   nodes['title-tool'].onchange();

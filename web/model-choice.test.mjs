@@ -94,6 +94,13 @@ test('Antigravity needs an effort for a model with efforts, and no effort for ot
   assert.equal(effortChoices(agyPlugin, agy, 'gemini-pro-orchestrator-neon', '', false).show, false);
   assert.equal(effortChoices(agyPlugin, agy, '', '', false).show, false);
   assert.equal(effortChoices(agyPlugin, agy, 'typed-model-high', '', true).show, false);
+  // A saved effort without a model, or for a model without efforts, stays a choice after
+  // the CLI default, so that the user can clear it.
+  for (const model of ['', 'gemini-pro-orchestrator-neon']) {
+    const saved = effortChoices(agyPlugin, agy, model, 'high', false);
+    assert.ok(saved.show);
+    assert.deepEqual(saved.choices.map(choice => choice.value), ['', 'high']);
+  }
 });
 
 test('Claude Code has the CLI default first, and plugins without efforts show only a saved effort', () => {
@@ -108,8 +115,10 @@ test('Claude Code has the CLI default first, and plugins without efforts show on
 
 test('a model without the efforts key has no efforts, for both effort styles', () => {
   const noKey = (type, effort) => ({ type, source: 'list', models: [{ id: 'm1', name: 'M1' }], efforts: effort ? ['low', 'high'] : [], loaded: '' });
-  // A model-suffix plugin hides the effort, and the model keeps no effort.
-  assert.deepEqual(effortChoices(agyPlugin, noKey('agy'), 'm1', 'high', false), { show: false, choices: [], note: 'This model has no effort levels.' });
+  // A model-suffix plugin offers no effort for the model, and a model change drops the
+  // effort. A saved effort stays a choice after the CLI default, so the user can clear it.
+  assert.deepEqual(effortChoices(agyPlugin, noKey('agy'), 'm1', '', false), { show: false, choices: [], note: 'This model has no effort levels.' });
+  assert.deepEqual(effortChoices(agyPlugin, noKey('agy'), 'm1', 'high', false).choices.map(choice => choice.value), ['', 'high']);
   assert.equal(fitEffort(agyPlugin, noKey('agy'), 'm1', 'high'), '');
   // A separate plugin offers the model default and keeps a chosen effort.
   assert.deepEqual(effortChoices(codexPlugin, noKey('codex', true), 'm1', '', false).choices.map(choice => choice.value), ['']);

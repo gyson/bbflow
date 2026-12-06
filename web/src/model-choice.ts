@@ -43,13 +43,14 @@ export interface EffortChoices { show: boolean; choices: Choice[]; note: string 
 
 // effortChoices lists the thinking efforts of a model from the plugin descriptor and
 // loaded model catalog. other tells that the user types the model name directly. A saved
-// effort of a plugin without efforts stays a choice, so the view shows it.
+// effort that the plugin or the model does not allow stays a choice after the CLI
+// default, so that the view shows it and the user can clear it.
 export function effortChoices(plugin: PluginDescriptor | undefined, list: ToolModels | null, model: string, effort: string, other: boolean): EffortChoices {
+  const saved = (note: string): EffortChoices => effort
+    ? { show: true, choices: [{ value: '', label: 'CLI default' }, { value: effort, label: effortName(effort) }], note }
+    : { show: false, choices: [], note };
   const spec = plugin?.models?.effort;
-  if (!plugin?.models || !spec) {
-    if (!effort) return { show: false, choices: [], note: '' };
-    return { show: true, choices: [{ value: '', label: 'CLI default' }, { value: effort, label: effortName(effort) }], note: '' };
-  }
+  if (!plugin?.models || !spec) return saved('');
   const known = other ? undefined : list?.models.find(m => m.id === model);
   // A model without the efforts key has no efforts.
   const modelEfforts = known?.efforts ?? [];
@@ -61,8 +62,8 @@ export function effortChoices(plugin: PluginDescriptor | undefined, list: ToolMo
   };
   if (spec.style === 'model-suffix') {
     if (other) return { show: false, choices: [], note: 'Type the whole model ID, with its effort.' };
-    if (!model) return { show: false, choices: [], note: 'Choose a model to choose its effort.' };
-    if (known && !modelEfforts.length) return { show: false, choices: [], note: 'This model has no effort levels.' };
+    if (!model) return saved('Choose a model to choose its effort.');
+    if (known && !modelEfforts.length) return saved('This model has no effort levels.');
     if (!known && !effort) return { show: false, choices: [], note: '' };
     return { show: true, choices: choices(modelEfforts), note: `${plugin.name} names the effort in the model ID.` };
   }

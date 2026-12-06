@@ -1392,9 +1392,9 @@ export class SettingsView {
   // A selection in the list starts a title tool change. None saves at once. Each other
   // tool waits for Save and test, so that the user reads its note before its command
   // runs. A tool with a model choice shows its default model and effort. Custom opens its
-  // command field with the saved command, if there is one. The view sends the custom
-  // command that it shows, so the test runs that command, also after another view saves
-  // another one.
+  // command field with the saved command, if there is one. A selection of the saved tool
+  // shows it again, with nothing to save. The view sends the custom command that it
+  // shows, so the test runs that command, also after another view saves another one.
   private selectTitleTool(tool: string): void {
     if (tool !== 'custom') {
       this.customOpen = false;
@@ -1417,6 +1417,11 @@ export class SettingsView {
       return;
     }
     this.titlePending = null;
+    if (this.saved?.titleTool === 'custom') {
+      this.customOpen = false;
+      this.render();
+      return;
+    }
     this.renderedTitle = '';
     this.customOpen = true;
     this.testResult.hidden = true;
