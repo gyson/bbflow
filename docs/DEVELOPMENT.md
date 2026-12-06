@@ -86,13 +86,19 @@ make skill-check
 | `make skill-check` | Fixture checks of the project skill scripts. It needs `jq` and no network access. |
 
 - `make test`, `make check`, and `make race` build the frontend first.
-- The Checks workflow runs `make test`, `make check`, `make race`, `make web-check`, and
-  `make skill-check` for each pull request and each push to `main`, on a macOS runner.
-  See `.github/workflows/checks.yml`.
-- The "Protect main" ruleset of the GitHub repository requires the `checks` job to pass
-  before a pull request can merge. It does not require the branch to be up to date with
-  `main`. The run for the push to `main` checks the merged commit instead.
+- The Checks workflow runs for each pull request and each push to `main`. It runs three
+  jobs at the same time on macOS runners: `make test`, `make race`, and
+  `make check web-check skill-check`. See `.github/workflows/checks.yml`.
+- The `checks` job of the workflow passes only when the three jobs pass. The "Protect
+  main" ruleset of the GitHub repository requires the `checks` job to pass before a pull
+  request can merge. It does not require the branch to be up to date with `main`. The
+  run for the push to `main` checks the merged commit instead.
+- A new push to a pull request cancels the run for its earlier commit.
 - The race detector needs CGO for tests. Deployment builds do not need CGO.
+- `make race` does not instrument `github.com/ncruces/go-sqlite3-wasm`, the Go
+  translation of SQLite. The race detector does not see the memory accesses inside that
+  package. The package has no goroutines and no locks. This exception cuts the CPU time
+  of the race tests by about a third.
 - The `cmd/bbflow` tests run the server and the CLI in subprocesses. With the race
   detector, each subprocess writes its race reports to a file. A report fails the
   package.
