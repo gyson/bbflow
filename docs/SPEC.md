@@ -2076,6 +2076,10 @@ surfaces, a near-black terminal, and blue for primary actions and focus. The ter
 renders the colors supplied by each program. Light also uses a dark terminal. A browser
 without CSS `light-dark()` support uses the Light palette.
 
+A text field, a text area, or a drop-down shows its focus with the accent color of its
+border. It has no focus outline. Checkboxes and radio buttons keep their focus outline.
+In forced colors mode, a field shows its focus with the system highlight color.
+
 #### Updates setting
 
 **Updates** shows the running version and the result of the last release check. It has
@@ -6658,6 +6662,20 @@ Appearance fixtures verify the System default, successful Dark saves, and reject
 an invalid value. The migration tests preserve other settings and verify rollback and
 concurrent opens. A Chrome check with a synthetic Shell session verified Light, Dark,
 and System, saved appearance on reload, terminal replay, dialogs, and both diff layouts.
+
+A headless Chrome 158 check of the field focus used the demo instance. It used the dark
+and light appearances, and emulated forced colors:
+
+- A click in **Starting branch or commit**, **New branch**, the name of a draft, the
+  sidebar search field, and **Starting branch or commit for new worktrees** gave the
+  field a border in the accent color and no outline. The name of the draft kept that
+  border while the pointer was over it.
+- The tool menu of a draft had the same border after Shift+Tab, and no outline.
+- **Use worktree** kept its focus outline. The message editor kept the accent border on
+  its card, and its text had no outline.
+- With forced colors, each field had a highlight border with a highlight outline next
+  to it.
+- The browser console had no errors.
 
 A browser check with the demo instance verified that tool fields do not save on blur.
 **Add tool** and **Save** saved the requested changes. **Cancel** discarded an edit.
