@@ -116,7 +116,7 @@ func TestOnlyChangedResizeStartsEchoWindow(t *testing.T) {
 		{"a changed size", protocol.Size{Cols: 40, Rows: 10}, "idle"},
 	} {
 		r := &runningSession{id: "fixture", controls: make(chan agent.Control, 16), done: make(chan struct{}), terminal: terminal.New(size)}
-		view := r.subscribe(nil, size)
+		view := r.subscribe(nil)
 		before := time.Now().Add(-time.Minute)
 		r.activity = activity{output: before, view: before}
 		r.control(view, protocol.Message{Type: "resize", Size: test.size})
@@ -320,7 +320,7 @@ func TestViewActionEndsABurst(t *testing.T) {
 	var quiet []int64
 	r := &runningSession{id: "fixture", controls: make(chan agent.Control, 16), done: make(chan struct{}), terminal: terminal.New(size),
 		quiet: func(seq int64) error { quiet = append(quiet, seq); return nil }}
-	view := r.subscribe(nil, size)
+	view := r.subscribe(nil)
 	idle := time.Now().Add(-time.Minute)
 	r.activity = activity{output: idle, view: idle}
 	publish := func(seq int64, data string) {

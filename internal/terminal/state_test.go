@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -155,11 +154,6 @@ func TestHistoryLimitFollowsWidth(t *testing.T) {
 	apply("output", lines(6000, 20000))
 	if view := limit("full at 40 columns", 40); len(view.History) != ScrollbackRows(40) {
 		t.Fatalf("full history has %d rows, want %d", len(view.History), ScrollbackRows(40))
-	}
-	// A wider view keeps the newest rows of its own limit.
-	wide := state.ViewFor(protocol.Size{Cols: 120, Rows: 10}, nil)
-	if all := state.View(); len(wide.History) != ScrollbackRows(120) || wide.History[len(wide.History)-1] != all.History[len(all.History)-1] {
-		t.Fatalf("wider view has %d history rows, want the newest %d", len(wide.History), ScrollbackRows(120))
 	}
 	apply("resize", `{"cols":80,"rows":10}`)
 	if view := limit("wider", 80); !strings.Contains(view.PlainText(), "L19990 ") {
@@ -356,18 +350,6 @@ func TestFramesWriteOnlyChangedModes(t *testing.T) {
 	}
 	tracking("ANY")
 
-	// A view that crops the cursor hides it with a second sequence for the same mode.
-	wide := New(protocol.Size{Cols: 20, Rows: 4})
-	if _, err := wide.Apply(history.Event{Kind: "output", Data: []byte("0123456789abcdef")}); err != nil {
-		t.Fatal(err)
-	}
-	cropped := wide.ViewFor(protocol.Size{Cols: 10, Rows: 4}, nil)
-	if _, err := wide.Apply(history.Event{Kind: "output", Data: []byte("\r")}); err != nil {
-		t.Fatal(err)
-	}
-	if data, _ := wide.ViewFor(protocol.Size{Cols: 10, Rows: 4}, nil).Render(cropped); !strings.Contains(string(data), "\x1b[?25h") {
-		t.Fatalf("the frame does not show the cursor again: %q", data)
-	}
 }
 
 // A view must end each frame with the mouse tracking mode and the mouse encoding of the
@@ -420,36 +402,6 @@ func TestFramesKeepTheMouseModesOfTheApplication(t *testing.T) {
 				t.Errorf("%q: %s has %+v, the application has %+v", modes, name, got, want)
 			}
 		}
-	}
-}
-
-func TestViewerProjectionDoesNotResizeSharedTerminal(t *testing.T) {
-	state := New(protocol.Size{Cols: 8, Rows: 5})
-	state.Apply(history.Event{Kind: "output", Data: []byte("one\r\ntwo\r\nabcdef\r\nx你好\r\nlast")})
-	original := state.term.String()
-	display := xterm.New(xterm.WithCols(4), xterm.WithRows(3), xterm.WithScrollback(MaxScrollbackRows))
-	view := state.ViewFor(protocol.Size{Cols: 4, Rows: 3}, nil)
-	data, _ := view.Render(nil)
-	display.Write(data)
-	if got := visibleText(display.String()); got != "abcd\nx你\nlast" {
-		t.Fatalf("cropped display: %q", got)
-	}
-	if len(view.History) != 2 || !strings.Contains(view.History[0], "one") || !strings.Contains(view.History[1], "two") {
-		t.Fatalf("clipped top rows: %q", view.History)
-	}
-	if state.term.String() != original || state.term.Cols() != 8 || state.term.Rows() != 5 {
-		t.Fatal("viewer changed the shared terminal")
-	}
-	state.Apply(history.Event{Kind: "output", Data: []byte("\rnew\x1b[K")})
-	next := state.ViewFor(view.Size, nil)
-	data, _ = next.Render(view)
-	display.Write(data)
-	if got := visibleText(display.String()); got != "abcd\nx你\nnew" {
-		t.Fatalf("viewer delta: %q", got)
-	}
-	large := state.ViewFor(protocol.Size{Cols: 12, Rows: 8}, nil)
-	if len(large.Lines) != 8 || !strings.Contains(large.Lines[2], "abcdef") || !strings.Contains(large.Lines[4], "new") {
-		t.Fatalf("larger viewer: %+v", large)
 	}
 }
 
@@ -537,42 +489,6 @@ func TestFramesFitTheMessageLimit(t *testing.T) {
 	}
 }
 
-func TestNarrowViewCacheMatchesFreshRender(t *testing.T) {
-	state := New(protocol.Size{Cols: 40, Rows: 6})
-	size := protocol.Size{Cols: 16, Rows: 4}
-	var cache Cache
-	check := func(step string) *View {
-		t.Helper()
-		cached := state.ViewFor(size, &cache)
-		if fresh := state.ViewFor(size, nil); !reflect.DeepEqual(cached, fresh) {
-			t.Fatalf("%s: cached view differs from a fresh view", step)
-		}
-		return cached
-	}
-	apply := func(kind history.EventKind, data string) {
-		t.Helper()
-		if _, err := state.Apply(history.Event{Kind: kind, Data: []byte(data)}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	apply("output", strings.Repeat("a long line that the narrow view crops\r\n", 50))
-	first := check("initial rows")
-	// Without new output, the next frame reuses the rendered rows.
-	if again := check("no output"); unsafe.StringData(again.History[0]) != unsafe.StringData(first.History[0]) {
-		t.Fatal("narrow view rendered cached rows again")
-	}
-	apply("output", "one more row\r\n")
-	check("one new row")
-	apply("resize", `{"cols":30,"rows":6}`)
-	check("resize")
-	apply("output", strings.Repeat("scroll past the limit\r\n", ScrollbackRows(30)+50))
-	check("trimmed rows")
-	apply("output", "\x1b[3J\x1b[2J\x1b[Hcleared\r\n")
-	if view := check("history clear"); len(view.History) != 2 {
-		t.Fatalf("history after clear: %q", view.History)
-	}
-}
-
 func TestViewHistorySharingPreservesOlderSnapshots(t *testing.T) {
 	state := New(protocol.Size{Cols: 40, Rows: 4})
 	write := func(from, to int) {
@@ -639,48 +555,6 @@ func TestViewHistorySharingPreservesOlderSnapshots(t *testing.T) {
 	}
 	if _, full := resized.Render(cleared); !full {
 		t.Fatal("resize must produce a full frame")
-	}
-}
-
-func TestViewForClippedTopRowsDetectsChanges(t *testing.T) {
-	state := New(protocol.Size{Cols: 40, Rows: 6})
-	apply := func(data string) {
-		t.Helper()
-		if _, err := state.Apply(history.Event{Kind: "output", Data: []byte(data)}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	apply("row0\r\nrow1\r\nrow2\r\nrow3\r\nrow4\r\nrow5")
-
-	// Shorter viewer puts rows 0 and 1 into History as clipped top rows.
-	short := protocol.Size{Cols: 40, Rows: 4}
-	prev := state.ViewFor(short, nil)
-	if prev.histGen != 0 {
-		t.Fatalf("clipped ViewFor must clear histGen, got %d", prev.histGen)
-	}
-	// Mutate row 0 in place without scrolling.
-	apply("\x1b[1;1HEDIT")
-	next := state.ViewFor(short, nil)
-	data, full := next.Render(prev)
-	if !full || !strings.Contains(string(data), "EDIT") {
-		t.Fatalf("mutated clipped top row: full=%v, data=%q", full, data)
-	}
-
-	// Narrow viewer with the same height keeps histGen and renders incrementally.
-	narrow := protocol.Size{Cols: 20, Rows: 6}
-	var cache Cache
-	apply("\r\nhist-a\r\nhist-b\r\n")
-	n1 := state.ViewFor(narrow, &cache)
-	if n1.histGen == 0 {
-		t.Fatal("narrow same-height ViewFor has zero histGen")
-	}
-	apply("hist-c\r\n")
-	n2 := state.ViewFor(narrow, &cache)
-	if n2.histGen != n1.histGen {
-		t.Fatalf("narrow cache histGen changed: %d -> %d", n1.histGen, n2.histGen)
-	}
-	if _, full := n2.Render(n1); full {
-		t.Fatal("narrow same-height update should be incremental")
 	}
 }
 

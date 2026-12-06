@@ -38,7 +38,7 @@ const (
 	historyBudget = 8 << 20
 	// frameLimit keeps a base64 frame below the 16 MiB protocol message limit.
 	frameLimit = 11 << 20
-	// cacheCompactRows and cacheCompactBytes bound the dropped prefix that a Cache
+	// cacheCompactRows and cacheCompactBytes bound the dropped prefix that a historyCache
 	// backing array retains before dropTo copies the remaining rows into a new slice.
 	cacheCompactRows  = 512
 	cacheCompactBytes = 1 << 20
@@ -62,7 +62,7 @@ type State struct {
 	trim      int64
 	epoch     int64
 	responses []byte
-	history   Cache
+	history   historyCache
 	shown     shown
 	mark      shown // What a view showed at the latest Mark call.
 	rows      rowLog
@@ -84,11 +84,11 @@ type shown struct {
 	empty *xterm.ExtendedAttrs
 }
 
-// Cache keeps rendered history rows for one width. Row numbers count from the start of
-// the buffer. They stay stable when the emulator trims old rows. A new epoch or width
-// discards the rows. Views share capped sub-slices of rows, so dropTo never clears
+// historyCache keeps rendered history rows for one width. Row numbers count from the
+// start of the buffer. They stay stable when the emulator trims old rows. A new epoch or
+// width discards the rows. Views share capped sub-slices of rows, so dropTo never clears
 // elements in place.
-type Cache struct {
+type historyCache struct {
 	cols         int
 	epoch        int64
 	first        int64
@@ -101,13 +101,13 @@ type Cache struct {
 
 var nextCacheGen atomic.Uint64
 
-func (c *Cache) end() int64 { return c.first + int64(len(c.rows)) }
+func (c *historyCache) end() int64 { return c.first + int64(len(c.rows)) }
 
-func (c *Cache) reset(cols int, epoch, first int64) {
-	*c = Cache{cols: cols, epoch: epoch, first: first, gen: nextCacheGen.Add(1)}
+func (c *historyCache) reset(cols int, epoch, first int64) {
+	*c = historyCache{cols: cols, epoch: epoch, first: first, gen: nextCacheGen.Add(1)}
 }
 
-func (c *Cache) dropTo(first int64) {
+func (c *historyCache) dropTo(first int64) {
 	dropped := 0
 	droppedCost := 0
 	for dropped < len(c.rows) && c.first < first {
@@ -141,7 +141,7 @@ func (c *Cache) dropTo(first int64) {
 	c.first = max(c.first, first)
 }
 
-func (c *Cache) add(row string) {
+func (c *historyCache) add(row string) {
 	oldCap := cap(c.rows)
 	c.rows = append(c.rows, row)
 	if cap(c.rows) != oldCap {
@@ -225,6 +225,8 @@ func (s *State) resize(cols, rows int) {
 		s.trimHistory(widenCells / cols)
 	}
 	resume := s.beforeReflow()
+	s.pullHistory(rows)
+	s.pushHistory(rows)
 	s.term.Resize(cols, rows)
 	resume()
 	s.limitHistory()
@@ -238,6 +240,54 @@ func (s *State) resize(cols, rows int) {
 		}
 	}
 	s.epoch++ // A resize can reflow history. Send a fresh view.
+}
+
+// A resize can move rows between the screen and the history of the normal buffer.
+// pullHistory and pushHistory move them as most native terminals do: the bottom row of
+// the screen stays in place, also with rows below the cursor. xterm-go moves rows only
+// while no row is below the cursor. Claude Code keeps its status rows below its cursor.
+// After a resize, it erases the screen and draws again the rows that it expects there.
+// When the rows differ, its text shows twice or a part of it is lost.
+
+// pullHistory moves history rows back to the screen before a resize to more rows.
+func (s *State) pullHistory(rows int) {
+	b := s.term.NormalBuffer()
+	n := min(rows-s.term.Rows(), b.YBase)
+	if n <= 0 || b.Lines.Length() != b.YBase+s.term.Rows() {
+		return
+	}
+	b.YBase -= n
+	b.YDisp = max(b.YDisp-n, 0)
+	b.Y += n
+	b.SavedState.Y += n
+}
+
+// pushHistory moves the top rows of the screen into the history before a resize to fewer
+// rows. The rows below the cursor stay. While the history is empty, the screen did not
+// scroll, so its empty rows at the end were never used. They go first, and the top rows
+// stay, for example the first prompt of a shell.
+func (s *State) pushHistory(rows int) {
+	b := s.term.NormalBuffer()
+	n := s.term.Rows() - rows
+	if n <= 0 || b.Lines.Length() != b.YBase+s.term.Rows() {
+		return
+	}
+	if b.YBase == 0 {
+		for y := s.term.Rows() - 1; n > 0 && y > b.Y && b.Lines.Get(y).GetTrimmedLength() == 0; y-- {
+			b.Lines.Pop()
+			n--
+		}
+	}
+	k := min(n, b.Y)
+	if k <= 0 {
+		return
+	}
+	if b.YDisp == b.YBase {
+		b.YDisp += k
+	}
+	b.YBase += k
+	b.Y -= k
+	b.SavedState.Y = max(b.SavedState.Y-k, 0)
 }
 
 // Apply feeds one event to the emulator. Live output and the replay of a stored run both
@@ -287,8 +337,8 @@ func (s *State) SameAsMark() bool {
 
 // historyRows returns the row numbers of the history of the normal buffer: its first row
 // and the row after its last row. Row numbers count from the start of the buffer, as in
-// Cache. New rows move the end. A history limit and an erase of the history move the
-// first row.
+// historyCache. New rows move the end. A history limit and an erase of the history move
+// the first row.
 func (s *State) historyRows() (first, end int64) {
 	return s.trim, s.trim + int64(s.term.NormalBuffer().YBase)
 }
@@ -424,14 +474,14 @@ type View struct {
 	// Reports describes the reports of a live view that shows this frame. A saved view
 	// does not need it.
 	Reports Reports `json:"-"`
-	// histGen identifies the Cache reset that produced History. Two views with the same
-	// non-zero histGen hold identical rendered strings at every overlapping offset.
+	// histGen identifies the historyCache reset that produced History. Two views with the
+	// same non-zero histGen hold identical rendered strings at every overlapping offset.
 	histGen uint64
 }
 
 // sharedHistory returns a capped sub-slice of rows. Setting the capacity to the length
-// prevents appends to a View from overwriting Cache.rows. Appends to Cache.rows still
-// reuse spare capacity beyond the length of earlier views.
+// prevents appends to a View from overwriting historyCache.rows. Appends to
+// historyCache.rows still reuse spare capacity beyond the length of earlier views.
 func sharedHistory(rows []string) []string {
 	if len(rows) == 0 {
 		return nil
@@ -499,64 +549,6 @@ func (s *State) syncHistory() {
 	if drop > 0 {
 		c.dropTo(c.first + int64(drop))
 	}
-}
-
-// ViewFor crops a smaller viewer without resizing or reflowing the shared PTY.
-// Keep the bottom of the screen visible and put clipped top rows in scrollback.
-// A narrower viewer keeps its history rows in cache, so each frame renders only new
-// rows. A nil cache renders all rows again.
-func (s *State) ViewFor(size protocol.Size, cache *Cache) *View {
-	v := s.screen()
-	history := s.history.rows
-	histGen := s.history.gen
-	if size.Cols < v.Size.Cols {
-		if cache == nil {
-			cache = &Cache{}
-		}
-		cols, end := int(size.Cols), s.history.end()
-		if cache.cols != cols || cache.epoch != s.epoch || cache.first > v.Offset || cache.end() > end {
-			cache.reset(cols, s.epoch, v.Offset)
-		}
-		cache.dropTo(v.Offset)
-		for y := cache.end(); y < end; y++ {
-			cache.add(s.row(y, cols))
-		}
-		history = cache.rows
-		histGen = cache.gen
-	}
-	v.History = sharedHistory(history)
-	v.histGen = histGen
-	if v.Size == size {
-		return v
-	}
-	t := s.term
-	active := t.Buffer()
-	top := max(0, t.Rows()-int(size.Rows))
-	if top > 0 {
-		// Clipped top screen rows are live and can change on the next frame.
-		v.histGen = 0
-	}
-	v.Lines = nil
-	for y := 0; y < max(t.Rows(), int(size.Rows)); y++ {
-		line := "\x1b[0m\x1b[K"
-		if y < t.Rows() {
-			line = renderLine(active.Lines.Get(active.YBase+y), int(size.Cols))
-		}
-		if y < top {
-			v.History = append(v.History, line)
-		} else {
-			v.Lines = append(v.Lines, line)
-		}
-	}
-	if v.CursorX >= int(size.Cols) || v.CursorY < top {
-		v.Modes += "\x1b[?25l"
-	}
-	v.CursorX = min(v.CursorX, int(size.Cols)-1)
-	v.CursorY = max(0, v.CursorY-top)
-	v.Reports.Top = top
-	v.Size = size
-	v.TrimHistory()
-	return v
 }
 
 // TrimHistory keeps only the newest history rows within the row limit of the view width.

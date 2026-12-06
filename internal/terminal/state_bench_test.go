@@ -86,34 +86,6 @@ func BenchmarkFrame10kSpinnerOnly(b *testing.B) {
 	_ = sink
 }
 
-func BenchmarkViewFor10kNarrow(b *testing.B) {
-	s := seedBenchState(120, 40, 10200)
-	var cache terminal.Cache
-	narrow := protocol.Size{Cols: 80, Rows: 40}
-	prev := s.ViewFor(narrow, &cache)
-	spinners := []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
-	steps := make([][]byte, 64)
-	for i := range steps {
-		steps[i] = fmt.Appendf(nil,
-			"\x1b[38;1H\r\n\x1b[38;2;80;250;123m[%03d]\x1b[0m Narrow view update %d\r\n"+
-				"\x1b[39;1H\x1b[2K\x1b[48;2;30;32;48;38;2;139;233;253m %s Running %03d \x1b[0m",
-			i, i, spinners[i%len(spinners)], i,
-		)
-	}
-	b.ResetTimer()
-	var sink int
-	i := 0
-	for b.Loop() {
-		_, _ = s.Apply(history.Event{Kind: "output", Data: steps[i&63]})
-		v := s.ViewFor(narrow, &cache)
-		frame, _ := v.Render(prev)
-		sink += len(frame)
-		prev = v
-		i++
-	}
-	_ = sink
-}
-
 func BenchmarkInitialSync10k(b *testing.B) {
 	for b.Loop() {
 		b.StopTimer()

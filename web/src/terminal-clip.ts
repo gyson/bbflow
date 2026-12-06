@@ -1,10 +1,9 @@
 import type { Terminal } from '@xterm/xterm';
 
-// While the on-screen keyboard shows, a terminal keeps its PTY size. The session
-// terminal also keeps its rows when the message editor gets higher. A new size at each
-// of these changes would make the terminal application draw its screen again, and the
-// recording keeps that output. Thus the container is lower than
-// the terminal and shows a part of its rows.
+// A session terminal keeps its PTY size, and a side terminal keeps it while the
+// on-screen keyboard shows. A new size would make the terminal application draw its
+// screen again, and the recording keeps that output. Thus a container can be smaller
+// than its terminal and show a part of its rows and columns.
 
 // Return the scroll position of a container that is lower than its terminal. All
 // values are in CSS pixels from the top of the container content. The container shows
@@ -49,4 +48,30 @@ export function followCursor(container: HTMLElement, view: Terminal): void {
   const last = container.scrollHeight - container.clientHeight;
   const moved = position !== undefined && position > last && container.scrollTop >= last - 1;
   if (position === undefined || moved || Math.abs(container.scrollTop - position) < 1) showCursor(container, view);
+}
+
+// Return the scroll position of a container that is lower than its terminal after a
+// vertical wheel movement of delta CSS pixels, or undefined when the container cannot
+// move in that direction. Then xterm.js scrolls the history.
+export function wheelTop(top: number, max: number, delta: number): number | undefined {
+  const next = Math.max(0, Math.min(max, top + delta));
+  return Math.abs(next - top) < 1 ? undefined : next;
+}
+
+// A view can be lower than its terminal, for example a terminal that another device
+// started. A vertical wheel movement first moves the shown part, as a finger drag does.
+// At the end of the part in that direction, xterm.js gets the wheel and scrolls the
+// history.
+export function wheelScroll(container: HTMLElement): void {
+  container.addEventListener('wheel', event => {
+    if (event.ctrlKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+    const line = 16;
+    const delta = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? event.deltaY * line
+      : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? event.deltaY * container.clientHeight : event.deltaY;
+    const next = wheelTop(container.scrollTop, container.scrollHeight - container.clientHeight, delta);
+    if (next === undefined) return;
+    container.scrollTop = next;
+    event.preventDefault();
+    event.stopPropagation();
+  }, { capture: true, passive: false });
 }

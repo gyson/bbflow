@@ -30,8 +30,7 @@ type runningSession struct {
 	done      chan struct{}
 	mu        sync.Mutex
 	clients   map[*attachment]struct{}
-	sizeOwner *attachment // The PTY uses this view's size.
-	controlMu sync.Mutex  // Orders accepted controls and size owner changes.
+	controlMu sync.Mutex // Orders accepted controls.
 	terminal  *terminal.State
 	revision  int64
 	runID     history.RunID
@@ -82,8 +81,6 @@ type attachment struct {
 	changed  chan struct{}         // Combines render requests. Excludes PTY events.
 	closed   chan struct{}
 	once     sync.Once
-	size     protocol.Size  // Stores the viewport. Only the size owner resizes the PTY.
-	history  terminal.Cache // Keeps rendered rows for a narrower viewport. Requires the session lock.
 	// shown describes the reports of the frame that the view acknowledged last. pending
 	// describes the frame that the view did not acknowledge yet. buttons holds the
 	// mouse buttons that the view pressed on a terminal cell. Only the goroutine of the
@@ -123,29 +120,16 @@ func (a *attachment) wake() {
 	}
 }
 
-func (r *runningSession) subscribe(conn *protocol.Conn, size protocol.Size) *attachment {
+func (r *runningSession) subscribe(conn *protocol.Conn) *attachment {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	a := &attachment{conn: conn, messages: make(chan protocol.Message, 16), changed: make(chan struct{}, 1), closed: make(chan struct{}), size: size}
+	a := &attachment{conn: conn, messages: make(chan protocol.Message, 16), changed: make(chan struct{}, 1), closed: make(chan struct{})}
 	if r.clients == nil {
 		r.clients = make(map[*attachment]struct{})
 	}
 	r.clients[a] = struct{}{}
-	if r.sizeOwner == nil && !r.ended {
-		r.sizeOwner = a
-	}
 	a.wake()
 	return a
-}
-
-// awaitsResize tells that the size owner waits for the emulator to apply its size. A
-// frame before that would show the screen at another size, and the resize would then
-// give a second full frame. The wait ends: the runtime records each resize that it
-// accepts, and the emulator applies the record. The runtime ignores only a resize to its
-// PTY size, which is the emulator size after each control. A failed record stops the
-// run, and the end wakes each view. Requires r.mu.
-func (r *runningSession) awaitsResize(a *attachment) bool {
-	return r.sizeOwner == a && !r.ended && a.size != r.terminal.Size()
 }
 
 func (r *runningSession) leave(a *attachment) {
@@ -154,9 +138,6 @@ func (r *runningSession) leave(a *attachment) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.clients, a)
-	if r.sizeOwner == a {
-		r.sizeOwner = nil
-	}
 }
 func (a *attachment) inputAck(id string, err error) {
 	message := protocol.Message{Type: "input-ack", ID: id}
@@ -171,15 +152,11 @@ func (a *attachment) inputAck(id string, err error) {
 	}
 }
 
-// Every view can send input and signals. The PTY uses the size of the view that most
-// recently sent user input: typed keys, a paste, or a message. A focus report or a mouse
-// report is input that the user did not type. It reaches the PTY, but it does not change
-// the size owner. Thus a mouse report can come from a view that shows other rows than
-// the PTY has. The PTY gets the report with the terminal row of the cell that the view
-// shows. When no view has the size, a view that sends its size takes it.
-// Signals never change the size owner. Serialize accepted controls so that a size
-// change always reaches the PTY before the input that caused it. Input receipts always
-// go to the view that sent the input.
+// Every view can send input, signals, and resizes. Each resize from a view resizes the
+// PTY. Input and signals never change the size. A view of another size shows the
+// terminal at its PTY size. Serialize accepted controls so that a resize reaches the PTY
+// before input that a view sends after it. Input receipts always go to the view that
+// sent the input.
 func (r *runningSession) control(a *attachment, message protocol.Message) {
 	r.controlMu.Lock()
 	defer r.controlMu.Unlock()
@@ -210,9 +187,6 @@ func (r *runningSession) accept(a *attachment, message protocol.Message) (contro
 	if !present || r.ended {
 		return nil, false
 	}
-	if message.Type == "resize" {
-		a.size = message.Size
-	}
 	translated, report := a.report(message)
 	if report {
 		message.Data = translated
@@ -220,21 +194,13 @@ func (r *runningSession) accept(a *attachment, message protocol.Message) (contro
 	// The runtime records a report as a quiet event. Only input that the server accepts as
 	// a report is one.
 	message.Report = report
-	userInput := message.Type == "input" && !report
-	if r.sizeOwner != a && (userInput || (message.Type == "resize" && r.sizeOwner == nil)) {
-		r.sizeOwner = a
-		if userInput {
-			// The runtime ignores a resize to the current PTY size.
-			controls = append(controls, agent.Control{Message: protocol.Message{Type: "resize", Size: a.size}})
-		}
-	}
 	// A report can have no bytes for the PTY, such as a click outside the terminal. A
 	// requested receipt still tells the view that the server completed the input.
 	ignored := report && len(message.Data) == 0
 	if ignored && message.ID != "" {
 		a.inputAck(message.ID, nil)
 	}
-	if (message.Type != "resize" || r.sizeOwner == a) && !ignored {
+	if !ignored {
 		control := agent.Control{Message: message}
 		if message.Type == "input" && message.ID != "" {
 			received := r.received
@@ -246,14 +212,6 @@ func (r *runningSession) accept(a *attachment, message protocol.Message) (contro
 			}
 		}
 		controls = append(controls, control)
-	}
-	// A view without the size gets a crop or a padding of the screen at its new size at
-	// once. The size owner gets the frame of its new size when the emulator applies the
-	// resize. The runtime ignores a resize to the current size, so such a resize of the
-	// size owner gets its frame at once. See awaitsResize.
-	if message.Type == "resize" && (r.sizeOwner != a || message.Size == r.terminal.Size()) {
-		r.revision++
-		a.wake()
 	}
 	// The runtime ignores a resize to the current PTY size, so the application does not
 	// redraw. Such a resize must not hide the application output that follows it.
@@ -448,7 +406,6 @@ func (r *runningSession) finish(code int, status history.RunStatus, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.ended = true
-	r.sizeOwner = nil
 	r.revision++
 	r.exit = protocol.Message{Type: "exit", Code: code, Status: string(status), Run: r.runID}
 	if err != nil {
@@ -638,7 +595,7 @@ func (s *Server) resumeSession(conn *protocol.Conn, id history.SessionID, runID 
 // client renders. After acknowledgment, compare the latest state with the accepted
 // baseline. A non-empty notice goes to this view in its session message.
 func (s *Server) attach(conn *protocol.Conn, r *runningSession, size protocol.Size, launch func(), notice string) {
-	a := r.subscribe(conn, size)
+	a := r.subscribe(conn)
 	if launch != nil {
 		launch()
 	}
@@ -663,7 +620,9 @@ func (s *Server) attach(conn *protocol.Conn, r *runningSession, size protocol.Si
 	if sendStatus() != nil {
 		return
 	}
-	if launch == nil {
+	// A side terminal fits each view that joins it. A session terminal keeps its size
+	// until a view asks for another size.
+	if launch == nil && r.side {
 		r.control(a, protocol.Message{Type: "resize", Size: size})
 	}
 	incoming := make(chan protocol.Message, 16)
@@ -691,8 +650,6 @@ func (s *Server) attach(conn *protocol.Conn, r *runningSession, size protocol.Si
 	var sent, acked int64
 	var sentAt time.Time
 	dirty := true
-	// saved tells that the view got the saved screen of the ended terminal.
-	saved := false
 	for {
 		if dirty && sent == acked && (previous == nil || time.Since(sentAt) >= 50*time.Millisecond) {
 			var next *terminal.View
@@ -700,22 +657,12 @@ func (s *Server) attach(conn *protocol.Conn, r *runningSession, size protocol.Si
 			revision, ended, exit := func() (int64, bool, protocol.Message) {
 				r.mu.Lock()
 				defer r.mu.Unlock()
-				revision, ended := r.revision, r.ended
-				switch {
-				case saved:
-				case r.awaitsResize(a):
-					// The emulator resize wakes the view.
-				case revision != sent || previous == nil:
-					next = r.terminal.ViewFor(a.size, &a.history)
-				case ended && !r.side:
-					// A view of another size shows a crop or a padding of the screen. Its last
-					// frame is the saved screen, as a reload shows it.
-					if screen := r.terminal.View(); screen.Size != previous.Size {
-						screen.TrimHistory()
-						next, revision, saved = screen, sent+1, true
-					}
+				// Each view gets the screen at the PTY size. A smaller view scrolls.
+				if r.revision != sent || previous == nil {
+					next = r.terminal.View()
+					next.TrimHistory()
 				}
-				return revision, ended, r.exit
+				return r.revision, r.ended, r.exit
 			}()
 			if next != nil {
 				data, full := next.Render(previous)
