@@ -852,7 +852,7 @@ it. The page keeps the three newest toasts.
 Archive, restore, stop, and worktree removal show no confirmation. The list, the status,
 and the workspace line show the result. Project removal asks first. See
 [the project menu](#project-menu). A stop from the sidebar asks first while a session to
-stop is running, because the view may not show it. See
+stop is running or a family member creates its worktree. See
 [Stop from the sidebar](#stop-from-the-sidebar).
 
 ### Mobile layout
@@ -1201,9 +1201,10 @@ are the exception:
 
 The row menu of a session can stop that session. The row menu of a top-level session
 can also stop the whole family. A dialog asks first only while a session to stop is
-running. The stop items are the last items of the row menu, below a line. The line shows
-only while an item shows above it and a stop item shows below it. Archived has no stop
-items, because archived sessions have no live terminal.
+running, or while a member of the family creates its worktree. The stop items are the
+last items of the row menu, below a line. The line shows only while an item shows above
+it and a stop item shows below it. Archived has no stop items, because archived sessions
+have no live terminal.
 
 - **Stop session** shows while the session of the row has a live terminal. Top-level
   sessions and sub-sessions have it. It stops that session only. The other sessions of
@@ -1252,6 +1253,13 @@ opens the [Usage dialog](#usage-dialog), and it shows only when a tool with a
 [usage check](#usage-limits) is on. A newer release or a failed update shows as a
 [dot on Settings](#dot-on-settings). The instance directory shows below the row. The
 sidebar shows the server connection only while the server is unavailable.
+
+#### Limits of the sidebar
+
+- [Stop from the sidebar](#stop-from-the-sidebar) asks first only for a session that
+  shows as running. An idle session can still work, for example in a command that does
+  not change the screen. It can also wait for an answer. A stop from the sidebar ends
+  such a session without a dialog. See [Session status](#session-status).
 
 ### Home
 
