@@ -29,7 +29,7 @@ async function fixture(t, writeInput, host = {}) {
     setAttribute() {}
   }
   const ids = ['composer', 'composer-text', 'composer-help', 'composer-status', 'composer-files', 'composer-picker', 'composer-attach',
-    'composer-submit', 'composer-submit-label', 'composer-review'];
+    'composer-submit', 'composer-submit-label', 'composer-review', 'composer-menu-box'];
   const nodes = Object.fromEntries(ids.map(id => [id, new Node()]));
   let revision = 0;
   const saved = [], sockets = [];
@@ -127,7 +127,8 @@ test('the extra height of the editor counts lines of text, attached files, and l
   assert.equal(extraHeight(lowest), 0);
   assert.equal(extraHeight({ ...lowest, text: 63 }), 42);
   assert.equal(extraHeight({ ...lowest, files: 28 }), 34);
-  // A status of two lines, then an action row that wraps.
+  // A status of two lines or the higher button of a pending draft, then an action row
+  // that wraps.
   assert.equal(extraHeight({ ...lowest, row: 33 }), 2.5);
   assert.equal(extraHeight({ ...lowest, row: 69 }), 38.5);
   assert.equal(extraHeight({ ...lowest, text: 42, files: 28, row: 33 }), 57.5);

@@ -3234,10 +3234,10 @@ height of the session, but the text keeps at least one line. Longer text scrolls
 editor.
 
 The session terminal keeps the rows that it has with the lowest editor: one line of
-text, no attached files, and an action row of one line. Thus the view sends no `resize`
-when the user writes, attaches a file, or gets a status of two lines, and the terminal
-application does not draw its screen again. A higher editor makes the terminal area
-lower:
+text, no attached files, and an action row with the height of **＋** and **Send**. Thus
+the view sends no `resize` for more lines of text, an attached file, a status of two
+lines, or **I checked the terminal · edit draft**. The terminal application then does
+not draw its screen again. A higher editor makes the terminal area lower:
 
 - The area shows a part of the rows, with the rules of the
   [on-screen keyboard](#on-screen-keyboard). It shows the cursor row first. A later
@@ -6943,8 +6943,8 @@ server were stopped.
 
 Web fixtures check the extra height of the editor that the session terminal holds: the
 lines of the text after the first line, the attached files with the space above them,
-and the lines of the action row after the first line. A hidden editor has no extra
-height.
+and the height of the action row above the height of **＋** and **Send**. A hidden
+editor has no extra height.
 
 Headless Chrome checks of the editor size used a demo instance. The page counted the
 `resize` messages that it sent, and `terminal_events` gave the `resize` events of the
@@ -6968,6 +6968,11 @@ archive:
 - At 1100 × 902 pixels, the error of a multiline Send had two lines, and the action
   row grew from 31 to 33 pixels. The terminal kept its rows, and the page sent no
   `resize`, at device scale factors of 1, 1.25, and 2.
+- A second connection saved the draft with `pending: true`, as a send from another
+  view does. The page showed **I checked the terminal · edit draft**, and the action
+  row grew from 31 to 33 pixels. A click on the button made it 31 pixels again. The
+  terminal kept its rows, and the page sent no `resize`, at 1100 × 902 pixels with
+  device scale factors of 1, 1.25, and 2, and at 1440 × 900 pixels.
 - A session that opened with four lines in its draft had 30 rows, as with an empty
   editor. A lower window then sent one `resize`, to 25 rows. The terminal host stayed
   higher than its area by the height of three lines.

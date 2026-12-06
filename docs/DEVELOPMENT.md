@@ -193,8 +193,9 @@ To capture the screenshots again, do these steps:
 5. Send one short question about `internal/orbit/period.go` from the message editor.
    Ask for no file changes. Wait for the answer and the status **Idle**.
 6. Write a second message in the message editor. Do not send it.
-7. Click **Earlier message** above the terminal. The question is then at the top of
-   the terminal. Wait two seconds, until the highlight of the row is gone.
+7. If the terminal does not show the question, click **Earlier message** above the
+   terminal. The question is then at the top of the terminal. Wait two seconds, until
+   the highlight of the row is gone.
 8. Open the draft **Plan release notes**. Select the tool **Claude Code**. The seed selects
    **Demo agent** for this draft.
 9. Capture each view with the viewport of the table. Use the dark color scheme and a

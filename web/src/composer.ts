@@ -35,7 +35,7 @@ export function composeInput(text: string, files: Attachment[], bracketed: boole
 // text, no attached files, and an action row of one line. text and line are the heights
 // of the text and of one line. files is the height of the attached files, and gap is
 // the space above them. row is the height of the action row, and controls is the
-// height of its highest control.
+// height of the controls of the lowest action row: ＋ and Send.
 export function extraHeight(parts: { text: number; line: number; files: number; gap: number; row: number; controls: number }): number {
   return Math.max(0, parts.text - parts.line) + (parts.files > 0 ? parts.files + parts.gap : 0) + Math.max(0, parts.row - parts.controls);
 }
@@ -90,6 +90,7 @@ export class Composer {
   private readonly submit = element('composer-submit', HTMLButtonElement);
   private readonly submitLabel = element('composer-submit-label', HTMLElement);
   private readonly review = element('composer-review', HTMLButtonElement);
+  private readonly menuBox = element('composer-menu-box', HTMLElement);
   private session = '';
   private state = empty();
   private edits = 0;
@@ -272,18 +273,17 @@ export class Composer {
   get focused(): boolean { return document.activeElement === this.text; }
 
   // The height in CSS pixels that the editor has beyond its lowest height. See
-  // extraHeight. The status text can have more lines, so it is not a control of the
-  // action row. The pop-up editor of a phone covers the terminal, so it adds no height
-  // there. See requestFit in app.ts.
+  // extraHeight. A status of two lines and the button of a pending draft make the action
+  // row higher than ＋ and Send. The pop-up editor of a phone covers the terminal, so it
+  // adds no height there. See requestFit in app.ts.
   get growth(): number {
     if (getComputedStyle(this.panel).position === 'absolute') return 0;
     const height = (node: Element) => node.getBoundingClientRect().height;
     const row = this.submit.parentElement;
-    const controls = row ? [...row.children].filter(node => node !== this.status).map(height) : [];
     return extraHeight({
       text: height(this.text), line: parseFloat(getComputedStyle(this.text).minHeight),
       files: height(this.files), gap: parseFloat(getComputedStyle(this.panel).rowGap) || 0,
-      row: row ? height(row) : 0, controls: Math.max(0, ...controls),
+      row: row ? height(row) : 0, controls: Math.max(height(this.menuBox), height(this.submit)),
     });
   }
 
