@@ -893,7 +893,7 @@ body.resizing-file-list, body.resizing-file-list * { cursor: col-resize !importa
    takes the place of the page. In a session, the view switch below the toolbar replaces
    the close buttons and the pane icons, except the search icon. It shows the session or
    one view of the pane. A page without a session has no switch, so its Search view keeps
-   the close button. */
+   the close button. WorkspacePane reads --narrow of the pane. */
 #view-switch { display: none; flex: none; justify-content: center; padding: 10px 26px; border-bottom: 1px solid var(--divider); }
 #view-switch button { flex: 0 1 130px; min-width: 0; padding: 6px 4px; overflow: hidden; text-overflow: ellipsis; }
 @container main (width < 1187px) {
@@ -903,7 +903,7 @@ body.resizing-file-list, body.resizing-file-list * { cursor: col-resize !importa
   #page-row > :is(#home, #session-view, #settings-view) { min-width: 0; }
   #page-row:has(> #workspace-pane:not([hidden])) > :is(#home, #session-view, #settings-view) { display: none; }
   #workspace-divider { display: none; }
-  #workspace-pane { flex: 1; min-width: 0; margin: 20px 26px 18px; }
+  #workspace-pane { --narrow: 1; flex: 1; min-width: 0; margin: 20px 26px 18px; }
 }
 @media (max-width: 950px) { #view-switch { padding: 10px 16px; } #workspace-pane { margin: 16px; } }
 

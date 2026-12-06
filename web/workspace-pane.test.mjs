@@ -11,11 +11,10 @@ class Node {
   // The shown width and the CSS minimum width.
   width = 400;
   minWidth = '0px';
-  // False when the CSS does not display the node, as a page that the pane covers.
-  displayed = true;
+  // The CSS gives the pane --narrow when the main area cannot hold the page and the pane.
+  narrow = false;
   setAttribute(key, value) { this.attributes.set(key, value); }
   getBoundingClientRect() { return { width: this.width }; }
-  getClientRects() { return this.displayed ? [{}] : []; }
 }
 
 // The views with a button in the view switch. Search has only its icon.
@@ -30,7 +29,7 @@ function setup() {
   globalThis.HTMLElement = globalThis.HTMLButtonElement = Node;
   globalThis.window = { addEventListener() {} };
   globalThis.document = { getElementById: id => nodes[id] };
-  globalThis.getComputedStyle = node => ({ minWidth: node.minWidth });
+  globalThis.getComputedStyle = node => ({ minWidth: node.minWidth, getPropertyValue: name => (name === '--narrow' && node.narrow ? ' 1' : '') });
   // Fake views. Each one keeps its session and its last shown state. A real view that is
   // shown when it selects a session can load data or join a shell for the wrong session.
   // Thus each fake records the sessions that it selected while shown.
@@ -202,16 +201,31 @@ test('covers tells when the open pane takes the place of the page', () => {
   assert.equal(pane.covers(), false, 'a closed pane covers nothing');
   click('search');
   assert.equal(pane.covers(), false, 'a wide main area shows the page beside the pane');
-  nodes['session-view'].displayed = false;
+  nodes['workspace-pane'].narrow = true;
   assert.equal(pane.covers(), true);
-  // Home shows in place of the session.
-  nodes['session-view'].hidden = true;
-  nodes.home.hidden = false;
-  pane.select('');
   click('search');
   assert.equal(pane.covers(), false);
-  nodes.home.displayed = false;
-  assert.equal(pane.covers(), true);
+});
+
+test('in a narrow main area, a change to a page without a session shows that page', () => {
+  const { nodes, pane, shown, click } = setup();
+  // In a wide main area, Search stays beside Home, Settings, and drafts.
+  pane.select('');
+  click('search');
+  pane.select('');
+  assert.equal(shown(), 'search');
+  // In a narrow main area, the selected page shows.
+  nodes['workspace-pane'].narrow = true;
+  pane.select('');
+  assert.equal(shown(), 'closed');
+  click('search');
+  pane.select('a');
+  click('search');
+  pane.select('');
+  assert.equal(shown(), 'closed', 'Home after a session shows Home');
+  // A session keeps its own view.
+  pane.select('a');
+  assert.equal(shown(), 'search');
 });
 
 test('a jump from Search to another session gives that session the Search view or a closed pane', () => {

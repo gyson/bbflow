@@ -418,7 +418,7 @@ const rowJump = new RowJump({
     const flash = view.registerDecoration({ marker, width: view.cols });
     flash?.onRender(node => node.classList.add('message-flash'));
     setTimeout(() => { flash?.dispose(); marker.dispose(); }, 1200);
-    if (matchMedia('(pointer: fine)').matches) view.focus();
+    if (matchMedia('(pointer: fine)').matches && !historySearch.hasFocus()) view.focus();
   },
   top: () => terminal?.buffer.active.viewportY ?? 0,
   atEnd() {
@@ -1544,9 +1544,10 @@ async function showSession(session: SessionView, open: number, launch?: Launch, 
             showWorkspace(selected.workspace, selected.worktree);
           }
           refreshSessions();
-          // The user can write in the message editor while the terminal starts. Then the
-          // focus stays there, so that the next keys do not go to the terminal.
-          if (!composer.focused) view.focus();
+          // The user can write in the message editor while the terminal starts, or move
+          // between the results of Search. Then the focus stays there, so that the next
+          // keys do not go to the terminal.
+          if (!composer.focused && !historySearch.hasFocus()) view.focus();
           break;
         case 'status':
           selected.status = message.status;

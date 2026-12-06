@@ -36,10 +36,10 @@ interface Item { hit: HistoryHit; entry: HTMLLIElement; go: HTMLButtonElement; r
 // The Search view of the workspace pane finds literal text in the rows that the terminals
 // showed. A heading names the terminal of each group of results. Show in terminal scrolls
 // the session terminal to the row of a result, and the list stays. When the terminal does
-// not show the row, the result shows its recorded rows. The view keeps its text, its
-// scope, and its results in the browser tab while the page changes. A hidden view keeps
-// them too.
+// not show the row, the result shows its recorded rows. The view keeps its text and its
+// results in the browser tab while the page changes. A hidden view keeps them too.
 export class HistorySearch {
+  private readonly pane = element('search-pane', HTMLElement);
   private readonly form = element('search-form', HTMLFormElement);
   private readonly query = element('search-query', HTMLInputElement);
   private readonly scope = element('search-scope', HTMLSelectElement);
@@ -61,8 +61,9 @@ export class HistorySearch {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private loading = false;
   private shown = false;
-  // The results belong to another page, so the view searches again when it shows.
-  private stale = false;
+  // The view changed This session to All sessions, because it showed on a page without a
+  // session. See setShown.
+  private automatic = false;
   // The scroll position of the results. A hidden scroll area loses it.
   private scrolled = 0;
   // The result of the last Show in terminal, and the target of its jump.
@@ -76,7 +77,7 @@ export class HistorySearch {
       this.message(this.query.value.trim() ? 'Search text changed. Searching…' : 'Enter text to search recorded output.');
       this.timer = setTimeout(() => this.restart(), 250);
     };
-    this.scope.onchange = () => { this.scopeOptions(); this.restart(); };
+    this.scope.onchange = () => { this.automatic = false; this.scopeOptions(); this.restart(); };
     this.matchCase.onchange = () => this.restart();
     this.more.onclick = () => { void this.load(); };
     this.results.addEventListener('scroll', () => { if (this.results.clientHeight) this.scrolled = this.results.scrollTop; });
@@ -99,12 +100,14 @@ export class HistorySearch {
   }
 
   // Select the page of the browser tab. A search of This session follows the selected
-  // session. A page without a session has no This session, so such a search changes to
-  // All sessions. The view searches again when it shows.
+  // session. The view searches again when it shows. After an automatic change to All
+  // sessions, the next session returns to This session.
   select(page: SearchPage): void {
-    const session = this.page.session;
     this.page = page;
-    if (this.scope.value === 'session' && page.session !== session) this.stale = true;
+    if (this.automatic && page.session) {
+      this.automatic = false;
+      this.scope.value = 'session';
+    }
     this.scopeOptions();
     this.mark();
   }
@@ -112,6 +115,7 @@ export class HistorySearch {
   // Search this project, from the menu of a project. The project option then names that
   // project, also when the page has another project.
   searchProject(project: string, name: string): void {
+    this.automatic = false;
     this.scope.value = 'project';
     this.project = { id: project, name: name || 'This project' };
     this.scopeOptions();
@@ -121,13 +125,20 @@ export class HistorySearch {
   // The workspace pane shows or hides the view. A click on the search icon moves the focus
   // to the search field, except on a touch screen, where the on-screen keyboard would
   // cover the results.
+  //
+  // A page without a session has no This session. A search of This session that shows on
+  // such a page changes to All sessions. A hidden view keeps its scope.
   setShown(shown: boolean, click = false): void {
     const opened = shown && !this.shown;
     this.shown = shown;
     if (!shown) return;
+    if (this.scope.value === 'session' && !this.page.session) {
+      this.scope.value = 'all';
+      this.automatic = true;
+    }
     this.scopeOptions();
     if (opened) this.results.scrollTop = this.scrolled;
-    if (this.stale) this.restart();
+    if (this.stale()) this.restart();
     if (click && matchMedia('(pointer: fine)').matches) this.focus();
   }
 
@@ -135,6 +146,12 @@ export class HistorySearch {
   focus(): void {
     this.query.focus();
     this.query.select();
+  }
+
+  // Whether the shown view has the keyboard focus. A jump then leaves the focus in the
+  // view, so that the keys for the next result do not go to the terminal.
+  hasFocus(): boolean {
+    return this.shown && this.pane.contains(document.activeElement);
   }
 
   // Show which terminal the session view shows. A result of another terminal of the
@@ -163,13 +180,8 @@ export class HistorySearch {
   }
 
   // The project option names the project of the page, except while the scope is the
-  // project. A page without a session has no This session, so a search of This session
-  // changes to All sessions. A browser tab that opens on such a page starts with it.
+  // project. A page without a session has no This session.
   private scopeOptions(): void {
-    if (this.scope.value === 'session' && !this.page.session) {
-      this.scope.value = 'all';
-      this.stale = true;
-    }
     if (this.scope.value !== 'project') this.project = this.page.project ? { id: this.page.project, name: this.page.projectName || 'This project' } : null;
     const own = this.scope.querySelector<HTMLOptionElement>('option[value="session"]');
     const project = this.scope.querySelector<HTMLOptionElement>('option[value="project"]');
@@ -200,13 +212,23 @@ export class HistorySearch {
     this.scrolled = this.results.scrollTop = 0;
   }
 
+  // Whether the results do not belong to the text and the scope of the view on the
+  // selected page, for example after a change of the session.
+  private stale(): boolean {
+    const filter = this.filter;
+    if (!filter) return !!this.query.value.trim();
+    return filter.scope !== this.scope.value || (filter.scope === 'session' && filter.session !== this.page.session);
+  }
+
   private restart(): void {
     this.invalidate();
     this.reset();
-    this.stale = false;
     const scope = this.scope.value as HistoryScope;
     if (!this.query.value.trim()) { this.message('Enter text to search recorded output.'); return; }
     if (Array.from(this.query.value).length > 256) { this.message('Use at most 256 characters.', true); return; }
+    // A hidden view on a page without a session keeps This session. It searches when it
+    // shows. See setShown.
+    if (scope === 'session' && !this.page.session) return;
     this.filter = { query: this.query.value, scope, matchCase: this.matchCase.checked,
       ...(scope === 'session' && this.page.session ? { session: this.page.session } : {}),
       ...(scope === 'project' && this.project ? { project: this.project.id } : {}) };
@@ -309,6 +331,8 @@ export class HistorySearch {
   private show(item: Item): void {
     const hit = item.hit, target = jumpTarget(hit);
     target.later = this.items.filter(other => other.hit.anchor.run === hit.anchor.run && other.hit.anchor.row > hit.anchor.row && sameText(jumpTarget(other.hit), target)).length;
+    // The user works with these results now. A jump to another session keeps them.
+    this.automatic = false;
     if (this.current) {
       this.current.item.entry.classList.remove('current');
       this.current.item.entry.removeAttribute('aria-current');

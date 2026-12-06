@@ -36,12 +36,13 @@ class Node {
   matches(selector) { return selector.startsWith('.') ? this.classList.contains(selector.slice(1)) : this.tag === selector; }
   querySelectorAll(selector) { return this.children.flatMap(child => [...(child.matches(selector) ? [child] : []), ...child.querySelectorAll(selector)]); }
   querySelector(selector) { return this.options?.[selector] ?? this.querySelectorAll(selector)[0] ?? null; }
+  contains(node) { for (let item = node; item; item = item.parent) if (item === this) return true; return false; }
   focus() { document.activeElement = this; }
   select() {}
   scrollIntoView() { this.scrolledIntoView = true; }
 }
 
-const ids = ['search-form', 'search-query', 'search-scope', 'search-case', 'search-status', 'search-results', 'search-list', 'search-more'];
+const ids = ['search-pane', 'search-form', 'search-query', 'search-scope', 'search-case', 'search-status', 'search-results', 'search-list', 'search-more'];
 const server = { protocol: 'test', instance: 'test', port: 1234, dataDir: '/fixture' };
 const context = { before: '<script>before</script> ', match: 'needle', after: ' after', moreBefore: true, moreAfter: true };
 const hit = ({ row = 1, terminal = 1, session = 'own', title = 'Example', text = context } = {}) => ({
@@ -52,6 +53,9 @@ const tick = async () => { await Promise.resolve(); await Promise.resolve(); };
 // page is the first page of the view, or null for a view that has not selected a page.
 function setup({ fine = true, page = { session: 'own', project: 'project', projectName: 'bbflow' } } = {}) {
   const nodes = Object.fromEntries(ids.map(id => [id, new Node(id === 'search-list' ? 'ol' : 'div')]));
+  nodes['search-pane'].append(nodes['search-form'], nodes['search-results']);
+  nodes['search-form'].append(nodes['search-query']);
+  nodes['search-results'].append(nodes['search-list']);
   const scope = nodes['search-scope'];
   scope.value = 'session';
   scope.options = { 'option[value="session"]': new Node('option'), 'option[value="project"]': new Node('option') };
@@ -123,8 +127,9 @@ test('the menu of a project searches that project, also on a page without a sess
   const project = nodes['search-scope'].options['option[value="project"]'];
   assert.deepEqual([own.disabled, project.disabled, project.textContent], [false, false, 'bbflow']);
   submit('needle');
-  // Home has no This session, so the search changes to All sessions.
+  // Home has no This session, so the search changes to All sessions when the view shows.
   search.select({});
+  search.setShown(true);
   assert.equal(nodes['search-scope'].value, 'all');
   assert.deepEqual([own.disabled, project.disabled, project.textContent], [true, true, 'This project']);
   search.searchProject('other', 'Docs');
@@ -167,6 +172,88 @@ test('This session follows the selected session, and a hidden view searches when
   search.select({ session: 'third' });
   search.setShown(true);
   assert.equal(pending.length, 3);
+});
+
+test('a return to the session of the results keeps them, with their scroll position and their mark', async () => {
+  const { nodes, pending, search, submit, results, go } = setup();
+  submit('needle');
+  pending[0].resolve({ matches: [hit({ row: 1 }), hit({ row: 2 })], more: false });
+  await tick();
+  go(1).onclick();
+  const area = nodes['search-results'];
+  area.scrollTop = 40;
+  area.listeners.scroll();
+  // Another session opens without the view. Then the first session opens again.
+  search.setShown(false);
+  search.select({ session: 'other' });
+  search.select({ session: 'own', project: 'project', projectName: 'bbflow' });
+  area.scrollTop = 0;
+  search.setShown(true);
+  assert.equal(pending.length, 1);
+  assert.equal(area.scrollTop, 40);
+  assert.deepEqual(results().map(result => result.classList.contains('current')), [false, true]);
+});
+
+test('This session changes to All sessions only while the view shows on a page without a session', async () => {
+  const { nodes, pending, search, submit, go } = setup();
+  const scope = nodes['search-scope'];
+  submit('needle');
+  pending[0].resolve({ matches: [hit()], more: false });
+  await tick();
+  // Settings without the view, then the session again. The scope and the results stay.
+  search.setShown(false);
+  search.select({});
+  assert.equal(scope.value, 'session');
+  search.select({ session: 'own', project: 'project', projectName: 'bbflow' });
+  search.setShown(true);
+  assert.deepEqual([scope.value, pending.length], ['session', 1]);
+  // The view shows on Home, so the search reads all sessions.
+  search.select({});
+  search.setShown(true);
+  assert.equal(scope.value, 'all');
+  assert.deepEqual(pending[1].request.search, { query: 'needle', scope: 'all', matchCase: false });
+  // The next session returns to This session.
+  search.select({ session: 'other' });
+  search.setShown(true);
+  assert.equal(scope.value, 'session');
+  assert.deepEqual(pending[2].request.search, { query: 'needle', scope: 'session', session: 'other', matchCase: false });
+  // After Show in terminal on a result of All sessions, the jump to the session of the
+  // result keeps the scope and the results.
+  search.select({});
+  search.setShown(true);
+  pending[3].resolve({ matches: [hit({ session: 'third' })], more: false });
+  await tick();
+  go(0).onclick();
+  search.select({ session: 'third' });
+  search.setShown(true);
+  assert.deepEqual([scope.value, pending.length], ['all', 4]);
+  // A scope that the user selects after the change stays too. A draft has a project.
+  scope.value = 'session';
+  scope.onchange();
+  search.select({ project: 'project', projectName: 'bbflow' });
+  search.setShown(true);
+  assert.equal(scope.value, 'all');
+  scope.value = 'project';
+  scope.onchange();
+  search.select({ session: 'own', project: 'project', projectName: 'bbflow' });
+  assert.equal(scope.value, 'project');
+});
+
+test('the view tells whether it has the keyboard focus, so that a jump leaves the focus there', async () => {
+  const { nodes, pending, search, submit, go } = setup();
+  submit('needle');
+  pending[0].resolve({ matches: [hit()], more: false });
+  await tick();
+  go(0).focus();
+  assert.equal(search.hasFocus(), true);
+  nodes['search-query'].focus();
+  assert.equal(search.hasFocus(), true);
+  new Node().focus();
+  assert.equal(search.hasFocus(), false);
+  // A narrow main area closes the pane for a jump. A hidden view has no focus.
+  go(0).focus();
+  search.setShown(false);
+  assert.equal(search.hasFocus(), false);
 });
 
 test('query changes cancel obsolete searches, and a hidden view keeps its results', async () => {

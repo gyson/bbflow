@@ -92,8 +92,10 @@ export class WorkspacePane {
 
   // Select the session of this view. An empty session, for a draft, Settings, or the
   // home page, hides the icons of the views that need a session. The pane shows the state
-  // of the selected session.
+  // of the selected session. Such a page has no view switch. Thus in a narrow main area,
+  // a change to such a page closes the pane, so that the selected page shows.
   select(session: string): void {
+    if (!session && this.narrow()) this.views.delete(session);
     this.session = session;
     // Hide the views first. Then they do not load or join anything with the state of
     // the previous session. apply shows the view of the selected session.
@@ -112,11 +114,12 @@ export class WorkspacePane {
   // Close the pane, so that a narrow main area shows the page again.
   close(): void { this.open(null, false); }
 
-  // Whether the open pane takes the place of the page. The CSS does this when the main
-  // area cannot hold both.
-  covers(): boolean {
-    return !this.pane.hidden && ![this.sessionView, ...this.pages].some(page => !page.hidden && page.getClientRects().length > 0);
-  }
+  // Whether the open pane takes the place of the page.
+  covers(): boolean { return !this.pane.hidden && this.narrow(); }
+
+  // Whether the main area cannot hold the page and the pane. The open pane then takes the
+  // place of the page. The CSS sets --narrow on the pane in that case.
+  private narrow(): boolean { return getComputedStyle(this.pane).getPropertyValue('--narrow').trim() === '1'; }
 
   // A jump from the Search view opens another session. That session shows the Search
   // view too. When the pane took the place of the page, the jump closed the pane, and

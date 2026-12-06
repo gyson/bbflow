@@ -3449,8 +3449,8 @@ stays on:
   applies to **Start session**, **Continue in new terminal**, **Reconnect**, and the
   choice of another terminal of the session. The text, the files, and the cursor stay.
   A start with a worktree can take many seconds, for the base fetch and the checkout.
-- If the text of the editor has the keyboard focus when the terminal attaches, the
-  focus stays there. Otherwise the terminal gets the focus.
+- If the text of the editor or the Search view has the keyboard focus when the terminal
+  attaches, the focus stays there. Otherwise the terminal gets the focus.
 - The editor loads the draft again when the view opens another session. It also loads
   the draft again when its draft watch is not connected at the open. The text is off
   until the draft arrives.
@@ -4074,11 +4074,15 @@ A reload resets them. Home, a draft, and Settings can show the view. See
 [pane state](#pane-state).
 
 - **This session** is the selected session. This scope includes all its earlier
-  terminals. When another session opens, a search of this scope runs again for that
-  session. A hidden view runs it when it shows.
-- A page without a session has no **This session**. A search of this scope changes to
-  **All sessions** there. A browser tab that opens on such a page starts with **All
-  sessions**.
+  terminals. When the view shows another session than the session of its results, the
+  search of this scope runs again for that session. A hidden view runs it when it shows.
+  A return to the session of the results keeps them, with their scroll position and
+  their mark.
+- A page without a session has no **This session**. When the view shows on such a page,
+  a search of this scope changes to **All sessions**. A hidden view keeps its scope.
+- After that change, the next session returns the scope to **This session**. The scope
+  stays **All sessions** after a selection of a scope or after **Show in terminal**.
+  Thus a jump to the session of a result keeps the results.
 - The project option shows the name of the project of the page, or **This project**
   without a name. A long name shrinks the menu to the width of the view, and **Match
   case** keeps its place. The option uses current project membership. While the scope is
@@ -4201,6 +4205,11 @@ the result has a mark until the next **Show in terminal**.
   `catalog`. The snippet of a result can end inside a long line. That side of the line
   then has no such rule.
 - The view scrolls to the row of the match and marks that row for a moment.
+- When the keyboard focus is in the Search view, it stays there. Thus Up, Down, and
+  Enter go to the next result, not to the terminal. Otherwise the jump gives the
+  keyboard focus to the terminal, except on a device without a mouse or a trackpad. In a
+  narrow main area, the jump closes the pane, so the same rule gives the focus to the
+  terminal.
 - A view that opens a terminal can fit its size after the first frame. The full frame
   of the new size shows the latest output. When such a frame comes within 2 seconds of
   the jump, the view scrolls to the row again.
@@ -4323,14 +4332,16 @@ width.
   window width keeps the shown view.
 - The sidebar stays, except in the [mobile layout](#mobile-layout).
 - Drafts, Settings, and Home have no switch. The open Search view takes the place of
-  the page there. Its **×** or the search icon closes it.
+  the page there. Its **×** or the search icon closes it. A change to one of these pages
+  closes the pane, so that the selected page shows.
 
 #### Pane state
 
 Each session has its own open state and view in the browser tab. A session that the
 browser tab has not shown yet starts with a closed pane. A session that you start from a
 draft also starts with a closed pane. When you select a session again, its pane shows
-the view that it showed before. Home, drafts, and Settings share one state.
+the view that it showed before. Home, drafts, and Settings share one state. In a narrow
+main area, a change to one of them closes that state. See [view switch](#view-switch).
 
 A jump from Search to another session gives that session the Search view. When the pane
 took the place of the page, the jump closed the pane, and that session shows its
@@ -7309,8 +7320,13 @@ Frontend fixtures verify oldest-first page appends, plain-text rendering of mark
 headings of the terminals, and explicit scope changes. They verify that the project
 menu selects its project also on a page without a session, that **This session**
 follows the selected session, and that a hidden view keeps its results and searches
-when it shows. They also verify rejection of stale search replies and of stale reads of
-recorded rows, and the status for terminals that are not ready. Fixtures for **Show in
+when it shows. A return to the session of the results keeps them, their scroll
+position, and their mark. Other scope fixtures verify that only a shown view changes
+**This session** to **All sessions** on a page without a session, that the next session
+returns the scope, and that a selected scope or **Show in terminal** keeps it. A fixture
+verifies when the view has the keyboard focus. Fixtures also verify rejection of stale
+search replies and of stale reads of recorded rows, and the status for terminals that
+are not ready. Fixtures for **Show in
 terminal** verify the line and the nearest lines that the view gives, the mark of the
 result, the names of other terminals, and the recorded rows after a jump that did not
 find its row. They also verify the count of the copies of a result below it, in its own
@@ -7347,6 +7363,16 @@ widths of 1600, 1100, and 390 pixels:
   **Show in terminal** on each result put the row of its own reply at the top, and the
   bar named the messages 1 to 8 in order. The terminal had ended, so the view showed its
   saved final screen.
+- In a second demo instance with live terminals, Down and Enter from the search field
+  showed the first result, then the second result. The focus stayed on **Show in
+  terminal**. A jump in **All sessions** to another live session kept the focus too. The
+  number of input events did not change, so no key went to an agent.
+- **This session** with a marked result and a scrolled list stayed the same after
+  another session and a return. It also stayed after **Settings** and **Done**, also
+  for a page that did not show the view before. Search on Home changed to **All
+  sessions**, and the next session returned to **This session**.
+- At 1100 pixels, Search was open on Home. **Settings**, a draft, and Home after a
+  session then each showed their page.
 - The browser reported no errors or warnings.
 
 A compiled server upgraded a copy of one real archive of 1.0 GB from format 24 to 25.
@@ -7576,7 +7602,8 @@ repository, and a folder outside Git, each with a shell session.
 - Web fixtures check the Search view of the pane: the search icon with its shortcut,
   Search on a page without a session with one shared state, the focus after a click,
   the pane that takes the place of the page, and the state that a jump gives another
-  session. They also check
+  session. In a narrow main area, they check that a change to a page without a session
+  shows that page, and that a session keeps its view. They also check
   that a click on a file shows the file view, that **← Back**, a change between Changes
   and Files, and another session show the list, and that a return from Session or
   Terminal keeps the file view.
