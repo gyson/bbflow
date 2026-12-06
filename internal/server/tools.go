@@ -70,12 +70,13 @@ var InstalledTools = func(ctx context.Context, programs map[string]string) (map[
 		// Every program passes ValidPath (no whitespace or shell metacharacters, only
 		// an optional leading ~/), and every kind passes ValidateID (lowercase ASCII,
 		// digits, hyphens, and at most one slash).
-		lines = append(lines, fmt.Sprintf("command -v %s >/dev/null 2>&1 && printf '%%s\\n' '%s'", program, kind))
+		lines = append(lines, fmt.Sprintf("command -v -- %s >/dev/null 2>&1 && printf '%%s\\n' '%s'", program, kind))
 	}
 	if len(lines) == 0 {
 		return map[string]bool{}, nil
 	}
-	output, err := runCLI(ctx, strings.Join(lines, "\n")+"\nexit 0", "", nil, 10*time.Second, 4<<10)
+	// Each found program prints its ID, of at most 93 bytes, on one line.
+	output, err := runCLI(ctx, posixShell, strings.Join(lines, "\n")+"\nexit 0", "", nil, 10*time.Second, max(4<<10, len(lines)*128))
 	if err != nil {
 		return nil, err
 	}

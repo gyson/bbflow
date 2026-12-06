@@ -351,44 +351,48 @@ func cleanTitle(line string) string {
 	return line
 }
 
-// limitedBuffer keeps the first limit bytes and discards the rest.
+// limitedBuffer keeps the first limit bytes and discards the rest. Its buffer is not
+// embedded, so io.Copy cannot pass the limit through the ReadFrom of bytes.Buffer.
 type limitedBuffer struct {
-	bytes.Buffer
+	buf   bytes.Buffer
 	limit int
 }
 
 func (b *limitedBuffer) Write(p []byte) (int, error) {
-	if room := b.limit - b.Len(); room > 0 {
-		b.Buffer.Write(p[:min(room, len(p))])
+	if room := b.limit - b.buf.Len(); room > 0 {
+		b.buf.Write(p[:min(room, len(p))])
 	}
 	return len(p), nil
 }
 
-// runTitleCommand runs the title command once through runCLI. The request goes to
-// standard input. The server never puts message text in the command line.
+func (b *limitedBuffer) String() string { return b.buf.String() }
+
+// runTitleCommand runs the title command once through runCLI, in the shell of the user,
+// as a session command runs. The request goes to standard input. The server never puts
+// message text in the command line.
 func runTitleCommand(ctx context.Context, command, message string) (string, error) {
 	if strings.TrimSpace(command) == "" {
 		return "", errors.New("the title command is empty")
 	}
+	shell, _, err := serverShell()
+	if err != nil {
+		return "", err
+	}
 	if strings.TrimSpace(message) == "" {
 		return "", errors.New("message is empty")
 	}
-	output, err := runCLI(ctx, command, titleRequest(message), nil, titleTimeout, titleOutput)
+	output, err := runCLI(ctx, shell, command, titleRequest(message), nil, titleTimeout, titleOutput)
 	if err != nil {
 		return "", err
 	}
 	return parseTitle(output)
 }
 
-// runCLI runs a command once through the server shell and returns its standard output.
-// The command is not an interactive shell, and it is not a session terminal. It runs in
-// an empty temporary folder, so that agent CLIs do not read project files. extraEnv adds
-// to the environment of the server shell. Standard output keeps the first limit bytes.
-func runCLI(ctx context.Context, command, input string, extraEnv []string, timeout time.Duration, limit int) (string, error) {
-	shell, env, err := serverShell()
-	if err != nil {
-		return "", err
-	}
+// runCLI runs a command once with shell -c and returns its standard output. The command
+// is not an interactive shell, and it is not a session terminal. It runs in an empty
+// temporary folder, so that agent CLIs do not read project files. extraEnv adds to
+// terminalEnv. Standard output keeps the first limit bytes.
+func runCLI(ctx context.Context, shell, command, input string, extraEnv []string, timeout time.Duration, limit int) (string, error) {
 	dir, err := os.MkdirTemp("", "bbflow-cli-")
 	if err != nil {
 		return "", err
@@ -398,7 +402,7 @@ func runCLI(ctx context.Context, command, input string, extraEnv []string, timeo
 	defer cancel()
 	cmd := exec.CommandContext(ctx, shell, "-c", command)
 	cmd.Dir = dir
-	cmd.Env = append(env, extraEnv...)
+	cmd.Env = append(terminalEnv(), extraEnv...)
 	cmd.Stdin = strings.NewReader(input)
 	stdout := &limitedBuffer{limit: limit}
 	stderr := &limitedBuffer{limit: 4 << 10}

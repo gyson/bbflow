@@ -133,8 +133,9 @@ the title. A title that you set has priority.
    message. The note shows before bbflow runs the tool.
 4. For a tool with a model choice, such as Claude or Codex, select the **Model** and the
    **Thinking effort**. For **Custom**, enter the command that makes the title.
-5. Click **Save and test**, and wait for the result. bbflow saves the title tool only after the tool makes a title
-   from a sample message. The test can take up to 90 seconds.
+5. Click **Save and test**, and wait for the result. bbflow saves the title tool only
+   after the tool makes a title from a sample message. The test can take up to 90
+   seconds.
 
 **Cancel** shows the saved title tool again. **Test** tries the saved title tool again.
 **None** turns automatic titles off. See [Session titles](SPEC.md#session-titles) for
@@ -318,11 +319,11 @@ see how much of each limit is left, do these steps:
 3. To ask the agents again, click **Check now**.
 
 bbflow shows each plugin tool that is on and has a usage check, such as Codex, Claude
-Code, and Antigravity. It hides **Usage** when none of them is on. It asks each CLI for the limits of your account.
-Checking sends no prompt, so it does not use your limits. A limit with less than 20%
-left is amber, and an empty limit is red. If a section shows an error, sign in to the
-agent in a terminal, or set its **CLI path** in Settings. See [Usage
-limits](SPEC.md#usage-limits) for the rules.
+Code, and Antigravity. It hides **Usage** when none of them is on. It asks each CLI for
+the limits of your account. Checking sends no prompt, so it does not use your limits. A
+limit with less than 20% left is amber, and an empty limit is red. If a section shows an
+error, sign in to the agent in a terminal, or set its **CLI path** in Settings. See
+[Usage limits](SPEC.md#usage-limits) for the rules.
 
 ## Continue with a different agent
 

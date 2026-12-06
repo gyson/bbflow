@@ -153,16 +153,12 @@ func (s *Server) toolUsage(ctx context.Context, kind string, refresh bool) (prot
 // runUntil runs a command that answers while its standard input stays open, such as a
 // JSON-RPC server. It writes input and keeps standard input open until done accepts a
 // line of the standard output. Then it closes standard input, waits a short time for the
-// exit, and stops the process group if it still runs. It returns the accepted line. Like
-// runCLI, it runs the command in the shell of the server, in an empty temporary folder,
-// with extraEnv added to the environment.
+// exit, and stops the process group if it still runs. It returns the accepted line. It
+// runs the command with /bin/sh in an empty temporary folder, with extraEnv added to
+// terminalEnv.
 func runUntil(ctx context.Context, command, input string, done func([]byte) bool, extraEnv []string, timeout time.Duration, limit int) (string, error) {
 	// A canceled request starts no command.
 	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	shell, env, err := serverShell()
-	if err != nil {
 		return "", err
 	}
 	dir, err := os.MkdirTemp("", "bbflow-cli-")
@@ -172,8 +168,8 @@ func runUntil(ctx context.Context, command, input string, done func([]byte) bool
 	defer os.RemoveAll(dir)
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := exec.Command(shell, "-c", command)
-	cmd.Dir, cmd.Env = dir, append(env, extraEnv...)
+	cmd := exec.Command(posixShell, "-c", command)
+	cmd.Dir, cmd.Env = dir, append(terminalEnv(), extraEnv...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return "", err

@@ -42,10 +42,14 @@ export function modelChoices(list: ToolModels | null, model: string): Choice[] {
 export interface EffortChoices { show: boolean; choices: Choice[]; note: string }
 
 // effortChoices lists the thinking efforts of a model from the plugin descriptor and
-// loaded model catalog. other tells that the user types the model name directly.
+// loaded model catalog. other tells that the user types the model name directly. A saved
+// effort of a plugin without efforts stays a choice, so the view shows it.
 export function effortChoices(plugin: PluginDescriptor | undefined, list: ToolModels | null, model: string, effort: string, other: boolean): EffortChoices {
   const spec = plugin?.models?.effort;
-  if (!plugin?.models || !spec) return { show: false, choices: [], note: '' };
+  if (!plugin?.models || !spec) {
+    if (!effort) return { show: false, choices: [], note: '' };
+    return { show: true, choices: [{ value: '', label: 'CLI default' }, { value: effort, label: effortName(effort) }], note: '' };
+  }
   const known = other ? undefined : list?.models.find(m => m.id === model);
   // A model without the efforts key has no efforts.
   const modelEfforts = known?.efforts ?? [];
@@ -183,14 +187,11 @@ export class ModelPicker {
   }
 
   get model(): string { return this.chosen; }
-  // options are the model, the effort, and the permission mode of a command of the type
-  // of the picker. A choice that its plugin does not support is empty. Without the plugin,
-  // the choices stay, so a draft of a removed plugin keeps them.
+  // options are the model, the effort, and the permission mode of the picker. A choice
+  // that the plugin no longer supports stays, so that a save keeps it and the preview
+  // tells why it cannot start.
   get options(): { model: string; effort: string; permission: string } {
-    const plugin = getPlugin(this.type);
-    if (!plugin) return { model: this.chosen, effort: this.chosenEffort, permission: this.chosenPermission };
-    const models = hasModels(plugin);
-    return { model: models ? this.chosen : '', effort: models ? this.chosenEffort : '', permission: hasPermissions(plugin) ? this.chosenPermission : '' };
+    return { model: this.chosen, effort: this.chosenEffort, permission: this.chosenPermission };
   }
   get effort(): string { return this.chosenEffort; }
   get permission(): string { return this.chosenPermission; }
@@ -267,10 +268,12 @@ export class ModelPicker {
 
   private render(): void {
     const plugin = getPlugin(this.type);
-    const showModels = hasModels(plugin);
-    const showEfforts = showModels && !!plugin?.models?.effort;
-    const showPermissions = !!this.permissionSelect && hasPermissions(plugin);
-    this.fields.hidden = !showModels && !showPermissions;
+    // A control shows when the plugin supports it. It also shows a saved choice that the
+    // plugin no longer supports, so that the user can see it and choose CLI default.
+    const showModels = hasModels(plugin) || (!!plugin && !!this.chosen);
+    const showEfforts = (showModels && !!plugin?.models?.effort) || (!!plugin && !!this.chosenEffort);
+    const showPermissions = !!this.permissionSelect && (hasPermissions(plugin) || (!!plugin && !!this.chosenPermission));
+    this.fields.hidden = !showModels && !showEfforts && !showPermissions;
     if (this.fields.hidden) return;
     const quiet = !!this.host.quiet;
 

@@ -984,10 +984,10 @@ caches.
 
 The server runs a dynamic list command once and keeps the list until a request with
 `refresh`, a change of the program, an install, an update, or a removal of any plugin,
-or a server restart. A failed command returns an error and keeps no list. A disconnect stops a running command.
-`custom`, an empty type, an unknown plugin, and a plugin without `models` return an
-error. For `agy`, a model ID is the ID without its effort, such as `gemini-4-neon`. The
-launch adds the effort to the ID.
+or a server restart. A failed command returns an error and keeps no list. A disconnect
+stops a running command. `custom`, an empty type, an unknown plugin, and a plugin
+without `models` return an error. For `agy`, a model ID is the ID without its effort,
+such as `gemini-4-neon`. The launch adds the effort to the ID.
 
 ### Usage limits
 

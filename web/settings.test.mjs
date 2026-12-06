@@ -213,7 +213,7 @@ test('a failed title change keeps Custom in the list only when Custom is not sav
   assert.deepEqual(failedTitleChange('custom', custom, custom), { customOpen: false, detail: 'Fix the command, then click Save and test again.' });
   // When the settings read fails, the choice from the start decides.
   assert.equal(failedTitleChange('custom', custom, null).customOpen, false);
-  assert.deepEqual(failedTitleChange('codex', none, none), { customOpen: false, detail: 'Fix the problem, then select the tool again.' });
+  assert.deepEqual(failedTitleChange('codex', none, none), { customOpen: false, detail: 'Fix the problem, then click Save and test again.' });
   assert.deepEqual(failedTitleChange('none', none, null), { customOpen: false, detail: '' });
 });
 

@@ -122,9 +122,13 @@ func describeTitleTool(target client.Target, tools protocol.TitleTools, choice h
 				Model:     choice.Model,
 				Effort:    choice.Effort,
 			})
-			if err == nil {
-				var preview protocol.ToolPreview
-				if json.Unmarshal(result, &preview) == nil && preview.Error == "" && preview.Command != "" {
+			var preview protocol.ToolPreview
+			if err == nil && json.Unmarshal(result, &preview) == nil {
+				// The server rejects the model or the effort, so no test runs.
+				if preview.Error != "" {
+					return tool.Name, ""
+				}
+				if preview.Command != "" {
 					return tool.Name, preview.Command
 				}
 			}

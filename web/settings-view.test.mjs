@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { SettingsView } from './dist/settings.js';
 import { forgetModelLists } from './dist/model-choice.js';
-import { setPlugins } from './dist/plugins.js';
+import { allPlugins, setPlugins } from './dist/plugins.js';
 import { ConnectionError } from './dist/protocol.js';
 
 const fixturePlugins = [
@@ -222,8 +222,10 @@ async function setup(titleTools = [{ id: 'codex', name: 'Codex', command: 'codex
   };
   const toasts = [];
   // The tools of each change of the saved settings, as the sidebar gets them for Usage.
-  const savedTools = [];
-  const view = new SettingsView(() => server, () => {}, (title, detail) => toasts.push([title, detail]), settings => savedTools.push(settings.tools), send);
+  // savedPlugins keeps the plugin IDs that the views of the saved settings see.
+  const savedTools = [], savedPlugins = [];
+  const view = new SettingsView(() => server, () => {}, (title, detail) => toasts.push([title, detail]),
+    settings => { savedTools.push(settings.tools); savedPlugins.push(allPlugins().map(plugin => plugin.id)); }, send);
   const opening = view.open();
   await tick();
   await reply('title-tools', { tools: titleTools, sample: 'Sample' });
@@ -243,7 +245,7 @@ async function setup(titleTools = [{ id: 'codex', name: 'Codex', command: 'codex
     await opened;
     if (pending.some(call => call.request.operation === 'tool-check')) await reply('tool-check', { installed: {} });
   };
-  return { nodes, pending, view, toasts, savedTools, reply, fail, type, reopen, plugins };
+  return { nodes, pending, view, toasts, savedTools, savedPlugins, reply, fail, type, reopen, plugins };
 }
 
 // addTool opens the editor with Add tool and enters a name and a command.
@@ -1516,16 +1518,32 @@ test('the rows mark the default tool and the title tool, and their quick actions
   assert.deepEqual(nodes['title-notes'].children.filter(note => !note.hidden).map(note => note.id), ['title-note-custom']);
   nodes['title-cancel'].onclick();
   assert.ok(nodes['title-custom'].hidden);
+  // Custom with a saved command shows that command and its note, and it also waits for
+  // Save and test.
+  view.saves.update({ ...view.saves.saved, revision: view.saves.saved.revision + 1, titleCommand: 'my-llm --short' });
+  const sent = pending.length;
+  nodes['title-tool'].value = 'custom';
+  nodes['title-tool'].onchange();
+  await tick();
+  assert.equal(pending.length, sent);
+  assert.equal(nodes['title-custom-command'].value, 'my-llm --short');
+  assert.ok(!nodes['title-custom'].hidden && !nodes['title-cancel'].hidden && nodes['title-test'].hidden);
+  assert.deepEqual(nodes['title-notes'].children.filter(note => !note.hidden).map(note => note.id), ['title-note-custom']);
+  nodes['title-custom'].onsubmit(event);
+  await tick();
+  assert.deepEqual(pending.at(-1).request.settings, { titleTool: 'custom', titleCommand: 'my-llm --short', titleModel: '', titleEffort: '' });
+  await reply('title-tool-set', { settings: { ...view.saves.saved, revision: view.saves.saved.revision + 1, titleTool: 'custom' }, title: 'Short title' });
+  assert.equal(nodes['title-tool'].value, 'custom');
   // None hides the panel.
   nodes['title-tool'].value = 'none';
   nodes['title-tool'].onchange();
   await tick();
-  await reply('title-tool-set', { settings: { ...view.saves.saved, revision: 11, titleTool: 'none' }, title: '' });
+  await reply('title-tool-set', { settings: { ...view.saves.saved, revision: view.saves.saved.revision + 1, titleTool: 'none' }, title: '' });
   assert.ok(nodes['title-panel'].hidden);
 });
 
 test('Add tool installs a CLI plugin after the server checks its manifest', async t => {
-  const { nodes, pending, reply, type, view, plugins } = await setup();
+  const { nodes, pending, reply, type, view, plugins, savedPlugins } = await setup();
   nodes['tool-add'].onclick();
   nodes['tool-tab-plugin'].onclick();
   assert.ok(nodes['tool-editor'].hidden && !nodes['plugin-editor'].hidden);
@@ -1566,6 +1584,8 @@ test('Add tool installs a CLI plugin after the server checks its manifest', asyn
   plugins.plugins = [...fixturePlugins, descriptor];
   const add = await reply('plugin-add', { settings: { ...view.saves.saved, revision: 5, tools: [...view.saves.saved.tools, tool], plugins: [manifest] }, added: true, pluginsRevision: 2 });
   assert.deepEqual({ ...add, protocol: undefined }, { operation: 'plugin-add', plugin: manifest, enable: true, resetInvalidDefaults: false, protocol: undefined });
+  // The views of the saved settings, such as the Usage button, see the new plugin.
+  assert.ok(savedPlugins.at(-1).includes('acme/agent'));
   await reply('title-tools', { tools: [], sample: 'Sample' });
   await tick();
   assert.ok(!nodes['tool-editor-dialog'].open);

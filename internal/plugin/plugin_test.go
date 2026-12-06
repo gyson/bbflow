@@ -100,6 +100,12 @@ func TestParseManifestStrict(t *testing.T) {
 		"empty usage":      `{"apiVersion":1,"id":"acme/x","name":"X","program":"x","session":{},"usage":{}}`,
 		"bad first":        `{"apiVersion":1,"id":"acme/x","name":"X","program":"x","session":{"firstMessage":{"style":"positional"}}}`,
 		"bad flag":         `{"apiVersion":1,"id":"acme/x","name":"X","program":"x","session":{"firstMessage":{"style":"flag-equals","flag":"prompt"}}}`,
+		"spaced name":      `{"apiVersion":1,"id":"acme/x","name":"  X  ","program":"x","session":{}}`,
+		"spaced title":     `{"apiVersion":1,"id":"acme/x","name":"X","program":"x","title":{"name":"X "}}`,
+		"spaced label":     `{"apiVersion":1,"id":"acme/x","name":"X","program":"x","session":{"permissions":[{"value":"ask","label":" Ask","args":[]}]}}`,
+		"spaced model":     `{"apiVersion":1,"id":"acme/x","name":"X","program":"x","session":{},"models":{"source":"static","flag":["--model","{model}"],"items":[{"id":"m","name":"M "}]}}`,
+		"effort twice":     `{"apiVersion":1,"id":"acme/x","name":"X","program":"x","session":{},"models":{"source":"static","flag":["--model","{model}"],"items":[{"id":"m","name":"M","efforts":["low","low"]}]}}`,
+		"choice twice":     `{"apiVersion":1,"id":"acme/x","name":"X","program":"x","session":{},"models":{"source":"static","flag":["--model","{model}"],"items":[{"id":"m","name":"M"}],"effort":{"style":"separate","flag":["--effort","{effort}"],"defaultChoices":["high","high"]}}}`,
 	}
 	for name, body := range badCases {
 		if _, err := ParseManifest([]byte(body)); err == nil {

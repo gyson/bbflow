@@ -367,7 +367,8 @@ func TestDraftLaunchUsesTheCurrentManifestAndRefusesAMissingPlugin(t *testing.T)
 }
 
 func TestExternalPluginModelsUsageTildeAndCacheInvalidation(t *testing.T) {
-	t.Setenv("SHELL", "/bin/sh")
+	// The commands of a plugin run with /bin/sh. They do not need the shell of the user.
+	t.Setenv("SHELL", "bbflow-absent-shell")
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	s, _ := composerServer(t)
@@ -455,7 +456,6 @@ func TestExternalPluginModelsUsageTildeAndCacheInvalidation(t *testing.T) {
 }
 
 func TestInFlightModelListDoesNotOverwriteAfterPluginUpdate(t *testing.T) {
-	t.Setenv("SHELL", "/bin/sh")
 	s, _ := composerServer(t)
 	dir := t.TempDir()
 	started := filepath.Join(dir, "started")

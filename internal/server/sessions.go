@@ -528,6 +528,16 @@ func prepareRun(request *protocol.Run) (*agent.Launch, error) {
 	return &run, nil
 }
 
+// posixShell runs the shell text that a manifest or bbflow writes, such as
+// models.command and the check of installed CLIs. Its syntax does not depend on the
+// shell of the user.
+const posixShell = "/bin/sh"
+
+// terminalEnv returns the environment of the server with the TERM of a new terminal.
+func terminalEnv() []string {
+	return append(os.Environ(), "TERM=xterm-256color")
+}
+
 // serverShell resolves $SHELL, or /bin/sh when it is unset, and the environment of a
 // new terminal.
 func serverShell() (string, []string, error) {
@@ -546,7 +556,7 @@ func serverShell() (string, []string, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	return shell, append(os.Environ(), "TERM=xterm-256color"), nil
+	return shell, terminalEnv(), nil
 }
 
 // run returns the ID of the run, or an empty string before its process starts.

@@ -23,7 +23,7 @@ const pluginUsage = `Usage:
   bbflow plugin validate [--test-commands] FILE
 
 list prints each active built-in and external plugin: ID, name, origin, capabilities (session, title, or session,title), program, and on, off, or — (for title-only plugins), divided by tabs.
-add installs or updates a external CLI plugin from a JSON manifest file without restarting the server.
+add installs or updates an external CLI plugin from a JSON manifest file without restarting the server.
 The tool of a new plugin with sessions starts off unless --enable is set.
 Put --enable and --reset-invalid-defaults before FILE.
 remove uninstalls an external plugin by its ID (namespace/name). Built-in plugins cannot be removed.

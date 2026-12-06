@@ -1132,6 +1132,9 @@ export class SettingsView {
     try {
       await this.saves.enqueue(async () => {
         const result = await change();
+        // The descriptors of the new revision load first. Then the views that the saved
+        // settings update, such as the Usage button, see the new plugin.
+        await applyPluginsRevision(server, result.pluginsRevision, this.send);
         this.saves.update(result.settings);
         revision = result.pluginsRevision;
       });
@@ -1386,17 +1389,16 @@ export class SettingsView {
     return this.titleTools.find(candidate => candidate.id === tool)?.name ?? 'None';
   }
 
-  // A selection in the list starts a title tool change. Custom with a saved command
-  // tests it at once. Without one, the command field waits for a command. The view sends
-  // the custom command that it shows, so the test runs that command, also after another
-  // view saves another one.
+  // A selection in the list starts a title tool change. None saves at once. Each other
+  // tool waits for Save and test, so that the user reads its note before its command
+  // runs. A tool with a model choice shows its default model and effort. Custom opens its
+  // command field with the saved command, if there is one. The view sends the custom
+  // command that it shows, so the test runs that command, also after another view saves
+  // another one.
   private selectTitleTool(tool: string): void {
     if (tool !== 'custom') {
       this.customOpen = false;
       this.customCommand.value = this.renderedCustom;
-      // A newly selected tool shows its note and waits for Save and test, so the user
-      // reads the note before its command runs. A tool with a model choice shows its
-      // default model and effort. None saves at once.
       const defaults = this.titleTools.find(candidate => candidate.id === tool);
       if (tool !== 'none' && tool !== this.saved?.titleTool) {
         this.titlePending = tool;
@@ -1416,10 +1418,6 @@ export class SettingsView {
     }
     this.titlePending = null;
     this.renderedTitle = '';
-    if (this.saved?.titleCommand) {
-      void this.setTitleTool('custom', this.saved.titleCommand);
-      return;
-    }
     this.customOpen = true;
     this.testResult.hidden = true;
     this.render();

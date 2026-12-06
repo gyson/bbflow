@@ -1,12 +1,14 @@
 package history
 
 import (
+	"encoding/json"
 	"errors"
 	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"bbflow/internal/plugin"
 )
@@ -943,5 +945,76 @@ func TestPluginUpdateReportsEachSettingThatItMakesInvalid(t *testing.T) {
 	}
 	if settings, _, err = store.AddPlugin(titleOnly, false, false); err != nil || slices.ContainsFunc(settings.Tools, func(tool Tool) bool { return tool.ID == "plugin-acme/agent" }) {
 		t.Fatalf("removal of an unused tool: %v", err)
+	}
+}
+
+// A plugin update or install never saves a plugin tool that breaks later saves, and it
+// offers no reset that cannot work.
+func TestPluginToolsStayValid(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "history.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	parse := func(body string) plugin.Manifest {
+		t.Helper()
+		m, err := plugin.ParseManifest([]byte(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	long := strings.Repeat("n", 195)
+	settings, err := store.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.Tools = append(settings.Tools, Tool{ID: "mine", Name: long, Command: "echo mine", Enabled: true})
+	if settings, err = store.SaveSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	// A name collision shortens the name, so that it stays within 200 characters.
+	settings, _, err = store.AddPlugin(parse(`{"apiVersion":1,"id":"acme/long","name":"`+long+`","program":"acme","session":{}}`), false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := slices.IndexFunc(settings.Tools, func(tool Tool) bool { return tool.ID == "plugin-acme/long" })
+	if name := settings.Tools[index].Name; utf8.RuneCountInString(name) != 200 || !strings.HasSuffix(name, " (plugin)") {
+		t.Fatalf("name %q", name)
+	}
+	if settings, err = store.SaveSettings(settings); err != nil {
+		t.Fatalf("a save after the install: %v", err)
+	}
+	// An update whose startup command passes 1,000 bytes with the saved CLI path fails.
+	settings.Tools[index].Path = "/" + strings.Repeat("p", 399)
+	if settings, err = store.SaveSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	presets, _ := json.Marshal([]string{strings.Repeat("a", 650)})
+	wide := parse(`{"apiVersion":1,"id":"acme/long","name":"Long","program":"acme","session":{"presetArgs":` + string(presets) + `}}`)
+	if _, err = store.CheckPlugin(wide); err == nil || !strings.Contains(err.Error(), "with its CLI path") {
+		t.Fatalf("check of a long startup command: %v", err)
+	}
+	if _, _, err = store.AddPlugin(wide, false, true); err == nil {
+		t.Fatal("saved a startup command over 1,000 bytes")
+	}
+
+	// The removal of session from the only tool that is on fails at once, also in the
+	// check, because a reset cannot remove that tool.
+	only := parse(`{"apiVersion":1,"id":"acme/only","name":"Acme Only","program":"only","session":{}}`)
+	if settings, _, err = store.AddPlugin(only, true, false); err != nil {
+		t.Fatal(err)
+	}
+	settings.ShellOff, settings.DefaultTool = true, "plugin-acme/only"
+	for i := range settings.Tools {
+		settings.Tools[i].Enabled = settings.Tools[i].ID == "plugin-acme/only"
+	}
+	if _, err = store.SaveSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	titleOnly := parse(`{"apiVersion":1,"id":"acme/only","name":"Acme Only","program":"only","title":{}}`)
+	var invalid *InvalidDefaultsError
+	if _, err = store.CheckPlugin(titleOnly); err == nil || errors.As(err, &invalid) || !strings.Contains(err.Error(), "is the only tool that is on") {
+		t.Fatalf("check: %v", err)
 	}
 }

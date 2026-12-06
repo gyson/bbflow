@@ -24,6 +24,8 @@ const (
 	MaxExternalIDBytes = 93
 	// MaxCommandBytes is the limit of one submitted shell line.
 	MaxCommandBytes = 1000
+	// MaxNameRunes is the limit of a display name, such as the name of a tool.
+	MaxNameRunes = 200
 )
 
 var (
@@ -111,10 +113,20 @@ func ValidPath(path string) error {
 // ValidName checks a display name: 1 to 200 Unicode characters without control characters.
 func ValidName(name string) (string, error) {
 	name = strings.TrimSpace(name)
-	if name == "" || utf8.RuneCountInString(name) > 200 || !utf8.ValidString(name) || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+	if name == "" || utf8.RuneCountInString(name) > MaxNameRunes || !utf8.ValidString(name) || strings.IndexFunc(name, unicode.IsControl) >= 0 {
 		return "", errors.New("name must be 1 to 200 characters without control characters")
 	}
 	return name, nil
+}
+
+// validManifestName checks a name of a manifest. Unlike ValidName, it rejects spaces at
+// the start and the end, because bbflow saves and compares the name as it is.
+func validManifestName(name string) error {
+	if strings.TrimSpace(name) != name {
+		return errors.New("name must not start or end with a space")
+	}
+	_, err := ValidName(name)
+	return err
 }
 
 // ValidateCommand checks one submitted shell command line.
@@ -157,7 +169,7 @@ func ValidateManifest(m Manifest, origin Origin) error {
 	if err := ValidateID(m.ID, origin); err != nil {
 		return err
 	}
-	if _, err := ValidName(m.Name); err != nil {
+	if err := validManifestName(m.Name); err != nil {
 		return fmt.Errorf("plugin name: %w", err)
 	}
 	if m.Program == "" {
@@ -217,7 +229,7 @@ func ValidateManifest(m Manifest, origin Origin) error {
 func validateTitleSpec(m Manifest) error {
 	spec := m.Title
 	if spec.Name != "" {
-		if _, err := ValidName(spec.Name); err != nil {
+		if err := validManifestName(spec.Name); err != nil {
 			return fmt.Errorf("title.name: %w", err)
 		}
 	}
@@ -258,12 +270,15 @@ func validateModelSpec(spec *ModelSpec) error {
 				return fmt.Errorf("duplicate model id %q", item.ID)
 			}
 			seen[item.ID] = true
-			if _, err := ValidName(item.Name); err != nil {
+			if err := validManifestName(item.Name); err != nil {
 				return fmt.Errorf("model %q name: %w", item.ID, err)
 			}
-			for _, e := range item.Efforts {
+			for i, e := range item.Efforts {
 				if !effortPattern.MatchString(e) {
 					return fmt.Errorf("model %q has invalid effort %q", item.ID, e)
+				}
+				if slices.Contains(item.Efforts[:i], e) {
+					return fmt.Errorf("model %q has the effort %q twice", item.ID, e)
 				}
 			}
 			if item.Default != "" && !slices.Contains(item.Efforts, item.Default) {
@@ -302,9 +317,12 @@ func validateModelSpec(spec *ModelSpec) error {
 		default:
 			return fmt.Errorf("models.effort.style must be %q or %q", EffortSeparate, EffortModelSuffix)
 		}
-		for _, e := range spec.Effort.DefaultChoices {
+		for i, e := range spec.Effort.DefaultChoices {
 			if !effortPattern.MatchString(e) {
 				return fmt.Errorf("models.effort.defaultChoices has invalid effort %q", e)
+			}
+			if slices.Contains(spec.Effort.DefaultChoices[:i], e) {
+				return fmt.Errorf("models.effort.defaultChoices has the effort %q twice", e)
 			}
 		}
 	}
@@ -338,7 +356,7 @@ func validatePermissions(perms []Permission) error {
 			return fmt.Errorf("duplicate permission value %q", p.Value)
 		}
 		seen[p.Value] = true
-		if _, err := ValidName(p.Label); err != nil {
+		if err := validManifestName(p.Label); err != nil {
 			return fmt.Errorf("permission %q label: %w", p.Value, err)
 		}
 		for _, arg := range p.Args {

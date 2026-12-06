@@ -538,7 +538,8 @@ func freeToolID(tools []Tool, preferred string) string {
 }
 
 // freeToolName returns preferred if no other tool (excluding skipID) uses it. Otherwise it
-// adds " (plugin)", " (plugin 2)", and so on.
+// adds " (plugin)", " (plugin 2)", and so on. It shortens preferred before the suffix, so
+// the name stays within plugin.MaxNameRunes.
 func freeToolName(tools []Tool, preferred, skipID string) string {
 	taken := func(name string) bool {
 		return slices.ContainsFunc(tools, func(t Tool) bool { return t.ID != skipID && t.Name == name })
@@ -546,16 +547,18 @@ func freeToolName(tools []Tool, preferred, skipID string) string {
 	if !taken(preferred) {
 		return preferred
 	}
-	candidate := preferred + " (plugin)"
-	if !taken(candidate) {
-		return candidate
-	}
-	for n := 2; ; n++ {
-		candidate = fmt.Sprintf("%s (plugin %d)", preferred, n)
-		if !taken(candidate) {
-			return candidate
+	withSuffix := func(suffix string) string {
+		base := []rune(preferred)
+		if room := plugin.MaxNameRunes - utf8.RuneCountInString(suffix); len(base) > room {
+			base = base[:room]
 		}
+		return strings.TrimRight(string(base), " ") + suffix
 	}
+	candidate := withSuffix(" (plugin)")
+	for n := 2; taken(candidate); n++ {
+		candidate = withSuffix(fmt.Sprintf(" (plugin %d)", n))
+	}
+	return candidate
 }
 
 // FinishToolCheck turns on the built-in tools whose type installed reports, and it ends
@@ -682,6 +685,9 @@ func applyPlugin(settings *Settings, m plugin.Manifest, enable, resetInvalidDefa
 			row := &settings.Tools[toolIdx]
 			row.Name = freeToolName(settings.Tools, m.Name, row.ID)
 			row.Command = plugin.BaseCommand(m, row.Path)
+			if err := plugin.ValidateCommand(row.Command); err != nil {
+				return false, fmt.Errorf("the startup command of %q with its CLI path: %w", row.Name, err)
+			}
 			if m.Session.FirstMessage == nil {
 				row.FirstMessage = plugin.FirstManual
 			}
@@ -709,6 +715,10 @@ func applyPlugin(settings *Settings, m plugin.Manifest, enable, resetInvalidDefa
 	} else if toolIdx >= 0 {
 		row := settings.Tools[toolIdx]
 		used := row.Enabled || settings.DefaultTool == row.ID || row.Model != "" || row.Effort != "" || row.Permission != "" || row.Path != ""
+		// When the tool cannot go, no reset helps, so the update fails at once.
+		if err := toolRemovable(*settings, toolIdx); err != nil {
+			return false, err
+		}
 		if used && !resetInvalidDefaults {
 			invalid.add(fmt.Sprintf("updated manifest removes session support from %q, which is on, is the default tool, or has saved defaults", row.Name), "remove its session tool")
 		} else if err := removeTool(settings, toolIdx); err != nil {
@@ -743,15 +753,23 @@ func applyPlugin(settings *Settings, m plugin.Manifest, enable, resetInvalidDefa
 // removeTool removes the tool at index. When it is the default tool, Shell or the first
 // other tool that is on becomes the default tool.
 func removeTool(settings *Settings, index int) error {
-	row := settings.Tools[index]
-	if settings.DefaultTool == row.ID {
-		fallback, ok := FallbackTool(*settings, row.ID)
-		if !ok {
-			return fmt.Errorf("%q is the only tool that is on; turn on another tool or Shell first", row.Name)
-		}
-		settings.DefaultTool = fallback
+	if err := toolRemovable(*settings, index); err != nil {
+		return err
+	}
+	if row := settings.Tools[index]; settings.DefaultTool == row.ID {
+		settings.DefaultTool, _ = FallbackTool(*settings, row.ID)
 	}
 	settings.Tools = slices.Delete(settings.Tools, index, index+1)
+	return nil
+}
+
+// toolRemovable tells why the tool at index cannot go: the default tool needs another
+// tool that is on.
+func toolRemovable(settings Settings, index int) error {
+	row := settings.Tools[index]
+	if _, ok := FallbackTool(settings, row.ID); settings.DefaultTool == row.ID && !ok {
+		return fmt.Errorf("%q is the only tool that is on; turn on another tool or Shell first", row.Name)
+	}
 	return nil
 }
 

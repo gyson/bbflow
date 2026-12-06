@@ -2266,11 +2266,11 @@ must declare `session`, `title`, or both:
 | --- | --- |
 | `apiVersion` | Must be `1`. |
 | `id` | `<namespace>/<name>`. The namespace has 1 to 32 characters and the name 1 to 60, of `a` to `z`, `0` to `9`, and `-`. Each starts with a letter or a digit. So `plugin-<id>` fits the 100-byte tool ID limit. The namespaces `bbflow` and `builtin` are reserved. |
-| `name` | A display name of 1 to 200 characters, without control characters. |
+| `name` | A display name of 1 to 200 characters, without control characters, and without a space at the start or the end. The other names of a manifest have the same rule. |
 | `program` | The default program: a name on the PATH, or a path that starts with `/` or `~/`. It follows the [CLI path](#tool-program) rules. |
 | `session` | Optional `{ presetArgs, permissions, firstMessage }`. It gives the plugin sessions and a plugin tool in `settings.tools`. `presetArgs` is an argument list. `permissions` is a list of `{ value, label, args }`. `value` is a lowercase ASCII slug of 1 to 50 bytes, `label` follows the rules of `name`, and `args` is an argument list. `firstMessage` is `{ style, flag }`. Its `style` is `positional-after-dash`, without `flag`, or `flag-equals`, with a `flag` such as `--prompt-interactive`. |
 | `title` | Optional `{ name, argsPrefix, argsSuffix, defaultModel, defaultEffort }`. It gives the plugin automatic titles. The server sends the prompt on standard input and reads a line that starts with `bbflow-title:`. `argsPrefix` and `argsSuffix` are argument lists, and the options of `models` go between them. `defaultModel` and `defaultEffort` need `models`. |
-| `models` | Optional `{ source, command, format, flag, items, effort }`, for sessions and automatic titles. `source` is `static` or `command`. A `static` list needs `items`, a list of `{ id, name, efforts, default }` in the [model list format](#output-of-plugin-commands). A `command` list needs `command`, and it can name the output `format` of the command. `flag` is an argument list with `{model}` once. `effort` is `{ style, flag, defaultChoices }`. Its `style` is `separate`, with a `flag` that has `{effort}` once, or `model-suffix`, without `flag`, which adds `-<effort>` to the model ID. |
+| `models` | Optional `{ source, command, format, flag, items, effort }`, for sessions and automatic titles. `source` is `static` or `command`. A `static` list needs `items`, a list of `{ id, name, efforts, default }` with the fields of the [model list format](#output-of-plugin-commands). Unlike a list command, each item needs a `name`, and a second item with the same `id` is an error. A repeated effort in an item or in `defaultChoices` is an error too. A `command` list needs `command`, and it can name the output `format` of the command. `flag` is an argument list with `{model}` once. `effort` is `{ style, flag, defaultChoices }`. Its `style` is `separate`, with a `flag` that has `{effort}` once, or `model-suffix`, without `flag`, which adds `-<effort>` to the model ID. |
 | `usage` | Optional `{ command, format }`, with `session` only. `command` prints the usage report, and `format` can name its output format. |
 
 - An argument list is a list of tokens. A token is valid UTF-8 without control
@@ -2307,8 +2307,10 @@ manifests use these formats, and an external manifest can use them too:
 | `claude-usage` | `usage` | `claude -p /usage --no-session-persistence`. See [Checks of each CLI](#checks-of-each-cli). |
 | `agy-usage` | `usage` | `agy -p /usage --output-format json`. See [Checks of each CLI](#checks-of-each-cli). |
 
-The server runs `models.command` and `usage.command` in its shell (`$SHELL -c` or
-`/bin/sh -c`), in an empty temporary folder. The commands get these variables:
+The server runs `models.command` and `usage.command` with `/bin/sh -c`, also when
+`$SHELL` is another shell. Thus a manifest uses the syntax of `/bin/sh` for each user.
+The commands run in the server environment, in an empty temporary folder. They get these
+variables:
 
 | Variable | Value |
 | --- | --- |
@@ -2330,7 +2332,8 @@ output.
   no plugin tool, and it always runs its `program`.
 - The plugin tool gets the ID `plugin-<id>` and the name of the manifest. If another
   tool has that ID, the tool gets a random ID. If another tool has that name, the name
-  gets ` (plugin)`, or ` (plugin 2)` and so on.
+  gets ` (plugin)`, or ` (plugin 2)` and so on. The name is first shortened, so that it
+  has at most 200 characters.
 - The server parses the `plugin` field of `plugin-check` and `plugin-add` with the rules
   of a manifest file. Thus a client cannot send an unknown field.
 - `plugin-check` runs the checks of `plugin-add`, and it saves nothing. It runs no
@@ -2348,7 +2351,10 @@ output.
   | The title model and effort | does not accept them | Sets the defaults of `title`. |
 
   An update that removes `session` from a plugin tool without such settings removes the
-  tool.
+  tool. An update that removes `session` from the default tool fails, also with the
+  reset, when no other tool is on and Shell is off.
+- An install or an update fails when the startup command of the plugin tool, with its
+  saved CLI path, has more than 1,000 bytes.
 - A removal deletes the manifest and the plugin tool. If the tool was the default tool,
   Shell or the first other tool that is on becomes the default tool. If the plugin was
   the title tool, automatic titles turn off. A draft of the plugin stays editable. It
@@ -2402,8 +2408,9 @@ places, depending on the plugin's capabilities:
   the program as `BBFLOW_PROGRAM`, for example `/opt/homebrew/bin/codex` in
   `"$BBFLOW_PROGRAM" debug models`. Static lists such as Claude Code run no command.
 - The check for the CLI: at the first start, for the **NOT FOUND** mark in **Tools**, and
-  for **(not found)** in **Automatic titles**. A plain name must be on the PATH of the
-  server. A path must name an executable file.
+  for **(not found)** in **Automatic titles**. The check runs `command -v` with
+  `/bin/sh`. A plain name must be on the PATH of the server. A path must name an
+  executable file.
 - The [title tool](#title-models) of plugins that declare `title`. For plugins with both
   `session` and `title` (such as Codex, Claude Code, and session+title external plugins),
   the CLI path also applies to automatic titles. Title-only plugins (such as Apple
@@ -2411,9 +2418,10 @@ places, depending on the plugin's capabilities:
 - The [usage check](#checks-of-each-cli) of plugins that support usage limits.
 
 A session runs in the shell of the session, which reads the startup files of the user.
-The other checks run in the shell of the server without them. So a plain name can work in
-a session and fail in the check. A CLI path serves all of them for plugins with
-sessions.
+The other uses do not read the interactive startup files. The model list, the usage
+check, and the check for the CLI run with `/bin/sh`, and the title tool runs with
+`$SHELL -c`. So a plain name can work in a session and fail in a check. A CLI path
+serves all of them for plugins with sessions.
 
 A CLI path has at most 500 characters: letters, digits, and `_ . / ~ + @ -`, without
 spaces. So the shell does not interpret it, except a `~` at its start. A path with a
@@ -2500,8 +2508,9 @@ The **Thinking effort** menus follow the type and the chosen model:
   The first choice shows the default effort of the model when the list names it, for
   example **Model default (Medium)** for Codex. Claude Code lists `low`, `medium`,
   `high`, `xhigh`, and `max` for each model.
-- Without a chosen model, or for a model without efforts, the menu lists the efforts of
-  the list after **CLI default**.
+- A chosen model of a list command without efforts lists only **Model default**.
+- Without a chosen model, for a model outside the list, or for a model of a static list
+  without efforts, the menu lists the efforts of the list after **CLI default**.
 - For Antigravity, the menu lists the efforts of the chosen model and shows no default,
   because the effort is part of the model ID. A model without efforts has no effort
   menu.
@@ -2734,22 +2743,24 @@ and the options of that owner inside:
 - A save of the boxes that fails shows **Launch settings not saved.** and the reason
   above the editor.
 
-**Model**, **Thinking effort**, and **Permissions** show only when the plugin of the
-selected tool has that capability. Shell, custom tools, and plugins without it hide
-them. A change of the model, the effort, or the permission mode applies only to the
-draft. The draft shows no notes about the model list or the options. Only a failed model
-list shows its error in the draft, with **Refresh list**. In Settings, the model field
-also shows **Loading the model list…** and **Refresh list**, and the effort notes of
-Antigravity stay. No form names the source of the model list or the options in a note.
+**Model**, **Thinking effort**, and **Permissions** show when the plugin of the selected
+tool has that capability. Shell and custom tools hide them. A plugin without a capability
+hides its control, unless the draft has a saved choice for it. Then the control shows
+that choice, so that the user can see it and select **CLI default**. A change of the
+model, the effort, or the permission mode applies only to the draft. The draft shows no
+notes about the model list or the options. Only a failed model list shows its error in
+the draft, with **Refresh list**. In Settings, the model field also shows **Loading the
+model list…** and **Refresh list**, and the effort notes of Antigravity stay. No form
+names the source of the model list or the options in a note.
 
 **bbflow submits** and **New sessions submit** show the exact command from
 `tool-preview`. For Shell, **bbflow submits** shows **(no startup command)**. A choice
-that the plugin no longer has stays out of the command and of the next save, so Start
-runs the command that the draft shows. When the plugin of a draft is missing or has no
-sessions, or the preview fails, the draft shows the reason and Start is off. The reason
-of a failed start stays until the user changes the draft. The **Continue in new
-terminal** dialog shows the error of a failed preview too, and **Start new terminal** is
-off.
+that the plugin no longer has stays in the draft, also in a save of another field. Its
+preview fails, so Start is off until the user selects another choice. When the plugin of
+a draft is missing or has no sessions, or the preview fails, the draft shows the reason
+and Start is off. The reason of a failed start stays until the user changes the draft.
+The **Continue in new terminal** dialog shows the error of a failed preview too, and
+**Start new terminal** is off.
 
 The preparation keeps its project and workspace. Message drafts and attachments work
 before a run exists. Each project supports multiple independent drafts. Each draft
@@ -3262,11 +3273,11 @@ save from an earlier revision fails.
 - The list is **Automatic titles** in **Session defaults**. The controls of the shown
   title tool are in a panel below the list. The panel is hidden while the list shows
   None, unless a change runs or its result shows.
-- A selection of None, or of Custom with a saved command, starts the change. A
-  selection of another title tool waits for **Save and test**, so its note shows before
-  its command runs. A tool with a model choice, such as Claude or Codex, also shows its
-  model and effort. See [Title models](#title-models). **Use for titles** in **Tools**
-  selects a tool in the same way.
+- A selection of None starts the change. A selection of another title tool waits for
+  **Save and test**, so its note shows before its command runs. A tool with a model
+  choice, such as Claude or Codex, also shows its model and effort. See [Title
+  models](#title-models). **Use for titles** in **Tools** selects a tool in the same
+  way.
 - The list names an external plugin with its ID, such as **Acme Titler
   (acme/titler)**, so that it differs from a built-in tool of the same name.
 - **Cancel** shows while the panel has a selection, a model, or a custom command that
@@ -3280,9 +3291,10 @@ save from an earlier revision fails.
   take up to 90 seconds.**
 - After a passed test, a green line tells that the tool is configured, with the title
   from the sample message.
-- After a failed test, the view reads the settings again, and the list shows the saved
-  tool. A red line under it shows the error and tells the user to fix the problem and
-  select the tool again.
+- After a failed test, the view reads the settings again. The selected tool, its model,
+  and its custom command stay, so that the user can fix the problem and click **Save and
+  test** again. A red line shows the error and tells the user to do that. After Settings
+  closes, the controls show the saved tool again.
 - At the end of a test, focus goes back to the title controls only when focus is not in
   another field. Thus a test does not move focus out of a field that the user types in,
   and the blur does not save a partial value there.
@@ -3303,9 +3315,8 @@ A plugin and Custom have different controls:
 - A built-in tool has no edit action. To run another command, select Custom. The CLI
   also has no edit command for a built-in tool. Use
   `bbflow title-tool set custom COMMAND`.
-- A selection of Custom with a saved command tests that command at once. Without a
-  saved command, the field waits for a command, and **Save and test** starts the
-  change.
+- A selection of Custom opens its command field with the saved command, if there is
+  one. **Save and test** starts the change.
 - A custom command that fails its test stays in the field, so that the user can fix it.
 - When Custom is not saved, the list also keeps Custom. When Custom is saved, the list
   shows it, and the failed command is an edit of the saved one. The status then shows
@@ -6955,8 +6966,8 @@ Fixtures in `internal/plugin` and `internal/plugin/builtin` verify:
 
 - Manifest decoding: manifests with sessions, titles, or both; and the rejection of a
   manifest with neither, of `usage` without `session`, of unknown fields, of trailing
-  JSON, of reserved namespaces, of IDs over 93 bytes, and of single quotes and
-  backslashes in tokens.
+  JSON, of reserved namespaces, of IDs over 93 bytes, of single quotes and backslashes in
+  tokens, of a name with a space at the start or the end, and of a repeated effort.
 - The `format` fields: the known formats, and the rejection of an unknown format, of a
   usage format in `models`, and of a format for a static list.
 - Command building and quoting for `sh`, `bash`, `zsh`, and `fish`, including tokens
@@ -6983,7 +6994,13 @@ Server fixtures verify:
   that starts off, `--enable` that a title-only plugin rejects, an update without a
   restart, each saved setting that an update makes invalid, and the reset of each.
 - An update that removes `session` from a plugin tool that is on or is the default
-  tool, which needs the reset.
+  tool, which needs the reset. The same update fails at once for the only tool that is
+  on, because a reset cannot remove that tool.
+- A plugin tool name that a collision shortens to 200 characters, and an update that
+  fails because its startup command with the saved CLI path passes 1,000 bytes.
+- The commands of plugins with `/bin/sh` while `$SHELL` names no program, the output
+  limit of a command that prints more, and the check of 60 CLIs with long IDs and of a
+  program named `-v`.
 - The messages of a removal of a built-in plugin, of the title-only Apple plugin, and of
   an unknown ID.
 - `tool-preview` for session and title commands, and its refusal of a title-only plugin.
@@ -7003,27 +7020,32 @@ tool after a name collision, and an update that needs `--reset-invalid-defaults`
 verify `remove` with the reset of automatic titles, and the messages of a built-in
 plugin and of an unknown ID. They verify `validate` with `--test-commands`, also with a
 format and with a CLI that fails after a valid output, and `bbflow title-tool
-list|set|show` with an external title-only plugin.
+list|set|show` with an external title-only plugin. `title-tool set` with a model that
+the server rejects prints no **Testing** line.
 
 Web fixtures verify:
 
 - The controls that a plugin descriptor declares, the **PLUGIN** mark, and the
-  namespaced ID.
+  namespaced ID. A saved model, effort, or permission mode that the plugin lost stays in
+  the choices and shows its control.
 - `tool-preview` updates, the delay of a preview, and a late reply.
 - `plugin-list` and `pluginsRevision`: one read for a revision, an older reply, a failed
   read, and one notification after the descriptors load.
 - The draft form: a missing or title-only plugin that blocks Start, the reason of a
   failed start that a preview keeps, and the same choices for the preview and the save.
+  A saved permission mode that the plugin lost shows, stays in a save of another field,
+  and keeps Start off until the user selects **CLI default**.
 - The **Continue in new terminal** dialog and the title panel, which show the error of a
   preview.
 - Settings: the categories and **Manage prompts**, the groups and marks of the tool
   table, **Set default** and **Use for titles**, and the title panel with its note,
-  **Save and test** for each tool, and **Cancel**.
+  **Save and test** for each tool, also for Custom with a saved command, and **Cancel**.
 - The title tool list, which names external plugins with their ID and a missing CLI.
 - The manifest editor: the wait for a pause in the typing, the JSON error, the preview
-  from `plugin-check`, **Install plugin** with **Turn on for new sessions**, **Update
-  plugin** that waits for **Reset invalid defaults**, a new reason that clears the
-  selection, and the Remove dialog with the default tool and the title tool that change.
+  from `plugin-check`, **Install plugin** with **Turn on for new sessions** and the
+  descriptors of the new plugin before the saved settings show, **Update plugin** that
+  waits for **Reset invalid defaults**, a new reason that clears the selection, and the
+  Remove dialog with the default tool and the title tool that change.
 
 Controlled live CLI checks on macOS 27 verified:
 

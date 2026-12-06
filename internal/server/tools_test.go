@@ -3,11 +3,13 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"bbflow/internal/history"
 
@@ -209,5 +211,30 @@ func TestBuiltinToolPathIsTheProgram(t *testing.T) {
 		if tool.IsPlugin() && tool.Type == "codex" && tool.Command != other+" --no-alt-screen" {
 			t.Fatalf("the command did not take the path: %q", tool.Command)
 		}
+	}
+}
+
+// runCLI keeps only the first limit bytes of the output, also when io.Copy writes it.
+func TestRunCLIKeepsItsOutputLimit(t *testing.T) {
+	output, err := runCLI(context.Background(), posixShell, "head -c 50000 /dev/zero | tr '\\0' 'a'", "", nil, 5*time.Second, 100)
+	if err != nil || len(output) != 100 {
+		t.Fatalf("got %d bytes, %v", len(output), err)
+	}
+}
+
+// InstalledTools finds many plugins with long IDs, and it does not take a program that
+// starts with - as an option of command -v.
+func TestInstalledToolsFindsManyPluginsAndNoOptions(t *testing.T) {
+	program := filepath.Join(t.TempDir(), "agent")
+	if err := os.WriteFile(program, []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	programs := map[string]string{"acme/v": "-v"}
+	for i := range 60 {
+		programs[fmt.Sprintf("ns%02d-%s/%s", i, strings.Repeat("n", 27), strings.Repeat("p", 60))] = program
+	}
+	installed, err := InstalledTools(context.Background(), programs)
+	if err != nil || len(installed) != 60 || installed["acme/v"] {
+		t.Fatalf("installed %d of 60, -v %v, %v", len(installed), installed["acme/v"], err)
 	}
 }

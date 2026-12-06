@@ -96,10 +96,14 @@ test('Antigravity needs an effort for a model with efforts, and no effort for ot
   assert.equal(effortChoices(agyPlugin, agy, 'typed-model-high', '', true).show, false);
 });
 
-test('Claude Code has the CLI default first, and plugins without efforts hide effort choices', () => {
+test('Claude Code has the CLI default first, and plugins without efforts show only a saved effort', () => {
   assert.deepEqual(effortChoices(claudePlugin, null, 'opus', 'high', false).choices.map(choice => choice.value), ['', 'low', 'medium', 'high', 'xhigh', 'max']);
   assert.equal(effortChoices(dynamicExternal, null, 'm1', '', false).show, false);
   assert.equal(effortChoices(applePlugin, null, '', '', false).show, false);
+  // A saved effort that the plugin no longer has stays a choice after the CLI default.
+  const saved = effortChoices(dynamicExternal, null, 'm1', 'high', false);
+  assert.ok(saved.show);
+  assert.deepEqual(saved.choices.map(choice => choice.value), ['', 'high']);
 });
 
 test('a model without the efforts key has no efforts, for both effort styles', () => {
@@ -203,6 +207,20 @@ test('ModelPicker hides controls per capability and refreshes open pickers on pl
   assert.equal(effortField.hidden, true);
   assert.equal(permField.hidden, false);
   assert.equal(calls.length, 0);
+
+  // Saved choices that the plugin no longer has stay in the options, and their controls
+  // show, so that the user can see them and choose CLI default.
+  picker.set('acme/minimal', 'm1', 'high', 'read-only');
+  assert.deepEqual(picker.options, { model: 'm1', effort: 'high', permission: 'read-only' });
+  assert.equal(fields.hidden, false);
+  assert.equal(modelField.hidden, false);
+  assert.equal(effortField.hidden, false);
+  assert.equal(permField.hidden, false);
+  assert.deepEqual(nodes['p-effort'].children.map(choice => choice.value), ['', 'high']);
+  assert.equal(calls.length, 0);
+  nodes['p-permission'].value = '';
+  nodes['p-permission'].onchange();
+  assert.equal(permField.hidden, true);
 
   // Dynamic external plugin with an in-flight tool-models request when pluginsRevision advances:
   picker.set('acme/dyn', '', '', '');

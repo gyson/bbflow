@@ -11,12 +11,12 @@ import (
 )
 
 // CLIRunner runs the commands of plugins with runCLI and runUntil: in an empty temporary
-// folder, with the server shell, a time limit, an output limit, and a stop of the whole
-// process group. bbflow plugin validate --test-commands uses it too.
+// folder, with /bin/sh, a time limit, an output limit, and a stop of the whole process
+// group. bbflow plugin validate --test-commands uses it too.
 type CLIRunner struct{}
 
 func (CLIRunner) Exec(ctx context.Context, command string, extraEnv []string, timeout time.Duration, limit int) (string, error) {
-	return runCLI(ctx, command, "", extraEnv, timeout, limit)
+	return runCLI(ctx, posixShell, command, "", extraEnv, timeout, limit)
 }
 
 func (CLIRunner) ExecUntil(ctx context.Context, command, input string, done func([]byte) bool, extraEnv []string, timeout time.Duration, limit int) (string, error) {

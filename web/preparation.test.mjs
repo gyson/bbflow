@@ -35,8 +35,9 @@ function fixture(t) {
   const nodes = {};
   const reads = [], parents = [], inspections = [], checks = [], saves = [], previews = [], prepared = [];
   // The replies about the workspace wait when the test sets checks. tools are the tools
-  // of Settings.
-  const hold = { checks: false, tools: [], plugins: defaultPlugins, preview: req => ({ command: req.base || '' }) };
+  // of Settings. saved holds the fields of the tool that a reply to a save adds, as the
+  // server does.
+  const hold = { checks: false, tools: [], plugins: defaultPlugins, preview: req => ({ command: req.base || '' }), saved: {} };
   class Socket {
     readyState = 1;
     bufferedAmount = 0;
@@ -52,7 +53,7 @@ function fixture(t) {
       if (request.operation === 'session-config' && request.preparation) {
         saves.push(request.name);
         prepared.push(request.preparation);
-        this.reply(id, { id: request.session, title: request.name, workspace: '/w', projectId: 'repo', preparation: { ...request.preparation, revision: request.preparation.revision + 1 } });
+        this.reply(id, { id: request.session, title: request.name, workspace: '/w', projectId: 'repo', preparation: { ...hold.saved, ...request.preparation, revision: request.preparation.revision + 1 } });
       } else if (request.operation === 'session-config') {
         parents.push({ reply: () => this.reply(id, { id: request.session, workspace: '/parent', run: { id: 'run', status: 'running' } }), fail: () => this.fail(id, 'no parent') });
       }
@@ -79,7 +80,7 @@ function fixture(t) {
   nodes.preparation.hidden = true;
   return { editor, reads, parents, inspections, checks, saves, previews, prepared, hold, name: nodes['launch-name'], error: nodes['launch-error'], command: nodes['launch-command'],
     placeTitle: nodes['launch-place-title'], parentPath: nodes['launch-parent-path'], placeLabel: nodes['launch-place-parent-label'],
-    placeHelp: nodes['launch-place-help'], worktreeOption: nodes['launch-worktree-option'], form: nodes['launch-form'] };
+    placeHelp: nodes['launch-place-help'], worktreeOption: nodes['launch-worktree-option'], form: nodes['launch-form'], nodes };
 }
 
 test('an open of a draft shows the draft', async t => {
@@ -275,7 +276,7 @@ test('the start follows the first message choice of the tool, also for a tool th
 });
 
 test('a draft with a missing plugin cannot start, and the preview keeps the reason of a failed start', async t => {
-  const { editor, reads, hold, error, previews, prepared, name } = fixture(t);
+  const { editor, reads, hold, error, previews, prepared, name, nodes } = fixture(t);
   hold.plugins = [
     ...defaultPlugins,
     { id: 'acme/guard', name: 'Acme Guard', origin: 'external', program: 'guard', hasSession: true },
@@ -323,11 +324,30 @@ test('a draft with a missing plugin cannot start, and the preview keeps the reas
   await settle();
   assert.equal(error.hidden, true);
   assert.equal(editor.canStart, true);
-  // The plugin has no permission modes now. The preview and the save both leave out the
-  // saved mode, so the start runs the command of the preview.
-  assert.equal(previews.at(-1).permission, '');
+  // The plugin has no permission modes now. The preview and a save of another field keep
+  // the saved mode. The Permissions menu shows it, so that the user can see it.
+  hold.saved = { toolType: 'acme/guard', toolName: 'Acme Guard', command: 'guard' };
+  const permission = nodes['launch-permission'];
+  assert.equal(previews.at(-1).permission, 'read-only');
+  assert.equal(nodes['launch-models'].hidden, false);
+  assert.deepEqual(permission.children.map(choice => choice.value), ['', 'read-only']);
+  assert.equal(permission.value, 'read-only');
   name.value = 'Guard draft again';
   name.oninput();
+  await editor.flush();
+  assert.equal(prepared.at(-1).permission, 'read-only');
+  // The server rejects the mode, so Start is off. CLI default clears the mode, and the
+  // menu hides.
+  hold.preview = request => request.permission ? { command: 'guard', error: 'Acme Guard has no permission modes.' } : { command: 'guard' };
+  name.oninput();
+  await settle();
+  assert.equal(editor.canStart, false);
+  assert.equal(error.textContent, 'Acme Guard has no permission modes.');
+  permission.value = '';
+  permission.onchange();
+  await settle();
+  assert.equal(editor.canStart, true);
+  assert.equal(nodes['launch-models'].hidden, true);
   await editor.flush();
   assert.equal(prepared.at(-1).permission, '');
 

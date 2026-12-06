@@ -8,7 +8,6 @@ import (
 )
 
 func TestPluginValidateOffline(t *testing.T) {
-	t.Setenv("SHELL", "/bin/sh")
 	dir := t.TempDir()
 	valid := filepath.Join(dir, "valid.json")
 	content := `{
@@ -63,7 +62,6 @@ func TestPluginValidateOffline(t *testing.T) {
 
 // A manifest can name the output format of its command, as the built-in manifests do.
 func TestPluginValidateReadsAnOutputFormat(t *testing.T) {
-	t.Setenv("SHELL", "/bin/sh")
 	dir := t.TempDir()
 	cli := filepath.Join(dir, "agy")
 	if err := os.WriteFile(cli, []byte("#!/bin/sh\nprintf 'gemini-4-neon-high\\tGemini 4 Neon (High)\\n'\n"), 0o700); err != nil {
@@ -193,6 +191,11 @@ func TestPluginLifecycleAgainstLiveServer(t *testing.T) {
 	}
 	if got := cli("title-tool", "list"); !strings.Contains(got, "acme/titler") {
 		t.Fatalf("title-tool list missing acme/titler:\n%s", got)
+	}
+	// A model that the server rejects starts no test, so no test banner shows.
+	if output, err := testCommand("title-tool", "set", "codex", "--model", "bad model").CombinedOutput(); err == nil ||
+		strings.Contains(string(output), "Testing") || !strings.Contains(string(output), "model name") {
+		t.Fatalf("title-tool set with a bad model: %s %v", output, err)
 	}
 	if got := cli("title-tool", "set", "acme/titler"); !strings.Contains(got, "CLI External Title") {
 		t.Fatalf("title-tool set acme/titler:\n%s", got)

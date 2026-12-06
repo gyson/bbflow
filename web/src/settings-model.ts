@@ -460,7 +460,7 @@ export function failedTitleChange(tool: string, before: TitleChoice, after: Titl
   let detail = '';
   if (changed) detail = 'Another change of the title tool saved during the test.';
   else if (tool === 'custom') detail = 'Fix the command, then click Save and test again.';
-  else if (tool !== 'none') detail = 'Fix the problem, then select the tool again.';
+  else if (tool !== 'none') detail = 'Fix the problem, then click Save and test again.';
   return { customOpen: tool === 'custom' && saved.titleTool !== 'custom', detail };
 }
 
