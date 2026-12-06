@@ -69,7 +69,6 @@
         <span id="terminal-announce" class="sr-only" role="status"></span>
         <div class="terminal-footer"><span id="terminal-hint" hidden></span><button id="reconnect" hidden data-tip="Connect this view to the live terminal again.">Reconnect</button><button id="terminal-latest" hidden>Back to live terminal</button></div>
       </div>
-      <div id="session-divider" role="separator" tabindex="0" aria-label="Terminal size" aria-orientation="horizontal" aria-controls="terminal-pane" aria-valuemin="0" aria-valuemax="100" aria-valuenow="65" title="Drag to resize. Use Up and Down arrow keys when focused." hidden><span aria-hidden="true"></span></div>
       <section id="preparation" aria-label="Session options" hidden>
         <form id="launch-form">
           <fieldset id="launch-tool-group" class="launch-box launch-tool-group">
@@ -101,9 +100,9 @@
       </section>
       <section id="composer" aria-label="Message editor">
         <button type="button" id="composer-close" class="text-button" aria-label="Close message editor">✕</button>
-        <textarea id="composer-text" rows="4" placeholder="Write a message…" spellcheck="true" aria-label="Message" aria-describedby="composer-help" disabled></textarea>
-        <p id="composer-help" class="sr-only">Enter adds a line. Command+Enter or Ctrl+Enter sends the message.</p>
         <div id="composer-files" aria-label="Attached files"></div>
+        <textarea id="composer-text" rows="1" placeholder="Write a message…" spellcheck="true" aria-label="Message" aria-describedby="composer-help" disabled></textarea>
+        <p id="composer-help" class="sr-only">Enter adds a line. Command+Enter or Ctrl+Enter sends the message.</p>
         <div class="composer-actions"><span id="composer-menu-box" class="action-menu-box"><span id="composer-menu-status" class="sr-only" role="status"></span><button id="composer-menu-open" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="composer-menu" aria-label="Add to message" title="Attach files, or insert a prompt at the cursor">＋</button>
           <div id="composer-menu" class="action-menu" role="menu" aria-label="Add to message" hidden><div id="composer-menu-actions"><button id="composer-attach" type="button" role="menuitem" disabled title="You can also paste or drop files in the message editor.">Attach files…</button><button id="handoff-open" type="button" role="menuitem" hidden title="Show the prompt that points an agent to the earlier terminals of this session.">Handoff prompt…</button><div role="separator"></div></div><p class="menu-label" id="composer-prompts-label">Saved prompts</p><div id="composer-prompts" role="group" aria-labelledby="composer-prompts-label"></div><p id="composer-prompts-note" class="menu-note" hidden></p><div role="separator"></div><button id="composer-prompts-manage" type="button" role="menuitem">Manage prompts…</button><div id="composer-flyout" class="action-menu" role="menu" aria-label="Prompts of the group" hidden></div></div></span><input id="composer-picker" type="file" multiple hidden><span id="composer-status" role="status"></span><button id="composer-review" hidden>I checked the terminal · edit draft</button><button id="composer-submit" class="primary" disabled title="Paste the message into the terminal prompt and press Enter (⌘Enter or Ctrl+Enter)"><span id="composer-submit-label">Send</span><span class="send-keys"> ⌘↵</span></button></div>
       </section>

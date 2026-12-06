@@ -49,10 +49,11 @@ function fixture(t, pages) {
   const view = new xterm.Terminal({ cols: 40, rows: 5, scrollback: 20, allowProposedApi: true });
   t.after(() => view.dispose());
   let changes = 0;
-  // moves counts the moves of the user. A test can set hooks.moved.
-  const hooks = { moves: 0, moved() {} };
+  // moves counts the moves of the user. A test can set hooks.moved. scrolled has the
+  // rows that the view moved to.
+  const hooks = { moves: 0, moved() {}, scrolled: [] };
   const nav = new MessageNav({ server: () => server, color: () => '#8bbcff', reveal() {}, list() {}, changed() {}, sent() { changes++; },
-    moved() { hooks.moves++; hooks.moved(); } });
+    moved() { hooks.moves++; hooks.moved(); }, scrolled(row) { hooks.scrolled.push(row); } });
   nav.attach(view);
   return { nav, view, nodes, requests, hooks, changes: () => changes };
 }
@@ -316,6 +317,18 @@ test('a jump, a step, and Latest output report a move of the user', async t => {
   view.scrollToBottom();
   assert.equal(await nav.seek(1), 'found');
   assert.equal(hooks.moves, moves);
+});
+
+test('a jump reports the row of its message, and Latest output reports no row', async t => {
+  const { nav, view, nodes, hooks } = fixture(t, () => ({ messages: [sent(2, 'second question'), sent(1, 'first question')], more: false }));
+  await write(view, lines(3) + '> first question\r\n' + lines(8) + '> second question\r\n' + lines(12));
+  nav.select('one');
+  await settle();
+  assert.equal(nav.go(1), true);
+  assert.equal(hooks.scrolled.length, 1);
+  assert.equal(text(view, hooks.scrolled[0]), '> first question');
+  nodes['message-latest'].onclick();
+  assert.deepEqual(hooks.scrolled.slice(1), [undefined]);
 });
 
 test('a jump in the shown terminal stops a pending jump to another terminal', async t => {

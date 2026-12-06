@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { clipTop, followCursor, showCursor } from './dist/terminal-clip.js';
+import { clipTop, followCursor, showCursor, showRow } from './dist/terminal-clip.js';
 
 // A terminal of 30 rows with cells of 20 pixels, in a container of 200 pixels.
 const view = { contentHeight: 600, height: 200 };
@@ -33,7 +33,7 @@ function clipped(cursorY) {
     getBoundingClientRect() { return { top: 100 }; },
     querySelector: () => ({ clientHeight: 600, getBoundingClientRect: () => ({ top: 100 - container.scrollTop }) }),
   };
-  return { container, view: { rows: 30, buffer: { active: { cursorY } } } };
+  return { container, view: { rows: 30, buffer: { active: { cursorY, viewportY: 100 } } } };
 }
 
 test('a frame and a cursor movement show the cursor row again', () => {
@@ -71,4 +71,44 @@ test('a drag back to the shown cursor row follows the cursor again', () => {
   view.buffer.active.cursorY = 12;
   followCursor(container, view);
   assert.equal(container.scrollTop, 60);
+});
+
+test('a jump shows its row first, or the last rows when the row is in them', () => {
+  const { container, view } = clipped(29);
+  showRow(container, view, 100);
+  assert.equal(container.scrollTop, 0);
+  showRow(container, view, 107);
+  assert.equal(container.scrollTop, 140);
+  showRow(container, view, 125);
+  assert.equal(container.scrollTop, 400);
+});
+
+test('a frame keeps the part that a jump shows, and typed input shows the cursor row again', () => {
+  const { container, view } = clipped(29);
+  showCursor(container, view);
+  assert.equal(container.scrollTop, 400);
+  showRow(container, view, 105);
+  followCursor(container, view);
+  assert.equal(container.scrollTop, 100);
+  showCursor(container, view);
+  assert.equal(container.scrollTop, 400);
+});
+
+test('a jump does not scroll a container that shows all rows', () => {
+  const { container, view } = clipped(29);
+  container.scrollHeight = 200;
+  showRow(container, view, 110);
+  assert.equal(container.scrollTop, 0);
+});
+
+test('a higher container that moved the shown part to its end follows the cursor', () => {
+  const { container, view } = clipped(29);
+  showCursor(container, view);
+  assert.equal(container.scrollTop, 400);
+  // The container gets higher, and the browser moves the position to its new end.
+  container.clientHeight = 300;
+  container.scrollTop = 300;
+  view.buffer.active.cursorY = 12;
+  followCursor(container, view);
+  assert.equal(container.scrollTop, 0);
 });

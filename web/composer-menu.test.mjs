@@ -55,7 +55,7 @@ async function fixture(t, replies, room = false) {
   }
   t.after(closeSockets);
   const globals = { WebSocket: Socket, location: { host: 'localhost:1234' }, HTMLElement: Node, HTMLButtonElement: Node,
-    Element: Node,
+    Element: Node, ResizeObserver: class { observe() {} },
     document: { getElementById: id => nodes[id], createElement: () => new Node(), addEventListener() {}, activeElement: null, documentElement: { clientWidth: room ? 1200 : 500 } } };
   for (const [name, value] of Object.entries(globals)) {
     const original = Object.getOwnPropertyDescriptor(globalThis, name);

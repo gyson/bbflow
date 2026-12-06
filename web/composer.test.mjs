@@ -79,7 +79,7 @@ async function fixture(t, writeInput, host = {}) {
     drop() { this.readyState = 3; this.onclose(); }
   }
   const globals = { WebSocket: Socket, location: { host: 'localhost:1234' }, HTMLElement: Node, HTMLButtonElement: Node,
-    HTMLTextAreaElement: Node, HTMLInputElement: Node, window: { addEventListener() {} },
+    HTMLTextAreaElement: Node, HTMLInputElement: Node, ResizeObserver: class { observe() {} }, window: { addEventListener() {} },
     document: { getElementById: id => nodes[id], activeElement: null, createElement: tag => Object.assign(new Node(), { tag }) } };
   for (const [name, value] of Object.entries(globals)) {
     const original = Object.getOwnPropertyDescriptor(globalThis, name);

@@ -63,6 +63,8 @@ export class MessageNav {
     color(): string;
     // Show the session terminal when the workspace pane takes its place.
     reveal(): void;
+    // The view moved to a row of the buffer, or to the latest output without a row.
+    scrolled(row?: number): void;
     // Open the list of the sent messages.
     list(): void;
     // The user moved the view to a message or to the latest output: a jump, a step, or
@@ -204,6 +206,7 @@ export class MessageNav {
     this.finish('cancelled');
     this.host.reveal();
     this.view?.scrollToBottom();
+    this.host.scrolled();
     this.focus();
   }
 
@@ -382,6 +385,7 @@ export class MessageNav {
     if (!view || !mark || row === undefined) return;
     this.host.reveal();
     view.scrollToLine(row);
+    this.host.scrolled(row);
     this.pinned = { revision: mark.message.revision, top: view.buffer.active.viewportY };
     // Show the row for a moment, because a row near the end is not at the top.
     const buffer = view.buffer.active;
