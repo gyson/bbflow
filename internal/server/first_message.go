@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"bbflow/internal/history"
-	"bbflow/internal/models"
+	"bbflow/internal/plugin"
 	"bbflow/internal/protocol"
 	agent "bbflow/internal/runtime"
 )
@@ -39,17 +39,13 @@ type firstMessage struct {
 // tool type with a prompt argument takes a first message, and only when Settings does
 // not keep the message of its tool in the message editor. A draft keeps a tool that Settings removed. Such a
 // tool has the default of its type.
-func (s *Server) firstMessage(session history.Session, revision int64) (*firstMessage, error) {
+func (s *Server) firstMessage(session history.Session, plug plugin.Plugin, settings history.Settings, revision int64) (*firstMessage, error) {
 	p := session.Preparation
-	if p == nil || !models.Typed(p.ToolType) {
+	if p == nil || plug == nil || plug.Manifest().FirstMessage == nil {
 		return nil, errors.New("this tool takes no first message at its start; start the session, then send the message")
 	}
-	settings, err := s.store.Settings()
-	if err != nil {
-		return nil, err
-	}
 	for _, tool := range settings.Tools {
-		if tool.ID == p.ToolID && tool.FirstMessage != models.FirstArgument {
+		if tool.ID == p.ToolID && tool.FirstMessage != plugin.FirstArgument {
 			return nil, errors.New("Settings keeps the first message of this tool in the message editor; start the session, then send the message")
 		}
 	}
@@ -103,13 +99,17 @@ func (s *Server) firstMessage(session history.Session, revision int64) (*firstMe
 // them. A view can unlock the pending draft and save its own draft while the command
 // goes to the PTY, or it can save a draft after the clear. That newest draft then stays,
 // and the server saves nothing over it.
-func (s *Server) sendAtStart(run *agent.Launch, kind, command string, first *firstMessage) error {
+func (s *Server) sendAtStart(run *agent.Launch, plug plugin.Plugin, command string, first *firstMessage) error {
+	if plug == nil {
+		return errors.New("plugin is not installed")
+	}
 	if err := s.writeFirstMessage(first); err != nil {
 		return fmt.Errorf("write the first message: %w", err)
 	}
-	withMessage, _ := models.WithMessage(kind, run.Command, first.file)
+	m := plug.Manifest()
+	withMessage, _ := plugin.WithMessage(m, run.Command, first.file)
 	if history.ValidateCommand(withMessage) != nil {
-		withMessage, _ = models.WithMessage(kind, command, first.file)
+		withMessage, _ = plugin.WithMessage(m, command, first.file)
 	}
 	run.Command = withMessage
 	sid := first.session

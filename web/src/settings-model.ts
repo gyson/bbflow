@@ -558,8 +558,8 @@ export function sameTools(a: Tool[], b: Tool[]): boolean {
   return a.length === b.length && a.every((tool, index) => {
     const other = b[index]!;
     return tool.id === other.id && tool.name === other.name && tool.command === other.command &&
-      tool.type === other.type && tool.model === other.model && tool.effort === other.effort && tool.permission === other.permission &&
-      tool.builtin === other.builtin && tool.enabled === other.enabled && tool.path === other.path && tool.firstMessage === other.firstMessage;
+      tool.type === other.type && tool.origin === other.origin && tool.model === other.model && tool.effort === other.effort && tool.permission === other.permission &&
+      tool.enabled === other.enabled && tool.path === other.path && tool.firstMessage === other.firstMessage;
   });
 }
 

@@ -1,8 +1,9 @@
 import { element } from './dom.js';
 import { PromptSettings } from './prompt-settings.js';
 import { fillToolMenu, sortedBuiltins } from './tool-menu.js';
-import { builtinCommand, forgetModelLists, launchCommand, modelSummary, ModelPicker, typed } from './model-choice.js';
-import { call, ConnectionError, errorMessage } from './protocol.js';
+import { forgetModelLists, modelSummary, ModelPicker } from './model-choice.js';
+import { getPlugin, hasFirstMessage, hasModels, hasPermissions, loadPlugins, pathUsesDescription, PreviewRequester } from './plugins.js';
+import { call, ConnectionError, errorMessage, isPluginTool } from './protocol.js';
 import type { ServerInfo, Settings, TitleTool, Tool } from './protocol.js';
 import { defaultLabels, duplicateName, duplicateNameError, failedTitleChange, FieldEdit, parsePort, portStatus, portText, remoteStatus, remoteValue, fallbackTool, sameTools, SettingsSaves, statusText, titleControls, toolEdit, toolRemoval, toolSwitch } from './settings-model.js';
 import type { Defaults, RemoteKey, RemoteValues, SettingsChange } from './settings-model.js';
@@ -73,6 +74,8 @@ export class SettingsView {
   private readonly toolCancel = element('tool-cancel', HTMLButtonElement);
   private readonly editorError = element('tool-editor-error', HTMLElement);
   private readonly toolModels: ModelPicker;
+  private readonly toolPreviewReq: PreviewRequester;
+  private readonly titlePreviewReq: PreviewRequester;
   // adding reports that the editor holds a new custom tool.
   private adding = false;
   private readonly toolError = element('tool-error', HTMLElement);
@@ -154,8 +157,12 @@ export class SettingsView {
   constructor(private readonly server: () => ServerInfo | null, private readonly updateAppearance: () => void,
     private readonly report: (title: string, detail: string) => void, private readonly onSaved: (settings: Settings) => void,
     private readonly send: typeof call = call) {
-    this.toolModels = new ModelPicker('tool', { server: () => this.server(), changed: () => this.editorChanged(), send: this.send, launch: true });
-    this.toolName.oninput = this.toolCommand.oninput = this.toolPath.oninput = this.toolFirst.onchange = () => this.editorChanged();
+    this.toolPreviewReq = new PreviewRequester(this.send);
+    this.titlePreviewReq = new PreviewRequester(this.send);
+    this.toolModels = new ModelPicker('tool', { server: () => this.server(), changed: () => this.editorChanged(false), send: this.send, launch: true });
+    this.toolName.oninput = this.toolCommand.oninput = () => this.editorChanged(false);
+    this.toolPath.oninput = () => this.editorChanged(true);
+    this.toolFirst.onchange = () => this.editorChanged(false);
     this.toolAdd.onclick = () => this.openEditor(null);
     this.toolCancel.onclick = this.toolClose.onclick = () => this.closeEditor();
     this.editor.onsubmit = event => { event.preventDefault(); this.saveTool(); };
@@ -257,6 +264,7 @@ export class SettingsView {
   async open(): Promise<void> {
     const server = this.server();
     if (!server) return;
+    await loadPlugins(server, this.send);
     if (!this.titleTools.length) {
       ({ tools: this.titleTools, sample: this.titleSample } = await this.send(server, { operation: 'title-tools' }));
       this.titleTool.replaceChildren(new Option('None', 'none'), ...this.titleTools.map(tool => new Option(tool.name, tool.id)), new Option('Custom', 'custom'));
@@ -270,6 +278,25 @@ export class SettingsView {
       }
     }
     this.panel.hidden = false;
+    void this.checkInstalled(server);
+  }
+
+  // refreshPlugins reloads Settings and installed-CLI chips when another view or the CLI
+  // adds, updates, or removes an external plugin while Settings is open.
+  async refreshPlugins(): Promise<void> {
+    const server = this.server();
+    if (!server || this.panel.hidden) return;
+    if (!this.pending() && !this.editorOpen() && !this.prompts.editorOpen()) {
+      try {
+        const settings = await this.send(server, { operation: 'settings-get' });
+        if (!this.pending() && !this.editorOpen() && !this.prompts.editorOpen()) {
+          this.saves.update(settings);
+          this.render();
+        }
+      } catch { /* Ignore transient read failures. */ }
+    } else if (this.editing && isPluginTool(this.editing)) {
+      this.editorChanged(false);
+    }
     void this.checkInstalled(server);
   }
 
@@ -291,10 +318,10 @@ export class SettingsView {
       this.installed = null;
     }
     this.renderTools();
-    // A title tool of an agent CLI tells when its CLI is missing.
+    // A title tool tells when its CLI is missing.
     for (const option of Array.from(this.titleTool.options ?? [])) {
       const tool = this.titleTools.find(candidate => candidate.id === option.value);
-      if (tool?.type) option.text = this.installed && !this.installed[tool.type] ? `${tool.name} (not found)` : tool.name;
+      if (tool) option.text = this.installed && !this.installed[tool.id] ? `${tool.name} (not found)` : tool.name;
     }
   }
 
@@ -470,8 +497,10 @@ export class SettingsView {
     const locked = this.toolBusy || this.editorOpen();
     const focused = document.activeElement;
     const focusedRowButton = focused instanceof HTMLButtonElement && (this.tools.contains(focused) || this.builtinTools.contains(focused)) ? focused : null;
-    const own = tools.filter(tool => !tool.builtin);
+    const own = tools.filter(tool => !isPluginTool(tool));
     const toolRow = (tool: Tool) => {
+      const pluginTool = isPluginTool(tool);
+      const plugin = pluginTool ? getPlugin(tool.type) : undefined;
       const row = document.createElement('tr');
       row.dataset.toolId = tool.id;
       row.className = [tool.id === this.editing?.id ? 'editing' : '', tool.enabled ? '' : 'off'].filter(Boolean).join(' ');
@@ -499,15 +528,22 @@ export class SettingsView {
         span.textContent = text;
         name.append(span);
       };
+      if (tool.origin === 'external') {
+        chip('PLUGIN', 'tool-chip plugin');
+        const idHint = document.createElement('div');
+        idHint.className = 'tool-plugin-id';
+        idHint.textContent = tool.type;
+        name.append(idHint);
+      }
       if (tool.id === this.renderedDefault) chip('DEFAULT');
-      if (tool.builtin && tool.id && this.installed && !this.installed[tool.type]) chip('NOT FOUND', 'tool-chip missing');
+      if (pluginTool && tool.id && this.installed && !this.installed[tool.type]) chip('NOT FOUND', 'tool-chip missing');
       if (tool.id) {
         const command = document.createElement('code');
         command.textContent = tool.command;
         cell('tool-command-cell').append(command);
       } else cell('tool-command-cell muted-cell', '—');
-      // Only a built-in tool has a default model. Shell has none.
-      if (tool.builtin) cell(typed(tool.type) ? 'tool-default' : 'tool-default muted-cell', typed(tool.type) ? modelSummary(tool.type, tool.model, tool.effort) : '—');
+      // Only a plugin tool that declares models has a default model. Shell and minimal plugins have none.
+      if (pluginTool) cell(hasModels(plugin) ? 'tool-default' : 'tool-default muted-cell', hasModels(plugin) ? modelSummary(plugin, tool.model, tool.effort) : '—');
       const actions = cell('tool-actions');
       if (!tool.id) return row;
       const action = (label: string, text: string, click: () => void, disabled = false) => {
@@ -521,8 +557,8 @@ export class SettingsView {
         actions.append(button);
       };
       action('Edit', 'Edit', () => this.openEditor(tool));
-      // The built-in tools keep their order and cannot be removed.
-      if (!tool.builtin) {
+      // Built-in and external plugin tools keep their order and cannot be removed in Settings.
+      if (!pluginTool) {
         const index = own.indexOf(tool);
         action('Move up', '↑', () => this.moveTool(tool.id, -1), index === 0);
         action('Move down', '↓', () => this.moveTool(tool.id, 1), index === own.length - 1);
@@ -531,9 +567,9 @@ export class SettingsView {
       return row;
     };
     // Shell is a built-in tool without a command. Its row has only its switch.
-    const shell: Tool = { id: '', name: 'Shell', command: '', type: 'shell', model: '', effort: '', permission: '', builtin: true, enabled: !this.saved?.shellOff, path: '', firstMessage: 'manual' };
-    // The built-in tools are sorted by name, as in the tool menus.
-    this.builtinTools.replaceChildren(...sortedBuiltins([shell, ...tools.filter(tool => tool.builtin)]).map(toolRow));
+    const shell: Tool = { id: '', name: 'Shell', command: '', type: 'shell', origin: 'builtin', model: '', effort: '', permission: '', enabled: !this.saved?.shellOff, path: '', firstMessage: 'manual' };
+    // Built-in and external plugin tools are sorted by name, as in the tool menus.
+    this.builtinTools.replaceChildren(...sortedBuiltins([shell, ...tools.filter(tool => isPluginTool(tool))]).map(toolRow));
     const rows = own.map(toolRow);
     if (!rows.length) {
       const row = document.createElement('tr');
@@ -595,57 +631,76 @@ export class SettingsView {
     this.toolName.value = original?.name ?? '';
     this.toolCommand.value = original?.command ?? '';
     const type = this.editorType();
-    const builtin = !!original?.builtin;
-    this.toolPathField.hidden = !builtin;
-    this.toolIdentity.hidden = this.toolCommandField.hidden = builtin;
-    this.toolBuiltinNote.hidden = !builtin;
-    this.toolBuiltinNote.textContent = 'bbflow keeps the name and the command of this built-in tool. For other options, add a custom tool.';
+    const pluginTool = !!original && isPluginTool(original);
+    const plugin = pluginTool ? getPlugin(type) : undefined;
+    this.toolPathField.hidden = !pluginTool;
+    this.toolIdentity.hidden = this.toolCommandField.hidden = pluginTool;
+    this.toolBuiltinNote.hidden = !pluginTool;
+    this.toolBuiltinNote.textContent = original?.origin === 'external'
+      ? 'bbflow keeps the name and the command of this plugin tool. Update its manifest or add a custom tool for other options.'
+      : 'bbflow keeps the name and the command of this built-in tool. For other options, add a custom tool.';
     this.toolPath.value = original?.path ?? '';
-    this.toolPath.placeholder = type;
-    const uses = type === 'claude'
-      ? 'sessions, the check for the CLI, automatic titles, and the usage check'
-      : type === 'agy'
-        ? 'sessions, the model list, the check for the CLI, and the usage check'
-        : 'sessions, the model list, the check for the CLI, automatic titles, and the usage check';
-    this.toolPathHelp.textContent = `Leave it empty to run ${type} from the PATH of the server. bbflow runs this program for ${uses}.`;
+    this.toolPath.placeholder = plugin?.program ?? type;
+    this.toolPathHelp.textContent = plugin ? pathUsesDescription(plugin) : '';
     this.toolModels.set(type, original?.model ?? '', original?.effort ?? '', original?.permission ?? '');
-    this.toolFirstField.hidden = !typed(type);
+    this.toolFirstField.hidden = !hasFirstMessage(plugin);
     this.toolFirst.value = original?.firstMessage ?? 'manual';
     this.editorError.hidden = true;
+    this.toolPreview.textContent = original?.command || '(no startup command)';
     if (!this.editorDialog.open) this.editorDialog.showModal();
     this.renderTools();
-    this.editorChanged();
-    // A built-in tool shows no name field, so its first field is the CLI path.
-    (original?.builtin ? this.toolPath : this.toolName).focus({ preventScroll: true });
+    this.editorChanged(false);
+    // A plugin tool shows no name field, so its first field is the CLI path.
+    (pluginTool ? this.toolPath : this.toolName).focus({ preventScroll: true });
   }
 
-  // editorType is the type of the tool in the editor. A built-in tool has the type of its
-  // agent. A tool that the user adds is a Custom tool.
+  // editorType is the plugin ID of the tool in the editor, or 'custom' for a user tool.
   private editorType(): string {
-    return this.editing?.builtin ? this.editing.type : 'custom';
+    return this.editing && isPluginTool(this.editing) ? this.editing.type : 'custom';
   }
 
   // editorFirst tells what a session start does with the first message, for the tool in
-  // the editor. A Custom tool has no known prompt argument, so its message stays in the
-  // message editor.
+  // the editor. Only plugins declaring firstMessage accept argument delivery.
   private editorFirst(): Tool['firstMessage'] {
-    return typed(this.editorType()) && this.toolFirst.value === 'argument' ? 'argument' : 'manual';
+    return hasFirstMessage(getPlugin(this.editorType())) && this.toolFirst.value === 'argument' ? 'argument' : 'manual';
   }
 
-  // editorChanged shows the command that new sessions submit, and the status.
-  private editorChanged(): void {
+  // editorChanged shows the command that new sessions submit, and the status. Plugin
+  // tools ask the server's tool-preview RPC so Go builds every command.
+  private editorChanged(debounce = false): void {
     const type = this.editorType();
-    const agent = typed(type);
-    const model = agent ? this.toolModels.model : '', effort = agent ? this.toolModels.effort : '';
-    const permission = agent ? this.toolModels.permission : '';
-    const command = this.editing?.builtin ? builtinCommand(type, this.toolPath.value.trim()) : this.toolCommand.value;
-    this.toolPreview.textContent = launchCommand(type, command, model, effort, permission) || '(no startup command)';
+    const pluginTool = !!this.editing && isPluginTool(this.editing);
     this.toolCommandHelp.textContent = 'bbflow submits this command unchanged. Put all options of the tool in it.';
+    if (!pluginTool) {
+      this.toolPreviewReq.cancel();
+      this.toolPreview.textContent = this.toolCommand.value || '(no startup command)';
+      this.showStatus();
+      return;
+    }
+    const plugin = getPlugin(type);
+    const model = hasModels(plugin) ? this.toolModels.model : '';
+    const effort = hasModels(plugin) ? this.toolModels.effort : '';
+    const permission = hasPermissions(plugin) ? this.toolModels.permission : '';
+    this.toolPreviewReq.request(
+      this.server(),
+      { toolType: type, path: this.toolPath.value.trim(), model, effort, permission },
+      preview => {
+        if (preview.command) this.toolPreview.textContent = preview.command;
+        if (preview.error) {
+          this.editorError.textContent = preview.error;
+          this.editorError.hidden = false;
+        } else if (!this.toolBusy) {
+          this.editorError.hidden = true;
+        }
+      },
+      debounce ? 150 : 0,
+    );
     this.showStatus();
   }
 
   // discardEditor hides the editor and forgets its entry.
   private discardEditor(): void {
+    this.toolPreviewReq.cancel();
     this.editing = null;
     this.adding = false;
     this.newToolId = '';
@@ -665,9 +720,10 @@ export class SettingsView {
   private saveTool(): void {
     if (!this.saved || this.toolBusy || !this.editorOpen()) return;
     const original = this.editing;
-    // The server keeps the name and builds the command of a built-in tool.
-    const name = original?.builtin ? original.name : this.toolName.value.trim();
-    const command = original?.builtin ? builtinCommand(original.type, this.toolPath.value.trim()) : this.toolCommand.value;
+    const pluginTool = !!original && isPluginTool(original);
+    // The server keeps the name and rebuilds the command of a plugin tool from its path.
+    const name = pluginTool ? original.name : this.toolName.value.trim();
+    const command = pluginTool ? original.command : this.toolCommand.value;
     if (!name || !command.trim()) {
       this.editorError.textContent = 'Enter a name and a command.';
       this.editorError.hidden = false;
@@ -685,16 +741,19 @@ export class SettingsView {
       return;
     }
     const failure = original ? `The edit of “${original.name}” did not save.` : `The new tool “${name}” did not save.`;
-    const type = this.editorType(), agent = typed(type);
-    const model = agent ? this.toolModels.model : '', effort = agent ? this.toolModels.effort : '';
-    const permission = agent ? this.toolModels.permission : '';
-    const path = original?.builtin ? this.toolPath.value.trim() : '';
-    void this.changeTool(toolEdit({ id, name, command, type, model, effort, permission, builtin: original?.builtin ?? false, enabled: original?.enabled ?? true, path, firstMessage: this.editorFirst() }, original ?? undefined), failure, this.editorError, () => {
+    const type = this.editorType();
+    const plugin = pluginTool ? getPlugin(type) : undefined;
+    const model = hasModels(plugin) ? this.toolModels.model : '';
+    const effort = hasModels(plugin) ? this.toolModels.effort : '';
+    const permission = hasPermissions(plugin) ? this.toolModels.permission : '';
+    const path = pluginTool ? this.toolPath.value.trim() : '';
+    const origin = original?.origin ?? 'custom';
+    void this.changeTool(toolEdit({ id, name, command, type, origin, model, effort, permission, enabled: original?.enabled ?? true, path, firstMessage: this.editorFirst() }, original ?? undefined), failure, this.editorError, () => {
       this.closeEditor(id);
-      // The CLI path of a built-in tool is the program of its model list, the check for
-      // its CLI, and its title tool.
+      // The CLI path of a plugin tool is the program of its model list, the check for its
+      // CLI, and (where enabled) its title tool.
       const server = this.server();
-      if (original?.builtin && path !== original.path && server) {
+      if (pluginTool && path !== original.path && server) {
         forgetModelLists();
         this.renderedTitle = '';
         void this.checkInstalled(server);
@@ -718,7 +777,7 @@ export class SettingsView {
       if (index < 0) throw new Error('This tool was removed in another view.');
       // A tool of the user moves only among the tools of the user.
       const destination = index + offset;
-      if (destination < 0 || destination >= tools.length || tools[destination]!.builtin) return settings;
+      if (destination < 0 || destination >= tools.length || isPluginTool(tools[destination]!)) return settings;
       const tool = tools[index]!;
       tools.splice(index, 1);
       tools.splice(destination, 0, tool);
@@ -798,9 +857,24 @@ export class SettingsView {
     }
     this.titleModelSave.hidden = !modelEdited && !(this.titlePending && this.titleTool.value === this.titlePending);
     this.titleModelSave.disabled = this.busy;
-    this.titleCommand.textContent = shown?.type && modelsShown
-      ? launchCommand(shown.type, shown.prefix ?? '', this.titleModels.model, this.titleModels.effort) + (shown.suffix ?? '')
-      : controls.command;
+    if (shown?.type && modelsShown) {
+      const model = this.titleModels.model;
+      const effort = this.titleModels.effort;
+      if (model === (shown.model ?? '') && effort === (shown.effort ?? '')) {
+        this.titlePreviewReq.cancel();
+        this.titleCommand.textContent = controls.command;
+      } else {
+        this.titlePreviewReq.request(
+          this.server(),
+          { titleTool: shown.id, model, effort },
+          preview => { if (preview.command) this.titleCommand.textContent = preview.command; },
+          0,
+        );
+      }
+    } else {
+      this.titlePreviewReq.cancel();
+      this.titleCommand.textContent = controls.command;
+    }
     this.titleBuiltin.hidden = !controls.command;
     this.customForm.hidden = this.customSave.hidden = !controls.custom;
     this.customCommand.disabled = this.customSave.disabled = !controls.select;

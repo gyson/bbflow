@@ -2,7 +2,7 @@ import { replaces, restartedMessage, serverReplaced } from './restart.js';
 
 // The browser and Go CLI use the same protocol. A stream uses a connection of its own.
 // The other calls of a page share one connection. See SharedCalls.
-export const VERSION = 'bbflow/56';
+export const VERSION = 'bbflow/57';
 
 // After a lost connection, a view tries again with increasing delays up to this limit.
 // A short limit lets open tabs find a restarted server soon.
@@ -39,13 +39,37 @@ export interface Release { version: string; canUpdate?: boolean; checking?: bool
 
 export interface Project { id: string; name: string; workspace: string; created: string }
 
-// type is codex, claude, agy, or custom. model, effort, and permission are the defaults
-// of new drafts and new terminals. An empty value selects the default of the CLI.
-// builtin marks the preset of
-// an agent type, which the server owns. enabled is false for a built-in tool that is off.
-// A tool that is off is not a choice for new sessions. path is the optional CLI path of a
-// built-in tool. The server runs it for the model list, the check for the CLI, and the
-// title tool. An empty path selects the plain CLI name.
+export type PluginOrigin = 'builtin' | 'external' | 'custom';
+
+export interface EffortDescriptor { style: 'separate' | 'model-suffix'; defaultChoices?: string[] }
+export interface ModelDescriptor { source: 'static' | 'command'; effort?: EffortDescriptor }
+export interface PermissionDescriptor { value: string; label: string }
+export interface PluginDescriptor {
+  id: string;
+  name: string;
+  origin: PluginOrigin;
+  program: string;
+  models?: ModelDescriptor;
+  permissions?: PermissionDescriptor[];
+  firstMessage?: boolean;
+  hasUsage?: boolean;
+  hasTitle?: boolean;
+  titleUsesPath?: boolean;
+}
+export interface PluginList { revision: number; plugins: PluginDescriptor[] }
+export interface ToolPreview { command: string; error?: string }
+
+// isPluginTool reports whether a tool is backed by a built-in or external CLI plugin.
+export function isPluginTool(tool: Pick<Tool, 'origin'>): boolean {
+  return tool.origin === 'builtin' || tool.origin === 'external';
+}
+
+// type is a plugin ID (built-in or namespace/name) or custom. model, effort, and
+// permission are the defaults of new drafts and new terminals. An empty value selects the
+// default of the CLI. origin marks built-in plugins, external plugins, or custom tools.
+// enabled is false for a tool that is off. A tool that is off is not a choice for new
+// sessions. path is the optional CLI path of a plugin tool. An empty path selects the
+// default program of the plugin.
 // A saved prompt. The ＋ menu of the message editor puts its text at the cursor. group is
 // the ID of its prompt group, or empty for a prompt at the top level of the menu.
 export interface Prompt { id: string; name: string; text: string; group: string }
@@ -54,7 +78,7 @@ export interface PromptGroup { id: string; name: string }
 // firstMessage tells what a session start does with the message of the message editor.
 // argument passes it in the startup command of the tool. manual keeps it in the editor,
 // and the user sends it.
-export interface Tool { id: string; name: string; command: string; type: string; model: string; effort: string; permission: string; builtin: boolean; enabled: boolean; path: string; firstMessage: 'argument' | 'manual' }
+export interface Tool { id: string; name: string; command: string; type: string; origin: PluginOrigin; model: string; effort: string; permission: string; enabled: boolean; path: string; firstMessage: 'argument' | 'manual' }
 // One choice of a model list. efforts lists its thinking efforts. default is the effort of
 // the CLI when bbflow adds no effort option.
 export interface ToolModel { id: string; name: string; efforts: string[]; default?: string }
@@ -79,16 +103,15 @@ export interface ToolUsage { type: string; plan?: string; groups: UsageGroup[]; 
 // shellOff turns off the built-in Shell, the tool with the empty ID.
 export interface Settings { revision: number; appearance: string; defaultTool: string; shellOff: boolean; worktree: boolean; base: string; tools: Tool[]; titleTool: string; titleCommand: string; titleModel: string; titleEffort: string; updateCheck: boolean; port: number; remoteOn: boolean; remoteHost: string; remoteLogin: string; prompts: Prompt[]; promptGroups: PromptGroup[] }
 // The server owns the command of each built-in title tool. Settings.titleTool is none, a
-// built-in tool ID, or custom.
-// command is the command with the default model and effort. For a title tool with a
-// type, the command with another model is prefix, the model and effort options, then
-// suffix. model and effort are the defaults.
-export interface TitleTool { id: string; name: string; command: string; type?: string; prefix?: string; suffix?: string; model?: string; effort?: string }
+// built-in tool ID, or custom. command is the command with the default model and effort.
+// type is set for title tools that accept model and effort options.
+export interface TitleTool { id: string; name: string; command: string; type?: string; model?: string; effort?: string }
 // sample is the message that a title test sends to the title tool.
 export interface TitleTools { tools: TitleTool[]; sample: string }
 // toolType is empty for Shell. The launch adds the options of model, effort, and
-// permission to the end of command.
-export interface Preparation { revision: number; state: string; toolId: string; toolName: string; toolType: string; command: string; model: string; effort: string; permission: string; worktree: boolean; base: string; branch: string }
+// permission to the end of command. resolvedOptions snapshots the formatted option
+// fragment at save time so launch detects manifest updates that alter permission args.
+export interface Preparation { revision: number; state: string; toolId: string; toolName: string; toolType: string; command: string; model: string; effort: string; permission: string; resolvedOptions?: string; worktree: boolean; base: string; branch: string }
 export interface Worktree { path: string; repository: string; base: string; commit: string; branch: string; state: string }
 export interface Run { id: string; status: string }
 // One terminal of a session. number counts from 1 in start order. A new terminal has an
@@ -231,6 +254,8 @@ type TitleChoice = Pick<Settings, 'titleTool'> & Partial<Pick<Settings, 'titleCo
 type TitleTestRequest = { operation: 'title-test'; settings: TitleChoice };
 // title-tool-set saves a title tool after it passes the same test. None has no test.
 type TitleToolSetRequest = { operation: 'title-tool-set'; settings: TitleChoice };
+type PluginListRequest = { operation: 'plugin-list' };
+type ToolPreviewRequest = { operation: 'tool-preview'; toolType?: string; base?: string; path?: string; titleTool?: string; model?: string; effort?: string; permission?: string };
 type TitleToolsRequest = { operation: 'title-tools' };
 type ToolModelsRequest = { operation: 'tool-models'; toolType: string; refresh?: boolean };
 type ToolCheckRequest = { operation: 'tool-check' };
@@ -253,7 +278,7 @@ type HandoffRequest = { operation: 'session-handoff'; session: string };
 type TerminalsRequest = { operation: 'session-terminals'; session: string };
 // shell stops only that shell. Without shell, the request stops the live shell.
 type StopSideRequest = { operation: 'side-terminal-stop'; session: string; shell?: string };
-type RPCRequest = ToolCheckRequest | ToolModelsRequest | ToolUsageRequest | UpdateRequest | UpdateCheckRequest | DiffRPC | TitleTestRequest | TitleToolSetRequest | TitleToolsRequest | StopSideRequest | HistorySearchRequest | HistoryContextRequest | HandoffRequest | TerminalsRequest | ArchiveRequest | PinRequest | SettingsRequest | InspectRequest | PrepareRequest | ForkRequest | ConfigRequest | RemoveWorktreeRequest | ListRequest | StopSessionRequest | DraftRequest | SentRequest | UploadRequest | ProjectListRequest | ProjectAddRequest | RenameRequest | ProjectRemoveRequest;
+type RPCRequest = PluginListRequest | ToolPreviewRequest | ToolCheckRequest | ToolModelsRequest | ToolUsageRequest | UpdateRequest | UpdateCheckRequest | DiffRPC | TitleTestRequest | TitleToolSetRequest | TitleToolsRequest | StopSideRequest | HistorySearchRequest | HistoryContextRequest | HandoffRequest | TerminalsRequest | ArchiveRequest | PinRequest | SettingsRequest | InspectRequest | PrepareRequest | ForkRequest | ConfigRequest | RemoveWorktreeRequest | ListRequest | StopSessionRequest | DraftRequest | SentRequest | UploadRequest | ProjectListRequest | ProjectAddRequest | RenameRequest | ProjectRemoveRequest;
 export type StreamRequest =
   // message names the draft revision that the startup command passes to the agent.
   | { operation: 'session-start'; session: string; revision: number; message?: number; size: Size }
@@ -287,9 +312,9 @@ export type ServerMessage =
   | { type: 'history-end' }
   | { type: 'draft'; session: string; composer: ComposerState }
   // A status watch gets running or idle for each session that has a live terminal.
-  // revision counts session title changes since the server started. release has the
-  // release check state of the server.
-  | { type: 'statuses'; statuses?: Record<string, string>; revision?: number; release?: Release }
+  // revision counts session title changes since the server started. pluginsRevision
+  // counts plugin changes. release has the release check state of the server.
+  | { type: 'statuses'; statuses?: Record<string, string>; revision?: number; pluginsRevision?: number; release?: Release }
   // id names the call of a reply on the shared connection.
   | { type: 'result'; result: unknown; id?: string }
   | { type: 'error'; error: string; id?: string };
@@ -504,6 +529,8 @@ export class Peer {
   }
 }
 
+export function call(server: ServerInfo, request: PluginListRequest): Promise<PluginList>;
+export function call(server: ServerInfo, request: ToolPreviewRequest, signal?: AbortSignal): Promise<ToolPreview>;
 export function call(server: ServerInfo, request: SettingsRequest): Promise<Settings>;
 export function call(server: ServerInfo, request: TitleTestRequest, signal?: AbortSignal): Promise<{ title: string }>;
 export function call(server: ServerInfo, request: TitleToolSetRequest): Promise<{ settings: Settings; title: string }>;

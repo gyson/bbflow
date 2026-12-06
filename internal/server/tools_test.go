@@ -154,8 +154,8 @@ func TestBuiltinToolPathIsTheProgram(t *testing.T) {
 		_, err := s.store.SaveSettings(settings)
 		return err
 	}
-	// Without a path, each type has its plain CLI name.
-	if want := map[string]string{"codex": "codex", "claude": "claude", "agy": "agy"}; !maps.Equal(s.programs(), want) {
+	// Without a path, each built-in plugin has its default program.
+	if want := map[string]string{"codex": "codex", "claude": "claude", "agy": "agy", "apple": "/usr/bin/fm"}; !maps.Equal(s.programs(), want) {
 		t.Fatalf("programs %v", s.programs())
 	}
 	for _, invalid := range []string{"/a b/codex", "$HOME/codex", "codex; id"} {
@@ -163,10 +163,10 @@ func TestBuiltinToolPathIsTheProgram(t *testing.T) {
 			t.Fatalf("accepted the path %q", invalid)
 		}
 	}
-	// Only a built-in tool has a path.
+	// Only a plugin tool has a path.
 	settings, _ := s.store.Settings()
 	settings.Tools = append(settings.Tools, history.Tool{ID: "mine", Name: "Mine", Command: "codex", Path: codex})
-	if _, err := s.store.SaveSettings(settings); err == nil || !strings.Contains(err.Error(), "only a built-in tool") {
+	if _, err := s.store.SaveSettings(settings); err == nil || !strings.Contains(err.Error(), "only a plugin tool") {
 		t.Fatal("a tool of the user got a path", err)
 	}
 	if err := setPath(codex); err != nil {
@@ -178,7 +178,7 @@ func TestBuiltinToolPathIsTheProgram(t *testing.T) {
 	}
 	// The check finds a path of an executable file. The other names are not programs of
 	// this test.
-	programs["claude"], programs["agy"] = "bbflow-absent-claude", dir+"/absent"
+	programs["claude"], programs["agy"], programs["apple"] = "bbflow-absent-claude", dir+"/absent", dir+"/absent-fm"
 	installed, err := InstalledTools(context.Background(), programs)
 	if err != nil || !maps.Equal(installed, map[string]bool{"codex": true}) {
 		t.Fatalf("installed %v %v", installed, err)
@@ -206,7 +206,7 @@ func TestBuiltinToolPathIsTheProgram(t *testing.T) {
 	// Sessions run the path too, with the fixed arguments of the type.
 	settings, _ = s.store.Settings()
 	for _, tool := range settings.Tools {
-		if tool.Builtin && tool.Type == "codex" && tool.Command != other+" --no-alt-screen" {
+		if tool.IsPlugin() && tool.Type == "codex" && tool.Command != other+" --no-alt-screen" {
 			t.Fatalf("the command did not take the path: %q", tool.Command)
 		}
 	}

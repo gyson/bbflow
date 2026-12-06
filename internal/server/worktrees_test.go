@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"bbflow/internal/history"
-	"bbflow/internal/models"
+	"bbflow/internal/plugin/builtin"
 	"bbflow/internal/protocol"
 )
 
@@ -434,7 +434,7 @@ func TestAntigravityTrustsTheWorkspaceOfAManagedWorktree(t *testing.T) {
 	}
 	// The command stays within the limit of one submitted line, without the option.
 	long := strings.Repeat("a", 990)
-	if command := s.trustWorktree(models.Agy, long, workspace); command != long {
+	if command := s.trustWorktree(builtin.Agy{}, long, workspace); command != long {
 		t.Fatalf("a long command got the option: %q", command)
 	}
 }

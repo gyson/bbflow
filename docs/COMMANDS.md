@@ -29,6 +29,7 @@ local builds, and [SPEC.md](SPEC.md) for implementation details and current limi
 | [`bbflow query SQL`](#query-sqlite) | Read sessions, events, and run details with SQL. | Reads the archive. SQL selects the scope. Returns JSON. |
 | [`bbflow storage [--redact]`](#storage-report) | See which projects, sessions, and event kinds use the most space. | Reads the archive. Prints a Markdown report. |
 | [`bbflow tool list\|add\|remove\|enable\|disable`](#manage-tools) | Show, add, update, remove, or turn on and off tools from a script. | Changes saved settings. Starts no session. |
+| [`bbflow plugin list\|add\|remove\|validate`](#manage-plugins) | List, install, update, remove, or validate CLI plugins. | `add` and `remove` change saved settings without restarting the server. `validate` checks a file offline. |
 | [`bbflow settings get\|set`](#manage-settings) | Show or change appearance, session defaults, the update check, the server port, and remote access. | Changes saved settings. Starts no session. |
 | [`bbflow title-tool list\|show\|set\|test`](#title-tool) | Show, select, or test the tool for automatic session titles. | `set` and `test` run the tool once with a sample message. `set` saves the tool only after the test passes. Starts no session. |
 | [`bbflow skill`](#agent-guide) | Teach an agent how to read bbflow sessions and history. | Prints a Markdown guide. Does not contact a server. |
@@ -38,8 +39,8 @@ Each command accepts the global `--dir` option. See
 
 Create, browse, reopen, and stop sessions in the web UI. The CLI has no session
 operations or interactive terminal client. `query` handles custom history reads. `ui`
-accepts no workspace or session arguments. `tool`, `settings`, and `title-tool` change
-the same saved settings as the Settings page.
+accepts no workspace or session arguments. `tool`, `plugin`, `settings`, and `title-tool`
+change the same saved settings as the Settings page.
 
 ## Instance directory
 
@@ -576,24 +577,26 @@ bbflow tool add 'Codex (fast)' 'codex --no-alt-screen --profile fast'
 ```
 
 Each instance has a [built-in tool](SPEC.md#built-in-tools) for Codex, Claude Code,
-and Antigravity. A script uses their names, such as `Codex`.
+Antigravity, and Apple Foundation Models. Installed third-party
+[CLI plugins](SPEC.md#cli-plugins) also have one protected tool row each. A script uses
+their names, such as `Codex`.
 
 `tool list` prints one saved tool on each line, in the saved order: the name, the startup
 command, and `on` or `off`, divided by tabs. A name and a command contain no tab, so a
 script can divide each line at the tabs. The list does not align the commands in one
-column. The built-in tools are always in the list, and they come first. For the tool IDs, use `settings
-get`, which prints JSON.
+column. Built-in and external plugin tools come first, followed by custom tools. For the
+tool IDs, use `settings get`, which prints JSON.
 
 `tool add` creates a Custom tool at the end of the list. bbflow submits its command
 unchanged. If a tool of the user has the same name, the command replaces its startup
-command and keeps its position and ID. bbflow keeps the
-command of a [built-in tool](SPEC.md#built-in-tools), so `tool add` with its name fails.
-Set its CLI path in Settings. `--default` makes the tool
-the default for new drafts. Select a model in Settings.
+command and keeps its position and ID. bbflow keeps the command of a built-in or plugin
+tool, so `tool add` with its name fails. Set its CLI path in Settings. `--default` makes
+the tool the default for new drafts. Select a model in Settings.
 
 `tool remove` removes the tool with this name. If it was the default tool, Shell becomes
-the default tool. Drafts and sessions keep their own copy of the command. A built-in tool
-cannot be removed. Turn it off instead.
+the default tool. Drafts and sessions keep their own copy of the command. Built-in and
+external plugin tools cannot be removed with `tool remove`. Turn a built-in tool off
+instead, or use [`bbflow plugin remove`](#manage-plugins) for an external plugin.
 
 `tool enable` and `tool disable` turn a tool on or off. A tool that is off stays saved,
 but it is not a choice for new drafts and new terminals. A new tool starts on. If
@@ -614,6 +617,57 @@ commands apply.
 show the change when they open again. The command starts no session and does not change
 drafts or sessions. If another client saves settings at the same time, the command
 applies its change again to the latest settings. Do not put secrets in a shared script.
+
+## Manage plugins
+
+```text
+bbflow [--dir DIR] plugin list
+bbflow [--dir DIR] plugin add [--enable] [--reset-invalid-defaults] FILE
+bbflow [--dir DIR] plugin remove ID
+bbflow plugin validate [--test-commands] FILE
+```
+
+```sh
+bbflow plugin validate --test-commands ./code-puppy.json
+bbflow plugin add --enable ./code-puppy.json
+bbflow plugin list
+bbflow plugin remove community/code-puppy
+```
+
+Use `bbflow plugin` to inspect built-in plugins and to install, update, remove, or check
+third-party [CLI plugins](SPEC.md#cli-plugins). Third-party manifests are stored in
+SQLite, and changes apply immediately without a server restart.
+
+### Subcommands
+
+- `list` prints each active built-in and external plugin on one line: ID, name, origin
+  (`builtin` or `external`), effective program (its CLI path override or manifest
+  program), and `on` or `off`, divided by tabs.
+- `add FILE` reads one JSON manifest file of at most 128 KiB and installs or updates the
+  plugin on the running server. Put `--enable` and `--reset-invalid-defaults` before
+  `FILE`.
+  - A new external plugin starts off unless `--enable` is set.
+  - Updating an installed plugin replaces its manifest and updates its tool name and base
+    command while keeping its saved CLI path, defaults, and enabled state (or turning it
+    on with `--enable`).
+  - If an updated manifest invalidates a saved default model, effort, permission, or
+    first-message setting, the update fails unless you pass `--reset-invalid-defaults`.
+- `remove ID` uninstalls the external plugin with the namespaced ID `namespace/name` and
+  removes its tool row from Settings. If it was the default tool, Shell or the first
+  remaining enabled tool becomes the default tool. Built-in plugins cannot be removed.
+  Existing drafts that selected the removed plugin stay editable and cannot start until
+  the plugin is reinstalled or another tool is selected.
+- `validate FILE` checks one JSON manifest file offline without contacting a server. With
+  `--test-commands`, it also runs any declared `models.command` and `usage.command` in an
+  empty temporary folder with `BBFLOW_PLUGIN_API=1`, `BBFLOW_PLUGIN_ID`,
+  `BBFLOW_PROGRAM`, and (for usage) `BBFLOW_NOW`, validates the JSON output, and prints
+  the normalized result. Put `--test-commands` before `FILE`.
+
+**Impact:** `add` and `remove` update the plugin catalog and tool list in SQLite, clear
+cached model lists and usage reports for that plugin, and notify open browser tabs. They
+start no session and do not restart the server. `list` reads server state only.
+`validate` does not contact a server or modify durable data; `--test-commands` runs the
+commands declared in `FILE` locally.
 
 ## Manage settings
 
@@ -790,6 +844,6 @@ or read history. `--dir` and `BBFLOW_DIR` have no effect on this command.
 
 ## Exit codes
 
-Help and successful server, UI, query, storage, tool, settings, title-tool, and skill
-commands exit with code `0`. bbflow errors print a message to standard error and exit
-with code `1`.
+Help and successful server, UI, query, storage, tool, plugin, settings, title-tool, and
+skill commands exit with code `0`. bbflow errors print a message to standard error and
+exit with code `1`.

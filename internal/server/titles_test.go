@@ -567,7 +567,7 @@ func TestTitleToolSavesOnlyAfterItsTest(t *testing.T) {
 		t.Fatalf("failed test: %v", err)
 	}
 	unchanged()
-	if _, err = s.setTitleTool(context.Background(), titleChoice("claude -p", "")); err == nil || !strings.Contains(err.Error(), "title tool must be one of none, claude") {
+	if _, err = s.setTitleTool(context.Background(), titleChoice("claude -p", "")); err == nil || !strings.Contains(err.Error(), "title tool must be one of none, codex") {
 		t.Fatalf("unknown tool: %v", err)
 	}
 	// Only the ID none turns automatic titles off. An empty ID is an error.

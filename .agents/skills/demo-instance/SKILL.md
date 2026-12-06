@@ -102,6 +102,7 @@ The simulated data has these parts:
 | Tool **Codex** | The built-in tool. It runs the real `codex --no-alt-screen` CLI of the user. It is on. |
 | Tool **Claude Code** | The built-in tool. It runs the real `claude` CLI of the user. It is on. |
 | Tool **Antigravity** | The built-in tool of this CLI. It is off, whatever CLIs the computer has. |
+| Tool **Apple Foundation Models** | The built-in tool of `/usr/bin/fm chat`. It is off, whatever CLIs the computer has. |
 | Setting **Prompts** | Six saved prompts for the ＋ menu of the message editor. **Summarize the branch** is at the top level and has two paragraphs. The group **Reviews** has **Review PR** and **Review for security**. The group **Checks** has **Run all checks** and **Run the race detector**. The group **Docs** has **Update SPEC.md**. |
 | Setting **Use worktree** | On. New drafts in Git folders select a managed worktree. The draft **Plan release notes** also has it. |
 | Setting **Title tool** | None. Each built-in title tool runs a real agent CLI, which calls a model. Custom runs a command that the user enters. |

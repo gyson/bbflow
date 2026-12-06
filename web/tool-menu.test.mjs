@@ -2,20 +2,21 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sortedBuiltins, toolGroups } from './dist/tool-menu.js';
 
-const tool = (id, name, builtin, enabled = true) => ({ id, name, command: id, type: builtin ? id : 'custom', model: '', effort: '', permission: '', builtin, enabled, path: '' });
+const tool = (id, name, origin, enabled = true) => ({ id, name, command: id, type: origin === 'custom' ? 'custom' : id, origin, model: '', effort: '', permission: '', enabled, path: '' });
 const tools = [
-  tool('codex', 'Codex', true), tool('claude', 'Claude Code', true), tool('agy', 'Antigravity', true, false),
-  tool('zeta', 'Zeta script', false), tool('alpha', 'alpha wrapper', false), tool('off', 'Off script', false, false),
+  tool('codex', 'Codex', 'builtin'), tool('claude', 'Claude Code', 'builtin'), tool('agy', 'Antigravity', 'builtin', false),
+  tool('acme/puppy', 'Code Puppy', 'external'),
+  tool('zeta', 'Zeta script', 'custom'), tool('alpha', 'alpha wrapper', 'custom'), tool('off', 'Off script', 'custom', false),
 ];
 
-test('a tool menu has the built-in tools by name, then the custom tools in their saved order', () => {
+test('a tool menu has built-in and external plugin tools by name, then custom tools in saved order', () => {
   const groups = toolGroups(tools, true);
-  // Shell sorts with the built-in tools. A tool that is off is no choice.
-  assert.deepEqual(groups.builtin.map(choice => choice.name), ['Claude Code', 'Codex', 'Shell']);
+  // Shell and external plugins sort with the built-in tools. A tool that is off is no choice.
+  assert.deepEqual(groups.builtin.map(choice => choice.name), ['Claude Code', 'Code Puppy', 'Codex', 'Shell']);
   assert.deepEqual(groups.custom.map(choice => choice.id), ['zeta', 'alpha']);
-  assert.deepEqual(toolGroups(tools, false).builtin.map(choice => choice.id), ['claude', 'codex']);
+  assert.deepEqual(toolGroups(tools, false).builtin.map(choice => choice.id), ['claude', 'acme/puppy', 'codex']);
 });
 
-test('the table of Settings sorts the built-in tools by name too', () => {
+test('the table of Settings sorts the plugin tools by name too', () => {
   assert.deepEqual(sortedBuiltins([{ id: '', name: 'Shell' }, { id: 'codex', name: 'Codex' }, { id: 'agy', name: 'Antigravity' }]).map(choice => choice.name), ['Antigravity', 'Codex', 'Shell']);
 });

@@ -1,6 +1,58 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { builtinCommand, draftCommand, effortChoices, fitEffort, launchCommand, modelChoices, modelSummary, otherModel, permissionChoices, permissionOptions } from './dist/model-choice.js';
+import { effortChoices, fitEffort, forgetModelLists, modelChoices, modelSummary, ModelPicker, otherModel, permissionChoices } from './dist/model-choice.js';
+import { applyPluginsRevision, pathUsesDescription, setPlugins } from './dist/plugins.js';
+
+const codexPlugin = {
+  id: 'codex', name: 'Codex', origin: 'builtin', program: 'codex',
+  models: { source: 'command', effort: { style: 'separate', defaultChoices: ['low', 'medium', 'high', 'xhigh', 'max'] } },
+  permissions: [
+    { value: 'ask', label: 'Ask for approval' },
+    { value: 'approve-for-me', label: 'Approve for me' },
+    { value: 'read-only', label: 'Read Only' },
+    { value: 'full-access', label: 'Full Access' },
+  ],
+  firstMessage: true, hasUsage: true, hasTitle: true, titleUsesPath: true,
+};
+const claudePlugin = {
+  id: 'claude', name: 'Claude Code', origin: 'builtin', program: 'claude',
+  models: { source: 'static', effort: { style: 'separate', defaultChoices: ['low', 'medium', 'high', 'xhigh', 'max'] } },
+  permissions: [
+    { value: 'manual', label: 'Manual' },
+    { value: 'accept-edits', label: 'Accept edits' },
+    { value: 'plan', label: 'Plan' },
+    { value: 'auto', label: 'Auto' },
+    { value: 'dont-ask', label: "Don't Ask" },
+    { value: 'bypass-permissions', label: 'Bypass Permissions' },
+  ],
+  firstMessage: true, hasUsage: true, hasTitle: true, titleUsesPath: true,
+};
+const agyPlugin = {
+  id: 'agy', name: 'Antigravity', origin: 'builtin', program: 'agy',
+  models: { source: 'command', effort: { style: 'model-suffix' } },
+  permissions: [
+    { value: 'accept-edits', label: 'Accept edits' },
+    { value: 'auto', label: 'Auto' },
+    { value: 'plan', label: 'Plan' },
+    { value: 'skip-permissions', label: 'Skip permissions' },
+  ],
+  firstMessage: true, hasUsage: true,
+};
+const applePlugin = {
+  id: 'apple', name: 'Apple Foundation Models', origin: 'builtin', program: '/usr/bin/fm',
+  hasTitle: true, titleUsesPath: false,
+};
+const minimalExternal = {
+  id: 'acme/minimal', name: 'Acme Minimal', origin: 'external', program: 'acme-min',
+};
+const permsOnlyExternal = {
+  id: 'acme/perms', name: 'Acme Perms', origin: 'external', program: 'acme-perms',
+  permissions: [{ value: 'safe', label: 'Safe' }],
+};
+const dynamicExternal = {
+  id: 'acme/dyn', name: 'Acme Dyn', origin: 'external', program: 'acme-dyn',
+  models: { source: 'command' },
+};
 
 const codex = { type: 'codex', source: 'codex debug models', loaded: 'now', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], models: [
   { id: 'gpt-6-luna', name: 'gpt-6-luna', efforts: ['low', 'medium', 'high'], default: 'medium' },
@@ -11,43 +63,13 @@ const agy = { type: 'agy', source: 'agy models', loaded: 'now', efforts: [], mod
   { id: 'gemini-pro-orchestrator-neon', name: 'Orchestrator (Neon)', efforts: [] },
 ] };
 
-// These cases match TestCommand in internal/models, so that the view shows the command
-// that the server submits.
-test('the launch command adds the options of each type at the end', () => {
-  assert.equal(launchCommand('codex', 'codex --no-alt-screen', 'gpt-6-luna', 'medium'), 'codex --no-alt-screen --model gpt-6-luna -c model_reasoning_effort=medium');
-  assert.equal(launchCommand('codex', 'codex', '', 'high'), 'codex -c model_reasoning_effort=high');
-  assert.equal(launchCommand('codex', 'codex', '', ''), 'codex');
-  assert.equal(launchCommand('claude', 'claude ', 'opus', 'high'), 'claude --model opus --effort high');
-  assert.equal(launchCommand('claude', 'claude', '', 'max'), 'claude --effort max');
-  assert.equal(launchCommand('agy', 'agy', 'gemini-4-neon', 'high'), 'agy --model gemini-4-neon-high');
-  assert.equal(launchCommand('agy', 'agy', 'gemini-pro-orchestrator-neon', ''), 'agy --model gemini-pro-orchestrator-neon');
-  assert.equal(launchCommand('custom', './review.sh', '', ''), './review.sh');
-  assert.equal(launchCommand('', '', '', ''), '');
-  // The permission options follow the model and effort options.
-  assert.equal(launchCommand('codex', 'codex --no-alt-screen', 'gpt-6-luna', 'high', 'approve-for-me'), 'codex --no-alt-screen --model gpt-6-luna -c model_reasoning_effort=high --approve-for-me');
-  assert.equal(launchCommand('codex', 'codex --no-alt-screen', '', '', 'ask'), 'codex --no-alt-screen --sandbox workspace-write --ask-for-approval on-request -c approvals_reviewer=user');
-  assert.equal(launchCommand('codex', 'codex', '', '', 'read-only'), 'codex --sandbox read-only --ask-for-approval on-request -c approvals_reviewer=user');
-  assert.equal(launchCommand('codex', 'codex', '', '', 'full-access'), 'codex --sandbox danger-full-access --ask-for-approval never');
-  assert.equal(launchCommand('claude', 'claude', 'opus', '', 'accept-edits'), 'claude --model opus --permission-mode acceptEdits');
-  assert.equal(launchCommand('claude', 'claude', '', '', 'manual'), 'claude --permission-mode manual');
-  assert.equal(launchCommand('claude', 'claude', '', '', 'dont-ask'), 'claude --permission-mode dontAsk');
-  assert.equal(launchCommand('claude', 'claude', '', '', 'bypass-permissions'), 'claude --permission-mode bypassPermissions');
-  assert.equal(launchCommand('agy', 'agy', 'gemini-4-neon', 'high', 'plan'), 'agy --model gemini-4-neon-high --mode plan');
-  assert.equal(launchCommand('agy', 'agy', '', '', 'skip-permissions'), 'agy --dangerously-skip-permissions');
-  // A mode of another type adds nothing. The server rejects it.
-  assert.equal(launchCommand('codex', 'codex', '', '', 'plan'), 'codex');
-  assert.equal(launchCommand('custom', './review.sh', '', '', 'ask'), './review.sh');
-});
-
-test('the Permissions menu lists the modes of the type after the CLI default', () => {
-  assert.deepEqual(permissionChoices('codex').map(choice => choice.label), ['CLI default', 'Ask for approval', 'Approve for me', 'Read Only', 'Full Access']);
-  assert.deepEqual(permissionChoices('claude').map(choice => choice.value), ['', 'manual', 'accept-edits', 'plan', 'auto', 'dont-ask', 'bypass-permissions']);
-  assert.deepEqual(permissionChoices('agy').map(choice => choice.value), ['', 'accept-edits', 'auto', 'plan', 'skip-permissions']);
-  assert.deepEqual(permissionChoices('custom').map(choice => choice.value), ['']);
+test('the Permissions menu lists the modes of a plugin after the CLI default', () => {
+  assert.deepEqual(permissionChoices(codexPlugin).map(choice => choice.label), ['CLI default', 'Ask for approval', 'Approve for me', 'Read Only', 'Full Access']);
+  assert.deepEqual(permissionChoices(claudePlugin).map(choice => choice.value), ['', 'manual', 'accept-edits', 'plan', 'auto', 'dont-ask', 'bypass-permissions']);
+  assert.deepEqual(permissionChoices(agyPlugin).map(choice => choice.value), ['', 'accept-edits', 'auto', 'plan', 'skip-permissions']);
+  assert.deepEqual(permissionChoices(undefined).map(choice => choice.value), ['']);
   // A saved mode that the list does not have stays a choice.
-  assert.deepEqual(permissionChoices('codex', 'later-mode').map(choice => choice.value), ['', 'ask', 'approve-for-me', 'read-only', 'full-access', 'later-mode']);
-  assert.equal(permissionOptions('codex', ''), '');
-  assert.equal(permissionOptions('codex', 'approve-for-me'), '--approve-for-me');
+  assert.deepEqual(permissionChoices(codexPlugin, 'later-mode').map(choice => choice.value), ['', 'ask', 'approve-for-me', 'read-only', 'full-access', 'later-mode']);
 });
 
 test('the model menu keeps a saved model that the list does not have', () => {
@@ -56,50 +78,130 @@ test('the model menu keeps a saved model that the list does not have', () => {
 });
 
 test('Codex lists the efforts of the chosen model, with its default', () => {
-  const luna = effortChoices('codex', codex, 'gpt-6-luna', '', false);
+  const luna = effortChoices(codexPlugin, codex, 'gpt-6-luna', '', false);
   assert.deepEqual(luna.choices.map(choice => choice.label), ['Model default (Medium)', 'Low', 'Medium', 'High']);
-  const any = effortChoices('codex', codex, '', '', false);
+  const any = effortChoices(codexPlugin, codex, '', '', false);
   assert.deepEqual(any.choices.map(choice => choice.value), ['', 'low', 'medium', 'high', 'xhigh', 'max']);
-  assert.equal(fitEffort('codex', codex, 'gpt-6-luna', 'ultra'), '');
-  assert.equal(fitEffort('codex', codex, 'gpt-6-sol', 'ultra'), 'ultra');
+  assert.equal(fitEffort(codexPlugin, codex, 'gpt-6-luna', 'ultra'), '');
+  assert.equal(fitEffort(codexPlugin, codex, 'gpt-6-sol', 'ultra'), 'ultra');
 });
 
 test('Antigravity needs an effort for a model with efforts, and no effort for others', () => {
-  assert.equal(fitEffort('agy', agy, 'gemini-4-neon', ''), 'low');
-  assert.equal(fitEffort('agy', agy, 'gemini-4-neon', 'high'), 'high');
-  assert.equal(fitEffort('agy', agy, 'gemini-pro-orchestrator-neon', 'high'), '');
-  assert.deepEqual(effortChoices('agy', agy, 'gemini-4-neon', 'low', false).choices.map(choice => choice.value), ['low', 'high']);
-  assert.equal(effortChoices('agy', agy, 'gemini-pro-orchestrator-neon', '', false).show, false);
-  assert.equal(effortChoices('agy', agy, '', '', false).show, false);
-  assert.equal(effortChoices('agy', agy, 'typed-model-high', '', true).show, false);
+  assert.equal(fitEffort(agyPlugin, agy, 'gemini-4-neon', ''), 'low');
+  assert.equal(fitEffort(agyPlugin, agy, 'gemini-4-neon', 'high'), 'high');
+  assert.equal(fitEffort(agyPlugin, agy, 'gemini-pro-orchestrator-neon', 'high'), '');
+  assert.deepEqual(effortChoices(agyPlugin, agy, 'gemini-4-neon', 'low', false).choices.map(choice => choice.value), ['low', 'high']);
+  assert.equal(effortChoices(agyPlugin, agy, 'gemini-pro-orchestrator-neon', '', false).show, false);
+  assert.equal(effortChoices(agyPlugin, agy, '', '', false).show, false);
+  assert.equal(effortChoices(agyPlugin, agy, 'typed-model-high', '', true).show, false);
 });
 
-test('Claude Code has the CLI default first', () => {
-  assert.deepEqual(effortChoices('claude', null, 'opus', 'high', false).choices.map(choice => choice.value), ['', 'low', 'medium', 'high', 'xhigh', 'max']);
+test('Claude Code has the CLI default first, and plugins without efforts hide effort choices', () => {
+  assert.deepEqual(effortChoices(claudePlugin, null, 'opus', 'high', false).choices.map(choice => choice.value), ['', 'low', 'medium', 'high', 'xhigh', 'max']);
+  assert.equal(effortChoices(dynamicExternal, null, 'm1', '', false).show, false);
+  assert.equal(effortChoices(applePlugin, null, '', '', false).show, false);
 });
 
-test('a summary names the model and the effort', () => {
-  assert.equal(modelSummary('codex', 'gpt-6-luna', 'xhigh'), 'gpt-6-luna · XHigh');
-  assert.equal(modelSummary('claude', '', ''), 'CLI default');
-  assert.equal(modelSummary('custom', '', ''), '');
+test('a summary names the model and the effort only for plugins with models', () => {
+  assert.equal(modelSummary(codexPlugin, 'gpt-6-luna', 'xhigh'), 'gpt-6-luna · XHigh');
+  assert.equal(modelSummary(claudePlugin, '', ''), 'CLI default');
+  assert.equal(modelSummary(applePlugin, '', ''), '');
+  assert.equal(modelSummary(minimalExternal, '', ''), '');
+  assert.equal(modelSummary(undefined, '', ''), '');
 });
 
-// These cases match TestBuiltinCommand in internal/models.
-test('a built-in tool runs its CLI path with the fixed arguments of its type', () => {
-  assert.equal(builtinCommand('codex', ''), 'codex --no-alt-screen');
-  assert.equal(builtinCommand('codex', '/opt/homebrew/bin/codex'), '/opt/homebrew/bin/codex --no-alt-screen');
-  assert.equal(builtinCommand('claude', ''), 'claude');
-  assert.equal(builtinCommand('agy', '~/.local/bin/agy'), '~/.local/bin/agy');
+test('pathUsesDescription reflects plugin capabilities including Apple title pinning', () => {
+  assert.equal(pathUsesDescription(codexPlugin), 'Leave it empty to run codex from the PATH of the server. bbflow runs this program for sessions, the model list, the check for the CLI, automatic titles, and the usage check.');
+  assert.equal(pathUsesDescription(claudePlugin), 'Leave it empty to run claude from the PATH of the server. bbflow runs this program for sessions, the check for the CLI, automatic titles, and the usage check.');
+  assert.equal(pathUsesDescription(agyPlugin), 'Leave it empty to run agy from the PATH of the server. bbflow runs this program for sessions, the model list, the check for the CLI, and the usage check.');
+  assert.equal(pathUsesDescription(applePlugin), 'Leave it empty to run /usr/bin/fm. bbflow runs this program for sessions and the check for the CLI.');
+  assert.equal(pathUsesDescription(minimalExternal), 'Leave it empty to run acme-min from the PATH of the server. bbflow runs this program for sessions and the check for the CLI.');
 });
 
-test('a draft shows the command of the tool that it selects, also Shell before a save', () => {
-  const saved = { toolId: 'codex', toolType: 'codex', command: 'codex --no-alt-screen' };
-  const tools = [{ id: 'codex', type: 'codex', command: 'codex --no-alt-screen' }, { id: 'claude', type: 'claude', command: 'claude' }];
-  assert.equal(draftCommand(saved, 'codex', tools, 'gpt-6-luna', 'high', ''), 'codex --no-alt-screen --model gpt-6-luna -c model_reasoning_effort=high');
-  assert.equal(draftCommand(saved, 'codex', tools, '', '', 'approve-for-me'), 'codex --no-alt-screen --approve-for-me');
-  assert.equal(draftCommand(saved, 'claude', tools, 'opus', '', 'plan'), 'claude --model opus --permission-mode plan');
-  // Shell has no command, and no model or permission options.
-  assert.equal(draftCommand(saved, '', tools, 'gpt-6-luna', 'high', 'approve-for-me'), '');
-  // A saved tool that is no longer in Settings keeps its snapshot.
-  assert.equal(draftCommand(saved, 'codex', [], '', '', ''), 'codex --no-alt-screen');
+test('ModelPicker hides controls per capability and refreshes open pickers on pluginsRevision update', async t => {
+  class FakeNode {
+    hidden = false; disabled = false; value = ''; textContent = ''; children = []; parentElement = null;
+    replaceChildren(...nodes) { this.children = nodes; }
+    focus() {}
+  }
+  const fields = new FakeNode();
+  const modelField = new FakeNode();
+  const effortField = new FakeNode();
+  const permField = new FakeNode();
+  const helpBox = new FakeNode();
+  const nodes = {
+    'p-models': fields,
+    'p-model': Object.assign(new FakeNode(), { parentElement: modelField }),
+    'p-model-other': new FakeNode(),
+    'p-model-help': Object.assign(new FakeNode(), { parentElement: helpBox }),
+    'p-model-refresh': new FakeNode(),
+    'p-effort': Object.assign(new FakeNode(), { parentElement: effortField }),
+    'p-effort-help': new FakeNode(),
+    'p-permission': Object.assign(new FakeNode(), { parentElement: permField }),
+  };
+  const globals = {
+    HTMLElement: FakeNode, HTMLSelectElement: FakeNode, HTMLInputElement: FakeNode, HTMLButtonElement: FakeNode,
+    Option: function (label, value) { return { label, value }; },
+    document: { getElementById: id => nodes[id] },
+  };
+  for (const [k, v] of Object.entries(globals)) {
+    const orig = Object.getOwnPropertyDescriptor(globalThis, k);
+    Object.defineProperty(globalThis, k, { value: v, configurable: true });
+    t.after(() => { if (orig) Object.defineProperty(globalThis, k, orig); else delete globalThis[k]; });
+  }
+
+  forgetModelLists();
+  const server = { protocol: 'test', instance: 'inst-1', dataDir: '/d', port: 1 };
+  setPlugins([applePlugin, minimalExternal, permsOnlyExternal, dynamicExternal], 1, server.instance);
+
+  const calls = [];
+  let resolveSlowV1;
+  const send = (_srv, req) => {
+    calls.push(req);
+    if (req.operation === 'tool-models' && calls.filter(c => c.operation === 'tool-models').length === 1) {
+      return new Promise(r => { resolveSlowV1 = r; });
+    }
+    if (req.operation === 'tool-models') {
+      return Promise.resolve({ type: 'acme/dyn', source: 'v2', loaded: 'now', efforts: [], models: [{ id: 'fresh-v2', name: 'Fresh V2', efforts: [] }] });
+    }
+    if (req.operation === 'plugin-list') {
+      return Promise.resolve({ revision: 2, plugins: [applePlugin, minimalExternal, permsOnlyExternal, dynamicExternal] });
+    }
+    return Promise.resolve({});
+  };
+
+  const picker = new ModelPicker('p', { server: () => server, changed() {}, send, launch: true });
+
+  // Minimal plugin (and Apple): hides all fields and never calls tool-models.
+  picker.set('acme/minimal', '', '', '');
+  assert.equal(fields.hidden, true);
+  picker.set('apple', '', '', '');
+  assert.equal(fields.hidden, true);
+  assert.equal(calls.length, 0);
+
+  // Permissions-only external plugin: shows only Permissions, hides Model and Effort, never calls tool-models.
+  picker.set('acme/perms', '', '', '');
+  assert.equal(fields.hidden, false);
+  assert.equal(modelField.hidden, true);
+  assert.equal(effortField.hidden, true);
+  assert.equal(permField.hidden, false);
+  assert.equal(calls.length, 0);
+
+  // Dynamic external plugin with an in-flight tool-models request when pluginsRevision advances:
+  picker.set('acme/dyn', '', '', '');
+  assert.equal(fields.hidden, false);
+  assert.equal(modelField.hidden, false);
+  assert.equal(effortField.hidden, true);
+  assert.equal(permField.hidden, true);
+  assert.equal(calls.filter(c => c.operation === 'tool-models').length, 1);
+
+  // Plugin catalog updates while v1 is still in flight.
+  await applyPluginsRevision(server, 2, send);
+  // Stale v1 resolves AFTER the revision bump — must be ignored!
+  resolveSlowV1({ type: 'acme/dyn', source: 'v1', loaded: 'old', efforts: [], models: [{ id: 'stale-v1', name: 'Stale V1', efforts: [] }] });
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  const values = nodes['p-model'].children.map(o => o.value);
+  assert.ok(values.includes('fresh-v2'), `expected fresh-v2 in ${JSON.stringify(values)}`);
+  assert.ok(!values.includes('stale-v1'), `stale-v1 leaked into picker: ${JSON.stringify(values)}`);
 });

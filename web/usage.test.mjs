@@ -1,16 +1,28 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { setPlugins } from './dist/plugins.js';
 import { checkedText, left, level, resetText, untilText, usageTools, windowName } from './dist/usage.js';
 
-const tool = (type, name, builtin = true, enabled = true) => ({ id: `builtin-${type}`, name, command: type, type, model: '', effort: '', builtin, enabled, path: '' });
+const tool = (type, name, origin = 'builtin', enabled = true) => ({ id: `${origin === 'external' ? 'plugin' : 'builtin'}-${type}`, name, command: type, type, origin, model: '', effort: '', permission: '', enabled, path: '' });
 
-test('only the built-in Codex, Claude Code, and Antigravity tools that are on get a check', () => {
+test('only enabled plugin tools whose plugin declares usage get a check', () => {
+  setPlugins([
+    { id: 'codex', name: 'Codex', origin: 'builtin', program: 'codex', hasUsage: true },
+    { id: 'claude', name: 'Claude Code', origin: 'builtin', program: 'claude', hasUsage: true },
+    { id: 'agy', name: 'Antigravity', origin: 'builtin', program: 'agy', hasUsage: true },
+    { id: 'apple', name: 'Apple Foundation Models', origin: 'builtin', program: '/usr/bin/fm' },
+    { id: 'acme/metered', name: 'Acme Metered', origin: 'external', program: 'acme-m', hasUsage: true },
+    { id: 'acme/minimal', name: 'Acme Minimal', origin: 'external', program: 'acme-min' },
+  ]);
   const tools = [
-    tool('codex', 'Codex'), tool('claude', 'Claude Code'), tool('agy', 'Antigravity', true, false),
-    tool('custom', 'codex wrapper', false), tool('', 'Shell'),
+    tool('codex', 'Codex'), tool('claude', 'Claude Code'), tool('agy', 'Antigravity', 'builtin', false),
+    tool('apple', 'Apple Foundation Models'),
+    tool('acme/metered', 'Acme Metered', 'external'),
+    tool('acme/minimal', 'Acme Minimal', 'external'),
+    tool('custom', 'codex wrapper', 'custom'), tool('', 'Shell'),
   ];
-  assert.deepEqual(usageTools(tools).map(item => item.name), ['Claude Code', 'Codex']);
-  assert.deepEqual(usageTools([...tools, tool('agy', 'Antigravity')]).map(item => item.type), ['agy', 'claude', 'codex']);
+  assert.deepEqual(usageTools(tools).map(item => item.name), ['Acme Metered', 'Claude Code', 'Codex']);
+  assert.deepEqual(usageTools([...tools, tool('agy', 'Antigravity')]).map(item => item.type), ['acme/metered', 'agy', 'claude', 'codex']);
 });
 
 test('a limit shows the part that is left, and its level', () => {

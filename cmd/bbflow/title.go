@@ -10,7 +10,6 @@ import (
 
 	"bbflow/internal/client"
 	"bbflow/internal/history"
-	"bbflow/internal/models"
 	"bbflow/internal/protocol"
 )
 
@@ -21,7 +20,7 @@ const titleToolUsage = `Usage:
   bbflow [--dir DIR] title-tool set custom [COMMAND]
   bbflow [--dir DIR] title-tool test
 
-TOOL is none, claude, codex, apple, or custom.
+TOOL is none, codex, claude, apple, or custom.
 list prints the exact command of each built-in title tool.
 show prints the saved title tool and the command that the server runs for it.
 set tests the tool with a sample message, then saves it. A failed test saves nothing.
@@ -101,10 +100,10 @@ func loadTitleTools(target client.Target) (protocol.TitleTools, error) {
 }
 
 // describeTitleTool returns the name of a title tool and the command that the server
-// runs for a choice. For custom, the command is the custom command. A tool with a type
-// gets the options of the model and the effort. An unknown tool gives no name, and the
-// server rejects it.
-func describeTitleTool(tools protocol.TitleTools, choice history.TitleChoice) (name, run string) {
+// runs for a choice. For custom, the command is the custom command. For built-in title
+// tools that accept model and effort options, it asks the server's tool-preview RPC so
+// command formatting stays owned by the server.
+func describeTitleTool(target client.Target, tools protocol.TitleTools, choice history.TitleChoice) (name, run string) {
 	switch choice.Tool {
 	case "none":
 		return "None", ""
@@ -116,7 +115,19 @@ func describeTitleTool(tools protocol.TitleTools, choice history.TitleChoice) (n
 			if tool.Type == "" {
 				return tool.Name, tool.Command
 			}
-			return tool.Name, models.Command(tool.Type, tool.Prefix, choice.Model, choice.Effort, "") + tool.Suffix
+			result, err := target.Call(protocol.Request{
+				Operation: "tool-preview",
+				TitleTool: choice.Tool,
+				Model:     choice.Model,
+				Effort:    choice.Effort,
+			})
+			if err == nil {
+				var preview protocol.ToolPreview
+				if json.Unmarshal(result, &preview) == nil && preview.Error == "" && preview.Command != "" {
+					return tool.Name, preview.Command
+				}
+			}
+			return tool.Name, tool.Command
 		}
 	}
 	return "", ""
@@ -140,7 +151,7 @@ func showTitleTool(target client.Target) error {
 	if err != nil {
 		return err
 	}
-	name, command := describeTitleTool(tools, settings.Choice())
+	name, command := describeTitleTool(target, tools, settings.Choice())
 	switch settings.TitleTool {
 	case "none":
 		fmt.Println("Title tool: None. Automatic titles are off.")
@@ -191,7 +202,7 @@ func setTitleTool(target client.Target, choice history.TitleChoice, saved bool, 
 			}
 		}
 		var run string
-		name, run = describeTitleTool(tools, choice)
+		name, run = describeTitleTool(target, tools, choice)
 		noteTitleTest(name, run)
 	}
 	request := &history.Settings{TitleTool: tool, TitleCommand: choice.Command, TitleModel: choice.Model, TitleEffort: choice.Effort}
@@ -225,7 +236,7 @@ func testTitleTool(target client.Target) error {
 	if err != nil {
 		return err
 	}
-	name, command := describeTitleTool(tools, settings.Choice())
+	name, command := describeTitleTool(target, tools, settings.Choice())
 	noteTitleTest(name, command)
 	// Send the custom command, the model, and the effort that the note shows, so that the
 	// test runs this command.

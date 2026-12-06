@@ -5,27 +5,33 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
 	"bbflow/internal/history"
-	"bbflow/internal/models"
+	"bbflow/internal/plugin"
+	"bbflow/internal/plugin/builtin"
 )
 
-// agentTypes are the tool types with a CLI, in the order of the built-in tools.
-var agentTypes = []string{models.Codex, models.Claude, models.Agy}
-
-// toolPrograms returns the program of each agent type: the CLI path of its built-in
-// tool, or the plain CLI name when the path is empty. The model lists, the check for
-// installed CLIs, and the title tools run this program. A session runs the startup
-// command of its tool.
+// toolPrograms returns the program of each active plugin: the CLI path of its plugin
+// tool, or the manifest's default program when the path is empty. Model lists, usage
+// checks, CLI installation checks, and agent title tools run this program. A session
+// runs the startup command of its tool.
 func toolPrograms(settings history.Settings) map[string]string {
 	programs := map[string]string{}
-	for _, kind := range agentTypes {
-		programs[kind] = kind
+	reg, err := settings.Registry()
+	if err != nil {
+		reg, _ = builtin.Registry(nil)
+	}
+	if reg != nil {
+		for _, p := range reg.All() {
+			m := p.Manifest()
+			programs[string(m.ID)] = m.Program
+		}
 	}
 	for _, tool := range settings.Tools {
-		if tool.Builtin && tool.Path != "" {
+		if tool.IsPlugin() && tool.Path != "" {
 			programs[tool.Type] = tool.Path
 		}
 	}
@@ -33,7 +39,7 @@ func toolPrograms(settings history.Settings) map[string]string {
 }
 
 // programs returns toolPrograms of the saved settings. Without readable settings, each
-// type has its plain CLI name.
+// built-in plugin has its default program.
 func (s *Server) programs() map[string]string {
 	var settings history.Settings
 	if s.store != nil {
@@ -42,16 +48,33 @@ func (s *Server) programs() map[string]string {
 	return toolPrograms(settings)
 }
 
-// InstalledTools returns the agent types whose program the server shell finds: a name on
+// InstalledTools returns the plugin IDs whose program the server shell finds: a name on
 // PATH, or a path of an executable file. It finds only the CLI. It does not tell if the
 // user is signed in. Tests replace it, so that the result does not depend on the
 // computer.
 var InstalledTools = func(ctx context.Context, programs map[string]string) (map[string]bool, error) {
-	// The shell prints the type of each program that it finds. A program has no
-	// character that the shell interprets, except a ~ at its start.
+	keys := make([]string, 0, len(programs))
+	for kind := range programs {
+		keys = append(keys, kind)
+	}
+	slices.Sort(keys)
 	var lines []string
-	for _, kind := range agentTypes {
-		lines = append(lines, fmt.Sprintf("command -v %s >/dev/null 2>&1 && echo %s", programs[kind], kind))
+	valid := map[string]bool{}
+	for _, kind := range keys {
+		program := programs[kind]
+		id := plugin.ID(kind)
+		idOK := plugin.ValidateID(id, plugin.OriginBuiltin) == nil || plugin.ValidateID(id, plugin.OriginExternal) == nil
+		if !idOK || program == "" || plugin.ValidPath(program) != nil {
+			continue
+		}
+		valid[kind] = true
+		// Every program passes ValidPath (no whitespace or shell metacharacters, only
+		// an optional leading ~/), and every kind passes ValidateID (lowercase ASCII,
+		// digits, hyphens, and at most one slash).
+		lines = append(lines, fmt.Sprintf("command -v %s >/dev/null 2>&1 && printf '%%s\\n' '%s'", program, kind))
+	}
+	if len(lines) == 0 {
+		return map[string]bool{}, nil
 	}
 	output, err := runCLI(ctx, strings.Join(lines, "\n")+"\nexit 0", "", 10*time.Second, 4<<10)
 	if err != nil {
@@ -59,26 +82,31 @@ var InstalledTools = func(ctx context.Context, programs map[string]string) (map[
 	}
 	installed := map[string]bool{}
 	for _, line := range strings.Fields(output) {
-		if models.Typed(line) {
+		if valid[line] {
 			installed[line] = true
 		}
 	}
 	return installed, nil
 }
 
-// checkTools runs the tool check of Settings.CheckTools before the server takes
-// requests. It turns on the built-in tools whose CLI the server finds. A failed check turns on
-// no tool and ends the check, so that each start does not wait for it again.
+// checkTools reconciles built-in plugins before the server accepts requests. On a fresh
+// archive (Settings.CheckTools) it turns on installed built-ins; on upgrades it also
+// adds any newly bundled built-in plugin (such as Apple Foundation Models) and turns it
+// on when its CLI is installed. A failed check turns on no tool and still completes
+// reconciliation so subsequent starts do not wait again.
 func (s *Server) checkTools(ctx context.Context) error {
 	settings, err := s.store.Settings()
-	if err != nil || !settings.CheckTools {
+	if err != nil {
 		return err
+	}
+	if !settings.CheckTools && len(history.MissingBuiltins(settings)) == 0 {
+		return nil
 	}
 	installed, err := InstalledTools(ctx, toolPrograms(settings))
 	if err != nil {
 		log.Printf("tool check: %v", err)
 	}
-	_, err = s.store.FinishToolCheck(func(kind string) bool { return installed[kind] })
+	_, err = s.store.ReconcileBuiltins(func(id plugin.ID) bool { return installed[string(id)] })
 	return err
 }
 

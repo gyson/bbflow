@@ -19,7 +19,8 @@ import (
 
 	"bbflow/internal/guard"
 	"bbflow/internal/history"
-	"bbflow/internal/models"
+	"bbflow/internal/plugin"
+	"bbflow/internal/plugin/builtin"
 	"bbflow/internal/protocol"
 )
 
@@ -34,71 +35,63 @@ const (
 	titleRunes = 200
 )
 
-// titleTools holds the command of each title tool in history.TitleTools, except none and
-// custom. A release can change these commands. Settings save only the ID.
-// Each command reads the request on standard input and selects a small model. The Claude
-// and Codex commands turn off the agent tools, hooks, plugins, and MCP servers of their
-// CLI, so that the model gets only the request text. Apple runs the on-device model of
-// macOS, which has no tools in this command. The empty temporary folder is not a file
-// access limit. Tests replace the commands.
-var titleTools = withTitleCommands([]protocol.TitleTool{
-	// --restricted ignores the settings files, with their hooks and plugins. It also
-	// limits @ file references to the working folder. --tools "" turns off all
-	// built-in tools.
-	{ID: "claude", Name: "Claude", Type: models.Claude, Prefix: `claude -p`, Suffix: ` --restricted --tools "" --strict-mcp-config`, Model: "haiku"},
-	// --ignore-user-config skips config.toml, with its hooks, MCP servers, and slow
-	// reasoning effort, but keeps the sign-in. The read-only sandbox and the disabled
-	// features remove the tools that read files or run code. --ephemeral saves no
-	// session.
-	{ID: "codex", Name: "Codex", Type: models.Codex, Prefix: "codex exec --skip-git-repo-check --ephemeral --ignore-user-config --ignore-rules " +
-		"--sandbox read-only --disable shell_tool --disable unified_exec --disable view_image --disable code_mode_host " +
-		"--disable apps --disable plugins --disable hooks --disable multi_agent --disable browser_use --disable computer_use " +
-		"--disable image_generation --disable mentions_v2 -c web_search=disabled", Suffix: " -", Model: "gpt-6-luna", Effort: "low"},
-	// fm is the Apple Foundation Models CLI of macOS 27. The full system path makes sure
-	// that no other program named fm on the PATH gets the message. It also works when the
-	// PATH of the server does not include /usr/bin. Without a prompt argument, fm reads
-	// the prompt from standard input. --model system keeps the request on the on-device
-	// model. The permissive guardrail level is for transformations of the supplied text,
-	// such as a summary. --greedy gives the same title for the same message. --no-stream
-	// prints the answer once.
-	{ID: "apple", Name: "Apple", Command: "/usr/bin/fm respond --model system --guardrails permissive-content-transformations --greedy --no-stream"},
-})
+// titleTools holds the built-in title tools derived from built-in plugins that
+// implement plugin.TitleProvider. Settings save only the ID. Tests may replace this
+// slice.
+var titleTools = builtinTitleTools()
 
-// withTitleCommands sets the command of each title tool with a type to the command with
-// its default model and effort.
-func withTitleCommands(tools []protocol.TitleTool) []protocol.TitleTool {
-	for i := range tools {
-		if tools[i].Type != "" {
-			tools[i].Command = titleCommand(tools[i], tools[i].Model, tools[i].Effort)
+func builtinTitleTools() []protocol.TitleTool {
+	var tools []protocol.TitleTool
+	for _, p := range builtin.All() {
+		tp, ok := p.(plugin.TitleProvider)
+		if !ok {
+			continue
 		}
+		m := p.Manifest()
+		spec := tp.TitleSpec()
+		cmd, _ := plugin.TitleCommand(p, "", spec.DefaultModel, spec.DefaultEffort)
+		typ := ""
+		if m.Models != nil {
+			typ = string(m.ID)
+		}
+		tools = append(tools, protocol.TitleTool{
+			ID:      string(m.ID),
+			Name:    spec.Name,
+			Command: cmd,
+			Type:    typ,
+			Model:   spec.DefaultModel,
+			Effort:  spec.DefaultEffort,
+		})
 	}
 	return tools
 }
 
-// titleToolsWith returns the title tools with the program of each agent type at the
-// start of its command. The program is the CLI path of the built-in tool of the type. See
-// toolPrograms. A type without a path keeps its plain CLI name.
+// titleToolsWith returns the title tools with the configured CLI path of each built-in
+// title tool that uses its session CLI path (Codex and Claude Code). Apple keeps its
+// fixed /usr/bin/fm path even when its session tool overrides Path.
 func titleToolsWith(programs map[string]string) []protocol.TitleTool {
 	tools := slices.Clone(titleTools)
 	for i := range tools {
 		tool := &tools[i]
-		if program := programs[tool.Type]; tool.Type != "" && program != "" && program != tool.Type {
-			// The prefix of an agent title tool starts with its plain CLI name.
-			tool.Prefix = program + strings.TrimPrefix(tool.Prefix, tool.Type)
-			tool.Command = titleCommand(*tool, tool.Model, tool.Effort)
+		if tool.Type != "" && history.TitleUsesPath(tool.ID) {
+			tool.Command = titleCommand(*tool, programs[tool.ID], tool.Model, tool.Effort)
 		}
 	}
 	return tools
 }
 
-// titleCommand returns the command of a title tool with a model and an effort. The
-// options go between the prefix and the suffix, because the end of a title command reads
-// the request. A tool without a type has one fixed command.
-func titleCommand(tool protocol.TitleTool, model, effort string) string {
+// titleCommand returns the command of a title tool with a program, model, and effort.
+// Tools without a Type (such as Apple, or test overrides) keep their fixed Command.
+func titleCommand(tool protocol.TitleTool, program, model, effort string) string {
 	if tool.Type == "" {
 		return tool.Command
 	}
-	return models.Command(tool.Type, tool.Prefix, model, effort, "") + tool.Suffix
+	if p := history.TitlePlugin(tool.ID); p != nil {
+		if cmd, ok := plugin.TitleCommand(p, program, model, effort); ok {
+			return cmd
+		}
+	}
+	return tool.Command
 }
 
 // pathMask replaces the characters that start or separate a local path in the message.
@@ -117,11 +110,15 @@ func findTitleTool(choice history.TitleChoice) (protocol.TitleTool, error) {
 	return findTitleToolWith(choice, nil)
 }
 
-// findTitleToolWith is findTitleTool with the programs of the agent types.
+// findTitleToolWith is findTitleTool with the programs of the active plugins.
 func findTitleToolWith(choice history.TitleChoice, programs map[string]string) (protocol.TitleTool, error) {
 	id, command := choice.Tool, choice.Command
-	if err := models.Validate(history.TitleType(id), choice.Model, choice.Effort, ""); err != nil {
-		return protocol.TitleTool{}, fmt.Errorf("only the title tools of Claude and Codex take a model and an effort: %w", err)
+	if plug := history.TitlePlugin(id); plug != nil && plug.Manifest().Models != nil {
+		if err := plugin.ValidateChoices(plug.Manifest(), choice.Model, choice.Effort, ""); err != nil {
+			return protocol.TitleTool{}, fmt.Errorf("invalid title tool options: %w", err)
+		}
+	} else if choice.Model != "" || choice.Effort != "" {
+		return protocol.TitleTool{}, errors.New("only the title tools of Claude and Codex take a model and an effort")
 	}
 	if id == "custom" {
 		if err := history.ValidateTitleCommand(command); err != nil {
@@ -131,7 +128,11 @@ func findTitleToolWith(choice history.TitleChoice, programs map[string]string) (
 	}
 	for _, tool := range titleToolsWith(programs) {
 		if tool.ID == id {
-			tool.Command = titleCommand(tool, choice.Model, choice.Effort)
+			program := ""
+			if history.TitleUsesPath(id) {
+				program = programs[id]
+			}
+			tool.Command = titleCommand(tool, program, choice.Model, choice.Effort)
 			return tool, nil
 		}
 	}
@@ -213,8 +214,10 @@ func (s *Server) setTitleTool(ctx context.Context, choice history.TitleChoice) (
 		}
 	}
 	// The save names the CLI path that the test ran, so a path change during the test
-	// stops it.
-	choice.Path = before.BuiltinPath(history.TitleType(id))
+	// stops it. Apple keeps its fixed /usr/bin/fm path regardless of session CLI Path.
+	if history.TitleUsesPath(id) {
+		choice.Path = before.BuiltinPath(id)
+	}
 	result.Settings, err = s.store.SetTitleTool(choice, before.Choice())
 	if errors.Is(err, history.ErrTitleChanged) {
 		latest, readErr := s.store.Settings()
@@ -237,7 +240,7 @@ func (s *Server) notConfigured(tool protocol.TitleTool, err error) error {
 	switch {
 	case readErr != nil:
 		return fmt.Errorf("%s is not configured. The test failed: %w", tool.Name, err)
-	case current.TitleTool == tool.ID && tool.ID != "custom" && titleCommand(tool, current.TitleModel, current.TitleEffort) != tool.Command:
+	case current.TitleTool == tool.ID && tool.ID != "custom" && titleCommand(tool, s.programs()[tool.ID], current.TitleModel, current.TitleEffort) != tool.Command:
 		return fmt.Errorf("%s is still the title tool, with its saved model. The test of the new model failed: %w", tool.Name, err)
 	case current.TitleTool == tool.ID && (tool.ID != "custom" || current.TitleCommand == tool.Command):
 		return fmt.Errorf("%s is still the title tool, but its test failed: %w", tool.Name, err)
@@ -401,6 +404,12 @@ func runTitleCommand(ctx context.Context, command, message string) (string, erro
 // an empty temporary folder, so that agent CLIs do not read project files. Standard
 // output keeps the first limit bytes.
 func runCLI(ctx context.Context, command, input string, timeout time.Duration, limit int) (string, error) {
+	return runCLIWithEnv(ctx, command, input, nil, timeout, limit)
+}
+
+// runCLIWithEnv is runCLI with optional extra environment variables appended to the
+// server shell environment (used by external plugin models.command and usage.command).
+func runCLIWithEnv(ctx context.Context, command, input string, extraEnv []string, timeout time.Duration, limit int) (string, error) {
 	shell, env, err := serverShell()
 	if err != nil {
 		return "", err
@@ -413,7 +422,12 @@ func runCLI(ctx context.Context, command, input string, timeout time.Duration, l
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, shell, "-c", command)
-	cmd.Dir, cmd.Env = dir, env
+	cmd.Dir = dir
+	if len(extraEnv) > 0 {
+		cmd.Env = append(slices.Clone(env), extraEnv...)
+	} else {
+		cmd.Env = env
+	}
 	cmd.Stdin = strings.NewReader(input)
 	stdout := &limitedBuffer{limit: limit}
 	stderr := &limitedBuffer{limit: 4 << 10}

@@ -32,7 +32,7 @@ func TestToolAndSettingsCommandsEditSavedSettings(t *testing.T) {
 	own := func(settings history.Settings) []history.Tool {
 		var tools []history.Tool
 		for _, tool := range settings.Tools {
-			if !tool.Builtin {
+			if !tool.IsPlugin() {
 				tools = append(tools, tool)
 			}
 		}
@@ -66,7 +66,7 @@ func TestToolAndSettingsCommandsEditSavedSettings(t *testing.T) {
 	// The list is text with one tool on each line. Tabs divide the name, the command, and
 	// on or off. The built-in tools come first in a new instance. The test server finds no
 	// CLI, so they are off.
-	builtins := "Codex\tcodex --no-alt-screen\toff\nClaude Code\tclaude\toff\nAntigravity\tagy\toff\n"
+	builtins := "Codex\tcodex --no-alt-screen\toff\nClaude Code\tclaude\toff\nAntigravity\tagy\toff\nApple Foundation Models\t/usr/bin/fm chat\toff\n"
 	if output := cli("tool", "list"); output != builtins+"Agent\tagent --slow\ton\nOther\tother\ton\n" {
 		t.Fatalf("tool list: %q", output)
 	}

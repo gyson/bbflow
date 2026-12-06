@@ -18,6 +18,7 @@ const usage = `Usage:
   bbflow [--dir DIR] query SQL
   bbflow [--dir DIR] storage [--redact]
   bbflow [--dir DIR] tool list|add|remove|enable|disable
+  bbflow [--dir DIR] plugin list|add|remove|validate
   bbflow [--dir DIR] settings get|set
   bbflow [--dir DIR] title-tool list|show|set|test
   bbflow skill
@@ -25,7 +26,7 @@ const usage = `Usage:
 --dir selects a bbflow instance, not the agent's working directory.
 Start the server with bbflow server start, then open bbflow ui.
 Create and manage interactive shell sessions in the web UI.
-Use tool and settings to prepare tools and defaults from a setup script.
+Use tool, plugin, and settings to prepare tools, plugins, and defaults from a setup script.
 Use title-tool to select and test the tool for automatic session titles.
 Closing a browser view leaves its session running.
 Agents: run bbflow skill to learn how to read sessions and recorded history.`
@@ -85,6 +86,8 @@ func run(args []string) error {
 		return storage(target, args[1:])
 	case "tool":
 		return toolCommand(target, args[1:])
+	case "plugin":
+		return pluginCommand(target, args[1:])
 	case "settings":
 		return settingsCommand(target, args[1:])
 	case "title-tool":

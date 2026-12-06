@@ -3,8 +3,7 @@ package protocol
 
 import (
 	"bbflow/internal/history"
-	"bbflow/internal/models"
-	"bbflow/internal/usage"
+	"bbflow/internal/plugin"
 	"encoding/json"
 	"errors"
 	"sync"
@@ -13,7 +12,7 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-const Version = "bbflow/56"
+const Version = "bbflow/57"
 const Path = "/ws"
 const maxMessage = 16 << 20
 
@@ -92,13 +91,25 @@ type Request struct {
 	Run       history.RunID       `json:"run,omitempty"`       // An earlier run to show. Empty shows the latest run.
 	Shell     string              `json:"shell,omitempty"`     // A side terminal shell. Empty selects the live shell.
 	Tool      string              `json:"tool,omitempty"`      // A tool ID from Settings. Empty selects Shell.
-	// Model, Effort, and Permission are the choices of session-continue for the new
-	// terminal. An empty value selects the default of the CLI, as in a draft.
-	Model      string   `json:"model,omitempty"`
-	Effort     string   `json:"effort,omitempty"`
-	Permission string   `json:"permission,omitempty"`
-	ToolType   string   `json:"toolType,omitempty"` // The tool type of tool-models and tool-usage.
-	Refresh    bool     `json:"refresh,omitempty"`  // tool-models and tool-usage run their command again.
+	// Model, Effort, and Permission are the choices of session-continue and tool-preview.
+	// An empty value selects the default of the CLI, as in a draft.
+	Model      string `json:"model,omitempty"`
+	Effort     string `json:"effort,omitempty"`
+	Permission string `json:"permission,omitempty"`
+	// Base, Path, and TitleTool select what tool-preview builds. Base previews a draft's
+	// snapshot command, Path previews a plugin tool with a CLI path override, and
+	// TitleTool previews a built-in title tool command.
+	Base      string `json:"base,omitempty"`
+	Path      string `json:"path,omitempty"`
+	TitleTool string `json:"titleTool,omitempty"`
+	ToolType  string `json:"toolType,omitempty"` // The plugin ID of tool-models, tool-usage, and tool-preview.
+	Refresh   bool   `json:"refresh,omitempty"`  // tool-models and tool-usage run their command again.
+	// Plugin, PluginID, Enable, and ResetInvalidDefaults are for plugin-add and
+	// plugin-remove.
+	Plugin               *plugin.Manifest `json:"plugin,omitempty"`
+	PluginID             plugin.ID        `json:"pluginId,omitempty"`
+	Enable               bool             `json:"enable,omitempty"`
+	ResetInvalidDefaults bool             `json:"resetInvalidDefaults,omitempty"`
 	Limit      int      `json:"limit,omitempty"`
 	Groups     []string `json:"groups,omitempty"` // Session list group keys. "" is Standalone, and "pinned" is Pinned.
 	Offset     int      `json:"offset,omitempty"` // The sessions of the group to skip.
@@ -351,34 +362,60 @@ type SessionInfo struct {
 	Viewers     int                  `json:"viewers"`
 }
 
-// ToolModels is the model list of a tool type. Loaded is the time of the list command
-// in RFC 3339 format. It is empty for a built-in list.
+// ToolModels is the model list of a plugin. Loaded is the time of the list command in
+// RFC 3339 format. It is empty for a static list.
 type ToolModels struct {
-	models.Catalog
+	plugin.Catalog
 	Loaded string `json:"loaded"`
 }
 
-// ToolUsage is the reply of tool-usage: the last usage report of a tool type. Checked is
+// ToolUsage is the reply of tool-usage: the last usage report of a plugin. Checked is
 // the time of the report in RFC 3339 format, and it is empty without a report. Error is
 // the error of the last check. With a report, the report is then from an earlier check.
 type ToolUsage struct {
 	Type string `json:"type"`
-	usage.Report
+	plugin.UsageReport
 	Checked string `json:"checked,omitempty"`
 	Error   string `json:"error,omitempty"`
 }
 
-// TitleTool is an agent CLI that can make automatic session titles. The server owns its
-// command. Command is the command with the default model and effort. For a tool with a
-// Type, the command with another model is Prefix, then the options of models.Command for
-// the model and the effort, then Suffix. Model and Effort are the defaults.
+// PluginList is the reply of plugin-list: the active built-in and external plugins and
+// the current plugin revision of the server.
+type PluginList struct {
+	Revision int64               `json:"revision"`
+	Plugins  []plugin.Descriptor `json:"plugins"`
+}
+
+// ToolPreview is the reply of tool-preview: the exact startup or title command built by
+// the server, or a validation error for the supplied path or options.
+type ToolPreview struct {
+	Command string `json:"command"`
+	Error   string `json:"error,omitempty"`
+}
+
+// PluginAddResult is the reply of plugin-add.
+type PluginAddResult struct {
+	Settings        history.Settings `json:"settings"`
+	Added           bool             `json:"added"`
+	PluginsRevision int64            `json:"pluginsRevision"`
+}
+
+// PluginRemoveResult is the reply of plugin-remove.
+type PluginRemoveResult struct {
+	Settings        history.Settings `json:"settings"`
+	Name            string           `json:"name"`
+	PluginsRevision int64            `json:"pluginsRevision"`
+}
+
+// TitleTool is a built-in CLI that can make automatic session titles. The server owns
+// its command. Command is the command with the default model and effort. Type is the
+// plugin ID when the title tool accepts model and effort options. Model and Effort are
+// the defaults.
 type TitleTool struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	Command string `json:"command"`
 	Type    string `json:"type,omitempty"`
-	Prefix  string `json:"prefix,omitempty"`
-	Suffix  string `json:"suffix,omitempty"`
 	Model   string `json:"model,omitempty"`
 	Effort  string `json:"effort,omitempty"`
 }
@@ -451,15 +488,17 @@ type ServerInfo struct {
 // Message carries one request, reply, or terminal event. Set only the fields that its
 // Type needs. Input bytes and rendered frames use base64 in JSON. Statuses holds running
 // or idle for each session that has a live terminal. In a statuses message, Revision
-// counts session title changes, and Release has the release check state. Run
-// identifies the run that an exit message is about. ID identifies the input of an
-// input-ack, or a call on a shared connection. Status is a SessionStatus in a status
-// message and a history.RunStatus in an exit message. In a session message of an ended
-// terminal it is the status of the run, or ended without a run.
+// counts session title changes, PluginsRevision counts plugin changes, and Release has
+// the release check state. Run identifies the run that an exit message is about. ID
+// identifies the input of an input-ack, or a call on a shared connection. Status is a
+// SessionStatus in a status message and a history.RunStatus in an exit message. In a
+// session message of an ended terminal it is the status of the run, or ended without a
+// run.
 type Message struct {
-	Type     string                              `json:"type"`
-	Revision int64                               `json:"revision,omitempty"`
-	Full     bool                                `json:"full,omitempty"`
+	Type            string                              `json:"type"`
+	Revision        int64                               `json:"revision,omitempty"`
+	PluginsRevision int64                               `json:"pluginsRevision,omitempty"`
+	Full            bool                                `json:"full,omitempty"`
 	ID       string                              `json:"id,omitempty"`
 	Request  *Request                            `json:"request,omitempty"`
 	Server   *ServerInfo                         `json:"server,omitempty"`

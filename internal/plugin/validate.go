@@ -1,0 +1,487 @@
+package plugin
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+const (
+	// MaxManifestBytes limits the size of a single external plugin manifest file.
+	MaxManifestBytes = 128 << 10
+	// MaxExternalPlugins limits the number of installed third-party plugins.
+	MaxExternalPlugins = 50
+	// MaxExternalIDBytes ensures `"plugin-" + id` stays within the 100-byte Tool.ID limit.
+	MaxExternalIDBytes = 93
+	// MaxCommandBytes is the limit of one submitted shell line.
+	MaxCommandBytes = 1000
+)
+
+var (
+	builtinIDPattern  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
+	externalIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}/[a-z0-9][a-z0-9-]{0,59}$`)
+	programPattern    = regexp.MustCompile(`^[A-Za-z0-9_./~+@-]+$`)
+	modelPattern      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$`)
+	effortPattern     = regexp.MustCompile(`^[a-z]{1,20}$`)
+	permissionPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,49}$`)
+	flagNamePattern   = regexp.MustCompile(`^-[A-Za-z0-9_-]+$`)
+)
+
+var (
+	reservedBareIDs    = []ID{"", Custom, "shell", "none"}
+	reservedNamespaces = []string{"bbflow", "builtin"}
+)
+
+// ParseManifest strictly decodes a JSON external plugin manifest, rejecting unknown
+// fields, trailing content, and oversized inputs, and validates it for OriginExternal.
+func ParseManifest(data []byte) (Manifest, error) {
+	if len(data) > MaxManifestBytes {
+		return Manifest{}, fmt.Errorf("plugin manifest exceeds %d bytes", MaxManifestBytes)
+	}
+	var m Manifest
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&m); err != nil {
+		return Manifest{}, fmt.Errorf("parse plugin manifest: %w", err)
+	}
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return Manifest{}, errors.New("plugin manifest must contain one JSON object")
+	}
+	if err := ValidateManifest(m, OriginExternal); err != nil {
+		return Manifest{}, err
+	}
+	return m, nil
+}
+
+// ValidateID checks a plugin ID for the given origin. Built-in IDs are bare slugs without
+// "/"; third-party IDs must use "<namespace>/<name>" and stay within MaxExternalIDBytes.
+func ValidateID(id ID, origin Origin) error {
+	switch origin {
+	case OriginBuiltin:
+		if slices.Contains(reservedBareIDs, id) || !builtinIDPattern.MatchString(string(id)) {
+			return fmt.Errorf("built-in plugin ID %q must be a lowercase slug without /", id)
+		}
+		return nil
+	case OriginExternal:
+		if len(id) > MaxExternalIDBytes || !externalIDPattern.MatchString(string(id)) {
+			return fmt.Errorf("third-party plugin ID %q must use <namespace>/<name> in lowercase ASCII (at most %d bytes)", id, MaxExternalIDBytes)
+		}
+		ns, _, _ := strings.Cut(string(id), "/")
+		if slices.Contains(reservedNamespaces, ns) {
+			return fmt.Errorf("plugin namespace %q is reserved", ns)
+		}
+		return nil
+	case OriginCustom:
+		return errors.New("custom is not a plugin origin")
+	}
+	return fmt.Errorf("unknown plugin origin %q", origin)
+}
+
+// ValidPath checks an optional CLI path: empty, a bare program name, or a path starting
+// with / or ~/. It permits only characters that the shell does not interpret (except a
+// leading ~).
+func ValidPath(path string) error {
+	if path == "" {
+		return nil
+	}
+	if len(path) > 500 || !programPattern.MatchString(path) {
+		return errors.New("a CLI path has at most 500 letters, digits, and the characters _ . / ~ + @ -, without spaces")
+	}
+	if strings.Contains(path, "/") && !strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "~/") {
+		return errors.New("a CLI path with a folder must start with / or ~/, because tools run in different folders")
+	}
+	if strings.Contains(path[1:], "~") {
+		return errors.New("a CLI path may use ~ only at its start")
+	}
+	return nil
+}
+
+// ValidProgram checks a required plugin program (non-empty ValidPath).
+func ValidProgram(program string) error {
+	if program == "" {
+		return errors.New("plugin program is required")
+	}
+	return ValidPath(program)
+}
+
+// ValidName checks a display name: 1 to 200 Unicode characters without control characters.
+func ValidName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || utf8.RuneCountInString(name) > 200 || !utf8.ValidString(name) || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+		return "", errors.New("name must be 1 to 200 characters without control characters")
+	}
+	return name, nil
+}
+
+// ValidateCommand checks one submitted shell command line.
+func ValidateCommand(command string) error {
+	if len(command) > MaxCommandBytes || !utf8.ValidString(command) || strings.IndexFunc(command, unicode.IsControl) >= 0 {
+		return errors.New("startup command must be one line, at most 1000 bytes, without control characters")
+	}
+	return nil
+}
+
+// ValidModelName checks a model identifier.
+func ValidModelName(model string) bool {
+	return modelPattern.MatchString(model)
+}
+
+// ValidEffortName checks a thinking effort identifier.
+func ValidEffortName(effort string) bool {
+	return effortPattern.MatchString(effort)
+}
+
+// validateArgToken checks one literal argument token for cross-shell safety across sh,
+// bash, zsh, and fish. Single quotes and backslashes behave differently inside single
+// quotes in fish versus POSIX shells, so both are rejected in manifest tokens.
+func validateArgToken(token string) error {
+	if !utf8.ValidString(token) || strings.IndexFunc(token, unicode.IsControl) >= 0 {
+		return errors.New("argument tokens must be valid UTF-8 without control characters")
+	}
+	if strings.ContainsAny(token, `'\`) {
+		return fmt.Errorf("argument token %q cannot contain single quotes or backslashes", token)
+	}
+	return nil
+}
+
+// ValidateManifest checks all fields of a plugin Manifest for the given origin.
+func ValidateManifest(m Manifest, origin Origin) error {
+	if m.APIVersion != CurrentAPIVersion {
+		return fmt.Errorf("unsupported plugin apiVersion %d; supported version is %d", m.APIVersion, CurrentAPIVersion)
+	}
+	if err := ValidateID(m.ID, origin); err != nil {
+		return err
+	}
+	if _, err := ValidName(m.Name); err != nil {
+		return fmt.Errorf("plugin name: %w", err)
+	}
+	if err := ValidProgram(m.Program); err != nil {
+		return err
+	}
+	for _, arg := range m.PresetArgs {
+		if err := validateArgToken(arg); err != nil {
+			return fmt.Errorf("presetArgs: %w", err)
+		}
+	}
+	if err := ValidateCommand(BaseCommand(m, "")); err != nil {
+		return fmt.Errorf("base command: %w", err)
+	}
+	if m.Models != nil {
+		if err := validateModelSpec(m.Models, origin); err != nil {
+			return err
+		}
+	}
+	if err := validatePermissions(m.Permissions); err != nil {
+		return err
+	}
+	if m.FirstMessage != nil {
+		if err := validateFirstMessageSpec(m.FirstMessage); err != nil {
+			return err
+		}
+	}
+	if m.Usage != nil {
+		if origin == OriginExternal {
+			if strings.TrimSpace(m.Usage.Command) == "" {
+				return errors.New("usage.command is required for an external plugin")
+			}
+			if err := ValidateCommand(m.Usage.Command); err != nil {
+				return fmt.Errorf("usage.command: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
+func validateModelSpec(spec *ModelSpec, origin Origin) error {
+	switch spec.Source {
+	case SourceStatic:
+		if len(spec.Items) == 0 {
+			return errors.New("models.items must be non-empty when models.source is static")
+		}
+		if spec.Command != "" {
+			return errors.New("models.command is allowed only when models.source is command")
+		}
+		seen := map[string]bool{}
+		for _, item := range spec.Items {
+			if !modelPattern.MatchString(item.ID) {
+				return fmt.Errorf("invalid model id %q", item.ID)
+			}
+			if seen[item.ID] {
+				return fmt.Errorf("duplicate model id %q", item.ID)
+			}
+			seen[item.ID] = true
+			if _, err := ValidName(item.Name); err != nil {
+				return fmt.Errorf("model %q name: %w", item.ID, err)
+			}
+			for _, e := range item.Efforts {
+				if !effortPattern.MatchString(e) {
+					return fmt.Errorf("model %q has invalid effort %q", item.ID, e)
+				}
+			}
+			if item.Default != "" && !slices.Contains(item.Efforts, item.Default) {
+				return fmt.Errorf("model %q default effort %q is not in its efforts", item.ID, item.Default)
+			}
+		}
+	case SourceCommand:
+		if len(spec.Items) > 0 {
+			return errors.New("models.items is allowed only when models.source is static")
+		}
+		if origin == OriginExternal {
+			if strings.TrimSpace(spec.Command) == "" {
+				return errors.New("models.command is required when models.source is command")
+			}
+			if err := ValidateCommand(spec.Command); err != nil {
+				return fmt.Errorf("models.command: %w", err)
+			}
+		}
+	default:
+		return fmt.Errorf("models.source must be %q or %q", SourceStatic, SourceCommand)
+	}
+	if err := validateTemplateFlag("models.flag", spec.Flag, "{model}"); err != nil {
+		return err
+	}
+	if spec.Effort != nil {
+		switch spec.Effort.Style {
+		case EffortSeparate:
+			if err := validateTemplateFlag("models.effort.flag", spec.Effort.Flag, "{effort}"); err != nil {
+				return err
+			}
+		case EffortModelSuffix:
+			if origin == OriginExternal {
+				return errors.New("external plugins support only separate effort style")
+			}
+			if len(spec.Effort.Flag) > 0 {
+				return errors.New("model-suffix effort cannot define flag")
+			}
+		default:
+			return fmt.Errorf("models.effort.style must be %q or %q", EffortSeparate, EffortModelSuffix)
+		}
+		for _, e := range spec.Effort.DefaultChoices {
+			if !effortPattern.MatchString(e) {
+				return fmt.Errorf("models.effort.defaultChoices has invalid effort %q", e)
+			}
+		}
+	}
+	return nil
+}
+
+func validateTemplateFlag(field string, tokens []string, placeholder string) error {
+	if len(tokens) == 0 {
+		return fmt.Errorf("%s is required", field)
+	}
+	count := 0
+	for _, token := range tokens {
+		if err := validateArgToken(token); err != nil {
+			return fmt.Errorf("%s: %w", field, err)
+		}
+		count += strings.Count(token, placeholder)
+	}
+	if count != 1 {
+		return fmt.Errorf("%s must contain %s exactly once", field, placeholder)
+	}
+	return nil
+}
+
+func validatePermissions(perms []Permission) error {
+	seen := map[string]bool{}
+	for _, p := range perms {
+		if !permissionPattern.MatchString(p.Value) {
+			return fmt.Errorf("invalid permission value %q", p.Value)
+		}
+		if seen[p.Value] {
+			return fmt.Errorf("duplicate permission value %q", p.Value)
+		}
+		seen[p.Value] = true
+		if _, err := ValidName(p.Label); err != nil {
+			return fmt.Errorf("permission %q label: %w", p.Value, err)
+		}
+		for _, arg := range p.Args {
+			if err := validateArgToken(arg); err != nil {
+				return fmt.Errorf("permission %q args: %w", p.Value, err)
+			}
+		}
+	}
+	return nil
+}
+
+func validateFirstMessageSpec(spec *FirstMessageSpec) error {
+	switch spec.Style {
+	case FirstPositionalAfterDash:
+		if spec.Flag != "" {
+			return errors.New("firstMessage.flag is not used with positional-after-dash")
+		}
+		return nil
+	case FirstFlagEquals:
+		if !flagNamePattern.MatchString(spec.Flag) {
+			return fmt.Errorf("firstMessage.flag %q must be a CLI flag such as --prompt-interactive", spec.Flag)
+		}
+		return nil
+	}
+	return fmt.Errorf("firstMessage.style must be %q or %q", FirstPositionalAfterDash, FirstFlagEquals)
+}
+
+// ValidateChoices checks model, effort, and permission selections against a plugin's
+// manifest. Empty values select the CLI default.
+func ValidateChoices(m Manifest, model, effort, permission string) error {
+	if model != "" {
+		if m.Models == nil {
+			return fmt.Errorf("%s has no model selection", m.Name)
+		}
+		if !modelPattern.MatchString(model) {
+			return errors.New("a model name has at most 200 letters, digits, and the characters . _ : / @ + -")
+		}
+	}
+	if effort != "" {
+		if m.Models == nil || m.Models.Effort == nil {
+			return fmt.Errorf("%s has no thinking effort selection", m.Name)
+		}
+		if !effortPattern.MatchString(effort) {
+			return errors.New("an effort is one lowercase word")
+		}
+		if m.Models.Effort.Style == EffortModelSuffix && model == "" {
+			return fmt.Errorf("choose a %s model before its effort", m.Name)
+		}
+	}
+	if permission != "" {
+		if _, ok := findPermission(m, permission); !ok {
+			return fmt.Errorf("%s has no permission mode %q", m.Name, permission)
+		}
+	}
+	return nil
+}
+
+// ValidateFirstMessage normalizes and checks the firstMessage setting of a plugin.
+func ValidateFirstMessage(m Manifest, value string) (string, error) {
+	switch {
+	case value != "" && value != FirstArgument && value != FirstManual:
+		return "", errors.New("the first message is argument or manual")
+	case m.FirstMessage == nil && value == FirstArgument:
+		return "", fmt.Errorf("%s does not take the first message in its startup command", m.Name)
+	case m.FirstMessage == nil || value == FirstManual:
+		return FirstManual, nil
+	}
+	return FirstArgument, nil
+}
+
+// ValidateCatalog checks and normalizes a model catalog returned by an external command.
+func ValidateCatalog(catalog Catalog) (Catalog, error) {
+	if len(catalog.Models) == 0 {
+		return Catalog{}, errors.New("the list has no models")
+	}
+	out := Catalog{
+		Type:    catalog.Type,
+		Source:  strings.TrimSpace(catalog.Source),
+		Models:  make([]Model, 0, len(catalog.Models)),
+		Efforts: make([]string, 0, len(catalog.Efforts)),
+	}
+	seen := map[string]bool{}
+	for _, item := range catalog.Models {
+		if !modelPattern.MatchString(item.ID) {
+			return Catalog{}, fmt.Errorf("invalid model id %q", item.ID)
+		}
+		if seen[item.ID] {
+			continue
+		}
+		seen[item.ID] = true
+		name := strings.TrimSpace(item.Name)
+		if name == "" {
+			name = item.ID
+		}
+		if _, err := ValidName(name); err != nil {
+			return Catalog{}, fmt.Errorf("model %q name: %w", item.ID, err)
+		}
+		efforts := make([]string, 0, len(item.Efforts))
+		for _, e := range item.Efforts {
+			if !effortPattern.MatchString(e) {
+				return Catalog{}, fmt.Errorf("model %q has invalid effort %q", item.ID, e)
+			}
+			if !slices.Contains(efforts, e) {
+				efforts = append(efforts, e)
+			}
+		}
+		def := item.Default
+		if def != "" && !slices.Contains(efforts, def) {
+			return Catalog{}, fmt.Errorf("model %q default effort %q is not in its efforts", item.ID, def)
+		}
+		out.Models = append(out.Models, Model{ID: item.ID, Name: name, Efforts: efforts, Default: def})
+	}
+	for _, e := range catalog.Efforts {
+		if !effortPattern.MatchString(e) {
+			return Catalog{}, fmt.Errorf("invalid effort %q", e)
+		}
+		if !slices.Contains(out.Efforts, e) {
+			out.Efforts = append(out.Efforts, e)
+		}
+	}
+	return out, nil
+}
+
+// ValidateUsageReport checks and normalizes a usage report returned by an external
+// command. Unlike built-in adapters that adapt to specific provider quirks, external
+// commands must report finite percentages in [0, 100]; out-of-range values are rejected
+// rather than clamped.
+func ValidateUsageReport(report UsageReport) (UsageReport, error) {
+	if len(report.Groups) == 0 {
+		return UsageReport{}, errors.New("usage command printed no usage limits")
+	}
+	out := UsageReport{
+		Plan:   strings.TrimSpace(report.Plan),
+		Groups: make([]UsageGroup, 0, len(report.Groups)),
+	}
+	if out.Plan != "" {
+		if _, err := ValidName(out.Plan); err != nil {
+			return UsageReport{}, fmt.Errorf("invalid plan name: %w", err)
+		}
+	}
+	for _, g := range report.Groups {
+		if len(g.Windows) == 0 {
+			continue
+		}
+		name := strings.TrimSpace(g.Name)
+		if name != "" {
+			if _, err := ValidName(name); err != nil {
+				return UsageReport{}, fmt.Errorf("invalid usage group name: %w", err)
+			}
+		}
+		group := UsageGroup{Name: name, Windows: make([]UsageWindow, 0, len(g.Windows))}
+		for _, w := range g.Windows {
+			label, err := ValidName(w.Label)
+			if err != nil {
+				return UsageReport{}, fmt.Errorf("invalid usage window label: %w", err)
+			}
+			model := strings.TrimSpace(w.Model)
+			if model != "" {
+				if _, err := ValidName(model); err != nil {
+					return UsageReport{}, fmt.Errorf("invalid usage window model: %w", err)
+				}
+			}
+			if math.IsNaN(w.Used) || math.IsInf(w.Used, 0) || w.Used < 0 || w.Used > 100 {
+				return UsageReport{}, fmt.Errorf("usage window %q has used %v outside 0..100", label, w.Used)
+			}
+			used := math.Round(w.Used*10) / 10
+			resets := strings.TrimSpace(w.Resets)
+			if resets != "" {
+				parsed, err := time.Parse(time.RFC3339, resets)
+				if err != nil {
+					return UsageReport{}, fmt.Errorf("usage window %q has invalid reset time %q", label, resets)
+				}
+				resets = parsed.UTC().Format(time.RFC3339)
+			}
+			group.Windows = append(group.Windows, UsageWindow{Label: label, Model: model, Used: used, Resets: resets})
+		}
+		out.Groups = append(out.Groups, group)
+	}
+	if len(out.Groups) == 0 {
+		return UsageReport{}, errors.New("usage command printed no usage limits")
+	}
+	return out, nil
+}

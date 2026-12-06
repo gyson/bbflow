@@ -2,7 +2,74 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { SettingsView } from './dist/settings.js';
 import { forgetModelLists } from './dist/model-choice.js';
+import { setPlugins } from './dist/plugins.js';
 import { ConnectionError } from './dist/protocol.js';
+
+const fixturePlugins = [
+  {
+    id: 'codex', name: 'Codex', origin: 'builtin', program: 'codex',
+    models: { source: 'command', effort: { style: 'separate', defaultChoices: ['low', 'medium', 'high', 'xhigh', 'max'] } },
+    permissions: [
+      { value: 'ask', label: 'Ask for approval' },
+      { value: 'approve-for-me', label: 'Approve for me' },
+      { value: 'read-only', label: 'Read Only' },
+      { value: 'full-access', label: 'Full Access' },
+    ],
+    firstMessage: true, hasUsage: true, hasTitle: true, titleUsesPath: true,
+  },
+  {
+    id: 'claude', name: 'Claude Code', origin: 'builtin', program: 'claude',
+    models: { source: 'static', effort: { style: 'separate', defaultChoices: ['low', 'medium', 'high', 'xhigh', 'max'] } },
+    permissions: [
+      { value: 'manual', label: 'Manual' },
+      { value: 'accept-edits', label: 'Accept edits' },
+      { value: 'plan', label: 'Plan' },
+      { value: 'auto', label: 'Auto' },
+      { value: 'dont-ask', label: "Don't Ask" },
+      { value: 'bypass-permissions', label: 'Bypass Permissions' },
+    ],
+    firstMessage: true, hasUsage: true, hasTitle: true, titleUsesPath: true,
+  },
+  {
+    id: 'agy', name: 'Antigravity', origin: 'builtin', program: 'agy',
+    models: { source: 'command', effort: { style: 'model-suffix' } },
+    permissions: [
+      { value: 'accept-edits', label: 'Accept edits' },
+      { value: 'auto', label: 'Auto' },
+      { value: 'plan', label: 'Plan' },
+      { value: 'skip-permissions', label: 'Skip permissions' },
+    ],
+    firstMessage: true, hasUsage: true,
+  },
+  {
+    id: 'apple', name: 'Apple Foundation Models', origin: 'builtin', program: '/usr/bin/fm',
+    hasTitle: true, titleUsesPath: false,
+  },
+  {
+    id: 'acme/demo', name: 'Acme Demo', origin: 'external', program: 'acme-demo',
+    models: { source: 'command' },
+    permissions: [{ value: 'safe', label: 'Safe' }],
+    firstMessage: true,
+  },
+];
+
+function previewReply(req) {
+  if (req.titleTool === 'codex') {
+    const parts = ['codex exec'];
+    if (req.model) parts.push(`--model ${req.model}`);
+    if (req.effort) parts.push(`-c model_reasoning_effort=${req.effort}`);
+    parts.push('-');
+    return { command: parts.join(' ') };
+  }
+  const plugin = fixturePlugins.find(p => p.id === req.toolType);
+  const prog = req.path || plugin?.program || req.toolType;
+  const parts = [req.base || (req.toolType === 'codex' ? `${prog} --no-alt-screen` : req.toolType === 'apple' ? `${prog} chat` : prog)];
+  if (req.model) parts.push(`--model ${req.model}`);
+  if (req.effort) parts.push(req.toolType === 'codex' ? `-c model_reasoning_effort=${req.effort}` : `--effort ${req.effort}`);
+  if (req.permission === 'approve-for-me') parts.push('--approve-for-me');
+  if (req.permission === 'safe') parts.push('--safe');
+  return { command: parts.join(' ') };
+}
 
 // A small fake DOM. It has only the parts that the Settings view uses.
 class Node {
@@ -84,8 +151,8 @@ const ids = ['settings-view', 'settings-form', 'settings-appearance', 'settings-
   'prompt-group-remove-form', 'prompt-group-remove-title', 'prompt-group-remove-choice', 'prompt-group-keep', 'prompt-group-keep-text',
   'prompt-group-destination', 'prompt-group-drop', 'prompt-group-drop-text', 'prompt-group-drop-names', 'prompt-group-remove-submit',
   'cancel-prompt-group-remove'];
-const agent = { id: 'a', name: 'Agent', command: 'agent', type: 'custom', model: '', effort: '', permission: '', builtin: false, enabled: true, path: '', firstMessage: 'manual' };
-const other = { id: 'b', name: 'Other', command: 'other', type: 'custom', model: '', effort: '', permission: '', builtin: false, enabled: true, path: '' };
+const agent = { id: 'a', name: 'Agent', command: 'agent', type: 'custom', origin: 'custom', model: '', effort: '', permission: '', enabled: true, path: '', firstMessage: 'manual' };
+const other = { id: 'b', name: 'Other', command: 'other', type: 'custom', origin: 'custom', model: '', effort: '', permission: '', enabled: true, path: '' };
 const saved = { revision: 4, appearance: 'system', defaultTool: '', worktree: false, base: 'HEAD', tools: [agent, other],
   titleTool: 'none', titleCommand: '', titleModel: '', titleEffort: '', updateCheck: true, port: 0, remoteOn: false, remoteHost: '', remoteLogin: '',
   prompts: [{ id: 'p1', name: 'Review PR', text: 'Review PR #', group: '' }, { id: 'p2', name: 'Run checks', text: 'Run make test.', group: '' }], promptGroups: [] };
@@ -96,8 +163,9 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 // setup opens the Settings view with the saved settings. Each server call waits in
 // pending until the fixture sends its reply with reply or fail.
 async function setup(titleTools = [{ id: 'codex', name: 'Codex', command: 'codex exec' }]) {
-  // Each test starts without the model lists of an earlier test.
+  // Each test starts without the model lists or plugin cache of an earlier test.
   forgetModelLists();
+  setPlugins([], -1, '');
   const nodes = Object.fromEntries(ids.map(id => [id, new Node()]));
   nodes['tool-editor-error'].hidden = true;
   for (const id of ['tool-editor-error', 'settings-port-error', 'settings-remote-error', 'settings-remote-host-error', 'settings-remote-login-error', 'settings-error', 'tool-error', 'title-test-result', 'prompt-error', 'prompt-editor-error', 'prompt-group-error']) nodes[id].hidden = true;
@@ -117,7 +185,11 @@ async function setup(titleTools = [{ id: 'codex', name: 'Codex', command: 'codex
     createElement: tag => new Node(tag),
   };
   const pending = [];
-  const send = (target, request) => new Promise((resolve, reject) => pending.push({ request, resolve, reject }));
+  const send = (target, request) => {
+    if (request.operation === 'plugin-list') return Promise.resolve({ revision: 1, plugins: fixturePlugins });
+    if (request.operation === 'tool-preview') return Promise.resolve(previewReply(request));
+    return new Promise((resolve, reject) => pending.push({ request, resolve, reject }));
+  };
   const take = operation => {
     const index = pending.findIndex(call => call.request.operation === operation);
     assert.ok(index >= 0, `no ${operation} request waits`);
@@ -241,7 +313,7 @@ test('Add custom tool adds a Custom tool with a name and a command, in a dialog'
   await tick();
   const request = await reply('settings-save');
   const added = request.settings.tools.at(-1);
-  assert.deepEqual({ ...added, id: '' }, { id: '', name: 'Codex search', command: 'codex --no-alt-screen --search', type: 'custom', model: '', effort: '', permission: '', builtin: false, enabled: true, path: '', firstMessage: 'manual' });
+  assert.deepEqual({ ...added, id: '' }, { id: '', name: 'Codex search', command: 'codex --no-alt-screen --search', type: 'custom', origin: 'custom', model: '', effort: '', permission: '', enabled: true, path: '', firstMessage: 'manual' });
   assert.ok(!nodes['tool-editor-dialog'].open);
   assert.ok(!nodes['tool-add'].disabled);
 
@@ -759,7 +831,7 @@ test('a save of one remote field keeps the error of the other field', async () =
 });
 
 test('each tool has a switch, a built-in tool has no Remove or move, and turning off the default tool selects Shell', async () => {
-  const builtin = { id: 'builtin-codex', name: 'Codex', command: 'codex', type: 'codex', model: '', effort: '', permission: '', builtin: true, enabled: true, path: '' };
+  const builtin = { id: 'builtin-codex', name: 'Codex', command: 'codex', type: 'codex', origin: 'builtin', model: '', effort: '', permission: '', enabled: true, path: '' };
   const { nodes, reply, view, savedTools } = await setup();
   // The read of the open gives the saved tools to the sidebar.
   assert.deepEqual(savedTools, [saved.tools]);
@@ -802,7 +874,7 @@ test('each tool has a switch, a built-in tool has no Remove or move, and turning
 
 test('a title tool of an agent CLI waits for Save and test, with its default model', async () => {
   const codex = { id: 'codex', name: 'Codex', command: 'codex exec --model gpt-6-luna -c model_reasoning_effort=low -', type: 'codex',
-    prefix: 'codex exec', suffix: ' -', model: 'gpt-6-luna', effort: 'low' };
+    model: 'gpt-6-luna', effort: 'low' };
   const { nodes, pending, reply, view } = await setup([codex]);
   nodes['title-tool'].value = 'codex';
   nodes['title-tool'].onchange();
@@ -844,6 +916,7 @@ test('a title tool of an agent CLI waits for Save and test, with its default mod
   // saved model.
   nodes['title-model'].value = 'gpt-6-sol';
   nodes['title-model'].onchange();
+  await tick();
   assert.equal(nodes['settings-status'].textContent, 'Not saved: Title model');
   assert.ok(!nodes['title-model-save'].hidden);
   assert.ok(nodes['title-test'].disabled);
@@ -856,7 +929,7 @@ test('a title tool of an agent CLI waits for Save and test, with its default mod
 });
 
 test('a built-in tool shows only its CLI path, model, effort, and permissions, and a tool of the user has no path', async () => {
-  const builtin = { id: 'builtin-codex', name: 'Codex', command: 'codex --no-alt-screen', type: 'codex', model: '', effort: '', permission: '', builtin: true, enabled: true, path: '' };
+  const builtin = { id: 'builtin-codex', name: 'Codex', command: 'codex --no-alt-screen', type: 'codex', origin: 'builtin', model: '', effort: '', permission: '', enabled: true, path: '' };
   const { nodes, pending, reply, view, type } = await setup();
   view.saves.update({ ...view.saves.saved, revision: 9, tools: [builtin, agent] });
   document.getElementById('tool-edit-a').onclick();
@@ -870,13 +943,15 @@ test('a built-in tool shows only its CLI path, model, effort, and permissions, a
   assert.equal(nodes['tool-path'].placeholder, 'codex');
   type('tool-path', ' /opt/homebrew/bin/codex ');
   assert.equal(nodes['settings-status'].textContent, 'Not saved: Edit of Codex');
-  // Sessions run the path, with the fixed arguments of Codex.
+  // Sessions run the path, with the fixed arguments of Codex (after debounce).
+  await new Promise(resolve => setTimeout(resolve, 180));
   assert.equal(nodes['tool-preview'].textContent, '/opt/homebrew/bin/codex --no-alt-screen');
   // Default permissions lists the modes of Codex. The preview shows the options.
   const permission = nodes['tool-permission'];
   assert.deepEqual(permission.children.map(option => option.text), ['CLI default', 'Ask for approval', 'Approve for me', 'Read Only', 'Full Access']);
   permission.value = 'approve-for-me';
   permission.onchange();
+  await tick();
   assert.equal(nodes['tool-preview'].textContent, '/opt/homebrew/bin/codex --no-alt-screen --approve-for-me');
   nodes['tool-editor'].onsubmit(event);
   await tick();
@@ -889,12 +964,15 @@ test('a built-in tool shows only its CLI path, model, effort, and permissions, a
   assert.ok(pending.some(call => call.request.operation === 'title-tools'));
 });
 
-test('the editor of a built-in tool tells what bbflow runs its CLI path for', async () => {
-  const claude = { id: 'builtin-claude', name: 'Claude Code', command: 'claude', type: 'claude', model: '', effort: '', permission: '', builtin: true, enabled: true, path: '', firstMessage: 'argument' };
-  const codex = { id: 'builtin-codex', name: 'Codex', command: 'codex --no-alt-screen', type: 'codex', model: '', effort: '', permission: '', builtin: true, enabled: true, path: '', firstMessage: 'argument' };
-  const agy = { id: 'builtin-agy', name: 'Antigravity', command: 'agy', type: 'agy', model: '', effort: '', permission: '', builtin: true, enabled: true, path: '', firstMessage: 'argument' };
+test('the editor of a plugin tool tells what bbflow runs its CLI path for, including Apple and external plugins', async () => {
+  const claude = { id: 'builtin-claude', name: 'Claude Code', command: 'claude', type: 'claude', origin: 'builtin', model: '', effort: '', permission: '', enabled: true, path: '', firstMessage: 'argument' };
+  const codex = { id: 'builtin-codex', name: 'Codex', command: 'codex --no-alt-screen', type: 'codex', origin: 'builtin', model: '', effort: '', permission: '', enabled: true, path: '', firstMessage: 'argument' };
+  const agy = { id: 'builtin-agy', name: 'Antigravity', command: 'agy', type: 'agy', origin: 'builtin', model: '', effort: '', permission: '', enabled: true, path: '', firstMessage: 'argument' };
+  const apple = { id: 'builtin-apple', name: 'Apple Foundation Models', command: '/usr/bin/fm chat', type: 'apple', origin: 'builtin', model: '', effort: '', permission: '', enabled: true, path: '', firstMessage: 'manual' };
+  const ext = { id: 'plugin-acme/demo', name: 'Acme Demo', command: 'acme-demo', type: 'acme/demo', origin: 'external', model: '', effort: '', permission: '', enabled: true, path: '', firstMessage: 'argument' };
   const { nodes, view } = await setup();
-  view.saves.update({ ...view.saves.saved, revision: 9, tools: [codex, claude, agy, agent] });
+  view.saves.update({ ...view.saves.saved, revision: 9, tools: [codex, claude, agy, apple, ext, agent] });
+  assert.match(nodes['settings-builtin-tools'].textContent, /Acme DemoPLUGINacme\/demo/);
   document.getElementById('tool-edit-builtin-codex').onclick();
   assert.equal(nodes['tool-path-help'].textContent, 'Leave it empty to run codex from the PATH of the server. bbflow runs this program for sessions, the model list, the check for the CLI, automatic titles, and the usage check.');
   nodes['tool-cancel'].onclick();
@@ -902,12 +980,25 @@ test('the editor of a built-in tool tells what bbflow runs its CLI path for', as
   assert.equal(nodes['tool-path-help'].textContent, 'Leave it empty to run agy from the PATH of the server. bbflow runs this program for sessions, the model list, the check for the CLI, and the usage check.');
   nodes['tool-cancel'].onclick();
   document.getElementById('tool-edit-builtin-claude').onclick();
+  await tick();
   assert.equal(nodes['tool-path-help'].textContent, 'Leave it empty to run claude from the PATH of the server. bbflow runs this program for sessions, the check for the CLI, automatic titles, and the usage check.');
   assert.equal(nodes['tool-preview'].textContent, 'claude');
+  nodes['tool-cancel'].onclick();
+  document.getElementById('tool-edit-builtin-apple').onclick();
+  await tick();
+  assert.equal(nodes['tool-path-help'].textContent, 'Leave it empty to run /usr/bin/fm. bbflow runs this program for sessions and the check for the CLI.');
+  assert.equal(nodes['tool-preview'].textContent, '/usr/bin/fm chat');
+  assert.ok(nodes['tool-first-message-field'].hidden);
+  nodes['tool-cancel'].onclick();
+  // External plugin with '/' in its ID opens safely and previews through tool-preview.
+  document.getElementById('tool-edit-plugin-acme/demo').onclick();
+  await tick();
+  assert.equal(nodes['tool-preview'].textContent, 'acme-demo');
+  assert.ok(!nodes['tool-first-message-field'].hidden);
 });
 
 test('the editor of a built-in tool has the choice of the first message, and a custom tool has none', async () => {
-  const claude = { id: 'builtin-claude', name: 'Claude Code', command: 'claude', type: 'claude', model: '', effort: '', permission: '', builtin: true, enabled: true, path: '', firstMessage: 'argument' };
+  const claude = { id: 'builtin-claude', name: 'Claude Code', command: 'claude', type: 'claude', origin: 'builtin', model: '', effort: '', permission: '', enabled: true, path: '', firstMessage: 'argument' };
   const { nodes, reply, view } = await setup();
   view.saves.update({ ...view.saves.saved, revision: 9, tools: [claude, agent] });
   // A custom tool has no known prompt argument, so it has no choice.
@@ -945,8 +1036,8 @@ test('Shell has a switch in the built-in tools, and turning it off removes it fr
 });
 
 test('Refresh list in one picker reaches the other pickers of the same type', async () => {
-  const codex = { id: 'codex', name: 'Codex', command: 'codex exec -', type: 'codex', prefix: 'codex exec', suffix: ' -', model: '', effort: '' };
-  const builtin = { id: 'builtin-codex', name: 'Codex', command: 'codex --no-alt-screen', type: 'codex', model: '', effort: '', permission: '', builtin: true, enabled: true, path: '' };
+  const codex = { id: 'codex', name: 'Codex', command: 'codex exec -', type: 'codex', model: '', effort: '' };
+  const builtin = { id: 'builtin-codex', name: 'Codex', command: 'codex --no-alt-screen', type: 'codex', origin: 'builtin', model: '', effort: '', permission: '', enabled: true, path: '' };
   const { nodes, pending, reply, view } = await setup([codex]);
   view.saves.update({ ...view.saves.saved, revision: 9, tools: [builtin, agent] });
   const list = id => ({ type: 'codex', source: 'codex debug models', loaded: 'now', efforts: [], models: [{ id, name: id, efforts: [] }] });
@@ -975,7 +1066,7 @@ test('Refresh list in one picker reaches the other pickers of the same type', as
 });
 
 test('an unsaved title model goes after a close, and a newer model from another view is no edit', async () => {
-  const codex = { id: 'codex', name: 'Codex', command: 'codex exec --model gpt-6-luna -', type: 'codex', prefix: 'codex exec', suffix: ' -', model: 'gpt-6-luna', effort: '' };
+  const codex = { id: 'codex', name: 'Codex', command: 'codex exec --model gpt-6-luna -', type: 'codex', model: 'gpt-6-luna', effort: '' };
   const { nodes, reply, fail, toasts, view } = await setup([codex]);
   view.saves.update({ ...view.saves.saved, revision: 9, titleTool: 'codex', titleModel: 'gpt-6-luna', titleEffort: '' });
   assert.equal(nodes['title-model'].value, 'gpt-6-luna');
@@ -1000,8 +1091,8 @@ test('an unsaved title model goes after a close, and a newer model from another 
 });
 
 test('of two refreshes that overlap, the later one reaches every picker', async () => {
-  const codex = { id: 'codex', name: 'Codex', command: 'codex exec -', type: 'codex', prefix: 'codex exec', suffix: ' -', model: '', effort: '' };
-  const builtin = { id: 'builtin-codex', name: 'Codex', command: 'codex --no-alt-screen', type: 'codex', model: '', effort: '', permission: '', builtin: true, enabled: true, path: '' };
+  const codex = { id: 'codex', name: 'Codex', command: 'codex exec -', type: 'codex', model: '', effort: '' };
+  const builtin = { id: 'builtin-codex', name: 'Codex', command: 'codex --no-alt-screen', type: 'codex', origin: 'builtin', model: '', effort: '', permission: '', enabled: true, path: '' };
   const { nodes, reply, view } = await setup([codex]);
   view.saves.update({ ...view.saves.saved, revision: 9, tools: [builtin, agent] });
   const list = id => ({ type: 'codex', source: 'codex debug models', loaded: 'now', efforts: [], models: [{ id, name: id, efforts: [] }] });

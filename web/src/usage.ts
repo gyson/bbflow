@@ -1,14 +1,12 @@
 import { element } from './dom.js';
-import { call, errorMessage } from './protocol.js';
+import { getPlugin, hasUsage, loadPlugins } from './plugins.js';
+import { call, errorMessage, isPluginTool } from './protocol.js';
 import type { ServerInfo, Settings, Tool, ToolUsage, UsageWindow } from './protocol.js';
 
-// The tool types that have a usage check.
-const checkedTypes = ['codex', 'claude', 'agy'];
-
-// usageTools returns the built-in tools that have a usage check and are on, sorted by
-// name, like the tool menus.
+// usageTools returns the enabled plugin tools whose plugin declares a usage check,
+// sorted by name like the tool menus.
 export function usageTools(tools: readonly Tool[]): Tool[] {
-  return tools.filter(tool => tool.builtin && tool.enabled && checkedTypes.includes(tool.type))
+  return tools.filter(tool => isPluginTool(tool) && tool.enabled && hasUsage(getPlugin(tool.type)))
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
 }
 
@@ -96,7 +94,10 @@ export class UsageDialog {
   async open(): Promise<void> {
     const server = this.host.server();
     if (!server) return;
-    const settings = await call(server, { operation: 'settings-get' });
+    const [settings] = await Promise.all([
+      call(server, { operation: 'settings-get' }),
+      loadPlugins(server),
+    ]);
     this.generation++;
     this.tools = usageTools(settings.tools);
     this.host.settings(settings);
@@ -134,7 +135,7 @@ export class UsageDialog {
   private render(): void {
     const now = new Date();
     if (!this.tools.length) {
-      this.list.replaceChildren(node('p', 'form-help', 'No agent tool with a usage check is on. Turn on Codex, Claude Code, or Antigravity in Settings.'));
+      this.list.replaceChildren(node('p', 'form-help', 'No tool with a usage check is on. Turn on a tool with a usage check in Settings.'));
     } else {
       this.list.replaceChildren(...this.tools.map(tool => this.section(tool, now)));
     }

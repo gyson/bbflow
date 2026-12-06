@@ -29,9 +29,9 @@ Claude Code.
 1. Install the CLI of the agent. bbflow finds a CLI on the PATH of the server.
 2. Sign in to the agent in a terminal, as you do without bbflow.
 3. In bbflow, click **Settings** at the bottom of the sidebar.
-4. Find the agent in **Tools**. bbflow has a built-in tool for **Codex**, **Claude
-   Code**, and **Antigravity**. At its first start, bbflow turns on the
-   tools whose CLI it finds.
+4. Find the agent in **Tools**. bbflow has built-in tools for **Codex**, **Claude
+   Code**, **Antigravity**, and **Apple Foundation Models**. At its first start, bbflow
+   turns on the tools whose CLI it finds.
 5. To use an agent, turn its switch on. To hide an agent that you do not have, turn
    its switch off. A tool that is off is not a choice for new sessions. **NOT
    FOUND** tells that bbflow cannot find the CLI.
@@ -39,11 +39,18 @@ Claude Code.
    effort**, or the **Default permissions**. **CLI default** uses the configuration of
    the CLI. Then click **Save**.
 
-bbflow keeps the name and the command of a built-in tool. If **NOT FOUND** shows for a
-CLI that you have, click **Edit** and enter its full path in **CLI path**, for example
-`/opt/homebrew/bin/codex`. bbflow then uses this path for sessions, the model list,
-automatic titles, and the [usage check](#check-your-usage-limits). For other options,
+bbflow keeps the name and the command of a built-in or plugin tool. If **NOT FOUND**
+shows for a CLI that you have, click **Edit** and enter its full path in **CLI path**,
+for example `/opt/homebrew/bin/codex`. bbflow then uses this path for sessions, the
+model list, the [usage check](#check-your-usage-limits), and the automatic titles of
+Claude and Codex. Automatic titles for Apple always run `/usr/bin/fm`. For other options,
 such as `codex --search`, add a custom tool.
+
+To add another agent CLI with model, permission, first-message, or usage support, install
+a CLI plugin with `bbflow plugin add FILE`. Installed plugins appear in **Built-in and
+plugin tools** with a **PLUGIN** mark and start off unless you pass `--enable`. See
+[Manage plugins](COMMANDS.md#manage-plugins) and
+[CLI plugins](SPEC.md#cli-plugins).
 
 Your own tools are custom tools. They have their own table, **Custom tools**, below the
 built-in tools. To add one, such as a script or a Codex command with other options,
@@ -52,11 +59,11 @@ command. bbflow submits the command unchanged, so put all options in it. Check t
 command in **New sessions submit**, then click **Add tool**. To keep a tool but hide it
 for a time, turn its switch off.
 
-For the built-in tools of Codex, Claude Code, and Antigravity, bbflow adds
-the model, the effort, and the permission mode as options at the end of the command.
-bbflow gets the models from the CLI, for example with `agy models`. If the list does not
-have a model, select **Other…** and type its name. After you install a new CLI version,
-click **Refresh list** in the tool editor of Settings.
+For plugin tools that declare models, thinking effort, or permission modes, bbflow adds
+those options at the end of the command. bbflow gets dynamic model lists from the CLI,
+for example with `agy models`. If the list does not have a model, select **Other…** and
+type its name. After you install a new CLI version, click **Refresh list** in the tool
+editor of Settings.
 
 **Permissions** chooses how the agent asks before it acts. The choices are the modes of
 each CLI, for example **Approve for me** of Codex or **Accept edits** of Claude Code.
@@ -129,9 +136,10 @@ See [Project menu](SPEC.md#project-menu) for the rules.
 6. Optional: click the name in the toolbar and type a name for the session.
 7. Click **Start session** in the message editor, or press Command+Enter.
 
-A built-in tool gets the message when it starts. To change this, see
-**First message of a session** in [Add your tools](#add-your-tools). For a custom
-tool, the message stays in the editor. Click **Send** after the agent is ready.
+A tool that declares a startup prompt option gets the message when it starts. To change
+this, see **First message of a session** in [Add your tools](#add-your-tools). For a
+custom tool, Shell, or a tool without a startup prompt option such as **Apple Foundation
+Models**, the message stays in the editor. Click **Send** after the agent is ready.
 
 ## Work in a session
 

@@ -12,6 +12,7 @@ import (
 
 	"bbflow/internal/client"
 	"bbflow/internal/history"
+	"bbflow/internal/plugin"
 	"bbflow/internal/protocol"
 )
 
@@ -23,11 +24,12 @@ const toolUsage = `Usage:
   bbflow [--dir DIR] tool disable NAME
 
 list prints one tool on each line: the name, the command, and on or off, divided by tabs.
-add creates a tool or replaces the command of the tool with this name. A built-in tool
-keeps its command.
+add creates a custom tool or replaces the command of the custom tool with this name. A
+built-in or external plugin tool keeps its command.
 Put --default before NAME. Quote a command that contains spaces.
 enable and disable turn a tool on or off. A tool that is off stays saved, but it is not
-a choice for new sessions. remove does not remove a built-in tool.`
+a choice for new sessions. remove removes custom tools only; use bbflow plugin remove for
+an external plugin.`
 
 const settingsUsage = `Usage:
   bbflow [--dir DIR] settings get [KEY]
@@ -104,7 +106,10 @@ func toolCommand(target client.Target, args []string) error {
 				return err
 			}
 			added = index < 0
-			if !added && settings.Tools[index].Builtin {
+			if !added && settings.Tools[index].IsPlugin() {
+				if settings.Tools[index].Origin == plugin.OriginExternal {
+					return fmt.Errorf("%q is a plugin tool, and bbflow keeps its command; update the plugin manifest or add a custom tool with another name", name)
+				}
 				return fmt.Errorf("%q is a built-in tool, and bbflow keeps its command; add a tool with another name for another command", name)
 			}
 			if added {
@@ -141,7 +146,10 @@ func toolCommand(target client.Target, args []string) error {
 			if index < 0 {
 				return fmt.Errorf("tool %q does not exist", name)
 			}
-			if settings.Tools[index].Builtin {
+			if settings.Tools[index].IsPlugin() {
+				if settings.Tools[index].Origin == plugin.OriginExternal {
+					return fmt.Errorf("%q is a plugin tool; remove it with: bbflow plugin remove %s", name, settings.Tools[index].Type)
+				}
 				return fmt.Errorf("%q is a built-in tool; turn it off with: bbflow tool disable %q", name, name)
 			}
 			if settings.DefaultTool == settings.Tools[index].ID {

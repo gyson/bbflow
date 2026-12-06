@@ -8,7 +8,8 @@ import (
 	"testing"
 
 	"bbflow/internal/history"
-	"bbflow/internal/models"
+	"bbflow/internal/plugin"
+	"bbflow/internal/plugin/builtin"
 	"bbflow/internal/protocol"
 )
 
@@ -28,9 +29,9 @@ func TestDraftsTakeToolDefaultsAndLaunchWithTheChosenModelAndPermissions(t *test
 		tool := &settings.Tools[i]
 		tool.Enabled = true
 		switch tool.Type {
-		case models.Codex:
+		case string(builtin.CodexID):
 			tool.Model, tool.Effort, tool.Permission = "gpt-6-luna", "medium", "approve-for-me"
-		case models.Agy:
+		case string(builtin.AgyID):
 			tool.Model = "gemini-4-neon"
 		}
 	}
@@ -44,7 +45,7 @@ func TestDraftsTakeToolDefaultsAndLaunchWithTheChosenModelAndPermissions(t *test
 		t.Fatal(err)
 	}
 	p := draft.Preparation
-	if p.ToolType != models.Codex || p.Model != "gpt-6-luna" || p.Effort != "medium" || p.Permission != "approve-for-me" || p.Command != "codex --no-alt-screen" {
+	if p.ToolType != string(builtin.CodexID) || p.Model != "gpt-6-luna" || p.Effort != "medium" || p.Permission != "approve-for-me" || p.Command != "codex --no-alt-screen" {
 		t.Fatalf("the draft did not copy the tool defaults: %+v", p)
 	}
 	save := func(tool, model, effort, permission string) (history.Session, error) {
@@ -68,7 +69,7 @@ func TestDraftsTakeToolDefaultsAndLaunchWithTheChosenModelAndPermissions(t *test
 	}
 	// A new tool brings its own type and command.
 	saved, err = save("script", "", "", "")
-	if err != nil || saved.Preparation.ToolType != models.Custom || saved.Preparation.Command != "echo script" {
+	if err != nil || saved.Preparation.ToolType != plugin.Custom || saved.Preparation.Command != "echo script" {
 		t.Fatalf("the tool change did not copy the type: %+v %v", saved.Preparation, err)
 	}
 	saved, err = save("builtin-codex", "gpt-6-sol", "high", "approve-for-me")
@@ -110,6 +111,7 @@ func TestDraftsTakeToolDefaultsAndLaunchWithTheChosenModelAndPermissions(t *test
 }
 
 func TestToolModelsRunsTheListCommandUntilARefresh(t *testing.T) {
+	s, _ := composerServer(t)
 	dir := t.TempDir()
 	count := filepath.Join(dir, "count")
 	script := filepath.Join(dir, "models")
@@ -120,38 +122,48 @@ func TestToolModelsRunsTheListCommandUntilARefresh(t *testing.T) {
 	if err := os.WriteFile(failing, []byte("#!/bin/sh\necho 'not signed in' >&2\nexit 3\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	commands := map[string]string{models.Agy: script, models.Codex: failing}
-	original := modelListCommand
-	modelListCommand = func(kind, program string) string { return commands[kind] }
-	t.Cleanup(func() { modelListCommand = original })
-	s := &Server{}
+	settings, err := s.store.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range settings.Tools {
+		switch settings.Tools[i].Type {
+		case string(builtin.AgyID):
+			settings.Tools[i].Path = script
+		case string(builtin.CodexID):
+			settings.Tools[i].Path = failing
+		}
+	}
+	if _, err := s.store.SaveSettings(settings); err != nil {
+		t.Fatal(err)
+	}
 	runs := func() int {
 		data, _ := os.ReadFile(count)
 		return strings.Count(string(data), "run")
 	}
 	for range 2 {
-		list, err := s.toolModels(context.Background(), models.Agy, false)
-		if err != nil || len(list.Models) != 1 || list.Models[0].ID != "gemini-4-neon" || list.Loaded == "" || list.Source != "agy models" {
+		list, err := s.toolModels(context.Background(), string(builtin.AgyID), false)
+		if err != nil || len(list.Models) != 1 || list.Models[0].ID != "gemini-4-neon" || list.Loaded == "" || list.Source != script+" models" {
 			t.Fatalf("got %+v %v", list, err)
 		}
 	}
 	if runs() != 1 {
 		t.Fatalf("the list command ran %d times without a refresh", runs())
 	}
-	if _, err := s.toolModels(context.Background(), models.Agy, true); err != nil || runs() != 2 {
+	if _, err := s.toolModels(context.Background(), string(builtin.AgyID), true); err != nil || runs() != 2 {
 		t.Fatalf("a refresh did not run the command again: %d %v", runs(), err)
 	}
 	// A failed list saves nothing, so the next request tries again.
 	for range 2 {
-		if _, err := s.toolModels(context.Background(), models.Codex, false); err == nil || !strings.Contains(err.Error(), "not signed in") {
+		if _, err := s.toolModels(context.Background(), string(builtin.CodexID), false); err == nil || !strings.Contains(err.Error(), "not signed in") {
 			t.Fatalf("failure not reported: %v", err)
 		}
 	}
-	// Claude Code has a built-in list, and a custom tool has no list.
-	if list, err := s.toolModels(context.Background(), models.Claude, false); err != nil || len(list.Models) == 0 || list.Loaded != "" {
+	// Claude Code has a static list, and a custom tool has no list.
+	if list, err := s.toolModels(context.Background(), string(builtin.ClaudeID), false); err != nil || len(list.Models) == 0 || list.Loaded != "" {
 		t.Fatalf("got %+v %v", list, err)
 	}
-	if _, err := s.toolModels(context.Background(), models.Custom, false); err == nil {
+	if _, err := s.toolModels(context.Background(), plugin.Custom, false); err == nil {
 		t.Fatal("a custom tool listed models")
 	}
 }

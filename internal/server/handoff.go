@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"bbflow/internal/history"
-	"bbflow/internal/models"
+	"bbflow/internal/plugin"
 	"bbflow/internal/protocol"
 	agent "bbflow/internal/runtime"
 	"bbflow/internal/terminal"
@@ -144,7 +144,7 @@ func (s *Server) prepareContinue(request *protocol.Request) (history.Session, *a
 // them. In a managed worktree, an Antigravity command also trusts the workspace. See
 // trustWorktree.
 func (s *Server) continueTool(id, model, effort, permission string, workspace string) (name, command string, err error) {
-	settings, err := s.store.Settings()
+	reg, settings, err := s.registry()
 	if err != nil {
 		return "", "", err
 	}
@@ -158,10 +158,22 @@ func (s *Server) continueTool(id, model, effort, permission string, workspace st
 	if err != nil {
 		return "", "", err
 	}
-	if err = models.Validate(tool.Type, model, effort, permission); err != nil {
+	if tool.Type == "" || tool.Type == plugin.Custom {
+		if model != "" || effort != "" || permission != "" {
+			return "", "", errors.New("a custom tool or Shell has no model, effort, or permissions; put them in its command")
+		}
+		return tool.Name, tool.Command, nil
+	}
+	plug := reg.Get(plugin.ID(tool.Type))
+	if plug == nil {
+		return "", "", fmt.Errorf("plugin %q is not installed; choose another tool", tool.Type)
+	}
+	m := plug.Manifest()
+	if err = plugin.ValidateChoices(m, model, effort, permission); err != nil {
 		return "", "", err
 	}
-	return tool.Name, s.trustWorktree(tool.Type, models.Command(tool.Type, tool.Command, model, effort, permission), workspace), nil
+	cmd := plugin.BuildCommand(m, tool.Command, model, effort, permission)
+	return tool.Name, s.trustWorktree(plug, cmd, workspace), nil
 }
 
 // handoffTerminal is one earlier terminal in the handoff folder. Number counts from 1 in

@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fallbackTool, toolSwitch, defaultLabels, duplicateGroupError, duplicateName, duplicateNameError, duplicatePromptError, groupEdit, groupMove, groupProblem, groupRemoval, maxPromptGroups, failedTitleChange, maxPrompts, mergeToolEdit, parsePort, FieldEdit, portStatus, portText, promptEdit, promptMove, promptProblem, promptRemoval, RemoteChanged, remoteStatus, remoteValue, sameSettings, SettingsSaves, statusText, titleControls, toolEdit, toolRemoval } from './dist/settings-model.js';
 
-const agent = { id: 'a', name: 'Agent', command: 'agent', type: 'custom', model: '', effort: '', permission: '', path: '', builtin: false, enabled: true, firstMessage: 'manual' };
-const other = { id: 'b', name: 'Other', command: 'other', type: 'custom', model: '', effort: '', permission: '', path: '', builtin: false, enabled: true, firstMessage: 'manual' };
+const agent = { id: 'a', name: 'Agent', command: 'agent', type: 'custom', origin: 'custom', model: '', effort: '', permission: '', path: '', enabled: true, firstMessage: 'manual' };
+const other = { id: 'b', name: 'Other', command: 'other', type: 'custom', origin: 'custom', model: '', effort: '', permission: '', path: '', enabled: true, firstMessage: 'manual' };
 const settings = { revision: 4, appearance: 'system', defaultTool: 'a', worktree: false, base: 'HEAD', tools: [agent, other] };
 
 test('an unchanged tool or defaults do not need another save', () => {
@@ -18,7 +18,7 @@ test('a saved edit applies its changed fields to the latest tool', () => {
   const latest = { ...agent, command: 'agent --new' };
   assert.deepEqual(mergeToolEdit([other, latest], renamed, agent), [
     other,
-    { id: 'a', name: 'Renamed', command: 'agent --new', type: 'custom', model: '', effort: '', permission: '', path: '', builtin: false, enabled: true, firstMessage: 'manual' },
+    { id: 'a', name: 'Renamed', command: 'agent --new', type: 'custom', origin: 'custom', model: '', effort: '', permission: '', path: '', enabled: true, firstMessage: 'manual' },
   ]);
   assert.throws(() => mergeToolEdit([other], renamed, agent), /removed/);
 });

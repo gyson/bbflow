@@ -9,13 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"bbflow/internal/models"
-	"bbflow/internal/usage"
+	"bbflow/internal/plugin"
+	"bbflow/internal/plugin/builtin"
 )
 
 // usageServer returns a server whose built-in tools of the types are on, and the others
-// off. The checks run the scripts of commands, by type.
-func usageServer(t *testing.T, commands map[string]usage.Check, on ...string) *Server {
+// off. programs sets the CLI path of each built-in plugin to a test script.
+func usageServer(t *testing.T, programs map[string]string, on ...string) *Server {
 	t.Helper()
 	s, _ := composerServer(t)
 	settings, err := s.store.Settings()
@@ -23,8 +23,11 @@ func usageServer(t *testing.T, commands map[string]usage.Check, on ...string) *S
 		t.Fatal(err)
 	}
 	for i := range settings.Tools {
-		if settings.Tools[i].Builtin {
+		if settings.Tools[i].IsPlugin() {
 			settings.Tools[i].Enabled = false
+			if path := programs[settings.Tools[i].Type]; path != "" {
+				settings.Tools[i].Path = path
+			}
 			for _, kind := range on {
 				if settings.Tools[i].Type == kind {
 					settings.Tools[i].Enabled = true
@@ -35,9 +38,6 @@ func usageServer(t *testing.T, commands map[string]usage.Check, on ...string) *S
 	if _, err := s.store.SaveSettings(settings); err != nil {
 		t.Fatal(err)
 	}
-	original := usageCheck
-	usageCheck = func(kind, program string) usage.Check { return commands[kind] }
-	t.Cleanup(func() { usageCheck = original })
 	return s
 }
 
@@ -61,26 +61,29 @@ const agyUsage = `{"status":"SUCCESS","command":{"name":"usage","data":{"groups"
 
 func TestToolUsageReusesARecentCheckUntilARefresh(t *testing.T) {
 	count := filepath.Join(t.TempDir(), "count")
-	agy := usageScript(t, "agy", "echo run >> '"+count+"'\nsleep 0.2\necho '"+agyUsage+"'\n")
-	s := usageServer(t, map[string]usage.Check{models.Agy: {Command: agy}}, models.Agy)
+	agyBody := "echo run >> '" + count + "'\nsleep 0.2\necho '" + agyUsage + "'\n"
+	agy := usageScript(t, "agy", agyBody)
+	otherAgy := usageScript(t, "agy-other", agyBody)
+	agyID := string(builtin.AgyID)
+	s := usageServer(t, map[string]string{agyID: agy}, agyID)
 	ctx := context.Background()
 	for range 2 {
-		reply, err := s.toolUsage(ctx, models.Agy, false)
-		if err != nil || reply.Type != models.Agy || reply.Checked == "" || reply.Error != "" || len(reply.Groups) != 1 || reply.Groups[0].Windows[0].Used != 25 {
+		reply, err := s.toolUsage(ctx, agyID, false)
+		if err != nil || reply.Type != agyID || reply.Checked == "" || reply.Error != "" || len(reply.Groups) != 1 || reply.Groups[0].Windows[0].Used != 25 {
 			t.Fatalf("got %+v %v", reply, err)
 		}
 	}
 	if runCount(count) != 1 {
 		t.Fatalf("the check ran %d times without a refresh", runCount(count))
 	}
-	if _, err := s.toolUsage(ctx, models.Agy, true); err != nil || runCount(count) != 2 {
+	if _, err := s.toolUsage(ctx, agyID, true); err != nil || runCount(count) != 2 {
 		t.Fatalf("a refresh did not check again: %d %v", runCount(count), err)
 	}
 	// Requests that wait for the same check get its result. Only one check runs.
 	var wg sync.WaitGroup
 	for range 3 {
 		wg.Go(func() {
-			if _, err := s.toolUsage(ctx, models.Agy, true); err != nil {
+			if _, err := s.toolUsage(ctx, agyID, true); err != nil {
 				t.Error(err)
 			}
 		})
@@ -90,10 +93,10 @@ func TestToolUsageReusesARecentCheckUntilARefresh(t *testing.T) {
 		t.Fatalf("waiting requests ran %d checks", runCount(count)-2)
 	}
 	// An old check runs again without a refresh.
-	entry := s.usage.entry(models.Agy)
+	entry := s.usage.entry(agyID)
 	entry.tried = entry.tried.Add(-usageFresh)
-	s.usage.save(models.Agy, entry)
-	if _, err := s.toolUsage(ctx, models.Agy, false); err != nil || runCount(count) != 4 {
+	s.usage.save(agyID, entry)
+	if _, err := s.toolUsage(ctx, agyID, false); err != nil || runCount(count) != 4 {
 		t.Fatalf("an old check was reused: %d %v", runCount(count), err)
 	}
 	// A change of the CLI path forgets the last check.
@@ -102,14 +105,14 @@ func TestToolUsageReusesARecentCheckUntilARefresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := range settings.Tools {
-		if settings.Tools[i].Builtin && settings.Tools[i].Type == models.Agy {
-			settings.Tools[i].Path = "/opt/agy"
+		if settings.Tools[i].IsPlugin() && settings.Tools[i].Type == agyID {
+			settings.Tools[i].Path = otherAgy
 		}
 	}
 	if _, err := s.store.SaveSettings(settings); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.toolUsage(ctx, models.Agy, false); err != nil || runCount(count) != 5 {
+	if _, err := s.toolUsage(ctx, agyID, false); err != nil || runCount(count) != 5 {
 		t.Fatalf("a new program reused the old check: %d %v", runCount(count), err)
 	}
 }
@@ -117,26 +120,27 @@ func TestToolUsageReusesARecentCheckUntilARefresh(t *testing.T) {
 func TestToolUsageKeepsTheLastReportAfterAFailure(t *testing.T) {
 	fail := filepath.Join(t.TempDir(), "fail")
 	claude := usageScript(t, "claude", "if [ -e '"+fail+"' ]; then echo 'Not logged in' >&2; exit 1; fi\necho 'Current session: 40% used · resets 4pm (America/Los_Angeles)'\n")
-	s := usageServer(t, map[string]usage.Check{models.Claude: {Command: claude}}, models.Claude)
+	claudeID := string(builtin.ClaudeID)
+	s := usageServer(t, map[string]string{claudeID: claude}, claudeID)
 	ctx := context.Background()
-	first, err := s.toolUsage(ctx, models.Claude, false)
+	first, err := s.toolUsage(ctx, claudeID, false)
 	if err != nil || first.Error != "" || first.Groups[0].Windows[0].Used != 40 {
 		t.Fatalf("got %+v %v", first, err)
 	}
 	if err := os.WriteFile(fail, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	failed, err := s.toolUsage(ctx, models.Claude, true)
+	failed, err := s.toolUsage(ctx, claudeID, true)
 	if err != nil || !strings.Contains(failed.Error, "Not logged in") || !strings.Contains(failed.Error, claude) || failed.Checked != first.Checked || len(failed.Groups) != 1 {
 		t.Fatalf("a failure did not keep the last report: %+v %v", failed, err)
 	}
 	// A failure counts as a check, so a request without refresh does not run it again.
-	if again, err := s.toolUsage(ctx, models.Claude, false); err != nil || again.Error != failed.Error {
+	if again, err := s.toolUsage(ctx, claudeID, false); err != nil || again.Error != failed.Error {
 		t.Fatalf("got %+v %v", again, err)
 	}
 	// Without a report, the reply has only the error and an empty list.
 	s.usage = usageReports{}
-	only, err := s.toolUsage(ctx, models.Claude, false)
+	only, err := s.toolUsage(ctx, claudeID, false)
 	if err != nil || only.Error == "" || only.Checked != "" || only.Groups == nil || len(only.Groups) != 0 {
 		t.Fatalf("got %+v %v", only, err)
 	}
@@ -144,18 +148,19 @@ func TestToolUsageKeepsTheLastReportAfterAFailure(t *testing.T) {
 	s.usage = usageReports{}
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err := s.toolUsage(canceled, models.Claude, false); err == nil || !s.usage.entry(models.Claude).tried.IsZero() {
+	if _, err := s.toolUsage(canceled, claudeID, false); err == nil || !s.usage.entry(claudeID).tried.IsZero() {
 		t.Fatalf("a canceled check saved a result: %v", err)
 	}
 }
 
-func TestToolUsageNeedsABuiltinToolThatIsOn(t *testing.T) {
-	s := usageServer(t, nil, models.Claude)
+func TestToolUsageNeedsAPluginToolThatIsOn(t *testing.T) {
+	s := usageServer(t, nil, string(builtin.ClaudeID))
 	for kind, message := range map[string]string{
-		models.Codex:  "Codex is off",
-		models.Agy:    "Antigravity is off",
-		models.Custom: "Custom has no usage check",
-		"":            "has no usage check",
+		string(builtin.CodexID): "Codex is off",
+		string(builtin.AgyID):   "Antigravity is off",
+		string(builtin.AppleID): "Apple Foundation Models has no usage check",
+		plugin.Custom:           "Custom has no usage check",
+		"":                      "has no usage check",
 	} {
 		if _, err := s.toolUsage(context.Background(), kind, false); err == nil || !strings.Contains(err.Error(), message) {
 			t.Fatalf("%q: got %v, want %q", kind, err, message)
@@ -177,14 +182,15 @@ exit 0
 
 func TestToolUsageKeepsTheInputOfCodexOpenUntilTheAnswer(t *testing.T) {
 	codex := usageScript(t, "codex", fakeCodex)
-	check := usage.Command(models.Codex, codex)
-	s := usageServer(t, map[string]usage.Check{models.Codex: check}, models.Codex)
-	reply, err := s.toolUsage(context.Background(), models.Codex, false)
+	codexID := string(builtin.CodexID)
+	s := usageServer(t, map[string]string{codexID: codex}, codexID)
+	reply, err := s.toolUsage(context.Background(), codexID, false)
 	if err != nil || reply.Error != "" || reply.Plan != "pro" || reply.Groups[0].Windows[0].Used != 100 {
 		t.Fatalf("got %+v %v", reply, err)
 	}
 	// With its input closed at once, the fake drops the request, like Codex.
-	if output, err := runCLI(context.Background(), check.Command, check.Input, 5*time.Second, 1<<20); err != nil || strings.Contains(output, `"id":1`) {
+	reqs := "{\"method\":\"initialize\",\"id\":0,\"params\":{\"clientInfo\":{\"name\":\"bbflow\",\"version\":\"1\"}}}\n{\"method\":\"initialized\"}\n{\"method\":\"account/rateLimits/read\",\"id\":1}\n"
+	if output, err := runCLI(context.Background(), codex+" app-server --listen stdio://", reqs, 5*time.Second, 1<<20); err != nil || strings.Contains(output, `"id":1`) {
 		t.Fatalf("the fake answered without an open input: %q %v", output, err)
 	}
 }

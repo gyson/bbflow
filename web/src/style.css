@@ -585,6 +585,8 @@ button.link-button { padding: 0; border: 0; background: none; color: var(--link)
 .tool-table-title:first-of-type { margin-top: 4px; }
 .tool-table td.tool-on { width: 1%; white-space: nowrap; }
 .tool-chip.missing { background: var(--warning-surface); color: var(--warning-text); }
+.tool-chip.plugin { background: var(--inset); color: var(--text-muted); border: 1px solid var(--divider); }
+.tool-plugin-id { font-family: ui-monospace, monospace; font-size: 11px; font-weight: 400; color: var(--text-muted); margin-top: 2px; }
 /* A switch is a track with a knob. aria-checked holds its state, and the button has no
    text. The tools and remote access use it. */
 button.switch { display: inline-flex; align-items: center; gap: 8px; padding: 4px 2px; border: 0; background: none; font-size: 12px; font-weight: 550; color: var(--text-muted); }
