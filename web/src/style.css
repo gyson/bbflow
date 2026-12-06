@@ -118,6 +118,12 @@ button.text-button { padding: 4px 8px; border-color: transparent; background: tr
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 input::placeholder, textarea::placeholder { color: var(--text-muted); opacity: 1; }
 input, textarea, select { width: 100%; border: 1px solid var(--border); background: var(--surface); border-radius: 7px; padding: 10px 11px; color: inherit; }
+/* A field shows the focus with the accent color of its border, in place of an outline.
+   Forced colors replace the accent color. In that mode, a system color shows the focus. */
+:is(input:not([type="checkbox"], [type="radio"]), textarea, select):focus-visible { outline: none; border-color: var(--accent); }
+@media (forced-colors: active) {
+  :is(input:not([type="checkbox"], [type="radio"]), textarea, select):focus-visible { border-color: Highlight; outline: 1px solid Highlight; outline-offset: 0; }
+}
 .sidebar { width: var(--sidebar-width, clamp(278px, 20vw, 360px)); flex-shrink: 0; padding: 26px 16px 16px; background: var(--sidebar); border-right: 1px solid var(--border); display: flex; flex-direction: column; gap: 19px; }
 /* The open drawer takes the focus when no row can take it. It is not a control. */
 .sidebar:focus { outline: none; }
@@ -500,8 +506,8 @@ form input, form textarea, form select { margin-top: 8px; font-weight: 400; }
 #launch-error { grid-column: 1 / -1; margin: 0; }
 @media (max-width: 1000px) { #launch-form { grid-template-columns: minmax(0, 1fr); } }
 /* The name of a draft is a field in the place of the session title. */
-#launch-name { field-sizing: content; flex: 0 1 auto; width: auto; min-width: 60px; max-width: 100%; margin: -3px 0 -3px -7px; padding: 2px 6px; border-color: transparent; background: transparent; font-size: 18px; font-weight: 600; }
-#launch-name:hover, #launch-name:focus { border-color: var(--border); }
+#launch-name { field-sizing: content; flex: 0 1 auto; width: auto; min-width: 60px; max-width: 100%; margin: -3px 0 -3px -7px; padding: 2px 6px; background: transparent; font-size: 18px; font-weight: 600; }
+#launch-name:not(:hover, :focus-visible) { border-color: transparent; }
 .session-title-row:has(> #launch-name:not([hidden])) > #session-title { display: none; }
 /* A box has its owner in its border: the tool menu, or the choice of the workspace. The
    options of that owner are in the box. */
