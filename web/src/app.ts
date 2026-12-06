@@ -1240,10 +1240,10 @@ function current(open: number): void {
   if (open !== opens) throw new Error('A later open replaced this open.');
 }
 
-// The session terminal keeps the rows that it has while the text of the message editor
-// has one line. Thus an edit of a message does not make the terminal application draw
-// its screen again, and the recording does not keep that output. A higher editor makes
-// the terminal area lower. --editor-growth then makes the terminal host higher than the
+// The session terminal keeps the rows that it has with the lowest message editor. See
+// extraHeight in composer.ts. Thus the text, the files, and the status of the editor do
+// not make the terminal application draw its screen again, and the recording does not
+// keep that output. A higher editor makes the terminal area lower. --editor-growth then makes the terminal host higher than the
 // area by the extra height, so that the fit keeps the rows. The area shows the part with
 // the cursor row. editorGrowth is the extra height of the last fit.
 let editorGrowth = 0;

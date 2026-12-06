@@ -1,9 +1,9 @@
 import type { Terminal } from '@xterm/xterm';
 
 // While the on-screen keyboard shows, a terminal keeps its PTY size. The session
-// terminal also keeps its rows when the text of the message editor gets more lines. A
-// new size at each of these changes would make the terminal application draw its
-// screen again, and the recording keeps that output. Thus the container is lower than
+// terminal also keeps its rows when the message editor gets higher. A new size at each
+// of these changes would make the terminal application draw its screen again, and the
+// recording keeps that output. Thus the container is lower than
 // the terminal and shows a part of its rows.
 
 // Return the scroll position of a container that is lower than its terminal. All

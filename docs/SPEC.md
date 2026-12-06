@@ -978,7 +978,7 @@ A terminal keeps its PTY size while the keyboard shows. The view sends no resize
 request. A new size at each change of the keyboard would make the terminal application
 draw its screen again, and the recording keeps that output. The session terminal and
 the [side terminal](#side-terminal) both use these rules. The session terminal also uses
-them while the text of the [message editor](#layout-and-size) has more than one line.
+them while the [message editor](#layout-and-size) is higher than its lowest height.
 
 - The view is lower than the terminal and shows a part of its rows.
 - The view shows the last rows of the terminal. When the cursor is above them, the
@@ -3233,16 +3233,18 @@ the height of its lines, from one line to ten lines. The editor takes at most 40
 height of the session, but the text keeps at least one line. Longer text scrolls in the
 editor.
 
-The session terminal keeps the rows that it has while the text has one line. Thus the
-view sends no `resize` while the user writes, and the terminal application does not
-draw its screen again. A higher editor makes the terminal area lower:
+The session terminal keeps the rows that it has with the lowest editor: one line of
+text, no attached files, and an action row of one line. Thus the view sends no `resize`
+when the user writes, attaches a file, or gets a status of two lines, and the terminal
+application does not draw its screen again. A higher editor makes the terminal area
+lower:
 
 - The area shows a part of the rows, with the rules of the
   [on-screen keyboard](#on-screen-keyboard). It shows the cursor row first. A later
   change of the editor height keeps the part that a drag or a jump shows.
-- When the text has one line again, the area shows all rows.
+- When the editor has its lowest height again, the area shows all rows.
 - A change of the window size still resizes the terminal. The new size is the size that
-  fits with one line of text.
+  fits with the lowest editor.
 
 When the text of the editor has the focus, the border of the editor uses the accent
 color. It has no focus outline. In forced colors mode, it shows its focus with the
@@ -3554,8 +3556,8 @@ managed worktree. See [Tool types and models](#tool-types-and-models).
 
 - Each session has one shared draft. Other views update after each save, about half a
   second after typing stops. They do not show each keystroke.
-- While the text has more than one line, the top rows of the session terminal are out
-  of view. A scroll or a jump shows them.
+- While the editor is higher than its lowest height, the top rows of the session
+  terminal are out of view. A scroll or a jump shows them.
 - A browser without the CSS `field-sizing` property gives the text a fixed height of
   three lines.
 - When two views edit at the same time, the latest save wins. The earlier text then
@@ -6939,6 +6941,11 @@ across a project draft change. Reloading a stopped session restored its draft. T
 devices and real agent CLIs were not used for this check. The temporary shell and
 server were stopped.
 
+Web fixtures check the extra height of the editor that the session terminal holds: the
+lines of the text after the first line, the attached files with the space above them,
+and the lines of the action row after the first line. A hidden editor has no extra
+height.
+
 Headless Chrome checks of the editor size used a demo instance. The page counted the
 `resize` messages that it sent, and `terminal_events` gave the `resize` events of the
 archive:
@@ -6955,6 +6962,12 @@ archive:
 - The Demo agent does not turn on bracketed paste, so a multiline Send showed its
   error. A message of one line that took two lines of the editor was sent. The editor
   then had 77 pixels again, and the terminal kept 30 rows with no `resize`.
+- A file dropped on the editor made it 111 pixels high, and its removal made it 77
+  pixels high again. The terminal kept its rows, and the page sent no `resize`, at
+  device scale factors of 1, 1.1, 1.25, 1.5, 1.75, and 2.
+- At 1100 × 902 pixels, the error of a multiline Send had two lines, and the action
+  row grew from 31 to 33 pixels. The terminal kept its rows, and the page sent no
+  `resize`, at device scale factors of 1, 1.25, and 2.
 - A session that opened with four lines in its draft had 30 rows, as with an empty
   editor. A lower window then sent one `resize`, to 25 rows. The terminal host stayed
   higher than its area by the height of three lines.
@@ -7699,6 +7712,12 @@ repository, and a folder outside Git, each with a shell session.
   input, a size change, or a drag back to the cursor row. Other fixtures check the
   keyboard height from the visual viewport, with a low bar and a pinch zoom, and the
   shown part of a terminal that is higher than its view.
+- Web fixtures check a jump in a lower view. The view shows the row of the jump first,
+  or the last rows when the row is in them. A frame keeps the part that a jump shows,
+  and typed input shows the cursor row again. A view that shows all rows does not
+  scroll. A higher view that moved its position to the end follows the cursor again.
+  A fixture of the message bar checks that a jump reports the row of its message, and
+  that **Latest output** reports no row.
 - A simulator check of touch input and the on-screen keyboard used a demo instance in
   Safari on an iPhone 17 simulator with iOS 27.2, in light Appearance. The simulator
   tool sent the touches and the text.

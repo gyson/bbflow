@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Composer } from './dist/composer.js';
+import { Composer, extraHeight } from './dist/composer.js';
 import { VERSION } from './dist/protocol.js';
 
 const server = { protocol: VERSION, instance: 'fixture', dataDir: '/fixture', port: 1234 };
@@ -121,6 +121,19 @@ async function fixture(t, writeInput, host = {}) {
     delay: () => { gate = []; },
     release: () => { const held = gate ?? []; gate = null; for (const save of held) save(); } };
 }
+
+test('the extra height of the editor counts lines of text, attached files, and lines of the action row', () => {
+  const lowest = { text: 21, line: 21, files: 0, gap: 6, row: 30.5, controls: 30.5 };
+  assert.equal(extraHeight(lowest), 0);
+  assert.equal(extraHeight({ ...lowest, text: 63 }), 42);
+  assert.equal(extraHeight({ ...lowest, files: 28 }), 34);
+  // A status of two lines, then an action row that wraps.
+  assert.equal(extraHeight({ ...lowest, row: 33 }), 2.5);
+  assert.equal(extraHeight({ ...lowest, row: 69 }), 38.5);
+  assert.equal(extraHeight({ ...lowest, text: 42, files: 28, row: 33 }), 57.5);
+  // A hidden editor has no height.
+  assert.equal(extraHeight({ text: 0, line: 21, files: 0, gap: 6, row: 0, controls: 0 }), 0);
+});
 
 test('a send with a receipt reports one sent message after the draft is clear', async t => {
   const { nodes, saved, writes, send, reports } = await fixture(t, () => Promise.resolve());

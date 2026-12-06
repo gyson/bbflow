@@ -31,6 +31,15 @@ export function composeInput(text: string, files: Attachment[], bracketed: boole
   return (bracketed ? `\x1b[200~${paste}\x1b[201~` : paste) + '\r';
 }
 
+// The height in CSS pixels that the editor has beyond its lowest height: one line of
+// text, no attached files, and an action row of one line. text and line are the heights
+// of the text and of one line. files is the height of the attached files, and gap is
+// the space above them. row is the height of the action row, and controls is the
+// height of its highest control.
+export function extraHeight(parts: { text: number; line: number; files: number; gap: number; row: number; controls: number }): number {
+  return Math.max(0, parts.text - parts.line) + (parts.files > 0 ? parts.files + parts.gap : 0) + Math.max(0, parts.row - parts.controls);
+}
+
 // Command-Enter or Ctrl+Enter sends. Plain Enter adds a line. A key that completes an
 // input method composition does not send.
 export function sendShortcut(event: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; isComposing: boolean }): boolean {
@@ -262,12 +271,20 @@ export class Composer {
   // True when the text of the editor has the keyboard focus.
   get focused(): boolean { return document.activeElement === this.text; }
 
-  // The height in CSS pixels that the text adds beyond its lowest height. The pop-up
-  // editor of a phone covers the terminal, so it adds no height there. See requestFit in
-  // app.ts.
+  // The height in CSS pixels that the editor has beyond its lowest height. See
+  // extraHeight. The status text can have more lines, so it is not a control of the
+  // action row. The pop-up editor of a phone covers the terminal, so it adds no height
+  // there. See requestFit in app.ts.
   get growth(): number {
     if (getComputedStyle(this.panel).position === 'absolute') return 0;
-    return Math.max(0, this.text.getBoundingClientRect().height - parseFloat(getComputedStyle(this.text).minHeight));
+    const height = (node: Element) => node.getBoundingClientRect().height;
+    const row = this.submit.parentElement;
+    const controls = row ? [...row.children].filter(node => node !== this.status).map(height) : [];
+    return extraHeight({
+      text: height(this.text), line: parseFloat(getComputedStyle(this.text).minHeight),
+      files: height(this.files), gap: parseFloat(getComputedStyle(this.panel).rowGap) || 0,
+      row: row ? height(row) : 0, controls: Math.max(0, ...controls),
+    });
   }
 
   // Give the keyboard focus to the text of the editor. The focus stays where it is

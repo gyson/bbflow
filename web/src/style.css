@@ -321,10 +321,10 @@ h1 { margin: 0; font-size: 18px; font-weight: 600; overflow: hidden; text-overfl
 /* A vertical finger drag scrolls the terminal. See terminal-touch.ts. Thus the browser
    does not pan the page for it. */
 #terminal .xterm, #side-screen .xterm { touch-action: pan-x pinch-zoom; }
-/* The session terminal keeps the rows that it has while the text of the message editor
-   has one line. A higher editor makes the terminal area lower, so the host is higher than
-   the area by the extra height, and the area shows the part with the cursor row. See
-   requestFit in app.ts. */
+/* The session terminal keeps the rows that it has with the lowest message editor. A
+   higher editor makes the terminal area lower, so the host is higher than the area by
+   the extra height, and the area shows the part with the cursor row. See requestFit in
+   app.ts. */
 .terminal-host { height: calc(100% + var(--editor-growth, 0px)); }
 /* The footer shows only while it has a hint, Reconnect, or Back to live terminal. */
 /* The key bar of a terminal. See key-bar.ts. It shows on a device whose main pointer is
