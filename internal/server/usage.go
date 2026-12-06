@@ -14,36 +14,29 @@ import (
 
 	"bbflow/internal/guard"
 	"bbflow/internal/history"
-	"bbflow/internal/models"
+	"bbflow/internal/plugin"
 	"bbflow/internal/protocol"
-	"bbflow/internal/usage"
 )
 
 // A usage check asks the provider of the CLI, so it waits for the network. A request
 // without refresh reuses a check that is less than usageFresh old.
-const (
-	usageTimeout = 20 * time.Second
-	usageOutput  = 1 << 20
-	usageFresh   = time.Minute
-)
+const usageFresh = time.Minute
 
-// usageCheck returns the usage check of a tool type with a program. Tests replace it.
-var usageCheck = usage.Command
-
-// usageReports keeps the last usage check of each tool type in memory. Each type has its
-// own lock, so a slow check does not delay the check of another type.
+// usageReports keeps the last usage check of each plugin ID in memory. Each ID has its
+// own lock, so a slow check does not delay the check of another plugin.
 type usageReports struct {
 	mu      sync.Mutex
 	locks   map[string]*sync.Mutex
 	entries map[string]usageEntry
 }
 
-// usageEntry is the last check of a type. Report is the last report that a check read,
+// usageEntry is the last check of a plugin. Report is the last report that a check read,
 // from the time Checked. Failure is the error of the last check, or empty after a check
 // that read a report. Tried is the time of the last check.
 type usageEntry struct {
 	program string
-	report  *usage.Report
+	gen     int64
+	report  *plugin.UsageReport
 	checked time.Time
 	failure string
 	tried   time.Time
@@ -70,48 +63,61 @@ func (u *usageReports) entry(kind string) usageEntry {
 func (u *usageReports) save(kind string, entry usageEntry) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	if u.entries == nil {
+		u.entries = map[string]usageEntry{}
+	}
 	u.entries[kind] = entry
 }
 
 func (e usageEntry) reply(kind string) protocol.ToolUsage {
-	reply := protocol.ToolUsage{Type: kind, Report: usage.Report{Groups: []usage.Group{}}, Error: e.failure}
+	reply := protocol.ToolUsage{Type: kind, UsageReport: plugin.UsageReport{Groups: []plugin.UsageGroup{}}, Error: e.failure}
 	if e.report != nil {
-		reply.Report = *e.report
+		reply.UsageReport = *e.report
 		reply.Checked = e.checked.UTC().Format(time.RFC3339)
 	}
 	return reply
 }
 
-// builtinTool returns the built-in tool of a type.
-func builtinTool(settings history.Settings, kind string) (history.Tool, bool) {
+// pluginTool returns the protected tool row of a plugin ID.
+func pluginTool(settings history.Settings, kind string) (history.Tool, bool) {
 	for _, tool := range settings.Tools {
-		if tool.Builtin && tool.Type == kind {
+		if tool.IsPlugin() && tool.Type == kind {
 			return tool, true
 		}
 	}
 	return history.Tool{}, false
 }
 
-// toolUsage returns the usage of a tool type: Codex, Claude Code, or Antigravity. Its
-// built-in tool must be on. The check runs the program of the tool. See toolPrograms.
+// toolUsage returns the usage of a plugin that declares usage checks. Its tool must be
+// enabled in Settings. The check runs the program of the tool. See toolPrograms.
 //
 // A request reuses the last check when it is less than usageFresh old, unless the
 // request has refresh. A request that waited for the check of another request gets the
 // result of that check. A failed check keeps the last report and returns it with the
-// error. A change of the program forgets the last check. A disconnect stops the command
-// and saves nothing.
+// error. A change of the program or a new plugin revision forgets the last check. A
+// disconnect stops the command and saves nothing.
 func (s *Server) toolUsage(ctx context.Context, kind string, refresh bool) (protocol.ToolUsage, error) {
-	if !usage.Checked(kind) {
-		return protocol.ToolUsage{}, fmt.Errorf("%s has no usage check", models.Name(kind))
-	}
-	settings, err := s.store.Settings()
+	reg, settings, err := s.registry()
 	if err != nil {
 		return protocol.ToolUsage{}, err
 	}
-	if tool, ok := builtinTool(settings, kind); !ok || !tool.Enabled {
-		return protocol.ToolUsage{}, fmt.Errorf("%s is off; turn it on in Settings", models.Name(kind))
+	plug := reg.Get(plugin.ID(kind))
+	if plug == nil {
+		if kind == plugin.Custom {
+			return protocol.ToolUsage{}, errors.New("Custom has no usage check")
+		}
+		return protocol.ToolUsage{}, fmt.Errorf("%s has no usage check", kind)
+	}
+	m := plug.Manifest()
+	checker, hasUsage := plug.(plugin.UsageChecker)
+	if m.Usage == nil || !hasUsage {
+		return protocol.ToolUsage{}, fmt.Errorf("%s has no usage check", m.Name)
+	}
+	if tool, ok := pluginTool(settings, kind); !ok || !tool.Enabled {
+		return protocol.ToolUsage{}, fmt.Errorf("%s is off; turn it on in Settings", m.Name)
 	}
 	program := toolPrograms(settings)[kind]
+	gen := s.plugins.Load()
 	asked := time.Now()
 	lock := s.usage.lock(kind)
 	lock.Lock()
@@ -121,33 +127,25 @@ func (s *Server) toolUsage(ctx context.Context, kind string, refresh bool) (prot
 		return protocol.ToolUsage{}, err
 	}
 	entry := s.usage.entry(kind)
-	if entry.program != program {
-		entry = usageEntry{program: program}
+	if entry.program != program || entry.gen != gen {
+		entry = usageEntry{program: program, gen: gen}
 	}
 	if !entry.tried.IsZero() && (entry.tried.After(asked) || !refresh && time.Since(entry.tried) < usageFresh) {
 		return entry.reply(kind), nil
 	}
-	check := usageCheck(kind, program)
-	var output string
-	if check.Done != nil {
-		output, err = runUntil(ctx, check.Command, check.Input, check.Done, usageTimeout, usageOutput)
-	} else {
-		output, err = runCLI(ctx, check.Command, check.Input, usageTimeout, usageOutput)
-	}
+	report, err := checker.CheckUsage(ctx, CLIRunner{}, program)
 	if ctx.Err() != nil {
 		return protocol.ToolUsage{}, ctx.Err()
 	}
-	var report usage.Report
-	if err == nil {
-		report, err = usage.Parse(kind, []byte(output), time.Now())
-	}
 	entry.tried = time.Now()
 	if err != nil {
-		entry.failure = fmt.Sprintf("%s: %v", check.Command, err)
+		entry.failure = err.Error()
 	} else {
 		entry.report, entry.checked, entry.failure = &report, entry.tried, ""
 	}
-	s.usage.save(kind, entry)
+	if s.plugins.Load() == gen {
+		s.usage.save(kind, entry)
+	}
 	return entry.reply(kind), nil
 }
 

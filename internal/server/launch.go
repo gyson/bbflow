@@ -11,7 +11,7 @@ import (
 
 	"bbflow/internal/guard"
 	"bbflow/internal/history"
-	"bbflow/internal/models"
+	"bbflow/internal/plugin"
 	"bbflow/internal/protocol"
 	agent "bbflow/internal/runtime"
 )
@@ -228,16 +228,40 @@ func (s *Server) launchPrepared(ctx context.Context, id history.SessionID, revis
 			return session, nil, fmt.Errorf("read the history of the fork: %w", err)
 		}
 	}
-	command := models.Command(p.ToolType, p.Command, p.Model, p.Effort, p.Permission)
+	var command string
+	var plug plugin.Plugin
+	var m plugin.Manifest
+	var settings history.Settings
+	if p.ToolType == "" || p.ToolType == plugin.Custom {
+		command = p.Command
+	} else {
+		var reg *plugin.Registry
+		reg, settings, err = s.registry()
+		if err != nil {
+			return session, nil, err
+		}
+		if plug, err = history.SessionPlugin(reg, p.ToolType); err != nil {
+			return session, nil, fmt.Errorf("%w; edit the draft and choose another tool before starting", err)
+		}
+		m = plug.Manifest()
+		if err = plugin.ValidateChoices(m, p.Model, p.Effort, p.Permission); err != nil {
+			return session, nil, fmt.Errorf("the launch options of this draft are no longer valid for %s: %w; review and save the draft before starting", m.Name, err)
+		}
+		opts := plugin.BuildOptions(m, p.Model, p.Effort, p.Permission)
+		if p.ResolvedOptions != nil && *p.ResolvedOptions != opts {
+			return session, nil, fmt.Errorf("plugin %q changed the command options for this draft (%q -> %q); review the new command and save the draft before starting", m.Name, *p.ResolvedOptions, opts)
+		}
+		command = plugin.BuildCommand(m, p.Command, p.Model, p.Effort, p.Permission)
+	}
 	// Check the message and the length of its command before the claim. A failure then
 	// keeps the draft.
 	var first *firstMessage
 	if message != 0 {
-		if first, err = s.firstMessage(session, message); err != nil {
+		if first, err = s.firstMessage(session, m, settings, message); err != nil {
 			return session, nil, err
 		}
-		withMessage, _ := models.WithMessage(p.ToolType, command, first.file)
-		if err = history.ValidateCommand(withMessage); err != nil {
+		withMessage := plugin.WithMessage(m, command, first.file)
+		if err = plugin.ValidateCommand(withMessage); err != nil {
 			return session, nil, err
 		}
 	}
@@ -270,7 +294,7 @@ func (s *Server) launchPrepared(ctx context.Context, id history.SessionID, revis
 	}
 	// The workspace is known only now. A sub-session without its own worktree can start
 	// in the managed worktree of its parent.
-	run.Command = s.trustWorktree(p.ToolType, run.Command, run.Workspace)
+	run.Command = s.trustWorktree(plug, run.Command, run.Workspace)
 	// The handoff folder of a fork names the launch workspace, so write it now. The new
 	// agent reads the inherited history there.
 	if histories != nil {
@@ -287,7 +311,7 @@ func (s *Server) launchPrepared(ctx context.Context, id history.SessionID, revis
 		run.Handoff = s.handoff(session).Folder
 	}
 	if first != nil {
-		if err = s.sendAtStart(run, p.ToolType, command, first); err != nil {
+		if err = s.sendAtStart(run, m, command, first); err != nil {
 			return session, nil, errors.Join(err, s.store.SetPreparationState(id, revision, history.PreparationCreating, history.PreparationInterrupted))
 		}
 	}

@@ -24,9 +24,9 @@ Do steps 1 to 6 on the computer of the server. In the examples, the port of the 
 is `50000`, the Tailscale host name is `my-mac.example.ts.net`, and the Tailscale login
 is `user@example.com`.
 
-1. Set a fixed port, so that the server tries the same port at each start. Use **Port**
-   in the **Server** card of Settings, or the first command below. Then restart the
-   server. A restart ends the sessions of the instance.
+1. Set a fixed port, so that the server tries the same port at each start. In Settings,
+   click **Server**, and use **Port** in the **Server** card. You can also run the first
+   command below. Then restart the server. A restart ends the sessions of the instance.
 
    ```sh
    bbflow settings set port 50000
@@ -70,9 +70,9 @@ is `user@example.com`.
 5. Save the host name and the login, and turn remote access on. A save of the two
    values does not turn remote access on. Do one of these:
 
-   - In the **Remote access** card of Settings, enter both values. Each field saves when
-     you press Enter or leave it. Press Esc to restore the saved value. Then click the
-     switch next to the title to turn it on.
+   - In Settings, click **Server**. In the **Remote access** card, enter both values.
+     Each field saves when you press Enter or leave it. Press Esc to restore the saved
+     value. Then click the switch next to the title to turn it on.
    - Run these commands. The last command prints `Remote access is on.`
 
    ```sh
@@ -107,7 +107,8 @@ holds that port.
 
 ## Turn remote access off
 
-To turn remote access off, click the switch of the **Remote access** card in Settings.
+To turn remote access off, click the switch of the **Remote access** card in the
+**Server** category of Settings.
 You can also run the first command below. bbflow keeps the host name and the login, so
 the switch turns remote access on again later.
 

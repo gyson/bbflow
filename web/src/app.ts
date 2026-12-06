@@ -36,7 +36,8 @@ import { HomeView, serverReads } from './home.js';
 import type { Family } from './projects.js';
 import { SessionConnection } from './session-connection.js';
 import { PreparationEditor } from './preparation.js';
-import { launchCommand, ModelPicker, typed } from './model-choice.js';
+import { ModelPicker } from './model-choice.js';
+import { applyPluginsRevision, loadPlugins, PreviewRequester } from './plugins.js';
 import { SettingsView } from './settings.js';
 import { UpdatePanel } from './update.js';
 import { ErrorToasts } from './toasts.js';
@@ -459,6 +460,8 @@ let showingSettings = false;
 // changes nothing.
 // The server does not tell this tab about a change in another tab.
 let usageRevision = -1;
+let pluginsRevision = -1;
+const continuePreviewReq = new PreviewRequester();
 function showUsageButton(settings: Settings): void {
   if (settings.revision < usageRevision) return;
   usageRevision = settings.revision;
@@ -1122,6 +1125,18 @@ function watchStatuses(info: ServerInfo) {
       const titles = message.revision ?? 0;
       if ((changed || titles !== titleRevision) && !busy) void refreshSessions();
       titleRevision = titles;
+      // An external plugin was added, updated, or removed. Refresh descriptors,
+      // invalidate model caches, and update open views.
+      const nextPlugins = message.pluginsRevision ?? 0;
+      if (pluginsRevision < 0) pluginsRevision = nextPlugins;
+      else if (nextPlugins !== pluginsRevision) {
+        pluginsRevision = nextPlugins;
+        void applyPluginsRevision(info, nextPlugins).then(() => {
+          void call(info, { operation: 'settings-get' }).then(showUsageButton, () => {});
+          void settingsView.refreshPlugins();
+          if ($('continue-dialog').open) previewContinue();
+        });
+      }
     },
     // Without the watch, the list refresh supplies each status.
     failed() {
@@ -1715,9 +1730,17 @@ function selectContinueTool(): void {
 // Show the command that the new terminal submits.
 function previewContinue(): void {
   const tool = continueTool(), type = tool?.type ?? '';
-  const agent = typed(type);
-  $('continue-command').textContent = launchCommand(type, tool?.command ?? '', agent ? continueModels.model : '',
-    agent ? continueModels.effort : '', agent ? continueModels.permission : '') || '(no startup command)';
+  const base = tool?.command ?? '';
+  if (!type || type === 'custom') {
+    continuePreviewReq.cancel();
+    $('continue-command').textContent = base || '(no startup command)';
+    return;
+  }
+  continuePreviewReq.request(
+    server,
+    { toolType: type, base, ...continueModels.options },
+    preview => { $('continue-command').textContent = preview.command || '(no startup command)'; },
+  );
 }
 
 async function showContinue(): Promise<void> {
@@ -1729,6 +1752,7 @@ async function showContinue(): Promise<void> {
     call(server, { operation: 'settings-get' }),
     call(server, { operation: 'session-handoff', session: id }),
     call(server, { operation: 'session-terminals', session: id }),
+    loadPlugins(server),
   ]);
   if (selected?.id !== id) return;
   selected = withDetail(selected, detail);
@@ -2175,7 +2199,10 @@ async function initialize() {
   $('settings-open').onclick = () => action(async () => {
     const updates = updatePanel.attention;
     await showSettings();
-    if (updates) updatePanel.reveal();
+    if (updates) {
+      settingsView.showCategory('general');
+      updatePanel.reveal();
+    }
   }, 'Could not open Settings.');
   $('usage-open').onclick = () => action(() => usageDialog.open(), 'Could not open Usage.');
   $('settings-close').onclick = () => action(async () => {
@@ -2315,10 +2342,7 @@ async function initialize() {
       const continuation = continueAction(selected, !!connection?.peer?.active, terminalPicker.shownRun);
       if (restarted || continueDialogProblem(continuation, selected.run?.id, continueRun)) return;
       const tool = $('continue-tool').value;
-      const type = continueTool()?.type ?? '';
-      const agent = typed(type);
-      const model = agent ? continueModels.model : '', effort = agent ? continueModels.effort : '';
-      const permission = agent ? continueModels.permission : '';
+      const { model, effort, permission } = continueModels.options;
       $('continue-dialog').close();
       await openSession(selected, { kind: 'continue', tool, model, effort, permission });
     }, failed('start a new terminal in', selected));
@@ -2347,6 +2371,7 @@ async function initialize() {
     server = info;
     $('instance-dir').textContent = server.dataDir;
     $('instance-dir').title = server.dataDir;
+    await loadPlugins(info).catch(() => {});
     await refreshSessions();
     void call(info, { operation: 'settings-get' }).then(showUsageButton, () => {});
     watchStatuses(info);

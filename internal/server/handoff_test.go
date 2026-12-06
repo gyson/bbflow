@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"bbflow/internal/history"
-	"bbflow/internal/models"
+	"bbflow/internal/plugin/builtin"
 	"bbflow/internal/protocol"
 	"bbflow/internal/terminal"
 )
@@ -202,7 +202,7 @@ func TestPrepareContinueChecksSessionAndUsesStartupCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := range settings.Tools {
-		if settings.Tools[i].Type == models.Codex {
+		if settings.Tools[i].Type == string(builtin.CodexID) {
 			settings.Tools[i].Enabled = true
 		}
 	}

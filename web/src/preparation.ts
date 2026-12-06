@@ -1,5 +1,6 @@
 import { element } from './dom.js';
-import { draftCommand, ModelPicker, typed } from './model-choice.js';
+import { ModelPicker } from './model-choice.js';
+import { getPlugin, loadPlugins, onPluginsChanged, PreviewRequester } from './plugins.js';
 import { call, errorMessage } from './protocol.js';
 import { fillToolMenu } from './tool-menu.js';
 import type { PreparedSession, ServerInfo, Tool } from './protocol.js';
@@ -29,6 +30,7 @@ export class PreparationEditor {
   private readonly error = element('launch-error', HTMLElement);
   private readonly command = element('launch-command', HTMLElement);
   private readonly models: ModelPicker;
+  private readonly previewReq = new PreviewRequester();
   // The tools of Settings that are on, when the draft opened.
   private tools: Tool[] = [];
   // All tools of Settings then, also a tool that is off. A draft keeps such a tool.
@@ -44,6 +46,11 @@ export class PreparationEditor {
   private available = false;
   private blocked = false;
   private archived = false;
+  // previewProblem blocks Start when a plugin is missing or options fail validation.
+  private previewProblem = '';
+  // needsReview blocks Start when an updated plugin changed permission/option args on
+  // an existing draft, until the user reviews and accepts the new command.
+  private needsReview = false;
   // A sub-session can start in the parent workspace only after the first terminal of the
   // parent started. Before that, the parent has no launch workspace.
   private parentReady = true;
@@ -80,6 +87,9 @@ export class PreparationEditor {
       this.host.start();
     };
     window.addEventListener('beforeunload', event => { if (this.unsaved) event.preventDefault(); });
+    onPluginsChanged(() => {
+      if (this.visible) this.preview();
+    });
   }
 
   // True when the server has not saved the latest edit.
@@ -90,7 +100,8 @@ export class PreparationEditor {
   // True when the choices of the form allow a start. An action of the view does not
   // count, because the start is such an action.
   private get startable(): boolean {
-    return !this.archived && !this.checking && !!this.session && !(this.worktree.checked && !this.available) &&
+    return !this.archived && !this.checking && !this.previewProblem && !this.needsReview && !!this.session &&
+      !(this.worktree.checked && !this.available) &&
       !(!!this.session.parentId && !this.worktree.checked && !this.parentReady);
   }
 
@@ -101,14 +112,13 @@ export class PreparationEditor {
   get startLabel(): string { return this.archived ? 'Restore before starting' : 'Start session'; }
 
   // What the start does with the message of the editor. Settings has this choice for
-  // each built-in tool: pass it in the startup command, or keep it in the editor. The
-  // choice applies also to a tool that is off, which a draft can keep. A tool that
-  // Settings removed has the default of its type. A custom tool and Shell have no
-  // prompt argument, so their message stays in the editor.
+  // each plugin tool that supports firstMessage: pass it in the startup command, or keep
+  // it in the editor. A custom tool, Shell, and plugins without firstMessage stay manual.
   get delivery(): 'argument' | 'manual' {
     if (!this.tool.value) return 'manual';
     const tool = this.settingsTools.find(tool => tool.id === this.tool.value);
-    return tool ? tool.firstMessage : typed(this.session?.preparation?.toolType ?? '') ? 'argument' : 'manual';
+    if (tool) return tool.firstMessage;
+    return getPlugin(this.session?.preparation?.toolType ?? '')?.firstMessage ? 'argument' : 'manual';
   }
 
   // Save the form and return its draft for a start.
@@ -151,14 +161,17 @@ export class PreparationEditor {
     const [settings, parent] = await Promise.all([
       call(server, { operation: 'settings-get' }),
       origin ? call(server, { operation: 'session-config', session: origin }) : undefined,
+      loadPlugins(server),
     ]);
     if (turn !== this.turns) return;
     this.session = session; this.edits = this.saved = 0;
+    this.previewProblem = '';
+    this.needsReview = false;
     this.error.hidden = true;
     const p = session.preparation;
     this.name.value = session.title;
     // A tool that is off is not a choice. A draft that chose it before keeps its copy. The
-    // built-in tools come first, then a line, then the custom tools.
+    // plugin tools come first, then a line, then the custom tools.
     const tools = settings.tools.filter(tool => tool.enabled);
     fillToolMenu(this.tool, settings.tools, !settings.shellOff);
     if (p.toolId && !tools.some(tool => tool.id === p.toolId)) {
@@ -207,6 +220,7 @@ export class PreparationEditor {
 
   async close(): Promise<void> {
     this.turns++;
+    this.previewReq.cancel();
     await this.flush(); this.show(false); this.session = null; this.inspecting++;
   }
 
@@ -243,11 +257,91 @@ export class PreparationEditor {
     return this.tools.find(tool => tool.id === this.tool.value);
   }
 
-  // preview shows the command that the launch submits.
+  // preview asks the server's tool-preview RPC for the exact command that the launch
+  // submits, and blocks Start when the draft's plugin is missing or changed option args.
   private preview(): void {
     const p = this.session?.preparation;
     if (!p) return;
-    this.command.textContent = draftCommand(p, this.tool.value, this.tools, this.models.model, this.models.effort, this.models.permission) || '(no startup command)';
+    let type = p.toolType;
+    let base = p.command;
+    if (this.tool.value !== p.toolId) {
+      const tool = this.selectedTool();
+      type = tool?.type ?? '';
+      base = tool?.command ?? '';
+    }
+    if (!type || type === 'custom') {
+      this.previewReq.cancel();
+      this.previewProblem = '';
+      this.needsReview = false;
+      this.command.textContent = base || '(no startup command)';
+      this.error.hidden = true;
+      this.host.controls();
+      return;
+    }
+    const plugin = getPlugin(type);
+    if (!plugin?.hasSession) {
+      this.previewReq.cancel();
+      this.needsReview = false;
+      this.previewProblem = plugin
+        ? `${plugin.name} does not support interactive sessions. Choose another tool before starting.`
+        : `Plugin "${type}" is not installed. Choose another tool before starting.`;
+      this.command.textContent = base || '(plugin unavailable)';
+      this.showError(this.previewProblem);
+      this.host.controls();
+      return;
+    }
+    const { model, effort, permission } = this.models.options;
+    this.command.textContent = base || '(no startup command)';
+    this.previewReq.request(
+      this.host.server(),
+      { toolType: type, base, model, effort, permission },
+      reply => {
+        if (!this.session?.preparation) return;
+        const current = this.session.preparation;
+        if (reply.command) this.command.textContent = reply.command;
+        if (reply.error) {
+          this.previewProblem = reply.error;
+          this.needsReview = false;
+          this.showError(reply.error);
+          this.host.controls();
+          return;
+        }
+        this.previewProblem = '';
+        const sameChoice = this.tool.value === current.toolId &&
+          model === current.model && effort === current.effort && permission === current.permission;
+        if (sameChoice && current.resolvedOptions !== undefined) {
+          const expected = current.resolvedOptions
+            ? `${current.command.replace(/ +$/, '')} ${current.resolvedOptions}`
+            : current.command;
+          if (reply.command !== expected) {
+            this.needsReview = true;
+            this.showReviewPrompt();
+            this.host.controls();
+            return;
+          }
+        }
+        this.needsReview = false;
+        this.error.hidden = true;
+        this.host.controls();
+      },
+    );
+  }
+
+  private showReviewPrompt(): void {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'link-button';
+    button.textContent = 'Accept updated command';
+    button.onclick = () => {
+      this.needsReview = false;
+      this.edits++;
+      void this.flush().then(() => this.preview(), () => {});
+    };
+    this.error.replaceChildren(
+      document.createTextNode('The plugin changed the command options for this draft. Review the command above before starting. '),
+      button,
+    );
+    this.error.hidden = false;
   }
 
   private changed(): void {
@@ -285,7 +379,7 @@ export class PreparationEditor {
         session.title = updated.title; session.workspace = updated.workspace; session.projectId = updated.projectId;
         this.saved = version; this.host.changed(updated);
       }
-      this.error.hidden = true;
+      if (!this.previewProblem && !this.needsReview) this.error.hidden = true;
     })();
     try { await this.saving; }
     catch (error) { this.showError(error, 'Launch settings not saved. '); throw error; }

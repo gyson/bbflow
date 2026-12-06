@@ -351,7 +351,11 @@ func TestTitleToolSettings(t *testing.T) {
 		}
 		return store.SetTitleTool(TitleChoice{Tool: tool, Command: command}, current.Choice())
 	}
-	for _, tool := range TitleTools {
+	reg, err := settings.Registry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range TitleToolsFor(reg) {
 		command := ""
 		if tool == "custom" {
 			command = `my-llm --fast "$(cat)"`
@@ -370,8 +374,8 @@ func TestTitleToolSettings(t *testing.T) {
 		t.Fatalf("none lost the custom command: %+v, %v", settings, err)
 	}
 	for _, test := range []struct{ tool, command, want string }{
-		{"", "", "none, claude, codex, apple, custom"},
-		{"claude -p", "", "none, claude, codex, apple, custom"},
+		{"", "", "none, codex, claude, apple, custom"},
+		{"claude -p", "", "none, codex, claude, apple, custom"},
 		{"codex", "codex exec -", "only the custom title tool takes a command"},
 		{"custom", " ", "enter a command for the custom title tool"},
 		{"custom", "my-llm\nrm -rf", "must be one line"},

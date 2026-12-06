@@ -6,12 +6,12 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 
 	"bbflow/internal/client"
 	"bbflow/internal/history"
+	"bbflow/internal/plugin"
 	"bbflow/internal/protocol"
 )
 
@@ -23,11 +23,12 @@ const toolUsage = `Usage:
   bbflow [--dir DIR] tool disable NAME
 
 list prints one tool on each line: the name, the command, and on or off, divided by tabs.
-add creates a tool or replaces the command of the tool with this name. A built-in tool
-keeps its command.
+add creates a custom tool or replaces the command of the custom tool with this name. A
+built-in or external plugin tool keeps its command.
 Put --default before NAME. Quote a command that contains spaces.
 enable and disable turn a tool on or off. A tool that is off stays saved, but it is not
-a choice for new sessions. remove does not remove a built-in tool.`
+a choice for new sessions. remove removes custom tools only; use bbflow plugin remove for
+an external plugin.`
 
 const settingsUsage = `Usage:
   bbflow [--dir DIR] settings get [KEY]
@@ -86,11 +87,7 @@ func toolCommand(target client.Target, args []string) error {
 		if err := flags.Parse(args[1:]); err != nil {
 			return err
 		}
-		// The flag package stops at NAME, so an option after it is an argument. After
-		// the option terminator --, the first argument is NAME, also when it is --default.
-		rest := args[1:]
-		terminated := flags.NArg() < len(rest) && rest[len(rest)-flags.NArg()-1] == "--"
-		if !terminated && flags.NArg() > 1 && (slices.Contains(flags.Args()[1:], "--default") || slices.Contains(flags.Args()[1:], "-default")) {
+		if optionAfterArgument(flags, args[1:], "default") {
 			return errors.New("put --default before NAME, for example: bbflow tool add --default Codex \"codex --search\"")
 		}
 		if flags.NArg() != 2 {
@@ -104,7 +101,10 @@ func toolCommand(target client.Target, args []string) error {
 				return err
 			}
 			added = index < 0
-			if !added && settings.Tools[index].Builtin {
+			if !added && settings.Tools[index].IsPlugin() {
+				if settings.Tools[index].Origin == plugin.OriginExternal {
+					return fmt.Errorf("%q is a plugin tool, and bbflow keeps its command; update the plugin manifest or add a custom tool with another name", name)
+				}
 				return fmt.Errorf("%q is a built-in tool, and bbflow keeps its command; add a tool with another name for another command", name)
 			}
 			if added {
@@ -141,7 +141,10 @@ func toolCommand(target client.Target, args []string) error {
 			if index < 0 {
 				return fmt.Errorf("tool %q does not exist", name)
 			}
-			if settings.Tools[index].Builtin {
+			if settings.Tools[index].IsPlugin() {
+				if settings.Tools[index].Origin == plugin.OriginExternal {
+					return fmt.Errorf("%q is a plugin tool; remove it with: bbflow plugin remove %s", name, settings.Tools[index].Type)
+				}
 				return fmt.Errorf("%q is a built-in tool; turn it off with: bbflow tool disable %q", name, name)
 			}
 			if settings.DefaultTool == settings.Tools[index].ID {
@@ -465,4 +468,23 @@ func toolName(settings history.Settings, id string) string {
 		}
 	}
 	return "Shell"
+}
+
+// optionAfterArgument reports whether an option of names follows the first argument of
+// args that flags did not parse. The flag package stops at that argument, so such an
+// option is an argument. After the option terminator --, each argument is an argument,
+// also when it looks like an option.
+func optionAfterArgument(flags *flag.FlagSet, args []string, names ...string) bool {
+	terminated := flags.NArg() < len(args) && args[len(args)-flags.NArg()-1] == "--"
+	if terminated || flags.NArg() < 2 {
+		return false
+	}
+	for _, extra := range flags.Args()[1:] {
+		for _, name := range names {
+			if extra == "--"+name || extra == "-"+name {
+				return true
+			}
+		}
+	}
+	return false
 }
