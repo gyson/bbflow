@@ -1,13 +1,14 @@
 import { element } from './dom.js';
-import { getPlugin, hasUsage, loadPlugins } from './plugins.js';
-import { call, errorMessage, isPluginTool } from './protocol.js';
+import { getPlugin, loadPlugins } from './plugins.js';
+import { compareNames } from './tool-menu.js';
+import { call, errorMessage } from './protocol.js';
 import type { ServerInfo, Settings, Tool, ToolUsage, UsageWindow } from './protocol.js';
 
 // usageTools returns the enabled plugin tools whose plugin declares a usage check,
 // sorted by name like the tool menus.
 export function usageTools(tools: readonly Tool[]): Tool[] {
-  return tools.filter(tool => isPluginTool(tool) && tool.enabled && hasUsage(getPlugin(tool.type)))
-    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  return tools.filter(tool => tool.enabled && getPlugin(tool.type)?.hasUsage)
+    .sort((a, b) => compareNames(a.name, b.name));
 }
 
 // The part of a limit that is left, in whole percent.

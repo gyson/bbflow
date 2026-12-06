@@ -17,7 +17,7 @@ type cachedModelList struct {
 }
 
 // modelLists keeps the last model list of each plugin ID until a refresh, a change of
-// its program, or a plugin update/removal. Each ID has its own lock, so a slow list does
+// its program, or a new plugin revision. Each ID has its own lock, so a slow list does
 // not delay the list of another plugin.
 type modelLists struct {
 	mu      sync.Mutex
@@ -37,16 +37,10 @@ func (m *modelLists) lock(kind string) *sync.Mutex {
 	return m.locks[kind]
 }
 
-func (m *modelLists) clear(kind string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	delete(m.entries, kind)
-}
-
 // toolModels returns the model list of a plugin. A static plugin returns its static
 // catalog immediately with an empty Loaded time. A command-backed plugin runs its
 // ModelLister on the first request, on refresh, after a program change, or after a
-// plugin update. A failed command saves no list, so the next request runs it again.
+// new plugin revision. A failed command saves no list, so the next request runs it again.
 func (s *Server) toolModels(ctx context.Context, kind string, refresh bool) (protocol.ToolModels, error) {
 	reg, settings, err := s.registry()
 	if err != nil {
@@ -82,7 +76,7 @@ func (s *Server) toolModels(ctx context.Context, kind string, refresh bool) (pro
 	if found && !refresh {
 		return cached.list, nil
 	}
-	catalog, err := lister.ListModels(ctx, cliRunner, program)
+	catalog, err := lister.ListModels(ctx, CLIRunner{}, program)
 	if err != nil {
 		return protocol.ToolModels{}, err
 	}

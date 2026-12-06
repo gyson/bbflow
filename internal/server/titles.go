@@ -20,7 +20,6 @@ import (
 	"bbflow/internal/guard"
 	"bbflow/internal/history"
 	"bbflow/internal/plugin"
-	"bbflow/internal/plugin/builtin"
 	"bbflow/internal/protocol"
 )
 
@@ -35,29 +34,11 @@ const (
 	titleRunes = 200
 )
 
-// titleTools holds the built-in title tools derived from built-in plugins that declare
-// Title. Settings save only the ID. Tests may replace this slice.
-var titleTools = builtinTitleTools()
-
-func builtinTitleTools() []protocol.TitleTool {
-	var tools []protocol.TitleTool
-	for _, p := range builtin.All() {
-		if t, ok := titleToolFromPlugin(p, ""); ok {
-			tools = append(tools, t)
-		}
-	}
-	return tools
-}
-
-func titleToolFromPlugin(p plugin.Plugin, program string) (protocol.TitleTool, bool) {
+// titleTool returns the title tool of a plugin with Title. Its command uses program as
+// the CLI path of a plugin with sessions, and the model and the effort. Model and Effort
+// of the tool are the defaults of the plugin.
+func titleTool(p plugin.Plugin, program, model, effort string) protocol.TitleTool {
 	m := p.Manifest()
-	if !m.HasTitle() {
-		return protocol.TitleTool{}, false
-	}
-	cmd, ok := plugin.TitleCommand(m, program, m.Title.DefaultModel, m.Title.DefaultEffort)
-	if !ok {
-		return protocol.TitleTool{}, false
-	}
 	typ := ""
 	if m.Models != nil {
 		typ = string(m.ID)
@@ -66,57 +47,22 @@ func titleToolFromPlugin(p plugin.Plugin, program string) (protocol.TitleTool, b
 		ID:      string(m.ID),
 		Name:    m.TitleDisplayName(),
 		Origin:  p.Origin(),
-		Command: cmd,
+		Command: plugin.TitleCommand(m, program, model, effort),
 		Type:    typ,
 		Model:   m.Title.DefaultModel,
 		Effort:  m.Title.DefaultEffort,
-	}, true
+	}
 }
 
-// titleToolsFor returns the built-in title tools (preserving any test override of
-// titleTools) followed by installed external plugins that declare Title, with the
-// configured CLI path applied for every plugin that also has a session tool.
+// titleToolsFor returns the title tools of the plugins of reg, with their default model
+// and effort. programs holds the CLI path of each plugin.
 func titleToolsFor(reg *plugin.Registry, programs map[string]string) []protocol.TitleTool {
-	tools := slices.Clone(titleTools)
-	for i := range tools {
-		tool := &tools[i]
-		if tool.Type != "" && history.TitleUsesPath(reg, tool.ID) {
-			tool.Command = titleCommandFor(reg, *tool, programs[tool.ID], tool.Model, tool.Effort)
-		}
-	}
-	if reg != nil {
-		for _, p := range reg.Externals() {
-			m := p.Manifest()
-			if !m.HasTitle() {
-				continue
-			}
-			program := ""
-			if m.HasSession() {
-				program = programs[string(m.ID)]
-			}
-			if t, ok := titleToolFromPlugin(p, program); ok {
-				tools = append(tools, t)
-			}
-		}
+	tools := []protocol.TitleTool{}
+	for _, p := range reg.TitlePlugins() {
+		m := p.Manifest()
+		tools = append(tools, titleTool(p, programs[string(m.ID)], m.Title.DefaultModel, m.Title.DefaultEffort))
 	}
 	return tools
-}
-
-// titleCommandFor returns the command of a title tool with a program, model, and effort.
-// Tools without a Type (such as Apple, model-less external titlers, or test overrides)
-// keep their fixed Command unless a session-capable plugin overrides Path.
-func titleCommandFor(reg *plugin.Registry, tool protocol.TitleTool, program, model, effort string) string {
-	if p := history.TitlePlugin(reg, tool.ID); p != nil {
-		m := p.Manifest()
-		// Preserve test overrides of titleTools (where tool.Type is cleared on built-ins).
-		if p.Origin() == plugin.OriginBuiltin && tool.Type == "" {
-			return tool.Command
-		}
-		if cmd, ok := plugin.TitleCommand(m, program, model, effort); ok {
-			return cmd
-		}
-	}
-	return tool.Command
 }
 
 // pathMask replaces the characters that start or separate a local path in the message.
@@ -128,21 +74,12 @@ var pathUnmask = strings.NewReplacer("\u2215", "/", "\u223c", "~")
 // customTitleTool is the name of the title tool that runs the custom command of the user.
 const customTitleTool = "Custom"
 
-// findTitleTool returns the title tool of a choice using built-in title tools.
-func findTitleTool(choice history.TitleChoice) (protocol.TitleTool, error) {
-	return findTitleToolFor(nil, choice, nil)
-}
-
-// findTitleToolWith is findTitleTool with the programs of the built-in plugins.
-func findTitleToolWith(choice history.TitleChoice, programs map[string]string) (protocol.TitleTool, error) {
-	return findTitleToolFor(nil, choice, programs)
-}
-
-// findTitleToolFor resolves a title tool choice against reg (built-in + installed external
-// plugins) and the effective CLI programs.
+// findTitleToolFor returns the title tool of a choice among the plugins of reg, with the
+// command of the chosen model and effort. programs holds the CLI path of each plugin.
 func findTitleToolFor(reg *plugin.Registry, choice history.TitleChoice, programs map[string]string) (protocol.TitleTool, error) {
 	id, command := choice.Tool, choice.Command
-	if plug := history.TitlePlugin(reg, id); plug != nil && plug.Manifest().Models != nil {
+	plug := history.TitlePlugin(reg, id)
+	if plug != nil && plug.Manifest().Models != nil {
 		if err := plugin.ValidateChoices(plug.Manifest(), choice.Model, choice.Effort, ""); err != nil {
 			return protocol.TitleTool{}, fmt.Errorf("invalid title tool options: %w", err)
 		}
@@ -155,15 +92,8 @@ func findTitleToolFor(reg *plugin.Registry, choice history.TitleChoice, programs
 		}
 		return protocol.TitleTool{ID: id, Name: customTitleTool, Command: command}, nil
 	}
-	for _, tool := range titleToolsFor(reg, programs) {
-		if tool.ID == id {
-			program := ""
-			if history.TitleUsesPath(reg, id) {
-				program = programs[id]
-			}
-			tool.Command = titleCommandFor(reg, tool, program, choice.Model, choice.Effort)
-			return tool, nil
-		}
+	if plug != nil {
+		return titleTool(plug, programs[id], choice.Model, choice.Effort), nil
 	}
 	if id == "" || id == "none" {
 		return protocol.TitleTool{}, errors.New("choose a title tool")
@@ -179,10 +109,8 @@ func titleToolName(reg *plugin.Registry, id string) string {
 	case "custom":
 		return customTitleTool
 	}
-	for _, tool := range titleToolsFor(reg, nil) {
-		if tool.ID == id {
-			return tool.Name
-		}
+	if p := history.TitlePlugin(reg, id); p != nil {
+		return p.Manifest().TitleDisplayName()
 	}
 	return id
 }
@@ -259,11 +187,7 @@ func (s *Server) setTitleTool(ctx context.Context, choice history.TitleChoice) (
 			if plug.Manifest().HasSession() {
 				choice.Path = before.PluginPath(plug.Manifest().ID)
 			}
-			// Guard against manifest edits or plugin removal during the test (for real
-			// plugin commands; built-in test overrides keep tool.Type empty).
-			if plug.Origin() == plugin.OriginExternal || tool.Type != "" {
-				choice.TestedCommand = tool.Command
-			}
+			choice.TestedCommand = tool.Command
 		}
 	}
 	result.Settings, err = s.store.SetTitleTool(choice, before.Choice())
@@ -288,10 +212,16 @@ func (s *Server) setTitleTool(ctx context.Context, choice history.TitleChoice) (
 // is saved now, because another change can save during the test.
 func (s *Server) notConfigured(tool protocol.TitleTool, err error) error {
 	reg, current, readErr := s.registry()
-	switch {
-	case readErr != nil:
+	if readErr != nil {
 		return fmt.Errorf("%s is not configured. The test failed: %w", tool.Name, err)
-	case current.TitleTool == tool.ID && tool.ID != "custom" && titleCommandFor(reg, tool, toolPrograms(current)[tool.ID], current.TitleModel, current.TitleEffort) != tool.Command:
+	}
+	// The command of the saved model and effort of the tool.
+	saved := tool.Command
+	if plug := history.TitlePlugin(reg, tool.ID); plug != nil {
+		saved = plugin.TitleCommand(plug.Manifest(), toolPrograms(current)[tool.ID], current.TitleModel, current.TitleEffort)
+	}
+	switch {
+	case current.TitleTool == tool.ID && tool.ID != "custom" && saved != tool.Command:
 		return fmt.Errorf("%s is still the title tool, with its saved model. The test of the new model failed: %w", tool.Name, err)
 	case current.TitleTool == tool.ID && (tool.ID != "custom" || current.TitleCommand == tool.Command):
 		return fmt.Errorf("%s is still the title tool, but its test failed: %w", tool.Name, err)
@@ -443,7 +373,7 @@ func runTitleCommand(ctx context.Context, command, message string) (string, erro
 	if strings.TrimSpace(message) == "" {
 		return "", errors.New("message is empty")
 	}
-	output, err := runCLI(ctx, command, titleRequest(message), titleTimeout, titleOutput)
+	output, err := runCLI(ctx, command, titleRequest(message), nil, titleTimeout, titleOutput)
 	if err != nil {
 		return "", err
 	}
@@ -452,15 +382,9 @@ func runTitleCommand(ctx context.Context, command, message string) (string, erro
 
 // runCLI runs a command once through the server shell and returns its standard output.
 // The command is not an interactive shell, and it is not a session terminal. It runs in
-// an empty temporary folder, so that agent CLIs do not read project files. Standard
-// output keeps the first limit bytes.
-func runCLI(ctx context.Context, command, input string, timeout time.Duration, limit int) (string, error) {
-	return runCLIWithEnv(ctx, command, input, nil, timeout, limit)
-}
-
-// runCLIWithEnv is runCLI with optional extra environment variables appended to the
-// server shell environment (used by external plugin models.command and usage.command).
-func runCLIWithEnv(ctx context.Context, command, input string, extraEnv []string, timeout time.Duration, limit int) (string, error) {
+// an empty temporary folder, so that agent CLIs do not read project files. extraEnv adds
+// to the environment of the server shell. Standard output keeps the first limit bytes.
+func runCLI(ctx context.Context, command, input string, extraEnv []string, timeout time.Duration, limit int) (string, error) {
 	shell, env, err := serverShell()
 	if err != nil {
 		return "", err
@@ -474,11 +398,7 @@ func runCLIWithEnv(ctx context.Context, command, input string, extraEnv []string
 	defer cancel()
 	cmd := exec.CommandContext(ctx, shell, "-c", command)
 	cmd.Dir = dir
-	if len(extraEnv) > 0 {
-		cmd.Env = append(slices.Clone(env), extraEnv...)
-	} else {
-		cmd.Env = env
-	}
+	cmd.Env = append(env, extraEnv...)
 	cmd.Stdin = strings.NewReader(input)
 	stdout := &limitedBuffer{limit: limit}
 	stderr := &limitedBuffer{limit: 4 << 10}

@@ -290,7 +290,7 @@ func assertSnapshot(t *testing.T, db *sql.DB, snapshot map[string][][]any, inclu
 	}
 }
 
-// presetTools are the built-in tools of a new database, before ReconcileBuiltins.
+// presetTools are the built-in tools of a new database, before FinishToolCheck.
 func presetTools() []Tool {
 	return firstMessages([]Tool{
 		{ID: "builtin-codex", Name: "Codex", Command: "codex --no-alt-screen", Type: "codex", Origin: plugin.OriginBuiltin},
@@ -1549,9 +1549,9 @@ func TestPluginsUpgradeRollsBack(t *testing.T) {
 }
 
 // Migration 30 adds settings.plugins and converts builtin to origin while preserving
-// existing tool IDs, paths, and order. ReconcileBuiltins then merges checkTools into
-// existing built-in rows without overwriting custom IDs or paths and appends missing
-// built-ins (such as apple).
+// existing tool IDs, paths, and order. FinishToolCheck then turns on the installed
+// built-in rows without a change of their IDs or paths, and it adds no row for the
+// title-only apple.
 func TestPluginsUpgradeAndReconcilePreservesExistingBuiltins(t *testing.T) {
 	path, db := oldDatabase(t, 29)
 	// Simulate an upgraded pre-17 database that still has checkTools=true, a non-standard
@@ -1570,8 +1570,8 @@ func TestPluginsUpgradeAndReconcilePreservesExistingBuiltins(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	settings, err := store.ReconcileBuiltins(func(id plugin.ID) bool {
-		return id == builtin.CodexID || id == builtin.AppleID
+	settings, err := store.FinishToolCheck(func(kind string) bool {
+		return kind == string(builtin.CodexID) || kind == string(builtin.AppleID)
 	})
 	if err != nil {
 		t.Fatal(err)

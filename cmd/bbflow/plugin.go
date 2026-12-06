@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,16 +8,12 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
-	"path/filepath"
-	"slices"
 	"strings"
-	"syscall"
-	"time"
 
 	"bbflow/internal/client"
 	"bbflow/internal/plugin"
 	"bbflow/internal/protocol"
+	"bbflow/internal/server"
 )
 
 const pluginUsage = `Usage:
@@ -102,14 +97,8 @@ func pluginCommand(target client.Target, args []string) error {
 		if err := flags.Parse(args[1:]); err != nil {
 			return err
 		}
-		rest := args[1:]
-		terminated := flags.NArg() < len(rest) && rest[len(rest)-flags.NArg()-1] == "--"
-		if !terminated && flags.NArg() > 1 {
-			for _, extra := range flags.Args()[1:] {
-				if extra == "--enable" || extra == "-enable" || extra == "--reset-invalid-defaults" || extra == "-reset-invalid-defaults" {
-					return errors.New("put options before FILE, for example: bbflow plugin add --enable manifest.json")
-				}
-			}
+		if optionAfterArgument(flags, args[1:], "enable", "reset-invalid-defaults") {
+			return errors.New("put options before FILE, for example: bbflow plugin add --enable manifest.json")
 		}
 		if flags.NArg() != 1 {
 			return errors.New("provide the path of one JSON manifest file, for example: bbflow plugin add manifest.json")
@@ -118,9 +107,13 @@ func pluginCommand(target client.Target, args []string) error {
 		if err != nil {
 			return err
 		}
+		data, err := json.Marshal(manifest)
+		if err != nil {
+			return err
+		}
 		result, err := target.Call(protocol.Request{
 			Operation:            "plugin-add",
-			Plugin:               &manifest,
+			Plugin:               data,
 			Enable:               *enable,
 			ResetInvalidDefaults: *reset,
 		})
@@ -173,9 +166,7 @@ func pluginCommand(target client.Target, args []string) error {
 		if err := flags.Parse(args[1:]); err != nil {
 			return err
 		}
-		rest := args[1:]
-		terminated := flags.NArg() < len(rest) && rest[len(rest)-flags.NArg()-1] == "--"
-		if !terminated && flags.NArg() > 1 && (slices.Contains(flags.Args()[1:], "--test-commands") || slices.Contains(flags.Args()[1:], "-test-commands")) {
+		if optionAfterArgument(flags, args[1:], "test-commands") {
 			return errors.New("put --test-commands before FILE, for example: bbflow plugin validate --test-commands manifest.json")
 		}
 		if flags.NArg() != 1 {
@@ -189,12 +180,9 @@ func pluginCommand(target client.Target, args []string) error {
 		if !*testCommands {
 			return nil
 		}
-		ext, err := plugin.NewExternal(manifest)
-		if err != nil {
-			return err
-		}
+		ext := plugin.NewExternal(manifest)
 		ctx := context.Background()
-		runner := cliPluginRunner{}
+		runner := server.CLIRunner{}
 		ran := false
 		if manifest.Models != nil && manifest.Models.Source == plugin.SourceCommand {
 			ran = true
@@ -210,7 +198,7 @@ func pluginCommand(target client.Target, args []string) error {
 		}
 		if manifest.Usage != nil && manifest.Usage.Command != "" {
 			ran = true
-			report, err := ext.CheckUsage(ctx, runner, manifest.Program, time.Now())
+			report, err := ext.CheckUsage(ctx, runner, manifest.Program)
 			if err != nil {
 				return err
 			}
@@ -236,82 +224,10 @@ func readPluginManifest(path string) (plugin.Manifest, error) {
 		return plugin.Manifest{}, err
 	}
 	defer file.Close()
+	// ParseManifest rejects a manifest above MaxManifestBytes.
 	data, err := io.ReadAll(io.LimitReader(file, plugin.MaxManifestBytes+1))
 	if err != nil {
 		return plugin.Manifest{}, err
 	}
-	if len(data) > plugin.MaxManifestBytes {
-		return plugin.Manifest{}, fmt.Errorf("plugin manifest exceeds %d bytes", plugin.MaxManifestBytes)
-	}
 	return plugin.ParseManifest(data)
-}
-
-type boundedBuffer struct {
-	bytes.Buffer
-	limit int
-}
-
-func (b *boundedBuffer) Write(p []byte) (int, error) {
-	if room := b.limit - b.Len(); room > 0 {
-		b.Buffer.Write(p[:min(room, len(p))])
-	}
-	return len(p), nil
-}
-
-// cliPluginRunner runs dynamic manifest commands offline for `bbflow plugin validate --test-commands`.
-type cliPluginRunner struct{}
-
-func resolveShell() (string, error) {
-	shell := os.Getenv("SHELL")
-	if shell == "" {
-		shell = "/bin/sh"
-	}
-	if !filepath.IsAbs(shell) && filepath.Base(shell) != shell {
-		return "", errors.New("SHELL must be an absolute path or a name on PATH")
-	}
-	path, err := exec.LookPath(shell)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Abs(path)
-}
-
-func (cliPluginRunner) Exec(ctx context.Context, command, input string, extraEnv []string, timeout time.Duration, limit int) (string, error) {
-	shell, err := resolveShell()
-	if err != nil {
-		return "", err
-	}
-	dir, err := os.MkdirTemp("", "bbflow-plugin-")
-	if err != nil {
-		return "", err
-	}
-	defer os.RemoveAll(dir)
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, shell, "-c", command)
-	cmd.Dir = dir
-	cmd.Env = append(slices.Clone(os.Environ()), extraEnv...)
-	cmd.Stdin = strings.NewReader(input)
-	stdout := &boundedBuffer{limit: limit}
-	stderr := &boundedBuffer{limit: 4 << 10}
-	cmd.Stdout, cmd.Stderr = stdout, stderr
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = 2 * time.Second
-	err = cmd.Run()
-	if ctx.Err() != nil {
-		return "", fmt.Errorf("the command did not finish in %s", timeout)
-	}
-	if err != nil {
-		detail := strings.TrimSpace(stderr.String())
-		if detail == "" {
-			return "", fmt.Errorf("the command ended with %w", err)
-		}
-		return "", fmt.Errorf("the command ended with %w: %s", err, detail)
-	}
-	return stdout.String(), nil
-}
-
-func (cliPluginRunner) ExecUntil(context.Context, string, string, func([]byte) bool, time.Duration, int) (string, error) {
-	return "", errors.New("streaming commands are not used by external plugins")
 }

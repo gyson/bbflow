@@ -160,13 +160,13 @@ func (s *Server) continueTool(id, model, effort, permission string, workspace st
 	}
 	if tool.Type == "" || tool.Type == plugin.Custom {
 		if model != "" || effort != "" || permission != "" {
-			return "", "", errors.New("a custom tool or Shell has no model, effort, or permissions; put them in its command")
+			return "", "", history.ErrToolOptions
 		}
 		return tool.Name, tool.Command, nil
 	}
-	plug := reg.Get(plugin.ID(tool.Type))
-	if plug == nil || !plug.Manifest().HasSession() {
-		return "", "", fmt.Errorf("plugin %q is not available for sessions; choose another tool", tool.Type)
+	plug, err := history.SessionPlugin(reg, tool.Type)
+	if err != nil {
+		return "", "", fmt.Errorf("%w; choose another tool", err)
 	}
 	m := plug.Manifest()
 	if err = plugin.ValidateChoices(m, model, effort, permission); err != nil {

@@ -59,6 +59,13 @@ export interface PluginDescriptor {
 }
 export interface PluginList { revision: number; plugins: PluginDescriptor[] }
 export interface ToolPreview { command: string; error?: string }
+// An installed manifest of Settings.plugins. The manifest editor shows all of its fields.
+// See internal/plugin.Manifest.
+export interface PluginManifest { apiVersion: number; id: string; name: string; program: string; session?: object; title?: object; models?: object; usage?: object }
+// PluginCheck is the reply of plugin-check. See protocol.PluginCheck.
+export interface PluginCheck { plugin: PluginDescriptor; update?: boolean; session?: string; title?: string; models?: string; usage?: string; reset?: string }
+export interface PluginAddResult { settings: Settings; added: boolean; pluginsRevision: number }
+export interface PluginRemoveResult { settings: Settings; name: string; titleReset?: boolean; pluginsRevision: number }
 
 // isPluginTool reports whether a tool is backed by a built-in or external CLI plugin.
 export function isPluginTool(tool: Pick<Tool, 'origin'>): boolean {
@@ -102,7 +109,7 @@ export interface ToolUsage { type: string; plan?: string; groups: UsageGroup[]; 
 // titleCommand is the command of the custom title tool. It stays saved when another title
 // tool is selected.
 // shellOff turns off the built-in Shell, the tool with the empty ID.
-export interface Settings { revision: number; appearance: string; defaultTool: string; shellOff: boolean; worktree: boolean; base: string; tools: Tool[]; titleTool: string; titleCommand: string; titleModel: string; titleEffort: string; updateCheck: boolean; port: number; remoteOn: boolean; remoteHost: string; remoteLogin: string; prompts: Prompt[]; promptGroups: PromptGroup[] }
+export interface Settings { revision: number; appearance: string; defaultTool: string; shellOff: boolean; worktree: boolean; base: string; tools: Tool[]; plugins?: PluginManifest[]; titleTool: string; titleCommand: string; titleModel: string; titleEffort: string; updateCheck: boolean; port: number; remoteOn: boolean; remoteHost: string; remoteLogin: string; prompts: Prompt[]; promptGroups: PromptGroup[] }
 // The server owns the command of each built-in or external plugin title tool.
 // Settings.titleTool is none, a plugin ID with title support, or custom. command is the
 // command with the default model and effort. type is set for title tools that accept
@@ -257,7 +264,11 @@ type TitleTestRequest = { operation: 'title-test'; settings: TitleChoice };
 // title-tool-set saves a title tool after it passes the same test. None has no test.
 type TitleToolSetRequest = { operation: 'title-tool-set'; settings: TitleChoice };
 type PluginListRequest = { operation: 'plugin-list' };
-type ToolPreviewRequest = { operation: 'tool-preview'; toolType?: string; base?: string; path?: string; titleTool?: string; model?: string; effort?: string; permission?: string };
+// plugin is the parsed JSON of a manifest. The server rejects an unknown field.
+type PluginCheckRequest = { operation: 'plugin-check'; plugin: unknown };
+type PluginAddRequest = { operation: 'plugin-add'; plugin: unknown; enable?: boolean; resetInvalidDefaults?: boolean };
+type PluginRemoveRequest = { operation: 'plugin-remove'; pluginId: string };
+export type ToolPreviewRequest = { operation: 'tool-preview'; toolType?: string; base?: string; path?: string; titleTool?: string; model?: string; effort?: string; permission?: string };
 type TitleToolsRequest = { operation: 'title-tools' };
 type ToolModelsRequest = { operation: 'tool-models'; toolType: string; refresh?: boolean };
 type ToolCheckRequest = { operation: 'tool-check' };
@@ -280,7 +291,7 @@ type HandoffRequest = { operation: 'session-handoff'; session: string };
 type TerminalsRequest = { operation: 'session-terminals'; session: string };
 // shell stops only that shell. Without shell, the request stops the live shell.
 type StopSideRequest = { operation: 'side-terminal-stop'; session: string; shell?: string };
-type RPCRequest = PluginListRequest | ToolPreviewRequest | ToolCheckRequest | ToolModelsRequest | ToolUsageRequest | UpdateRequest | UpdateCheckRequest | DiffRPC | TitleTestRequest | TitleToolSetRequest | TitleToolsRequest | StopSideRequest | HistorySearchRequest | HistoryContextRequest | HandoffRequest | TerminalsRequest | ArchiveRequest | PinRequest | SettingsRequest | InspectRequest | PrepareRequest | ForkRequest | ConfigRequest | RemoveWorktreeRequest | ListRequest | StopSessionRequest | DraftRequest | SentRequest | UploadRequest | ProjectListRequest | ProjectAddRequest | RenameRequest | ProjectRemoveRequest;
+type RPCRequest = PluginListRequest | PluginCheckRequest | PluginAddRequest | PluginRemoveRequest | ToolPreviewRequest | ToolCheckRequest | ToolModelsRequest | ToolUsageRequest | UpdateRequest | UpdateCheckRequest | DiffRPC | TitleTestRequest | TitleToolSetRequest | TitleToolsRequest | StopSideRequest | HistorySearchRequest | HistoryContextRequest | HandoffRequest | TerminalsRequest | ArchiveRequest | PinRequest | SettingsRequest | InspectRequest | PrepareRequest | ForkRequest | ConfigRequest | RemoveWorktreeRequest | ListRequest | StopSessionRequest | DraftRequest | SentRequest | UploadRequest | ProjectListRequest | ProjectAddRequest | RenameRequest | ProjectRemoveRequest;
 export type StreamRequest =
   // message names the draft revision that the startup command passes to the agent.
   | { operation: 'session-start'; session: string; revision: number; message?: number; size: Size }
@@ -532,6 +543,9 @@ export class Peer {
 }
 
 export function call(server: ServerInfo, request: PluginListRequest): Promise<PluginList>;
+export function call(server: ServerInfo, request: PluginCheckRequest): Promise<PluginCheck>;
+export function call(server: ServerInfo, request: PluginAddRequest): Promise<PluginAddResult>;
+export function call(server: ServerInfo, request: PluginRemoveRequest): Promise<PluginRemoveResult>;
 export function call(server: ServerInfo, request: ToolPreviewRequest, signal?: AbortSignal): Promise<ToolPreview>;
 export function call(server: ServerInfo, request: SettingsRequest): Promise<Settings>;
 export function call(server: ServerInfo, request: TitleTestRequest, signal?: AbortSignal): Promise<{ title: string }>;

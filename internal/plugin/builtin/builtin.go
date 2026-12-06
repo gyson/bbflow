@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math"
 	"strings"
-	"time"
 
 	"bbflow/internal/plugin"
 )
@@ -17,13 +16,6 @@ const (
 	ClaudeID plugin.ID = "claude"
 	AgyID    plugin.ID = "agy"
 	AppleID  plugin.ID = "apple"
-)
-
-const (
-	modelListTimeout = 30 * time.Second
-	modelListOutput  = 4 << 20
-	usageTimeout     = 20 * time.Second
-	usageOutput      = 1 << 20
 )
 
 // All returns the built-in plugins in registration order.

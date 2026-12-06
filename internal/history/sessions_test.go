@@ -351,7 +351,11 @@ func TestTitleToolSettings(t *testing.T) {
 		}
 		return store.SetTitleTool(TitleChoice{Tool: tool, Command: command}, current.Choice())
 	}
-	for _, tool := range TitleTools {
+	reg, err := settings.Registry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range TitleToolsFor(reg) {
 		command := ""
 		if tool == "custom" {
 			command = `my-llm --fast "$(cat)"`

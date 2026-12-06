@@ -6,7 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -88,11 +87,7 @@ func toolCommand(target client.Target, args []string) error {
 		if err := flags.Parse(args[1:]); err != nil {
 			return err
 		}
-		// The flag package stops at NAME, so an option after it is an argument. After
-		// the option terminator --, the first argument is NAME, also when it is --default.
-		rest := args[1:]
-		terminated := flags.NArg() < len(rest) && rest[len(rest)-flags.NArg()-1] == "--"
-		if !terminated && flags.NArg() > 1 && (slices.Contains(flags.Args()[1:], "--default") || slices.Contains(flags.Args()[1:], "-default")) {
+		if optionAfterArgument(flags, args[1:], "default") {
 			return errors.New("put --default before NAME, for example: bbflow tool add --default Codex \"codex --search\"")
 		}
 		if flags.NArg() != 2 {
@@ -473,4 +468,23 @@ func toolName(settings history.Settings, id string) string {
 		}
 	}
 	return "Shell"
+}
+
+// optionAfterArgument reports whether an option of names follows the first argument of
+// args that flags did not parse. The flag package stops at that argument, so such an
+// option is an argument. After the option terminator --, each argument is an argument,
+// also when it looks like an option.
+func optionAfterArgument(flags *flag.FlagSet, args []string, names ...string) bool {
+	terminated := flags.NArg() < len(args) && args[len(args)-flags.NArg()-1] == "--"
+	if terminated || flags.NArg() < 2 {
+		return false
+	}
+	for _, extra := range flags.Args()[1:] {
+		for _, name := range names {
+			if extra == "--"+name || extra == "-"+name {
+				return true
+			}
+		}
+	}
+	return false
 }

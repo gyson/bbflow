@@ -37,7 +37,7 @@ var (
 )
 
 var (
-	reservedBareIDs    = []ID{"", Custom, "shell", "none"}
+	reservedBareIDs    = []ID{Custom, "shell", "none"}
 	reservedNamespaces = []string{"bbflow", "builtin"}
 )
 
@@ -62,28 +62,24 @@ func ParseManifest(data []byte) (Manifest, error) {
 	return m, nil
 }
 
-// ValidateID checks a plugin ID for the given origin. Built-in IDs are bare slugs without
-// "/"; third-party IDs must use "<namespace>/<name>" and stay within MaxExternalIDBytes.
+// ValidateID checks a plugin ID of OriginBuiltin or OriginExternal. Built-in IDs are
+// bare slugs without "/". Third-party IDs use "<namespace>/<name>", and the pattern keeps
+// them within MaxExternalIDBytes.
 func ValidateID(id ID, origin Origin) error {
-	switch origin {
-	case OriginBuiltin:
+	if origin == OriginBuiltin {
 		if slices.Contains(reservedBareIDs, id) || !builtinIDPattern.MatchString(string(id)) {
 			return fmt.Errorf("built-in plugin ID %q must be a lowercase slug without /", id)
 		}
 		return nil
-	case OriginExternal:
-		if len(id) > MaxExternalIDBytes || !externalIDPattern.MatchString(string(id)) {
-			return fmt.Errorf("third-party plugin ID %q must use <namespace>/<name> in lowercase ASCII (at most %d bytes)", id, MaxExternalIDBytes)
-		}
-		ns, _, _ := strings.Cut(string(id), "/")
-		if slices.Contains(reservedNamespaces, ns) {
-			return fmt.Errorf("plugin namespace %q is reserved", ns)
-		}
-		return nil
-	case OriginCustom:
-		return errors.New("custom is not a plugin origin")
 	}
-	return fmt.Errorf("unknown plugin origin %q", origin)
+	if !externalIDPattern.MatchString(string(id)) {
+		return fmt.Errorf("third-party plugin ID %q must use <namespace>/<name> in lowercase ASCII (at most %d bytes)", id, MaxExternalIDBytes)
+	}
+	ns, _, _ := strings.Cut(string(id), "/")
+	if slices.Contains(reservedNamespaces, ns) {
+		return fmt.Errorf("plugin namespace %q is reserved", ns)
+	}
+	return nil
 }
 
 // ValidPath checks an optional CLI path: empty, a bare program name, or a path starting
@@ -103,14 +99,6 @@ func ValidPath(path string) error {
 		return errors.New("a CLI path may use ~ only at its start")
 	}
 	return nil
-}
-
-// ValidProgram checks a required plugin program (non-empty ValidPath).
-func ValidProgram(program string) error {
-	if program == "" {
-		return errors.New("plugin program is required")
-	}
-	return ValidPath(program)
 }
 
 // ValidName checks a display name: 1 to 200 Unicode characters without control characters.
@@ -164,7 +152,10 @@ func ValidateManifest(m Manifest, origin Origin) error {
 	if _, err := ValidName(m.Name); err != nil {
 		return fmt.Errorf("plugin name: %w", err)
 	}
-	if err := ValidProgram(m.Program); err != nil {
+	if m.Program == "" {
+		return errors.New("plugin program is required")
+	}
+	if err := ValidPath(m.Program); err != nil {
 		return err
 	}
 	if m.Session == nil && m.Title == nil {
@@ -234,11 +225,7 @@ func validateTitleSpec(m Manifest) error {
 	if err := ValidateChoices(m, spec.DefaultModel, spec.DefaultEffort, ""); err != nil {
 		return fmt.Errorf("title defaults: %w", err)
 	}
-	cmd, ok := TitleCommand(m, "", spec.DefaultModel, spec.DefaultEffort)
-	if !ok {
-		return errors.New("title command is empty")
-	}
-	if err := ValidateCommand(cmd); err != nil {
+	if err := ValidateCommand(TitleCommand(m, "", spec.DefaultModel, spec.DefaultEffort)); err != nil {
 		return fmt.Errorf("title command: %w", err)
 	}
 	return nil

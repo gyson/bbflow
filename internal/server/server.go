@@ -351,6 +351,9 @@ func (s *Server) answer(ctx context.Context, c call, request *protocol.Request) 
 	case "tool-preview":
 		result, err := s.previewTool(request)
 		c.reply(result, err)
+	case "plugin-check":
+		result, err := s.checkPlugin(request)
+		c.reply(result, err)
 	case "plugin-add":
 		result, err := s.addPlugin(request)
 		c.reply(result, err)

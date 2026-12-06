@@ -15,6 +15,7 @@ import (
 
 	"bbflow/internal/guard"
 	"bbflow/internal/history"
+	"bbflow/internal/plugin"
 	"bbflow/internal/protocol"
 	agent "bbflow/internal/runtime"
 	"bbflow/internal/terminal"
@@ -513,7 +514,7 @@ func prepareRun(request *protocol.Run) (*agent.Launch, error) {
 		return nil, errors.New("invalid new session request")
 	}
 	run := agent.Launch{Run: *request}
-	if err := history.ValidateCommand(run.Command); err != nil {
+	if err := plugin.ValidateCommand(run.Command); err != nil {
 		return nil, err
 	}
 	workspace, err := expandWorkspace(run.Workspace)

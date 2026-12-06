@@ -523,7 +523,7 @@ form input, form textarea, form select { margin-top: 8px; font-weight: 400; }
 .worktree-fields > label { display: block; }
 .worktree-fields input { min-height: 33px; }
 #launch-repository { margin: 8px 0 0; }
-.settings-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
+.settings-heading { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 16px; }
 #settings-status { font-size: 11px; color: var(--text-muted); line-height: 1.7; }
 .settings-card label { display: block; font-size: 12px; font-weight: 550; }
 label.checkbox { display: flex; align-items: center; gap: 10px; }
@@ -533,7 +533,6 @@ label.checkbox { display: flex; align-items: center; gap: 10px; }
 .model-field > label { font-size: 12px; font-weight: 550; }
 .model-field > input { margin-top: 8px; }
 .model-help { margin: 6px 0 0; font-size: 11px; line-height: 1.6; color: var(--text-muted); overflow-wrap: anywhere; }
-.title-models { margin-bottom: 17px; }
 button.link-button { padding: 0; border: 0; background: none; color: var(--link); font-size: 11px; text-decoration: underline; }
 .launch-command { margin: 0; }
 /* The box of the tool. Model, Thinking effort, and Permissions share a row when the
@@ -545,48 +544,69 @@ button.link-button { padding: 0; border: 0; background: none; color: var(--link)
 .launch-command code { font-family: ui-monospace, monospace; font-size: 11.5px; color: var(--text); overflow-wrap: anywhere; }
 
 .checkbox input { width: 17px; height: 17px; margin: 0; accent-color: var(--primary); }
-/* The sticky bar of the status supplies the space at the top. */
-#settings-view { padding: 0 30px 30px; overflow: auto; flex: 1; }
-#settings-view > .settings-actions, .settings-content { max-width: 940px; margin: 0 auto; }
+/* The bar with the status and Done stays above the categories and the cards. Only the
+   cards scroll. A narrow page puts the categories in a row above the cards. */
+#settings-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.settings-actions { display: flex; align-items: center; justify-content: flex-end; gap: 14px; padding: 12px 30px; border-bottom: 1px solid var(--divider); }
+.settings-shell { flex: 1; min-height: 0; display: flex; }
+.settings-rail { flex: none; width: 180px; display: flex; flex-direction: column; gap: 4px; padding: 20px 12px; border-right: 1px solid var(--divider); }
+.settings-rail button { padding: 8px 11px; border-color: transparent; background: transparent; color: var(--text-muted); font-size: 13px; text-align: left; }
+.settings-rail button:hover:not(:disabled) { border-color: transparent; background: var(--hover); color: var(--text); }
+.settings-rail button[aria-current="page"] { border-color: var(--selected-border); background: var(--selected); color: var(--text); font-weight: 550; }
+.settings-scroll { flex: 1; min-width: 0; overflow: auto; padding: 0 30px 30px; }
+.settings-content { max-width: 940px; margin: 0 auto; }
+@container main (max-width: 640px) {
+  .settings-shell { flex-direction: column; }
+  .settings-rail { width: auto; flex-direction: row; overflow-x: auto; padding: 8px 16px; border-right: 0; border-bottom: 1px solid var(--divider); }
+  .settings-rail button { flex: none; }
+  .settings-actions { padding: 10px 16px; }
+  .settings-scroll { padding: 0 16px 16px; }
+}
 .settings-card { margin-top: 24px; padding: 24px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
 .settings-card h3 { margin: 0 0 20px; font-size: 15px; font-weight: 600; }
 .settings-card > label { margin: 16px 0; max-width: 440px; }
 #settings-appearance { display: block; max-width: 440px; }
-.title-notes { padding-left: 18px; }
-.title-notes li + li { margin-top: 6px; }
+/* Default tool and Automatic titles share a row. The controls of the title tool are in
+   a panel below the row. */
+.defaults-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 20px; }
+@container main (max-width: 640px) { .defaults-grid { grid-template-columns: minmax(0, 1fr); } }
+.defaults-grid select { margin-top: 8px; font-weight: 400; }
+.title-panel { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; padding: 16px; border: 1px solid var(--divider); border-radius: 10px; background: var(--inset); }
+.title-panel :is(.form-help, .form-warning) { margin: 0; }
+.title-command { margin: 0; font-size: 11px; color: var(--text-muted); }
+.title-notes:not(:has(> :not([hidden]))) { display: none; }
 .title-notes strong { font-weight: 600; }
-/* The title tool list is outside a form. Give it the field style of a form. The spinner
-   shows after Test while a title test runs. */
-#title-tool { margin-top: 8px; font-weight: 400; }
 .spinner { flex: none; box-sizing: border-box; width: 16px; height: 16px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spinner-turn .8s linear infinite; }
 @keyframes spinner-turn { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation: none; border-color: var(--accent); } }
-#title-custom { max-width: 640px; }
 #title-custom > label { margin-bottom: 8px; }
 .title-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-#title-tool-command { overflow-wrap: anywhere; }
-#title-test-result { margin-top: 12px; }
+.title-actions:not(:has(> :not([hidden]))) { display: none; }
 #title-test-outcome { margin: 0; font-size: 12px; font-weight: 550; line-height: 1.6; overflow-wrap: anywhere; color: var(--text-muted); }
 #title-test-result.passed #title-test-outcome { color: var(--positive); }
 #title-test-result.failed #title-test-outcome { color: var(--danger); }
 #title-test-sample { margin: 0 0 2px; }
 #title-test-detail { margin: 2px 0 0; }
-.settings-card .settings-heading h3 { margin-bottom: 8px; }
-/* The saved tools are a table. One editor below it adds or edits a tool. */
-.tool-table-box { overflow-x: auto; border: 1px solid var(--divider); border-radius: 9px; }
+.worktree-defaults { margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--divider); }
+.worktree-defaults > label:not(.checkbox) { margin: 16px 0 0; max-width: 440px; }
+.worktree-defaults > .form-help { margin: 8px 0 0; }
+.settings-card .settings-heading h3 { margin: 0; }
+.settings-heading > #tool-add { font-size: 12px; }
+/* One table has all tools. Rows of the custom tools and of the title-only plugins
+   follow a row with the name of their group. */
+.tool-table-box { position: relative; overflow-x: auto; border: 1px solid var(--divider); border-radius: 9px; }
 .tool-table { width: 100%; min-width: 560px; border-collapse: collapse; font-size: 12px; }
 .tool-table th { padding: 9px 12px; border-bottom: 1px solid var(--divider); color: var(--text-muted); font-weight: 550; text-align: left; white-space: nowrap; }
 .tool-table td { padding: 10px 12px; border-bottom: 1px solid var(--divider); vertical-align: middle; }
 .tool-table tr:last-child td { border-bottom: 0; }
 .tool-table tr.editing td { background: var(--selected); }
 .tool-table tr.off td:not(.tool-actions, .tool-on) { opacity: .55; }
-/* The built-in tools and the custom tools have a table each, with a title. */
-.tool-table-title { margin: 20px 0 8px; font-size: 13px; font-weight: 600; }
-.tool-table-title:first-of-type { margin-top: 4px; }
+.tool-table tr.tool-group td { padding: 7px 12px; background: var(--inset); color: var(--text-muted); font-size: 11px; font-weight: 600; }
 .tool-table td.tool-on { width: 1%; white-space: nowrap; }
+.tool-chip.titles { background: var(--selected); color: var(--accent-text); }
 .tool-chip.missing { background: var(--warning-surface); color: var(--warning-text); }
 .tool-chip.plugin { background: var(--inset); color: var(--text-muted); border: 1px solid var(--divider); }
-.tool-plugin-id { font-family: ui-monospace, monospace; font-size: 11px; font-weight: 400; color: var(--text-muted); margin-top: 2px; }
+.tool-plugin-id { font-family: ui-monospace, monospace; font-size: 11px; font-weight: 400; color: var(--text-muted); margin-top: 2px; white-space: nowrap; }
 /* A switch is a track with a knob. aria-checked holds its state, and the button has no
    text. The tools and remote access use it. */
 button.switch { display: inline-flex; align-items: center; gap: 8px; padding: 4px 2px; border: 0; background: none; font-size: 12px; font-weight: 550; color: var(--text-muted); }
@@ -604,11 +624,18 @@ button.switch:hover:not(:disabled) { background: none; border: 0; }
 }
 .tool-table td.tool-name { min-width: 150px; font-weight: 550; overflow-wrap: anywhere; }
 .tool-table td.tool-default { white-space: nowrap; }
-.tool-table td.tool-default.muted-cell, .tool-table td.tool-empty { color: var(--text-muted); }
+.tool-table td.muted-cell { color: var(--text-muted); }
 .tool-table td code { font-family: ui-monospace, monospace; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
-/* The actions start at the same place in each row, so that Edit lines up. */
+/* The actions start at the same place in each row, so that Edit lines up. Set default
+   and Use for titles come last. A device with a mouse shows them only for the row under
+   the pointer or with the focus. */
 .tool-table td.tool-actions { width: 1%; white-space: nowrap; }
 .tool-table td.tool-actions button { padding: 7px 9px; font-size: 12px; margin-right: 4px; }
+.tool-table td.tool-actions button.quick { border-color: transparent; background: transparent; color: var(--link); }
+.tool-table td.tool-actions button.quick:hover:not(:disabled) { background: var(--hover); }
+@media (hover: hover) and (pointer: fine) {
+  .tool-table tr:not(:hover, :focus-within) button.quick { opacity: 0; }
+}
 .tool-chip { display: inline-block; white-space: nowrap; margin-left: 8px; padding: 2px 7px; border-radius: 6px; background: var(--info-surface); color: var(--info); font-size: 10px; font-weight: 600; letter-spacing: .5px; vertical-align: 1px; }
 button.tool-add { margin-top: 12px; font-size: 12px; }
 /* The Prompts card has a block for the top level and one for each group. A row shows
@@ -646,22 +673,28 @@ div.group-removal-choice { cursor: default; }
 button.primary.danger-action { background: var(--danger); border-color: var(--danger); color: var(--surface); }
 button.primary.danger-action:hover:not(:disabled) { background: var(--danger); border-color: var(--danger); opacity: .9; }
 #prompt-text { margin-top: 8px; min-height: 140px; line-height: 1.5; resize: vertical; }
-/* The tool editor is a dialog, so a long tool list needs no scroll to reach it. */
+/* The tool editor is a dialog, so a long tool list needs no scroll to reach it. Add
+   tool shows a tab for a custom tool and a tab for a CLI plugin. */
 .tool-editor-dialog { width: 640px; }
+.dialog-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: -6px 0 20px; padding: 3px; border: 1px solid var(--divider); border-radius: 9px; background: var(--inset); }
+.dialog-tabs button { padding: 7px 10px; border-color: transparent; background: transparent; color: var(--text-muted); font-size: 13px; }
+.dialog-tabs button[aria-selected="true"] { border-color: var(--selected-border); background: var(--surface); color: var(--text); font-weight: 550; }
 .tool-editor { display: flex; flex-direction: column; gap: 16px; }
 .tool-editor .dialog-heading { margin-bottom: 4px; }
-.tool-editor .model-field > input, .tool-editor .model-field > select { margin-top: 8px; }
 .tool-editor .tool-command { font-family: ui-monospace, monospace; font-size: 12px; }
+.plugin-json { min-height: 180px; line-height: 1.5; resize: vertical; }
+.plugin-preview { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 0; padding: 12px 14px; border: 1px solid var(--divider); border-radius: 8px; background: var(--inset); font-size: 12px; }
+.plugin-preview dt { color: var(--text-muted); }
+.plugin-preview dd { margin: 0; overflow-wrap: anywhere; }
+.plugin-preview code { font-family: ui-monospace, monospace; font-size: 12px; }
 .tool-preview { margin: 0; padding: 10px 12px; border: 1px solid var(--divider); border-radius: 8px; background: var(--surface); font-size: 11px; color: var(--text-muted); }
-.tool-preview code { display: block; margin-top: 4px; font-family: ui-monospace, monospace; font-size: 12px; color: var(--text); overflow-wrap: anywhere; }
-.tool-editor > .form-error { margin: 0; }
-.tool-editor-actions { display: flex; justify-content: flex-end; gap: 10px; }
-/* The status and Done stay in view while the page scrolls. */
-.settings-actions { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: flex-end; gap: 14px; padding: 16px 0 10px; background: var(--workspace); }
+.title-command code, .tool-preview code { display: block; margin-top: 4px; font-family: ui-monospace, monospace; font-size: 12px; color: var(--text); overflow-wrap: anywhere; }
+.tool-editor > :is(.form-error, .form-warning) { margin: 0; }
+.tool-editor-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+.tool-plugin-actions { display: flex; gap: 10px; margin-right: auto; }
 #tool-remove-dialog .form-help, #remove-project-dialog .form-help { margin: 0 0 14px; overflow-wrap: anywhere; }
-.settings-content { padding-bottom: 30px; }
 #settings-error { margin: 16px 0 0; }
-@media (max-width: 620px) { .place-group, .model-fields, .worktree-fields { grid-template-columns: 1fr; } .launch-tool-group > .model-fields { grid-template-columns: 1fr 1fr; } #settings-view { padding: 0 16px 16px; } }
+@media (max-width: 620px) { .place-group, .model-fields, .worktree-fields { grid-template-columns: 1fr; } .launch-tool-group > .model-fields { grid-template-columns: 1fr 1fr; } }
 .continue-dialog { width: 620px; }
 /* The Usage dialog shows a bar for each usage limit. The bar shows the part that is left. */
 .usage-dialog { width: 560px; }

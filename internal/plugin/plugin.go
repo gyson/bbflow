@@ -235,11 +235,9 @@ func Describe(p Plugin) Descriptor {
 	if m.Models != nil {
 		md := &ModelDescriptor{Source: m.Models.Source}
 		if m.Models.Effort != nil {
-			choices := make([]string, len(m.Models.Effort.DefaultChoices))
-			copy(choices, m.Models.Effort.DefaultChoices)
 			md.Effort = &EffortDescriptor{
 				Style:          m.Models.Effort.Style,
-				DefaultChoices: choices,
+				DefaultChoices: m.Models.Effort.DefaultChoices,
 			}
 		}
 		d.Models = md
@@ -266,18 +264,27 @@ type ModelLister interface {
 
 // UsageChecker is implemented by plugins that can query account usage limits.
 type UsageChecker interface {
-	CheckUsage(ctx context.Context, run Runner, program string, now time.Time) (UsageReport, error)
+	CheckUsage(ctx context.Context, run Runner, program string) (UsageReport, error)
 }
 
 // WorktreeTruster is a built-in-only interface for Antigravity managed-worktree folder
-// trust. External plugins must not implement it.
+// trust. External plugins must not implement it. TrustWorktreeArgs returns the formatted
+// options that trust the workspace for one session.
 type WorktreeTruster interface {
-	TrustWorktreeArgs(workspace string) ([]string, error)
+	TrustWorktreeArgs(workspace string) string
 }
 
 // Runner executes non-interactive CLI commands in an empty temporary folder with the
 // server shell environment, timeout, stdout/stderr limits, and process-group cleanup.
 type Runner interface {
-	Exec(ctx context.Context, command, input string, extraEnv []string, timeout time.Duration, limit int) (string, error)
+	Exec(ctx context.Context, command string, extraEnv []string, timeout time.Duration, limit int) (string, error)
 	ExecUntil(ctx context.Context, command, input string, done func([]byte) bool, timeout time.Duration, limit int) (string, error)
 }
+
+// The limits of a model list command and of a usage command.
+const (
+	ModelListTimeout = 30 * time.Second
+	ModelListLimit   = 4 << 20
+	UsageTimeout     = 20 * time.Second
+	UsageLimit       = 1 << 20
+)

@@ -190,7 +190,7 @@ func TestToolUsageKeepsTheInputOfCodexOpenUntilTheAnswer(t *testing.T) {
 	}
 	// With its input closed at once, the fake drops the request, like Codex.
 	reqs := "{\"method\":\"initialize\",\"id\":0,\"params\":{\"clientInfo\":{\"name\":\"bbflow\",\"version\":\"1\"}}}\n{\"method\":\"initialized\"}\n{\"method\":\"account/rateLimits/read\",\"id\":1}\n"
-	if output, err := runCLI(context.Background(), codex+" app-server --listen stdio://", reqs, 5*time.Second, 1<<20); err != nil || strings.Contains(output, `"id":1`) {
+	if output, err := runCLI(context.Background(), codex+" app-server --listen stdio://", reqs, nil, 5*time.Second, 1<<20); err != nil || strings.Contains(output, `"id":1`) {
 		t.Fatalf("the fake answered without an open input: %q %v", output, err)
 	}
 }

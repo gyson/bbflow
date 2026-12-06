@@ -37,7 +37,7 @@ import type { Family } from './projects.js';
 import { SessionConnection } from './session-connection.js';
 import { PreparationEditor } from './preparation.js';
 import { ModelPicker } from './model-choice.js';
-import { applyPluginsRevision, getPlugin, hasModels, hasPermissions, loadPlugins, PreviewRequester } from './plugins.js';
+import { applyPluginsRevision, loadPlugins, PreviewRequester } from './plugins.js';
 import { SettingsView } from './settings.js';
 import { UpdatePanel } from './update.js';
 import { ErrorToasts } from './toasts.js';
@@ -1736,16 +1736,10 @@ function previewContinue(): void {
     $('continue-command').textContent = base || '(no startup command)';
     return;
   }
-  const plugin = getPlugin(type);
-  const model = hasModels(plugin) ? continueModels.model : '';
-  const effort = hasModels(plugin) ? continueModels.effort : '';
-  const permission = hasPermissions(plugin) ? continueModels.permission : '';
-  $('continue-command').textContent = base || '(no startup command)';
   continuePreviewReq.request(
     server,
-    { toolType: type, base, model, effort, permission },
+    { toolType: type, base, ...continueModels.options },
     preview => { $('continue-command').textContent = preview.command || '(no startup command)'; },
-    0,
   );
 }
 
@@ -2205,7 +2199,10 @@ async function initialize() {
   $('settings-open').onclick = () => action(async () => {
     const updates = updatePanel.attention;
     await showSettings();
-    if (updates) updatePanel.reveal();
+    if (updates) {
+      settingsView.showCategory('general');
+      updatePanel.reveal();
+    }
   }, 'Could not open Settings.');
   $('usage-open').onclick = () => action(() => usageDialog.open(), 'Could not open Usage.');
   $('settings-close').onclick = () => action(async () => {
@@ -2345,10 +2342,7 @@ async function initialize() {
       const continuation = continueAction(selected, !!connection?.peer?.active, terminalPicker.shownRun);
       if (restarted || continueDialogProblem(continuation, selected.run?.id, continueRun)) return;
       const tool = $('continue-tool').value;
-      const type = continueTool()?.type ?? '';
-      const plugin = getPlugin(type);
-      const model = hasModels(plugin) ? continueModels.model : '', effort = hasModels(plugin) ? continueModels.effort : '';
-      const permission = hasPermissions(plugin) ? continueModels.permission : '';
+      const { model, effort, permission } = continueModels.options;
       $('continue-dialog').close();
       await openSession(selected, { kind: 'continue', tool, model, effort, permission });
     }, failed('start a new terminal in', selected));

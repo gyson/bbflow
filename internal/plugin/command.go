@@ -25,9 +25,6 @@ func FormatArg(token string) string {
 
 // FormatArgs formats a slice of manifest argument tokens into a space-separated fragment.
 func FormatArgs(args []string) string {
-	if len(args) == 0 {
-		return ""
-	}
 	parts := make([]string, len(args))
 	for i, arg := range args {
 		parts[i] = FormatArg(arg)
@@ -117,30 +114,22 @@ func BuildCommand(m Manifest, base, model, effort, permission string) string {
 	return strings.TrimRight(base, " ") + " " + options
 }
 
-// WithMessage appends the first draft message to the end of a startup command. quotedFile
-// is the shell-quoted path of a private file holding the message.
-func WithMessage(m Manifest, command, quotedFile string) (string, bool) {
-	if m.Session == nil || m.Session.FirstMessage == nil {
-		return command, false
-	}
+// WithMessage appends the first draft message to the end of the startup command of a
+// plugin with Session.FirstMessage. quotedFile is the shell-quoted path of a private
+// file holding the message.
+func WithMessage(m Manifest, command, quotedFile string) string {
 	argument := `"$(cat ` + quotedFile + `)"`
 	base := strings.TrimRight(command, " ")
-	switch m.Session.FirstMessage.Style {
-	case FirstPositionalAfterDash:
-		return base + " -- " + argument, true
-	case FirstFlagEquals:
-		return base + " " + m.Session.FirstMessage.Flag + "=" + argument, true
+	if spec := m.Session.FirstMessage; spec.Style == FirstFlagEquals {
+		return base + " " + spec.Flag + "=" + argument
 	}
-	return command, false
+	return base + " -- " + argument
 }
 
-// TitleCommand builds the automatic title command of a plugin that declares Title. When
-// the plugin has no Session capability (such as Apple or a title-only external plugin),
-// program is ignored and m.Program is always used.
-func TitleCommand(m Manifest, program, model, effort string) (string, bool) {
-	if m.Title == nil {
-		return "", false
-	}
+// TitleCommand builds the automatic title command of a plugin with Title. A plugin
+// without Session capability (such as Apple or a title-only external plugin) ignores
+// program and always runs m.Program.
+func TitleCommand(m Manifest, program, model, effort string) string {
 	exe := m.Program
 	if m.HasSession() {
 		exe = ResolveProgram(m, program)
@@ -149,34 +138,19 @@ func TitleCommand(m Manifest, program, model, effort string) (string, bool) {
 	if len(m.Title.ArgsPrefix) > 0 {
 		prefix += " " + FormatArgs(m.Title.ArgsPrefix)
 	}
-	command := prefix
-	if m.Models != nil {
-		command = BuildCommand(m, prefix, model, effort, "")
-	}
+	command := BuildCommand(m, prefix, model, effort, "")
 	if len(m.Title.ArgsSuffix) > 0 {
 		command += " " + FormatArgs(m.Title.ArgsSuffix)
 	}
-	return command, true
+	return command
 }
 
-// StaticCatalog returns the static model catalog of a plugin whose Models.Source is
+// StaticCatalog returns the model catalog of a plugin whose Models.Source is
 // SourceStatic.
 func StaticCatalog(m Manifest) Catalog {
-	if m.Models == nil || m.Models.Source != SourceStatic {
-		return Catalog{Type: m.ID, Models: []Model{}, Efforts: []string{}}
+	efforts := []string{}
+	if m.Models.Effort != nil {
+		efforts = append(efforts, m.Models.Effort.DefaultChoices...)
 	}
-	items := make([]Model, len(m.Models.Items))
-	for i, item := range m.Models.Items {
-		efforts := make([]string, len(item.Efforts))
-		copy(efforts, item.Efforts)
-		items[i] = Model{ID: item.ID, Name: item.Name, Efforts: efforts, Default: item.Default}
-	}
-	var efforts []string
-	if m.Models.Effort != nil && len(m.Models.Effort.DefaultChoices) > 0 {
-		efforts = make([]string, len(m.Models.Effort.DefaultChoices))
-		copy(efforts, m.Models.Effort.DefaultChoices)
-	} else {
-		efforts = []string{}
-	}
-	return Catalog{Type: m.ID, Models: items, Efforts: efforts}
+	return Catalog{Type: m.ID, Models: m.Models.Items, Efforts: efforts}
 }

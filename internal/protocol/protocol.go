@@ -104,19 +104,20 @@ type Request struct {
 	TitleTool string `json:"titleTool,omitempty"`
 	ToolType  string `json:"toolType,omitempty"` // The plugin ID of tool-models, tool-usage, and tool-preview.
 	Refresh   bool   `json:"refresh,omitempty"`  // tool-models and tool-usage run their command again.
-	// Plugin, PluginID, Enable, and ResetInvalidDefaults are for plugin-add and
-	// plugin-remove.
-	Plugin               *plugin.Manifest `json:"plugin,omitempty"`
-	PluginID             plugin.ID        `json:"pluginId,omitempty"`
-	Enable               bool             `json:"enable,omitempty"`
-	ResetInvalidDefaults bool             `json:"resetInvalidDefaults,omitempty"`
-	Limit      int      `json:"limit,omitempty"`
-	Groups     []string `json:"groups,omitempty"` // Session list group keys. "" is Standalone, and "pinned" is Pinned.
-	Offset     int      `json:"offset,omitempty"` // The sessions of the group to skip.
-	Size       Size     `json:"size,omitempty"`
-	Draft      *Draft   `json:"draft,omitempty"`
-	Upload     *Upload  `json:"upload,omitempty"`
-	Version    string   `json:"version,omitempty"` // The release of the offer that update-start confirms.
+	// Plugin is the manifest of plugin-check and plugin-add. The server parses it with
+	// plugin.ParseManifest, so an unknown field is an error. PluginID is for
+	// plugin-remove. Enable and ResetInvalidDefaults are for plugin-add.
+	Plugin               json.RawMessage `json:"plugin,omitempty"`
+	PluginID             plugin.ID       `json:"pluginId,omitempty"`
+	Enable               bool            `json:"enable,omitempty"`
+	ResetInvalidDefaults bool            `json:"resetInvalidDefaults,omitempty"`
+	Limit                int             `json:"limit,omitempty"`
+	Groups               []string        `json:"groups,omitempty"` // Session list group keys. "" is Standalone, and "pinned" is Pinned.
+	Offset               int             `json:"offset,omitempty"` // The sessions of the group to skip.
+	Size                 Size            `json:"size,omitempty"`
+	Draft                *Draft          `json:"draft,omitempty"`
+	Upload               *Upload         `json:"upload,omitempty"`
+	Version              string          `json:"version,omitempty"` // The release of the offer that update-start confirms.
 
 	Search  *history.SearchFilter   `json:"search,omitempty"`
 	Context *history.ContextRequest `json:"context,omitempty"`
@@ -393,6 +394,22 @@ type ToolPreview struct {
 	Error   string `json:"error,omitempty"`
 }
 
+// PluginCheck is the reply of plugin-check for a manifest that plugin-add accepts.
+// Plugin describes its capabilities. Update tells that a plugin with its ID is
+// installed. Session is its startup command without options, and Title is its title
+// command with the default model and effort. Models and Usage are its models.command
+// and usage.command. Reset is set when the update makes saved defaults invalid. It
+// tells which ones, and plugin-add then needs resetInvalidDefaults.
+type PluginCheck struct {
+	Plugin  plugin.Descriptor `json:"plugin"`
+	Update  bool              `json:"update,omitempty"`
+	Session string            `json:"session,omitempty"`
+	Title   string            `json:"title,omitempty"`
+	Models  string            `json:"models,omitempty"`
+	Usage   string            `json:"usage,omitempty"`
+	Reset   string            `json:"reset,omitempty"`
+}
+
 // PluginAddResult is the reply of plugin-add.
 type PluginAddResult struct {
 	Settings        history.Settings `json:"settings"`
@@ -501,25 +518,25 @@ type Message struct {
 	Revision        int64                               `json:"revision,omitempty"`
 	PluginsRevision int64                               `json:"pluginsRevision,omitempty"`
 	Full            bool                                `json:"full,omitempty"`
-	ID       string                              `json:"id,omitempty"`
-	Request  *Request                            `json:"request,omitempty"`
-	Server   *ServerInfo                         `json:"server,omitempty"`
-	Session  history.SessionID                   `json:"session,omitempty"`
-	Active   bool                                `json:"active,omitempty"`
-	Status   string                              `json:"status,omitempty"`
-	Statuses map[history.SessionID]SessionStatus `json:"statuses,omitempty"`
-	Data     []byte                              `json:"data,omitempty"`
-	Report   bool                                `json:"report,omitempty"` // The input is a focus report or a mouse report of the view.
-	Size     Size                                `json:"size,omitempty"`
-	Signal   int                                 `json:"signal,omitempty"`
-	Code     int                                 `json:"code,omitempty"`
-	Run      history.RunID                       `json:"run,omitempty"`
-	Shell    string                              `json:"shell,omitempty"` // Identifies a side terminal shell.
-	Error    string                              `json:"error,omitempty"`
-	Notice   string                              `json:"notice,omitempty"` // A warning for the view that started a session.
-	Composer *Composer                           `json:"composer,omitempty"`
-	Release  *Release                            `json:"release,omitempty"`
-	Result   json.RawMessage                     `json:"result,omitempty"`
+	ID              string                              `json:"id,omitempty"`
+	Request         *Request                            `json:"request,omitempty"`
+	Server          *ServerInfo                         `json:"server,omitempty"`
+	Session         history.SessionID                   `json:"session,omitempty"`
+	Active          bool                                `json:"active,omitempty"`
+	Status          string                              `json:"status,omitempty"`
+	Statuses        map[history.SessionID]SessionStatus `json:"statuses,omitempty"`
+	Data            []byte                              `json:"data,omitempty"`
+	Report          bool                                `json:"report,omitempty"` // The input is a focus report or a mouse report of the view.
+	Size            Size                                `json:"size,omitempty"`
+	Signal          int                                 `json:"signal,omitempty"`
+	Code            int                                 `json:"code,omitempty"`
+	Run             history.RunID                       `json:"run,omitempty"`
+	Shell           string                              `json:"shell,omitempty"` // Identifies a side terminal shell.
+	Error           string                              `json:"error,omitempty"`
+	Notice          string                              `json:"notice,omitempty"` // A warning for the view that started a session.
+	Composer        *Composer                           `json:"composer,omitempty"`
+	Release         *Release                            `json:"release,omitempty"`
+	Result          json.RawMessage                     `json:"result,omitempty"`
 }
 
 type Conn struct {

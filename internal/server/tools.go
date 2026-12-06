@@ -20,15 +20,13 @@ import (
 // runs the startup command of its tool.
 func toolPrograms(settings history.Settings) map[string]string {
 	programs := map[string]string{}
-	reg, err := settings.Registry()
-	if err != nil {
-		reg, _ = builtin.Registry(nil)
+	plugins := builtin.All()
+	if reg, err := settings.Registry(); err == nil {
+		plugins = reg.All()
 	}
-	if reg != nil {
-		for _, p := range reg.All() {
-			m := p.Manifest()
-			programs[string(m.ID)] = m.Program
-		}
+	for _, p := range plugins {
+		m := p.Manifest()
+		programs[string(m.ID)] = m.Program
 	}
 	for _, tool := range settings.Tools {
 		if tool.IsPlugin() && tool.Path != "" {
@@ -76,7 +74,7 @@ var InstalledTools = func(ctx context.Context, programs map[string]string) (map[
 	if len(lines) == 0 {
 		return map[string]bool{}, nil
 	}
-	output, err := runCLI(ctx, strings.Join(lines, "\n")+"\nexit 0", "", 10*time.Second, 4<<10)
+	output, err := runCLI(ctx, strings.Join(lines, "\n")+"\nexit 0", "", nil, 10*time.Second, 4<<10)
 	if err != nil {
 		return nil, err
 	}
@@ -89,24 +87,19 @@ var InstalledTools = func(ctx context.Context, programs map[string]string) (map[
 	return installed, nil
 }
 
-// checkTools reconciles built-in plugins before the server accepts requests. On a fresh
-// archive (Settings.CheckTools) it turns on installed built-ins; on upgrades it also
-// adds any newly bundled built-in plugin (such as Apple Foundation Models) and turns it
-// on when its CLI is installed. A failed check turns on no tool and still completes
-// reconciliation so subsequent starts do not wait again.
+// checkTools runs the tool check of Settings.CheckTools before the server takes
+// requests. It turns on the built-in tools whose CLI the server finds. A failed check turns on
+// no tool and ends the check, so that each start does not wait for it again.
 func (s *Server) checkTools(ctx context.Context) error {
 	settings, err := s.store.Settings()
-	if err != nil {
+	if err != nil || !settings.CheckTools {
 		return err
-	}
-	if !settings.CheckTools && len(history.MissingBuiltins(settings)) == 0 {
-		return nil
 	}
 	installed, err := InstalledTools(ctx, toolPrograms(settings))
 	if err != nil {
 		log.Printf("tool check: %v", err)
 	}
-	_, err = s.store.ReconcileBuiltins(func(id plugin.ID) bool { return installed[string(id)] })
+	_, err = s.store.FinishToolCheck(func(kind string) bool { return installed[kind] })
 	return err
 }
 

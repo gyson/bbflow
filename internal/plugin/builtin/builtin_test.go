@@ -2,6 +2,7 @@ package builtin
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +11,12 @@ import (
 )
 
 func TestBuiltinRegistryAndDescriptors(t *testing.T) {
+	// The registry takes the built-in manifests as they are, so they must be valid.
+	for _, p := range All() {
+		if err := plugin.ValidateManifest(p.Manifest(), plugin.OriginBuiltin); err != nil || p.Origin() != plugin.OriginBuiltin {
+			t.Errorf("built-in plugin %q: origin %q, %v", p.Manifest().ID, p.Origin(), err)
+		}
+	}
 	reg, err := Registry(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -32,16 +39,22 @@ func TestBuiltinRegistryAndDescriptors(t *testing.T) {
 	if desc.Program != "/usr/bin/fm" || desc.HasSession || desc.Models != nil || len(desc.Permissions) != 0 || desc.FirstMessage || desc.HasUsage || !desc.HasTitle || desc.TitleUsesPath {
 		t.Fatalf("unexpected apple descriptor: %+v", desc)
 	}
-	if len(reg.SessionPlugins()) != 3 {
-		t.Fatalf("got %d session built-ins, want 3 (codex, claude, agy)", len(reg.SessionPlugins()))
+	var sessions []plugin.ID
+	for _, p := range reg.All() {
+		if p.Manifest().HasSession() {
+			sessions = append(sessions, p.Manifest().ID)
+		}
+	}
+	if !slices.Equal(sessions, []plugin.ID{CodexID, ClaudeID, AgyID}) {
+		t.Fatalf("session built-ins = %v, want codex, claude, agy", sessions)
 	}
 	if len(reg.TitlePlugins()) != 3 {
 		t.Fatalf("got %d title built-ins, want 3 (codex, claude, apple)", len(reg.TitlePlugins()))
 	}
 	// Title-only Apple ignores any path override and stays pinned to /usr/bin/fm.
 	wantAppleTitle := "/usr/bin/fm respond --model system --guardrails permissive-content-transformations --greedy --no-stream"
-	if got, ok := plugin.TitleCommand(apple.Manifest(), "/opt/custom/fm", "", ""); !ok || got != wantAppleTitle {
-		t.Fatalf("apple title command = %q (%v), want %q", got, ok, wantAppleTitle)
+	if got := plugin.TitleCommand(apple.Manifest(), "/opt/custom/fm", "", ""); got != wantAppleTitle {
+		t.Fatalf("apple title command = %q, want %q", got, wantAppleTitle)
 	}
 }
 
@@ -59,8 +72,8 @@ func TestBuiltinCommandEquivalence(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		id                                             plugin.ID
-		base, model, effort, permission, wantCommand   string
+		id                                           plugin.ID
+		base, model, effort, permission, wantCommand string
 	}{
 		{CodexID, "codex --no-alt-screen", "gpt-6-luna", "medium", "", "codex --no-alt-screen --model gpt-6-luna -c model_reasoning_effort=medium"},
 		{CodexID, "codex", "", "high", "", "codex -c model_reasoning_effort=high"},
@@ -87,14 +100,13 @@ func TestBuiltinCommandEquivalence(t *testing.T) {
 
 	// Title command equivalence for Claude and Codex.
 	claude := reg.Get(ClaudeID)
-	if got, ok := plugin.TitleCommand(claude.Manifest(), "", "haiku", ""); !ok || got != `claude -p --model haiku --restricted --tools "" --strict-mcp-config` {
-		t.Fatalf("claude title = %q (%v)", got, ok)
+	if got := plugin.TitleCommand(claude.Manifest(), "", "haiku", ""); got != `claude -p --model haiku --restricted --tools "" --strict-mcp-config` {
+		t.Fatalf("claude title = %q", got)
 	}
 	codex := reg.Get(CodexID)
-	if got, ok := plugin.TitleCommand(codex.Manifest(), "/opt/codex", "gpt-6-luna", "low"); !ok ||
-		!strings.HasPrefix(got, "/opt/codex exec --skip-git-repo-check ") ||
+	if got := plugin.TitleCommand(codex.Manifest(), "/opt/codex", "gpt-6-luna", "low"); !strings.HasPrefix(got, "/opt/codex exec --skip-git-repo-check ") ||
 		!strings.HasSuffix(got, " -c web_search=disabled --model gpt-6-luna -c model_reasoning_effort=low -") {
-		t.Fatalf("codex title = %q (%v)", got, ok)
+		t.Fatalf("codex title = %q", got)
 	}
 }
 
@@ -141,8 +153,8 @@ func TestBuiltinParsersEquivalence(t *testing.T) {
 	}
 
 	// Agy worktree trust escaping for sh/bash/zsh/fish.
-	args, err := (Agy{}).TrustWorktreeArgs(`/tmp/a'b\c`)
-	if err != nil || len(args) != 2 || args[0] != "--settings" || strings.Contains(args[1][1:len(args[1])-1], `'`) || strings.Contains(args[1], `\\`) {
-		t.Fatalf("TrustWorktreeArgs: %q %v", args, err)
+	option, ok := strings.CutPrefix((Agy{}).TrustWorktreeArgs(`/tmp/a'b\c`), "--settings '")
+	if !ok || !strings.HasSuffix(option, "'") || strings.Contains(option[:len(option)-1], `'`) || strings.Contains(option, `\\`) {
+		t.Fatalf("TrustWorktreeArgs: %q", option)
 	}
 }

@@ -109,15 +109,15 @@ func TestParseManifestStrict(t *testing.T) {
 func TestFormatArgCrossShell(t *testing.T) {
 	// Verify formatting rules directly.
 	cases := map[string]string{
-		"--no-alt-screen":              "--no-alt-screen",
-		"model_reasoning_effort=high":  "model_reasoning_effort=high",
-		"":                             `""`,
-		"hello world":                  "'hello world'",
-		"~/dir":                        "'~/dir'",
-		"name=~/x":                     "'name=~/x'",
-		"=word":                        "'=word'",
-		"a$b":                          "'a$b'",
-		"a;b":                          "'a;b'",
+		"--no-alt-screen":             "--no-alt-screen",
+		"model_reasoning_effort=high": "model_reasoning_effort=high",
+		"":                            `""`,
+		"hello world":                 "'hello world'",
+		"~/dir":                       "'~/dir'",
+		"name=~/x":                    "'name=~/x'",
+		"=word":                       "'=word'",
+		"a$b":                         "'a$b'",
+		"a;b":                         "'a;b'",
 	}
 	for token, want := range cases {
 		if got := FormatArg(token); got != want {
@@ -186,13 +186,11 @@ func TestBuildCommandAndWithMessage(t *testing.T) {
 	if want := "demo --flag 'name=~/x' --model m1 --effort high --mode 'read only'"; full != want {
 		t.Fatalf("BuildCommand = %q, want %q", full, want)
 	}
-	withMsg, ok := WithMessage(m, full, "'/tmp/msg.txt'")
-	if !ok || withMsg != full+` --prompt="$(cat '/tmp/msg.txt')"` {
-		t.Fatalf("WithMessage = %q, %v", withMsg, ok)
+	if withMsg := WithMessage(m, full, "'/tmp/msg.txt'"); withMsg != full+` --prompt="$(cat '/tmp/msg.txt')"` {
+		t.Fatalf("WithMessage = %q", withMsg)
 	}
-	titleCmd, ok := TitleCommand(m, "/opt/demo", "m1", "high")
-	if !ok || titleCmd != "/opt/demo title --no-tools --model m1 --effort high -" {
-		t.Fatalf("TitleCommand = %q, %v", titleCmd, ok)
+	if titleCmd := TitleCommand(m, "/opt/demo", "m1", "high"); titleCmd != "/opt/demo title --no-tools --model m1 --effort high -" {
+		t.Fatalf("TitleCommand = %q", titleCmd)
 	}
 
 	// Title-only plugin ignores any path argument and keeps manifest.Program.
@@ -206,17 +204,17 @@ func TestBuildCommandAndWithMessage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cmd, ok := TitleCommand(titleOnly, "/other/bin", "", ""); !ok || cmd != "/usr/local/bin/titler --once" {
-		t.Fatalf("title-only TitleCommand = %q, %v", cmd, ok)
+	if cmd := TitleCommand(titleOnly, "/other/bin", "", ""); cmd != "/usr/local/bin/titler --once" {
+		t.Fatalf("title-only TitleCommand = %q", cmd)
 	}
 }
 
 type stubRunner struct {
-	exec func(ctx context.Context, command, input string, extraEnv []string, timeout time.Duration, limit int) (string, error)
+	exec func(ctx context.Context, command string, extraEnv []string, timeout time.Duration, limit int) (string, error)
 }
 
-func (s stubRunner) Exec(ctx context.Context, command, input string, extraEnv []string, timeout time.Duration, limit int) (string, error) {
-	return s.exec(ctx, command, input, extraEnv, timeout, limit)
+func (s stubRunner) Exec(ctx context.Context, command string, extraEnv []string, timeout time.Duration, limit int) (string, error) {
+	return s.exec(ctx, command, extraEnv, timeout, limit)
 }
 
 func (s stubRunner) ExecUntil(context.Context, string, string, func([]byte) bool, time.Duration, int) (string, error) {
@@ -242,14 +240,11 @@ func TestExternalCommandsAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ext, err := NewExternal(m)
-	if err != nil {
-		t.Fatal(err)
-	}
+	ext := NewExternal(m)
 
 	home, _ := os.UserHomeDir()
 	var gotEnv []string
-	run := stubRunner{exec: func(_ context.Context, command, _ string, extraEnv []string, _ time.Duration, _ int) (string, error) {
+	run := stubRunner{exec: func(_ context.Context, command string, extraEnv []string, _ time.Duration, _ int) (string, error) {
 		gotEnv = extraEnv
 		if command == "echo models" {
 			return `{"source":"runner models","models":[{"id":"m1","name":"Model 1","efforts":["low","high"],"default":"low"}],"efforts":["low","high"]}`, nil
@@ -269,8 +264,7 @@ func TestExternalCommandsAndValidation(t *testing.T) {
 		t.Fatalf("unexpected catalog: %+v", catalog)
 	}
 
-	now := time.Date(2026, 12, 5, 18, 0, 0, 0, time.UTC)
-	report, err := ext.CheckUsage(context.Background(), run, "", now)
+	report, err := ext.CheckUsage(context.Background(), run, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,10 +280,10 @@ func TestExternalCommandsAndValidation(t *testing.T) {
 		`{"groups":[]}`,
 		`{"groups":[{"windows":[{"label":"5-hour","used":10,"resets":"tomorrow"}]}]}`,
 	} {
-		badRun := stubRunner{exec: func(context.Context, string, string, []string, time.Duration, int) (string, error) {
+		badRun := stubRunner{exec: func(context.Context, string, []string, time.Duration, int) (string, error) {
 			return bad, nil
 		}}
-		if _, err := ext.CheckUsage(context.Background(), badRun, "", now); err == nil {
+		if _, err := ext.CheckUsage(context.Background(), badRun, ""); err == nil {
 			t.Errorf("CheckUsage accepted invalid report %s", bad)
 		}
 	}

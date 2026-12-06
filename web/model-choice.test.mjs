@@ -102,19 +102,15 @@ test('Claude Code has the CLI default first, and plugins without efforts hide ef
   assert.equal(effortChoices(applePlugin, null, '', '', false).show, false);
 });
 
-test('a summary names the model and the effort only for plugins with models', () => {
-  assert.equal(modelSummary(codexPlugin, 'gpt-6-luna', 'xhigh'), 'gpt-6-luna · XHigh');
-  assert.equal(modelSummary(claudePlugin, '', ''), 'CLI default');
-  assert.equal(modelSummary(applePlugin, '', ''), '');
-  assert.equal(modelSummary(minimalExternal, '', ''), '');
-  assert.equal(modelSummary(undefined, '', ''), '');
+test('a summary names the model and the effort', () => {
+  assert.equal(modelSummary('gpt-6-luna', 'xhigh'), 'gpt-6-luna · XHigh');
+  assert.equal(modelSummary('', ''), 'CLI default');
 });
 
-test('pathUsesDescription reflects plugin capabilities including Apple title pinning', () => {
+test('pathUsesDescription reflects plugin capabilities', () => {
   assert.equal(pathUsesDescription(codexPlugin), 'Leave it empty to run codex from the PATH of the server. bbflow runs this program for sessions, the model list, the check for the CLI, automatic titles, and the usage check.');
   assert.equal(pathUsesDescription(claudePlugin), 'Leave it empty to run claude from the PATH of the server. bbflow runs this program for sessions, the check for the CLI, automatic titles, and the usage check.');
   assert.equal(pathUsesDescription(agyPlugin), 'Leave it empty to run agy from the PATH of the server. bbflow runs this program for sessions, the model list, the check for the CLI, and the usage check.');
-  assert.equal(pathUsesDescription(applePlugin), 'Leave it empty to run /usr/bin/fm. bbflow runs this program for sessions and the check for the CLI.');
   assert.equal(pathUsesDescription(minimalExternal), 'Leave it empty to run acme-min from the PATH of the server. bbflow runs this program for sessions and the check for the CLI.');
 });
 

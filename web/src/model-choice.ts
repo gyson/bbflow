@@ -1,5 +1,5 @@
 import { element } from './dom.js';
-import { currentPluginsRevision, getPlugin, hasDynamicModels, hasEfforts, hasModels, hasPermissions, onPluginsChanged } from './plugins.js';
+import { currentPluginsRevision, getPlugin, hasDynamicModels, hasModels, hasPermissions, onPluginsChanged } from './plugins.js';
 import { call, errorMessage } from './protocol.js';
 import type { PluginDescriptor, ServerInfo, ToolModels } from './protocol.js';
 
@@ -21,8 +21,7 @@ export function permissionChoices(plugin: PluginDescriptor | undefined, permissi
 }
 
 // modelSummary is the short text of a model and an effort, such as "gpt-6-luna · Medium".
-export function modelSummary(plugin: PluginDescriptor | undefined, model: string, effort: string): string {
-  if (!hasModels(plugin)) return '';
+export function modelSummary(model: string, effort: string): string {
   const name = model || 'CLI default';
   return effort ? `${name} · ${effortName(effort)}` : name;
 }
@@ -180,6 +179,12 @@ export class ModelPicker {
   }
 
   get model(): string { return this.chosen; }
+  // options are the model, the effort, and the permission mode of a command of the type
+  // of the picker. A choice that its plugin does not support is empty.
+  get options(): { model: string; effort: string; permission: string } {
+    const plugin = getPlugin(this.type), models = hasModels(plugin);
+    return { model: models ? this.chosen : '', effort: models ? this.chosenEffort : '', permission: hasPermissions(plugin) ? this.chosenPermission : '' };
+  }
   get effort(): string { return this.chosenEffort; }
   get permission(): string { return this.chosenPermission; }
 
@@ -190,11 +195,10 @@ export class ModelPicker {
     this.type = type; this.chosen = model; this.chosenEffort = effort; this.chosenPermission = permission; this.other = false;
     this.otherInput.value = '';
     const server = this.host.server();
-    const plugin = getPlugin(type);
-    const shared = server && hasModels(plugin) ? lists.get(listKey(server, type)) : undefined;
+    const shared = server ? lists.get(listKey(server, type)) : undefined;
     if (!sameType || !shared || shared !== this.from) { this.token++; this.list = null; this.error = ''; this.loading = false; }
     this.render();
-    if (!this.list && hasModels(plugin)) void this.load(false);
+    if (!this.list) void this.load(false);
   }
 
   set disabled(disabled: boolean) {
@@ -202,18 +206,15 @@ export class ModelPicker {
     this.render();
   }
 
-  // pluginsChanged invalidates any in-flight model list reply and reloads when this
-  // picker currently displays a plugin with models.
+  // pluginsChanged drops the list and a reply that is still on its way, and it loads the
+  // list of the new plugin revision.
   pluginsChanged(): void {
     this.token++;
-    this.from = undefined;
     this.list = null;
     this.error = '';
     this.loading = false;
     this.render();
-    if (this.type && hasModels(getPlugin(this.type)) && this.host.server()) {
-      void this.load(false);
-    }
+    void this.load(false);
   }
 
   private async load(refresh: boolean): Promise<void> {
@@ -260,10 +261,11 @@ export class ModelPicker {
   private render(): void {
     const plugin = getPlugin(this.type);
     const showModels = hasModels(plugin);
-    const showEfforts = showModels && hasEfforts(plugin);
+    const showEfforts = showModels && !!plugin?.models?.effort;
     const showPermissions = !!this.permissionSelect && hasPermissions(plugin);
     this.fields.hidden = !showModels && !showPermissions;
     if (this.fields.hidden) return;
+    const quiet = !!this.host.quiet;
 
     const modelField = this.modelSelect.parentElement;
     if (modelField) modelField.hidden = !showModels;
@@ -275,7 +277,6 @@ export class ModelPicker {
       this.otherInput.hidden = !this.other;
       if (this.other) this.otherInput.value = this.otherInput.value || this.chosen;
       this.refresh.hidden = !hasDynamicModels(plugin) || this.loading;
-      const quiet = !!this.host.quiet;
       if (quiet) {
         this.help.textContent = this.error ? `${this.error} Choose Other to type a model name.` : '';
         this.refresh.hidden = !this.error;
@@ -289,7 +290,6 @@ export class ModelPicker {
     const effortField = this.effortSelect.parentElement;
     if (effortField) effortField.hidden = !showEfforts;
     if (showEfforts) {
-      const quiet = !!this.host.quiet;
       const efforts = effortChoices(plugin, this.list, this.chosen, this.chosenEffort, this.other);
       this.effortSelect.hidden = !efforts.show;
       this.effortSelect.replaceChildren(...efforts.choices.map(choice => new Option(choice.label, choice.value)));

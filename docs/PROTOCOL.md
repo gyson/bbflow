@@ -293,6 +293,7 @@ See [Settings and prepared launches](#settings-and-prepared-launches).
 | `settings-get` | none | `result`, saved settings and revision |
 | `settings-save` | `settings`, including current revision | `result`, updated settings and revision. It keeps the saved `titleTool`, `titleCommand`, `titleModel`, `titleEffort`, and `plugins`. |
 | `plugin-list` | None | `result`, containing `revision` and `plugins`: the capability descriptors of all active built-in and external plugins. See [Plugins and command preview](#plugins-and-command-preview). |
+| `plugin-check` | `plugin` manifest | `result`, containing `plugin`, optional `update`, `session`, `title`, `models`, `usage`, and `reset`. Checks a manifest as `plugin-add` does, and saves nothing. |
 | `plugin-add` | `plugin` manifest, optional `enable`, optional `resetInvalidDefaults` | `result`, containing `settings`, `added`, and `pluginsRevision`. Installs or updates an external plugin without restarting the server. |
 | `plugin-remove` | `pluginId` | `result`, containing `settings`, `name`, optional `titleReset`, and `pluginsRevision`. Removes an external plugin, its tool row (if session-capable), and resets automatic titles to `none` if active. |
 | `tool-preview` | `toolType` (or `titleTool`), optional `path`, `base`, `model`, `effort`, `permission` | `result`, containing `command` and optional `error`. Builds the exact startup or title command with the server command builder. |
@@ -923,19 +924,37 @@ current revision.
 | `firstMessage` | True when the plugin accepts the first draft message in its startup command. |
 | `hasUsage` | True when the plugin supports `tool-usage`. |
 
-`plugin-add` accepts `plugin` (a validated [plugin manifest](SPEC.md#cli-plugins)),
-optional `enable`, and optional `resetInvalidDefaults`. It installs or updates the
-plugin in SQLite, rebuilds the live server registry, clears cached model lists and usage
-reports for that plugin, increments `pluginsRevision`, and notifies `status-watch`
-streams. `enable` is rejected for title-only plugins. Updating an existing plugin rejects
-changes that invalidate saved tool defaults, remove `session` from a tool with saved
-defaults, remove `title` while active, or invalidate saved title model/effort options
-unless `resetInvalidDefaults` is true.
+The `plugin` field of `plugin-check` and `plugin-add` is a JSON object. The server
+parses it with the rules of a manifest file of `bbflow plugin add`: an unknown field,
+trailing data, and a manifest above 128 KiB are errors. See
+[CLI plugins](SPEC.md#cli-plugins).
+
+`plugin-check` runs the checks of `plugin-add` without `resetInvalidDefaults`, and it
+saves nothing. It runs no command of the manifest. Its reply has these fields:
+
+| Field | Value |
+| --- | --- |
+| `plugin` | The descriptor of the plugin, with the fields of `plugin-list`. |
+| `update` | True when a plugin with the same ID is installed. |
+| `session` | For a plugin with sessions, its startup command without options. |
+| `title` | For a plugin with titles, its title command with the default model and effort. |
+| `models` | The `models.command` of the manifest. |
+| `usage` | The `usage.command` of the manifest. |
+| `reset` | Set when the update makes saved defaults invalid. It names them, and `plugin-add` then needs `resetInvalidDefaults`. |
+
+`plugin-add` accepts `plugin`, optional `enable`, and optional `resetInvalidDefaults`.
+It installs or updates the plugin in SQLite, rebuilds the live server registry, drops
+the cached model lists and usage reports of all plugins, increments `pluginsRevision`,
+and notifies `status-watch` streams. `enable` is rejected for title-only plugins.
+Updating an existing plugin rejects changes that invalidate saved tool defaults, remove
+`session` from a tool with saved defaults, remove `title` while active, or invalidate
+saved title model/effort options unless `resetInvalidDefaults` is true.
 
 `plugin-remove` accepts `pluginId`, rejects built-in or unknown plugins, removes the
 manifest and any tool row from Settings, falls back `defaultTool` if needed, resets
-`titleTool` to `none` if it was the active title tool (`titleReset: true`), clears
-caches, increments `pluginsRevision`, and notifies `status-watch` streams.
+`titleTool` to `none` if it was the active title tool (`titleReset: true`), drops the
+cached model lists and usage reports of all plugins, increments `pluginsRevision`, and
+notifies `status-watch` streams.
 
 `tool-preview` runs the server command builder and returns `{ "command": "...", "error":
 "..." }`:
@@ -962,8 +981,8 @@ caches, increments `pluginsRevision`, and notifies `status-watch` streams.
 | `loaded` | The time of the list command in RFC 3339 format, or empty for a static list. |
 
 The server runs a dynamic list command once and keeps the list until a request with
-`refresh`, a change of the program, a plugin update or removal, or a server restart. A
-failed command returns an error and keeps no list. A disconnect stops a running command.
+`refresh`, a change of the program, an install, an update, or a removal of any plugin,
+or a server restart. A failed command returns an error and keeps no list. A disconnect stops a running command.
 `custom`, an empty type, an unknown plugin, and a plugin without `models` return an
 error. For `agy`, a model ID is the ID without its effort, such as `gemini-4-neon`. The
 launch adds the effort to the ID.
@@ -1759,7 +1778,7 @@ versions.
   `forkSource` and `forkCutoff`. `session-handoff` is available for the draft of a
   fork, and the handoff folder of a fork has the inherited history. SQLite format 29
   adds `sessions.fork_source` and `sessions.fork_cutoff`.
-- Protocol 57 adds the CLI plugin operations `plugin-list`, `plugin-add`,
+- Protocol 57 adds the CLI plugin operations `plugin-list`, `plugin-check`, `plugin-add`,
   `plugin-remove`, and `tool-preview`, adds `pluginsRevision` to `statuses` messages,
   and makes session and automatic title capabilities orthogonal across built-in (`codex`,
   `claude`, `agy`, and title-only `apple`) and external plugins. Each tool in Settings

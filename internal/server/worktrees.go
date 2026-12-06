@@ -108,12 +108,8 @@ func (s *Server) trustWorktree(plug plugin.Plugin, command, workspace string) st
 	if err != nil || workspace == root || !within(root, workspace) {
 		return command
 	}
-	args, err := truster.TrustWorktreeArgs(workspace)
-	if err != nil || len(args) == 0 {
-		return command
-	}
-	trusted := strings.TrimRight(command, " ") + " " + strings.Join(args, " ")
-	if history.ValidateCommand(trusted) != nil {
+	trusted := strings.TrimRight(command, " ") + " " + truster.TrustWorktreeArgs(workspace)
+	if plugin.ValidateCommand(trusted) != nil {
 		return command
 	}
 	return trusted

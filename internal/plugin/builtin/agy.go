@@ -48,25 +48,23 @@ func (Agy) Manifest() plugin.Manifest {
 	}
 }
 
-// TrustWorktreeArgs returns the Antigravity --settings flag that trusts a managed
+// TrustWorktreeArgs returns the Antigravity --settings option that trusts a managed
 // worktree folder for one session. Inside single quotes, fish reads \\ and \' as escapes,
 // so JSON escapes replace both sequences for sh, bash, zsh, and fish compatibility.
-func (Agy) TrustWorktreeArgs(workspace string) ([]string, error) {
-	settings, err := json.Marshal(struct {
+func (Agy) TrustWorktreeArgs(workspace string) string {
+	// Marshal cannot fail for a list of strings.
+	settings, _ := json.Marshal(struct {
 		TrustedWorkspaces []string `json:"trustedWorkspaces"`
 	}{[]string{workspace}})
-	if err != nil {
-		return nil, err
-	}
 	option := strings.NewReplacer(`\\`, `\u005c`, `'`, `\u0027`).Replace(string(settings))
-	return []string{"--settings", "'" + option + "'"}, nil
+	return "--settings '" + option + "'"
 }
 
 // ListModels runs `agy models` and parses the TSV model catalog.
 func (Agy) ListModels(ctx context.Context, run plugin.Runner, program string) (plugin.Catalog, error) {
 	exe := plugin.ResolveProgram(Agy{}.Manifest(), program)
 	command := exe + " models"
-	output, err := run.Exec(ctx, command, "", nil, modelListTimeout, modelListOutput)
+	output, err := run.Exec(ctx, command, nil, plugin.ModelListTimeout, plugin.ModelListLimit)
 	if err != nil {
 		return plugin.Catalog{}, fmt.Errorf("Antigravity did not list its models: %w", err)
 	}
@@ -80,7 +78,7 @@ func (Agy) ListModels(ctx context.Context, run plugin.Runner, program string) (p
 
 // ParseAgyModels reads the lines of `agy models`.
 func ParseAgyModels(output []byte) (plugin.Catalog, error) {
-	catalog := plugin.Catalog{Type: AgyID, Source: "agy models", Models: []plugin.Model{}, Efforts: []string{}}
+	catalog := plugin.Catalog{Type: AgyID, Models: []plugin.Model{}, Efforts: []string{}}
 	index := map[string]int{}
 	scanner := bufio.NewScanner(strings.NewReader(string(output)))
 	for scanner.Scan() {
@@ -127,10 +125,10 @@ func agyEffortName(effort string) string {
 }
 
 // CheckUsage runs `agy -p /usage --output-format json` and parses the model groups.
-func (Agy) CheckUsage(ctx context.Context, run plugin.Runner, program string, _ time.Time) (plugin.UsageReport, error) {
+func (Agy) CheckUsage(ctx context.Context, run plugin.Runner, program string) (plugin.UsageReport, error) {
 	exe := plugin.ResolveProgram(Agy{}.Manifest(), program)
 	command := exe + " -p /usage --output-format json"
-	output, err := run.Exec(ctx, command, "", nil, usageTimeout, usageOutput)
+	output, err := run.Exec(ctx, command, nil, plugin.UsageTimeout, plugin.UsageLimit)
 	if err != nil {
 		return plugin.UsageReport{}, fmt.Errorf("%s: %w", command, err)
 	}

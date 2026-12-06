@@ -97,7 +97,7 @@ func TestSettingsPersistAndRejectStaleEdits(t *testing.T) {
 		t.Fatal("accepted absent default tool")
 	}
 	for _, command := range []string{"echo hi\rwhoami", "echo\x00bad", "echo hi\nexit"} {
-		if ValidateCommand(command) == nil {
+		if plugin.ValidateCommand(command) == nil {
 			t.Fatal("accepted control character")
 		}
 	}
@@ -557,8 +557,8 @@ func TestTitleSaveNeedsTheTestedCLIPath(t *testing.T) {
 			settings.Tools[i].Path = "/opt/a/claude"
 		}
 	}
-	if settings, err = store.SaveSettings(settings); err != nil || settings.BuiltinPath("claude") != "/opt/a/claude" {
-		t.Fatal(settings.BuiltinPath("claude"), err)
+	if settings, err = store.SaveSettings(settings); err != nil || settings.PluginPath("claude") != "/opt/a/claude" {
+		t.Fatal(settings.PluginPath("claude"), err)
 	}
 	if _, err = store.SetTitleTool(TitleChoice{Tool: "claude", Model: "haiku"}, settings.Choice()); !errors.Is(err, ErrTitleChanged) {
 		t.Fatal("saved a title tool that was tested with another CLI path", err)
@@ -610,20 +610,12 @@ func TestToolFirstMessage(t *testing.T) {
 	if _, err = store.SaveSettings(settings); err == nil {
 		t.Fatal("accepted an unknown choice")
 	}
-	// Reconciling must NOT add Apple (title-only) to settings.Tools.
-	reconciled, err := store.ReconcileBuiltins(func(plugin.ID) bool { return true })
-	if err != nil {
-		t.Fatal(err)
-	}
-	if slices.ContainsFunc(reconciled.Tools, func(tool Tool) bool { return tool.Type == "apple" }) {
-		t.Fatalf("title-only apple built-in must not appear in settings.Tools: %+v", reconciled.Tools)
-	}
 	// A session-only external plugin without firstMessage rejects argument.
 	noFirstManifest, err := plugin.ParseManifest([]byte(`{"apiVersion":1,"id":"acme/nofirst","name":"NoFirst","program":"nofirst","session":{}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	reconciled, _, err = store.AddPlugin(noFirstManifest, false, false)
+	reconciled, _, err := store.AddPlugin(noFirstManifest, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -230,6 +230,7 @@ func (s *Server) launchPrepared(ctx context.Context, id history.SessionID, revis
 	}
 	var command string
 	var plug plugin.Plugin
+	var m plugin.Manifest
 	var settings history.Settings
 	if p.ToolType == "" || p.ToolType == plugin.Custom {
 		command = p.Command
@@ -239,14 +240,10 @@ func (s *Server) launchPrepared(ctx context.Context, id history.SessionID, revis
 		if err != nil {
 			return session, nil, err
 		}
-		plug = reg.Get(plugin.ID(p.ToolType))
-		if plug == nil {
-			return session, nil, fmt.Errorf("plugin %q is not installed; edit the draft and choose another tool before starting", p.ToolType)
+		if plug, err = history.SessionPlugin(reg, p.ToolType); err != nil {
+			return session, nil, fmt.Errorf("%w; edit the draft and choose another tool before starting", err)
 		}
-		m := plug.Manifest()
-		if !m.HasSession() {
-			return session, nil, fmt.Errorf("%s does not support interactive sessions; edit the draft and choose another tool before starting", m.Name)
-		}
+		m = plug.Manifest()
 		if err = plugin.ValidateChoices(m, p.Model, p.Effort, p.Permission); err != nil {
 			return session, nil, fmt.Errorf("the launch options of this draft are no longer valid for %s: %w; review and save the draft before starting", m.Name, err)
 		}
@@ -260,14 +257,11 @@ func (s *Server) launchPrepared(ctx context.Context, id history.SessionID, revis
 	// keeps the draft.
 	var first *firstMessage
 	if message != 0 {
-		if plug == nil {
-			return session, nil, errors.New("this tool takes no first message at its start; start the session, then send the message")
-		}
-		if first, err = s.firstMessage(session, plug, settings, message); err != nil {
+		if first, err = s.firstMessage(session, m, settings, message); err != nil {
 			return session, nil, err
 		}
-		withMessage, _ := plugin.WithMessage(plug.Manifest(), command, first.file)
-		if err = history.ValidateCommand(withMessage); err != nil {
+		withMessage := plugin.WithMessage(m, command, first.file)
+		if err = plugin.ValidateCommand(withMessage); err != nil {
 			return session, nil, err
 		}
 	}
@@ -317,7 +311,7 @@ func (s *Server) launchPrepared(ctx context.Context, id history.SessionID, revis
 		run.Handoff = s.handoff(session).Folder
 	}
 	if first != nil {
-		if err = s.sendAtStart(run, plug, command, first); err != nil {
+		if err = s.sendAtStart(run, m, command, first); err != nil {
 			return session, nil, errors.Join(err, s.store.SetPreparationState(id, revision, history.PreparationCreating, history.PreparationInterrupted))
 		}
 	}

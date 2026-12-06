@@ -637,7 +637,8 @@ bbflow plugin remove community/code-puppy
 
 Use `bbflow plugin` to inspect built-in plugins and to install, update, remove, or check
 third-party [CLI plugins](SPEC.md#cli-plugins). Third-party manifests are stored in
-SQLite, and changes apply immediately without a server restart.
+SQLite, and changes apply immediately without a server restart. Settings can also
+install, update, and remove a plugin. See [Add a CLI plugin](GUIDE.md#add-a-cli-plugin).
 
 ### Subcommands
 
@@ -670,9 +671,9 @@ SQLite, and changes apply immediately without a server restart.
   `BBFLOW_PROGRAM`, and (for usage) `BBFLOW_NOW`, validates the JSON output, and prints
   the normalized result. Put `--test-commands` before `FILE`.
 
-**Impact:** `add` and `remove` update the plugin catalog and tool list in SQLite, clear
-cached model lists and usage reports for that plugin, and notify open browser tabs. They
-start no session and do not restart the server. `list` reads server state only.
+**Impact:** `add` and `remove` update the plugin catalog and tool list in SQLite, drop
+the cached model lists and usage reports of all plugins, and notify open browser tabs.
+They start no session and do not restart the server. `list` reads server state only.
 `validate` does not contact a server or modify durable data; `--test-commands` runs the
 commands declared in `FILE` locally.
 

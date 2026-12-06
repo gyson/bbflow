@@ -418,7 +418,8 @@ it.
   for a failed update. The dot is red for a failed update, also without an offer.
 - The tooltip and the accessible name of the button name the failed update, if there is
   one. Otherwise they name the offer.
-- A click on **Settings** with the dot opens Settings at the **Updates** card.
+- A click on **Settings** with the dot opens Settings at the **Updates** card of
+  **General**.
 - An update in progress shows in the page bar instead of the dot.
 
 #### Dialog
@@ -1861,9 +1862,10 @@ is no semantic chat transcript.
 
 This section has three related parts:
 
-- **Settings** is one page for the instance. It has the appearance, the server port,
-  remote access, the tools with their startup commands, types, default models, and
-  default permission modes, and the session defaults.
+- **Settings** is one page for the instance, in four categories. It has the appearance,
+  the updates, the session defaults, the tools with their startup commands, types,
+  default models, and default permission modes, the saved prompts, the server port, and
+  remote access.
 - A **preparation** holds the launch choices of a session that did not start: the
   project, the tool with its model, thinking effort, and permission mode, and the
   worktree choices. The message draft saves separately. A start passes it to the agent
@@ -1873,11 +1875,24 @@ This section has three related parts:
 
 #### Settings page
 
-Settings is an instance-wide page at `/settings`. Its URL has no session ID. The cards
-are **Appearance**, **Tools**, **Session defaults**, **Prompts**, **Automatic titles**,
-**Updates**, **Server**, and **Remote access**. See [Saved prompts](#saved-prompts) for
-the **Prompts** card. Tools come before the session defaults, because the
-default tool is one of them.
+Settings is an instance-wide page at `/settings`. Its URL has no session ID. A list of
+categories is at the left of the cards. Each category shows its own cards:
+
+| Category | Cards |
+| --- | --- |
+| **General** | **Appearance** and **Updates**. See [Updates setting](#updates-setting). |
+| **Sessions** | **Session defaults** and **Tools**. See [Session defaults and tool commands](#session-defaults-and-tool-commands) and [Tools](#tools). |
+| **Prompts** | **Prompts**. See [Saved prompts](#saved-prompts). |
+| **Server** | **Server** and **Remote access**. See [Server port](#server-port) and [Remote access in Settings](#remote-access-in-settings). |
+
+- After a page load, Settings opens at **General**, the first category. Later it opens
+  at the category that it showed last. **Manage prompts…** in the ＋ menu of the
+  message editor opens **Prompts**. The dot on **Settings** opens **General**. See
+  [Dot on Settings](#dot-on-settings).
+- A click on a category shows its cards from the top. Entries of the other categories
+  stay as they are. The save status names them too.
+- When the main area is at most 640 pixels wide, the categories are in a row above the
+  cards.
 
 **Appearance** offers **System**, **Light**, and **Dark**. System is the default and
 follows the device appearance. A selection applies to the current view at once. Other
@@ -1885,9 +1900,9 @@ views read the saved appearance on reload or when they open Settings. The server
 includes the appearance in each page so it applies before the first render. If the
 server cannot read the settings, the page uses System.
 
-The toolbar title of Settings is **Settings**. A bar at the top of the page holds the
-save status and **Done**. The bar stays in view while the page scrolls. **Done** leaves
-Settings.
+The toolbar title of Settings is **Settings**. A bar above the categories and the cards
+holds the save status and **Done**. Only the cards scroll, so the bar stays in view.
+**Done** leaves Settings.
 
 #### Saves in Settings
 
@@ -1896,9 +1911,10 @@ way:
 
 | Control | Save |
 | --- | --- |
-| Appearance, default tool, worktree default, update check | At once, on selection. |
+| Appearance, default tool, worktree default, update check | At once, on selection. **Set default** in the tool table saves the default tool at once too. |
 | Starting branch or commit, Port, Tailscale host name, Tailscale login | On Enter, or when the field loses focus. Escape restores the saved value. |
 | Tools | **Add tool** and **Save** in the tool editor. A switch and the move buttons save at once. **Remove** asks first. |
+| CLI plugins | **Install plugin** or **Update plugin** in the manifest editor. **Remove** and **Remove plugin** ask first. See [CLI plugins in Settings](#cli-plugins-in-settings). |
 | Prompts | **Add prompt** and **Save** in the prompt editor. **Add group** and **Rename** in the group dialog. The move buttons save at once. **Remove** asks first. |
 | Title tool | After a passed test. See [Title controls in Settings](#title-controls-in-settings). |
 | Remote access switch | At once, on a click. See [Remote access in Settings](#remote-access-in-settings). |
@@ -1906,10 +1922,10 @@ way:
 The status shows **Saving…** during a save. It shows **All settings saved** when each
 entry is saved. Otherwise it names each entry that is not saved, for example
 **Not saved: Port, New tool**. The names are **Starting branch or commit**, **Port**,
-**Tailscale host name**, **Tailscale login**, **Custom title command**, **New tool**,
-**New prompt**, **New group**, **Edit of** with the tool or prompt name, **Rename of**
-with the group name, and the name of a default
-that failed to save.
+**Tailscale host name**, **Tailscale login**, **Title tool**, **Title model**,
+**Custom title command**, **New tool**, **New plugin**, **New prompt**, **New group**,
+**Edit of** with the tool or prompt name, **Manifest of** with the plugin name,
+**Rename of** with the group name, and the name of a default that failed to save.
 
 - When the user leaves Settings, the page discards the entries that are not saved. The
   fields then show the saved values. A default that the server rejected is such an
@@ -1999,43 +2015,65 @@ that failed to save.
 
 #### Tools
 
-**Tools** shows the saved tools in two tables, each with a title. **Built-in and plugin
-tools** comes first, then **Custom tools**, the tools that the user added:
+**Tools** shows all tools in one table. Its columns are **On**, **Name**, **Command**,
+and **Default model**, followed by the row actions. The rows come in three groups:
 
-| Table | Columns | Row actions |
+| Group | Rows | Row actions |
 | --- | --- | --- |
-| **Built-in and plugin tools** | **On**, **Name**, **Command**, **Default model** | **Edit**. Shell has no Edit. |
-| **Custom tools** | **On**, **Name**, **Command** | **Edit**, **↑**, **↓**, **Remove** |
+| First, without a name | The built-in and external plugin tools and Shell, sorted by name, as in the tool menus. | **Edit**. An external plugin tool also has **Remove**. Shell has no Edit. |
+| **Custom tools** | The tools that the user added, in their saved order. | **Edit**, **↑**, **↓**, **Remove** |
+| **Title only** | The plugins that make only automatic titles, such as Apple, sorted by name. | An external plugin has **Edit** and **Remove**. |
 
-- Each row starts with a switch. The switch has no text. `aria-checked` holds its state,
-  and forced colors draw its track and knob with system colors. A tool that is off stays
-  saved, and its row is dimmed. See [Built-in tools](#built-in-tools) for the effect.
-- The default tool has a **DEFAULT** mark beside its name. An external plugin tool also
-  shows a **PLUGIN** mark and its namespaced ID (`namespace/name`).
+- A row with the name of a group comes before the rows of that group. A group without
+  rows has no such row.
+- Each tool row starts with a switch. The switch has no text. `aria-checked` holds its
+  state, and forced colors draw its track and knob with system colors. A tool that is
+  off stays saved, and its row is dimmed. See [Built-in tools](#built-in-tools) for the
+  effect.
+- A title-only plugin has no switch, because **Automatic titles** selects it. Its row
+  shows **—** for **On**, its program for **Command**, and its name in **Automatic
+  titles**.
+- Marks follow a name. **DEFAULT** marks the default tool, and **TITLES** marks the
+  plugin of the saved title tool. **PLUGIN** marks an external plugin, which also shows
+  its namespaced ID (`namespace/name`) below its name.
 - **Default model** shows the model and the effort, for example **gpt-6-luna ·
-  Medium**. For Shell and plugins without model selection, **Default model** shows **—**.
-  For Shell, **Command** also shows **—**.
-- A built-in or external plugin tool keeps its place and cannot be removed in Settings.
-  Remove an external plugin with `bbflow plugin remove`. A custom tool moves only among
-  the custom tools.
-- When Settings opens, the page asks the server which CLIs it finds. A plugin tool
-  without its CLI gets a **NOT FOUND** mark. See [Tool program](#tool-program).
-- A narrow window scrolls each table sideways. Without a custom tool, the second table
-  shows **None**.
+  Medium**. For Shell, custom tools, and plugins without model selection, **Default
+  model** shows **—**. For Shell, **Command** also shows **—**.
+- A built-in plugin tool keeps its place and cannot be removed. A custom tool moves only
+  among the custom tools.
+- When Settings opens, the page asks the server which CLIs it finds. A plugin without
+  its CLI gets a **NOT FOUND** mark. See [Tool program](#tool-program).
+- A narrow window scrolls the table sideways.
 - The settings hold at most 100 custom tools. Built-in and external plugin tools do not
   count.
 
-**＋ Add custom tool** below the custom tools and **Edit** in a row open the tool editor as a
+Two quick actions in the rows link the tools to **Session defaults**. A device with a
+mouse shows them only for the row under the pointer or with the keyboard focus. Other
+devices show them at all times:
+
+- **Set default** is on each tool that is on and is not the default tool. It saves the
+  default tool at once.
+- **Use for titles** is on each plugin that makes titles, unless **Automatic titles**
+  shows it. It selects the plugin in **Automatic titles**, as a selection in the list
+  does. Then it shows the title controls and moves the focus to them. See
+  [Title controls in Settings](#title-controls-in-settings).
+
+**＋ Add tool** at the top of the card and **Edit** in a row open the tool editor as a
 dialog, so a long tool list needs no scroll to reach it:
 
-- **＋ Add custom tool** opens it with the title **New custom tool**. **Edit** opens it
-  with the values of a saved tool, and its title is **Edit of** with the tool name.
-- Each tool that the user adds is a Custom tool. Its editor has **Name** and **Startup
-  command**. bbflow submits the command unchanged, so it holds all options of the tool.
+- **＋ Add tool** opens it with the title **Add tool** and the tabs **Custom tool** and
+  **CLI plugin**. **Custom tool** shows first. **CLI plugin** shows the manifest editor.
+  See [CLI plugins in Settings](#cli-plugins-in-settings).
+- **Edit** opens it with the values of a saved tool and without the tabs. Its title is
+  **Edit of** with the tool name.
+- Each tool that the user adds in **Custom tool** is a Custom tool. Its editor has
+  **Name** and **Startup command**. bbflow submits the command unchanged, so it holds
+  all options of the tool.
 - For a built-in or external plugin tool, the editor has **CLI path** and only the
   capability fields that its plugin descriptor declares (**Default model**, **Default
   thinking effort**, **Default permissions**, and **First message of a session**), with a
-  note that bbflow keeps its name and command. See [CLI plugins](#cli-plugins),
+  note that bbflow keeps its name and command. The editor of an external plugin tool also
+  has **Update manifest…** and **Remove plugin**. See [CLI plugins](#cli-plugins),
   [Tool program](#tool-program), [Permission modes](#permission-modes), and
   [Message at the start](#message-at-the-start).
 - **New sessions submit** shows the exact command built by the server through
@@ -2044,7 +2082,7 @@ dialog, so a long tool list needs no scroll to reach it:
   Escape discard the entry. An error keeps the dialog and its values. The dialog stays
   open while a save runs.
 - Focus goes to the first field when the dialog opens. While the dialog is open or a
-  change saves, the buttons of the rows and **＋ Add custom tool** wait. The row of the edited
+  change saves, the buttons of the rows and **＋ Add tool** wait. The row of the edited
   tool is marked.
 
 The page does not add a tool with the name of another tool. It also does not rename a
@@ -2054,11 +2092,11 @@ saves, also when an earlier save made two tools with one name. The page checks t
 again after a revision conflict, against the latest settings. Thus a name that another
 view or the CLI added meanwhile also stops the save.
 
-**Remove** opens a dialog that names the tool. The dialog tells that drafts and sessions
-keep their own copy of the command, and that a removal has no undo. For the default
-tool, it also names the tool that becomes the default tool. See
-[Built-in tools](#built-in-tools). **Remove tool** saves the
-removal. The move buttons save at once.
+**Remove** of a custom tool opens a dialog that names the tool. The dialog tells that
+drafts and sessions keep their own copy of the command, and that a removal has no undo.
+For the default tool, it also names the tool that becomes the default tool. See
+[Built-in tools](#built-in-tools). **Remove tool** saves the removal. The move buttons
+save at once.
 
 Another view or the CLI can make the tool the default tool while the dialog is open.
 Then **Remove tool** saves nothing. The dialog opens again with the warning about the
@@ -2067,14 +2105,51 @@ default tool, and the user confirms again.
 A move returns keyboard focus to its button if another move in that direction is
 available. Otherwise focus goes to **Edit** on the moved row. After a removal, focus
 goes to **Edit** on the nearest row. If no custom tool is left, focus goes to **＋ Add
-custom tool**. After a save or **Cancel**, focus goes to **Edit** of the tool, or to
-**＋ Add custom tool**.
+tool**. After a save or **Cancel**, focus goes to **Edit** of the tool, or to **＋ Add
+tool**.
 
 The page sends one settings save at a time. If another view or the CLI saved first,
 the page applies the requested change to the latest settings. An edit keeps the latest
 value of each tool field that the user did not change. The type, the model, and the
 effort count as one field, because the model and the effort belong to the type. The
 permission mode and the choice of the first message are separate fields.
+
+#### CLI plugins in Settings
+
+The manifest editor installs and updates an external [CLI plugin](#cli-plugins), as
+`bbflow plugin add` does:
+
+- **CLI plugin** in **Add tool** shows an empty **Manifest** field. **Open a file…** puts
+  the text of a JSON file of at most 128 KiB in the field.
+- **Update manifest…** in the editor of an external plugin tool, and **Edit** in the row
+  of a title-only external plugin, show its saved manifest. The title of the dialog is
+  **Manifest of** with the plugin name.
+- After a pause of 300 milliseconds in the typing, the page parses the text of the field.
+  Text that is not JSON shows its error. The page sends valid JSON to the server with
+  `plugin-check`. The server parses it as `plugin-add` does, so an unknown field is an
+  error. An error shows below the field.
+- For a valid manifest, a list shows the plugin, what it supports, and the commands of
+  the plugin: **Session command** without options, **Title command** with the default
+  model and effort, **Model list command**, and **Usage command**. The server builds
+  the first two. bbflow runs the last two as they are.
+- **Install plugin** adds a new plugin. For a plugin with session support, **Turn on for
+  new sessions** shows, and it is on at first. **Update plugin** replaces the manifest of
+  the installed plugin with the same ID. It keeps the switch of its tool.
+- When an update makes saved defaults invalid, the reason shows with **Reset invalid
+  defaults**. **Update plugin** waits until the user selects it. See
+  [CLI plugins](#cli-plugins) for the cases.
+- After an install or an update, the dialog closes, and focus goes to **Edit** in the row
+  of the plugin. The page reads the plugin descriptors and the title tools again at
+  once. Other views read them when the status watch tells them about the change.
+- **Remove** in the row of an external plugin, and **Remove plugin** in the editor of its
+  tool, open the dialog **Remove this plugin?**. It names the plugin with its ID, and it
+  tells that a removal has no undo. For a plugin with session support, it tells that a
+  draft that uses the plugin cannot start until the user chooses another tool or adds
+  the plugin again. It names the next default tool when the plugin is the default tool.
+  It tells that automatic titles turn off when the plugin makes them. **Remove plugin**
+  sends `plugin-remove`.
+- An error of an install or an update shows below the field. An error of a removal shows
+  below the table. A failure after the user left Settings shows a toast.
 
 #### Theme
 
@@ -2097,11 +2172,13 @@ the setting on. See [Release check](#release-check) and
 
 #### Session defaults and tool commands
 
-Settings also has a default tool, default worktree choice, default Git base, and an
-ordered list of named commands. In **Session defaults**, their labels are **Default
-tool**, **Start new Git sessions in a new worktree**, and **Starting branch or commit
-for new worktrees**. Shell is a [built-in tool](#built-in-tools) that sends no startup
-command.
+Settings also has a default tool, a title tool, a default worktree choice, a default Git
+base, and an ordered list of named commands. **Session defaults** comes before
+**Tools** in **Sessions**. Its labels are **Default tool**, **Automatic titles**,
+**Start new Git sessions in a new worktree**, and **Starting branch or commit**.
+**Default tool** and **Automatic titles** share a row. The controls of the title tool
+are in a panel below the row. See [Title controls in Settings](#title-controls-in-settings).
+Shell is a [built-in tool](#built-in-tools) that sends no startup command.
 Users can add, edit, reorder, and remove other presets. A command is one line of shell
 syntax, at most 1,000 UTF-8 bytes, without control characters. bbflow does not install
 tools or check the other arguments of a command. Commands may contain secrets
@@ -2119,8 +2196,9 @@ CLI:
 | **Claude Code** | `claude` | `claude` |
 | **Antigravity** | `agy` | `agy` |
 
-**Apple** (`/usr/bin/fm`) is a built-in **title-only** plugin. It has no row in
-**Tools** and appears only in **Automatic titles** and `bbflow plugin list`.
+**Apple** (`/usr/bin/fm`) is a built-in **title-only** plugin. It has no session tool.
+It appears in the **Title only** group of **Tools**, in **Automatic titles**, and in
+`bbflow plugin list`.
 
 Each tool is on or off, also a tool that the user added. A tool that is off stays
 saved. It is not a choice in the **Tool** menu of a draft, the **Continue in new
@@ -2132,8 +2210,8 @@ When the default tool turns off or leaves the list, Shell becomes the default to
 Shell is off too, the first other tool that is on becomes the default tool. The last
 tool that is on cannot turn off or leave the list while it is the default tool.
 
-Shell has the empty ID, as before. Its row in the **Built-in and plugin tools** table has
-only its switch, because Shell has no command, model, or path. The settings save Shell as
+Shell has the empty ID, as before. Its row in **Tools** has no Edit, because Shell has
+no command, model, or path. The settings save Shell as
 `shellOff`. A draft that chose Shell before Shell turned off keeps it, and its menu shows
 **Shell (off)**.
 
@@ -2189,25 +2267,32 @@ and must declare `session`, `title`, or both:
 
 - Only built-in Antigravity implements `WorktreeTruster` (managed-worktree folder trust).
   External manifests cannot declare worktree trust options.
-- `bbflow plugin add` installs or updates an external plugin without restarting the
-  server. A new session-capable plugin starts off unless `--enable` is passed; `--enable`
-  is rejected for title-only plugins. Title-only plugins have no row in `settings.tools`
-  and stay pinned to `manifest.program`.
+- `bbflow plugin add` and the manifest editor of Settings install or update an external
+  plugin without restarting the server. See
+  [CLI plugins in Settings](#cli-plugins-in-settings). A new session-capable plugin
+  starts off unless `--enable` is passed, or **Turn on for new sessions** is on.
+  `--enable` is rejected for title-only plugins. Title-only plugins have no row in
+  `settings.tools` and stay pinned to `manifest.program`.
+- The server parses the `plugin` field of `plugin-check` and `plugin-add` with the rules
+  of a manifest file. Thus a client cannot send an unknown field.
+- `plugin-check` runs the checks of `plugin-add` and saves nothing. It runs no command of
+  the manifest.
 - Updating an installed plugin keeps its saved CLI path, defaults, and enabled state. It
-  fails unless `--reset-invalid-defaults` is passed if the update invalidates saved tool
-  defaults, removes `session` from a tool with saved defaults, removes `title` while the
-  plugin is the active automatic title tool, or invalidates saved title model/effort
-  options.
+  fails unless `--reset-invalid-defaults` is passed, or **Reset invalid defaults** is
+  selected, if the update invalidates saved tool defaults, removes `session` from a tool
+  with saved defaults, removes `title` while the plugin is the active automatic title
+  tool, or invalidates saved title model/effort options. `plugin-check` then returns the
+  reason in `reset`.
 - Removing an installed plugin deletes its manifest and any `settings.tools` row (falling
   back `defaultTool` if needed) and resets automatic titles to `none` if it was the
   active title tool.
 - `settings-save` preserves `settings.plugins` unchanged. Only `plugin-add` and
   `plugin-remove` modify installed manifests.
 - After each plugin addition, update, or removal, the server rebuilds its live plugin
-  registry, clears cached model lists and usage reports for that plugin, increments
-  `pluginsRevision`, and broadcasts it on `status-watch`. Open browser tabs reload
-  `plugin-list` and `title-tools`, clear stale model caches (dropping in-flight replies
-  from older revisions), and reload any open picker.
+  registry, increments `pluginsRevision`, and broadcasts it on `status-watch`. The
+  server does not use a model list or a usage report of an earlier revision, for any
+  plugin. Open browser tabs reload `plugin-list` and `title-tools`, clear stale model
+  caches (dropping in-flight replies from older revisions), and reload any open picker.
 - One Go command builder (`internal/plugin/command.go`) builds every startup and title
   command. Clients call `tool-preview` instead of assembling shell lines. Argument tokens
   that contain whitespace, shell metacharacters, `~`, or a leading `=` are single-quoted,
@@ -2241,8 +2326,8 @@ and must declare `session`, `title`, or both:
 - Dynamic `models.command`, `usage.command`, and `title` commands execute commands
   declared in the installed manifest with the user's server environment. Unlike built-in
   title tools, bbflow cannot verify that an external `title` command disables agent tools
-  or file access. Install manifests only from sources that you trust, and inspect them
-  with `bbflow plugin validate`.
+  or file access. Install manifests only from sources that you trust. Inspect them with
+  `bbflow plugin validate`, or in the preview of the manifest editor of Settings.
 
 #### Tool program
 
@@ -2794,8 +2879,9 @@ server, in an empty temporary folder:
   error.
 - A failed check counts as a check. Thus a request without `refresh` does not run it
   again within 1 minute.
-- A change of the program, such as a new CLI path, or a plugin update or removal, forgets
-  the last check of the plugin.
+- A change of the program, such as a new CLI path, forgets the last check of the
+  plugin. An install, an update, or a removal of any plugin forgets the last check of
+  each plugin.
 - A disconnect stops the command and saves nothing.
 - `tool-usage` rejects a plugin without a check, an unknown plugin, and a plugin whose tool
   is off.
@@ -3105,9 +3191,16 @@ earlier revision fails.
 
 #### Title controls in Settings
 
-- In Settings, a selection of None, Apple, or Custom with a saved command in the tool
-  list starts the change. A selection of Claude or Codex waits for **Save and test**.
-  See [Title models](#title-models).
+- The list is **Automatic titles** in **Session defaults**. The controls of the shown
+  title tool are in a panel below the list. The panel is hidden while the list shows
+  None, unless a change runs or its result shows.
+- A selection of None, of a title tool without a model choice, such as Apple, or of
+  Custom with a saved command starts the change. A selection of a title tool with a
+  model choice, such as Claude or Codex, waits for **Save and test**. See
+  [Title models](#title-models). **Use for titles** in **Tools** selects a tool in the
+  same way.
+- **Cancel** shows while the panel has a selection, a model, or a custom command that
+  is not saved. It discards them and shows the saved title tool again.
 - A spinner shows after **Test** until the change ends. It also shows during a test
   that **Test** starts. The spinner does not turn when the system asks for reduced
   motion.
@@ -3130,9 +3223,12 @@ A built-in tool and Custom have different controls:
 
 - For a built-in tool, Settings shows the exact command from the server under the list.
   The test result does not repeat it.
-- A list below the controls tells what the built-in tools need and where they send the
-  message. It shows for each selection, so that the user can read it before a
-  selection starts a test.
+- A note in the panel tells what the shown tool needs, or what bbflow cannot check.
+  Claude, Codex, and Apple each have a note about their installation and where the
+  message goes. An external plugin has a note that bbflow cannot check that its title
+  command turns off the tools of its CLI or its access to files. Custom has a note that
+  bbflow does not limit what a custom command can do. The note shows for each
+  selection, so that the user can read it before a selection starts a test.
 - A built-in tool has no edit action. To run another command, select Custom. The CLI
   also has no edit command for a built-in tool. Use
   `bbflow title-tool set custom COMMAND`.
@@ -5851,11 +5947,8 @@ loads them. The embedded files stay as released.
     else `custom`).
   - Settings gains `plugins: []` for installed third-party CLI plugin manifests.
   - Existing tool IDs, names, commands, options, order, settings revision, and
-    preparation revisions stay unchanged.
-  - On startup after the upgrade, `ReconcileBuiltins` adds any newly shipped
-    session-capable built-in plugin that has no row yet, checks whether its CLI is
-    installed, and turns it on when found. Title-only built-ins (such as Apple) do not
-    add rows to `tools`.
+    preparation revisions stay unchanged. Title-only built-ins (such as Apple) have no
+    row in `tools`.
 - Format 30 opens without running scripts or rewriting history, settings, or metadata.
 
 #### Preserved data
@@ -6758,11 +6851,12 @@ cover that check after a revision conflict, and a removal that asks again after 
 tool became the default tool. They cover a rejected default that the page discards, and
 a default whose save runs during the discard. They
 cover the range check of the Port field and a reset of that field during a save. They
-verify that the page has the tool table with its columns, one hidden tool editor, the
-Remove dialog, and Tools before the session defaults. They verify that a new tool is a
-Custom tool without model fields, that **＋ Add custom tool** waits while the editor
-dialog is open, that Escape closes it, and that **Edit** opens it with the
-saved values. Protocol fixtures verify that a server error reply is
+verify that the page has a pane for each category, one tool table with its columns,
+the tool editor with the tabs of **Add tool** and the manifest form, the Remove dialog,
+and the session defaults before Tools. They verify that a new tool is a Custom tool
+without model fields, that **＋ Add tool** waits while the editor dialog is open, that
+Escape closes it, and that **Edit** opens it with the saved values and without the
+tabs. Protocol fixtures verify that a server error reply is
 marked apart from a transport failure.
 
 - CLI fixtures run `bbflow tool` and `bbflow settings` against a temporary server. They
@@ -6794,7 +6888,9 @@ of out-of-range `used` percentages instead of clamping.
 Server plugin fixtures verify `plugin-list`, `plugin-add` (starting off by default for
 session plugins, rejecting `--enable` on title-only plugins, updating without restart,
 and rejecting default- or active-title-invalidating updates without
-`resetInvalidDefaults`), `plugin-remove` (with default-tool fallback and resetting active
+`resetInvalidDefaults`), `plugin-check` (the commands of the preview, no save, the reason
+of an update that needs `resetInvalidDefaults`, and an unknown field that `plugin-check`
+and `plugin-add` both reject), `plugin-remove` (with default-tool fallback and resetting active
 external automatic titles to `none`), `tool-preview` (for session and built-in/external
 title commands, rejecting session preview on title-only plugins), `settings-save`
 preserving installed manifests, `status-watch` publishing `pluginsRevision`, Apple as a
@@ -6813,7 +6909,13 @@ descriptor-driven hiding of unsupported fields, the **PLUGIN** badge and namespa
 `tool-preview` updates, `pluginsRevision` model cache invalidation (including dropping
 stale in-flight replies when a picker is open), live Automatic titles dropdown updates on
 `refreshPlugins`, blocking Start for title-only plugins, and the draft **Accept updated
-command** review prompt when permission arguments change.
+command** review prompt when permission arguments change. Web fixtures of Settings
+verify the categories and **Manage prompts**, the groups and marks of the tool table,
+**Set default** and **Use for titles**, the panel of the title tool with its note and
+**Cancel**, and the manifest editor: the wait for a pause in the typing, the JSON error,
+the preview from `plugin-check`, **Install plugin** with **Turn on for new sessions**,
+**Update plugin** that waits for **Reset invalid defaults**, and the Remove dialog of a
+plugin with the default tool and the title tool that change.
 
 Controlled live CLI checks on macOS 27 verified:
 
@@ -6828,6 +6930,15 @@ Controlled live CLI checks on macOS 27 verified:
   title-only `apple` (`/usr/bin/fm`) at first server start. No interactive session was
   started against a remote provider model.
 
+A headless Chrome check of the demo instance verified Settings at 1440 × 1000 and
+390 × 844 pixels: the categories, the two cards of **Sessions**, the groups and marks of
+the tool table, and **Set default** under the pointer. At 390 pixels, the tool table
+scrolled in its box, the page stayed 390 pixels wide, and **Add tool** was centered.
+Through the manifest editor, it installed a session+title manifest, with the preview
+from `plugin-check`, and removed it. **Use for titles** selected Claude and started no
+test, and **Cancel** showed Apple again. The editor of an external plugin tool opened
+its manifest with **Update plugin**.
+
 Browser checks with a temporary instance verified settings, project drafts, saved
 preparations after refresh, and startup in a timestamped worktree. They verified
 preservation of the message draft and worktree after stop. No browser errors were
@@ -6841,10 +6952,12 @@ and System, saved appearance on reload, terminal replay, dialogs, and both diff 
 A headless Chrome 158 check of the field focus used the demo instance. It used the dark
 and light appearances, and emulated forced colors:
 
-- A click in **Starting branch or commit**, **New branch**, the name of a draft, the
-  sidebar search field, and **Starting branch or commit for new worktrees** gave the
-  field a border in the accent color and no outline. The name of the draft kept that
-  border while the pointer was over it.
+- A click in **Starting branch or commit** of a draft and of Settings, **New branch**,
+  the name of a draft, and the sidebar search field gave the field a border in the
+  accent color and no outline. The name of the draft kept that border while the pointer
+  was over it.
+- In Settings, the focused fields of **Add tool**, including **Manifest**, and the
+  **CLI path** and **Default model** of a plugin tool had the same border.
 - The tool menu of a draft had the same border after Shift+Tab, and no outline.
 - **Use worktree** kept its focus outline. The message editor kept the accent border on
   its card, and its text had no outline.

@@ -4,8 +4,9 @@ import type { Tool } from './protocol.js';
 // A choice of a tool menu. The empty ID is Shell.
 export interface ToolChoice { id: string; name: string }
 
-// byName sorts by name, without regard to case.
-const byName = (a: ToolChoice, b: ToolChoice) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+// compareNames orders names without regard to case.
+export const compareNames = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base' });
+const byName = (a: ToolChoice, b: ToolChoice) => compareNames(a.name, b.name);
 
 // toolGroups returns the choices of a tool menu in two groups. Built-in and external
 // plugin tools come first, with Shell when it is on, sorted by name. Custom tools follow

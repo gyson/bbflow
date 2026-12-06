@@ -64,7 +64,7 @@ func (Codex) Manifest() plugin.Manifest {
 func (Codex) ListModels(ctx context.Context, run plugin.Runner, program string) (plugin.Catalog, error) {
 	exe := plugin.ResolveProgram(Codex{}.Manifest(), program)
 	command := exe + " debug models"
-	output, err := run.Exec(ctx, command, "", nil, modelListTimeout, modelListOutput)
+	output, err := run.Exec(ctx, command, nil, plugin.ModelListTimeout, plugin.ModelListLimit)
 	if err != nil {
 		return plugin.Catalog{}, fmt.Errorf("Codex did not list its models: %w", err)
 	}
@@ -78,7 +78,7 @@ func (Codex) ListModels(ctx context.Context, run plugin.Runner, program string) 
 
 // ParseCodexModels reads the JSON catalog of `codex debug models`.
 func ParseCodexModels(output []byte) (plugin.Catalog, error) {
-	catalog := plugin.Catalog{Type: CodexID, Source: "codex debug models", Models: []plugin.Model{}, Efforts: slices.Clone(codexEfforts)}
+	catalog := plugin.Catalog{Type: CodexID, Models: []plugin.Model{}, Efforts: slices.Clone(codexEfforts)}
 	var data struct {
 		Models []struct {
 			Slug       string `json:"slug"`
@@ -129,10 +129,10 @@ func CodexDone(line []byte) bool {
 
 // CheckUsage opens a JSON-RPC session with `codex app-server` and reads account rate
 // limits.
-func (Codex) CheckUsage(ctx context.Context, run plugin.Runner, program string, _ time.Time) (plugin.UsageReport, error) {
+func (Codex) CheckUsage(ctx context.Context, run plugin.Runner, program string) (plugin.UsageReport, error) {
 	exe := plugin.ResolveProgram(Codex{}.Manifest(), program)
 	command := exe + " app-server"
-	output, err := run.ExecUntil(ctx, command, codexUsageRequests, CodexDone, usageTimeout, usageOutput)
+	output, err := run.ExecUntil(ctx, command, codexUsageRequests, CodexDone, plugin.UsageTimeout, plugin.UsageLimit)
 	if err != nil {
 		return plugin.UsageReport{}, fmt.Errorf("%s: %w", command, err)
 	}

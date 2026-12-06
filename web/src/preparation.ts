@@ -1,6 +1,6 @@
 import { element } from './dom.js';
 import { ModelPicker } from './model-choice.js';
-import { getPlugin, hasFirstMessage, hasModels, hasPermissions, hasSession, loadPlugins, onPluginsChanged, PreviewRequester } from './plugins.js';
+import { getPlugin, loadPlugins, onPluginsChanged, PreviewRequester } from './plugins.js';
 import { call, errorMessage } from './protocol.js';
 import { fillToolMenu } from './tool-menu.js';
 import type { PreparedSession, ServerInfo, Tool } from './protocol.js';
@@ -88,7 +88,7 @@ export class PreparationEditor {
     };
     window.addEventListener('beforeunload', event => { if (this.unsaved) event.preventDefault(); });
     onPluginsChanged(() => {
-      if (this.visible && this.session?.preparation) this.preview();
+      if (this.visible) this.preview();
     });
   }
 
@@ -118,7 +118,7 @@ export class PreparationEditor {
     if (!this.tool.value) return 'manual';
     const tool = this.settingsTools.find(tool => tool.id === this.tool.value);
     if (tool) return tool.firstMessage;
-    return hasFirstMessage(getPlugin(this.session?.preparation?.toolType ?? '')) ? 'argument' : 'manual';
+    return getPlugin(this.session?.preparation?.toolType ?? '')?.firstMessage ? 'argument' : 'manual';
   }
 
   // Save the form and return its draft for a start.
@@ -279,7 +279,7 @@ export class PreparationEditor {
       return;
     }
     const plugin = getPlugin(type);
-    if (!plugin || !hasSession(plugin)) {
+    if (!plugin?.hasSession) {
       this.previewReq.cancel();
       this.needsReview = false;
       this.previewProblem = plugin
@@ -290,9 +290,7 @@ export class PreparationEditor {
       this.host.controls();
       return;
     }
-    const model = hasModels(plugin) ? this.models.model : '';
-    const effort = hasModels(plugin) ? this.models.effort : '';
-    const permission = hasPermissions(plugin) ? this.models.permission : '';
+    const { model, effort, permission } = this.models.options;
     this.command.textContent = base || '(no startup command)';
     this.previewReq.request(
       this.host.server(),
@@ -326,7 +324,6 @@ export class PreparationEditor {
         this.error.hidden = true;
         this.host.controls();
       },
-      0,
     );
   }
 

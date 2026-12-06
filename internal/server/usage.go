@@ -69,12 +69,6 @@ func (u *usageReports) save(kind string, entry usageEntry) {
 	u.entries[kind] = entry
 }
 
-func (u *usageReports) clear(kind string) {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	delete(u.entries, kind)
-}
-
 func (e usageEntry) reply(kind string) protocol.ToolUsage {
 	reply := protocol.ToolUsage{Type: kind, UsageReport: plugin.UsageReport{Groups: []plugin.UsageGroup{}}, Error: e.failure}
 	if e.report != nil {
@@ -100,7 +94,7 @@ func pluginTool(settings history.Settings, kind string) (history.Tool, bool) {
 // A request reuses the last check when it is less than usageFresh old, unless the
 // request has refresh. A request that waited for the check of another request gets the
 // result of that check. A failed check keeps the last report and returns it with the
-// error. A change of the program or plugin manifest forgets the last check. A
+// error. A change of the program or a new plugin revision forgets the last check. A
 // disconnect stops the command and saves nothing.
 func (s *Server) toolUsage(ctx context.Context, kind string, refresh bool) (protocol.ToolUsage, error) {
 	reg, settings, err := s.registry()
@@ -139,7 +133,7 @@ func (s *Server) toolUsage(ctx context.Context, kind string, refresh bool) (prot
 	if !entry.tried.IsZero() && (entry.tried.After(asked) || !refresh && time.Since(entry.tried) < usageFresh) {
 		return entry.reply(kind), nil
 	}
-	report, err := checker.CheckUsage(ctx, cliRunner, program, time.Now())
+	report, err := checker.CheckUsage(ctx, CLIRunner{}, program)
 	if ctx.Err() != nil {
 		return protocol.ToolUsage{}, ctx.Err()
 	}

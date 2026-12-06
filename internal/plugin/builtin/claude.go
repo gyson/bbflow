@@ -72,14 +72,14 @@ func (Claude) Manifest() plugin.Manifest {
 }
 
 // CheckUsage runs `claude -p /usage --no-session-persistence` and parses the usage lines.
-func (Claude) CheckUsage(ctx context.Context, run plugin.Runner, program string, now time.Time) (plugin.UsageReport, error) {
+func (Claude) CheckUsage(ctx context.Context, run plugin.Runner, program string) (plugin.UsageReport, error) {
 	exe := plugin.ResolveProgram(Claude{}.Manifest(), program)
 	command := exe + " -p /usage --no-session-persistence"
-	output, err := run.Exec(ctx, command, "", nil, usageTimeout, usageOutput)
+	output, err := run.Exec(ctx, command, nil, plugin.UsageTimeout, plugin.UsageLimit)
 	if err != nil {
 		return plugin.UsageReport{}, fmt.Errorf("%s: %w", command, err)
 	}
-	report, err := ParseClaudeUsage([]byte(output), now)
+	report, err := ParseClaudeUsage([]byte(output), time.Now())
 	if err != nil {
 		return plugin.UsageReport{}, fmt.Errorf("%s: %w", command, err)
 	}

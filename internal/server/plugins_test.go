@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,90 @@ import (
 	"bbflow/internal/plugin/builtin"
 	"bbflow/internal/protocol"
 )
+
+// manifestJSON is the plugin field of a plugin-check or plugin-add request for m.
+func manifestJSON(t *testing.T, m plugin.Manifest) json.RawMessage {
+	t.Helper()
+	data, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func TestPluginCheckPreviewsAManifestAndAnUpdate(t *testing.T) {
+	s, _ := composerServer(t)
+	manifest := json.RawMessage(`{
+		"apiVersion": 1,
+		"id": "acme/agent",
+		"name": "Acme Agent",
+		"program": "acme",
+		"session": {
+			"presetArgs": ["chat", "--profile", "work space"],
+			"permissions": [{"value": "ask", "label": "Ask", "args": ["--ask"]}]
+		},
+		"title": {"argsPrefix": ["title"], "defaultModel": "fast"},
+		"models": {"source": "static", "flag": ["--model", "{model}"], "items": [{"id": "fast", "name": "Fast"}]},
+		"usage": {"command": "acme usage --json"}
+	}`)
+	check, err := s.checkPlugin(&protocol.Request{Plugin: manifest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if check.Update || check.Reset != "" || check.Session != "acme chat --profile 'work space'" || check.Title != "acme title --model fast" || check.Models != "" || check.Usage != "acme usage --json" {
+		t.Fatalf("check = %+v", check)
+	}
+	if d := check.Plugin; d.ID != "acme/agent" || d.Origin != plugin.OriginExternal || !d.HasSession || !d.HasTitle || !d.HasUsage || len(d.Permissions) != 1 {
+		t.Fatalf("descriptor = %+v", d)
+	}
+	if settings, err := s.store.Settings(); err != nil || len(settings.Plugins) != 0 {
+		t.Fatalf("a check saved the plugin: %+v, err=%v", settings.Plugins, err)
+	}
+
+	// Both operations reject an unknown field, as bbflow plugin add does for a file.
+	typo := json.RawMessage(`{"apiVersion": 1, "id": "acme/agent", "name": "Acme Agent", "program": "acme", "session": {"permission": []}}`)
+	if _, err := s.checkPlugin(&protocol.Request{Plugin: typo}); err == nil || !strings.Contains(err.Error(), "unknown field") {
+		t.Fatalf("check of an unknown field: %v", err)
+	}
+	if _, err := s.addPlugin(&protocol.Request{Plugin: typo}); err == nil || !strings.Contains(err.Error(), "unknown field") {
+		t.Fatalf("add of an unknown field: %v", err)
+	}
+	if _, err := s.checkPlugin(&protocol.Request{}); err == nil || err.Error() != "missing plugin manifest" {
+		t.Fatalf("check without a manifest: %v", err)
+	}
+
+	if _, err := s.addPlugin(&protocol.Request{Plugin: manifest, Enable: true}); err != nil {
+		t.Fatal(err)
+	}
+	if check, err = s.checkPlugin(&protocol.Request{Plugin: manifest}); err != nil || !check.Update || check.Reset != "" {
+		t.Fatalf("check of the installed manifest = %+v, err=%v", check, err)
+	}
+	settings, err := s.store.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range settings.Tools {
+		if settings.Tools[i].Type == "acme/agent" {
+			settings.Tools[i].Permission = "ask"
+		}
+	}
+	if _, err := s.store.SaveSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	// An update without the saved permission needs a reset. The check tells why, with
+	// the name of the choice of the web UI. plugin-add names the CLI option.
+	update := json.RawMessage(strings.Replace(string(manifest), `"permissions": [{"value": "ask", "label": "Ask", "args": ["--ask"]}]`, `"permissions": []`, 1))
+	check, err = s.checkPlugin(&protocol.Request{Plugin: update})
+	if err != nil || !check.Update || !strings.HasPrefix(check.Reset, `updated manifest invalidates saved defaults of "Acme Agent"`) || !strings.HasSuffix(check.Reset, "; reset invalid defaults to clear them") {
+		t.Fatalf("check of an update that needs a reset = %+v, err=%v", check, err)
+	}
+	if _, err := s.addPlugin(&protocol.Request{Plugin: update}); err == nil || !strings.HasSuffix(err.Error(), "; pass --reset-invalid-defaults to clear them") {
+		t.Fatalf("add of an update that needs a reset: %v", err)
+	}
+	if _, err := s.addPlugin(&protocol.Request{Plugin: update, ResetInvalidDefaults: true}); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestPluginListAndToolPreview(t *testing.T) {
 	s, _ := composerServer(t)
@@ -83,13 +168,13 @@ func TestPluginListAndToolPreview(t *testing.T) {
 
 func TestAppleIsTitleOnlyAndPinnedToSystemFM(t *testing.T) {
 	s, _ := composerServer(t)
-	reconciled, err := s.store.ReconcileBuiltins(func(plugin.ID) bool { return true })
+	settings, err := s.store.Settings()
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Apple is title-only, so it never gets a row in settings.Tools.
-	if slices.ContainsFunc(reconciled.Tools, func(tool history.Tool) bool { return tool.Type == string(builtin.AppleID) }) {
-		t.Fatalf("title-only apple built-in must not appear in settings.Tools: %+v", reconciled.Tools)
+	// Apple is title-only, so it has no row in settings.Tools.
+	if slices.ContainsFunc(settings.Tools, func(tool history.Tool) bool { return tool.Type == string(builtin.AppleID) }) {
+		t.Fatalf("title-only apple built-in must not appear in settings.Tools: %+v", settings.Tools)
 	}
 	// toolPrograms still includes Apple so tool-check detects /usr/bin/fm for Automatic titles.
 	if got := s.programs()["apple"]; got != "/usr/bin/fm" {
@@ -134,7 +219,7 @@ func TestExternalTitleOnlyAndSessionTitlePlugins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	addRes, err := s.addPlugin(&protocol.Request{Plugin: &titleOnly})
+	addRes, err := s.addPlugin(&protocol.Request{Plugin: manifestJSON(t, titleOnly)})
 	if err != nil || !addRes.Added {
 		t.Fatalf("addPlugin title-only: %+v, err=%v", addRes, err)
 	}
@@ -186,7 +271,7 @@ func TestExternalTitleOnlyAndSessionTitlePlugins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	addBoth, err := s.addPlugin(&protocol.Request{Plugin: &both, Enable: true})
+	addBoth, err := s.addPlugin(&protocol.Request{Plugin: manifestJSON(t, both), Enable: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +313,7 @@ func TestDraftBlocksLaunchOnPermissionArgsChangeAndMissingPlugin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	addRes, err := s.addPlugin(&protocol.Request{Plugin: &manifest, Enable: true})
+	addRes, err := s.addPlugin(&protocol.Request{Plugin: manifestJSON(t, manifest), Enable: true})
 	if err != nil || !addRes.Added || addRes.PluginsRevision != 1 {
 		t.Fatalf("addPlugin: %+v, err=%v", addRes, err)
 	}
@@ -253,7 +338,7 @@ func TestDraftBlocksLaunchOnPermissionArgsChangeAndMissingPlugin(t *testing.T) {
 	weakenedSession := *manifest.Session
 	weakenedSession.Permissions = []plugin.Permission{{Value: "read-only", Label: "Read Only", Args: []string{}}}
 	weakened.Session = &weakenedSession
-	if _, err := s.addPlugin(&protocol.Request{Plugin: &weakened}); err != nil {
+	if _, err := s.addPlugin(&protocol.Request{Plugin: manifestJSON(t, weakened)}); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := s.launchPrepared(context.Background(), saved.ID, saved.Preparation.Revision, 0, protocol.Size{Rows: 24, Cols: 80}); err == nil || !strings.Contains(err.Error(), "changed the command options") {
@@ -271,7 +356,7 @@ func TestDraftBlocksLaunchOnPermissionArgsChangeAndMissingPlugin(t *testing.T) {
 	reinstalledSession := *manifest.Session
 	reinstalledSession.Permissions = []plugin.Permission{{Value: "read-only", Label: "Read Only", Args: []string{"--ro"}}}
 	reinstalled.Session = &reinstalledSession
-	if _, err := s.addPlugin(&protocol.Request{Plugin: &reinstalled, Enable: true}); err != nil {
+	if _, err := s.addPlugin(&protocol.Request{Plugin: manifestJSON(t, reinstalled), Enable: true}); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := s.launchPrepared(context.Background(), saved.ID, saved.Preparation.Revision, 0, protocol.Size{Rows: 24, Cols: 80}); err == nil || !strings.Contains(err.Error(), "changed the command options") {
@@ -313,7 +398,7 @@ func TestExternalPluginModelsUsageTildeAndCacheInvalidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.addPlugin(&protocol.Request{Plugin: &minimal, Enable: true}); err != nil {
+	if _, err := s.addPlugin(&protocol.Request{Plugin: manifestJSON(t, minimal), Enable: true}); err != nil {
 		t.Fatal(err)
 	}
 	if prev, err := s.previewTool(&protocol.Request{ToolType: "acme/minimal"}); err != nil || prev.Command != "acme-min" {
@@ -348,7 +433,7 @@ func TestExternalPluginModelsUsageTildeAndCacheInvalidation(t *testing.T) {
 		},
 		Usage: &plugin.UsageSpec{Command: usageOK},
 	}
-	if _, err := s.addPlugin(&protocol.Request{Plugin: &dynamic, Enable: true}); err != nil {
+	if _, err := s.addPlugin(&protocol.Request{Plugin: manifestJSON(t, dynamic), Enable: true}); err != nil {
 		t.Fatal(err)
 	}
 	list1, err := s.toolModels(context.Background(), "acme/dyn", false)
@@ -371,7 +456,7 @@ func TestExternalPluginModelsUsageTildeAndCacheInvalidation(t *testing.T) {
 	// Updating manifest clears both model and usage caches immediately (no refresh flag needed).
 	dynamic.Models.Command = modelsV2
 	dynamic.Usage.Command = usageBad
-	if _, err := s.addPlugin(&protocol.Request{Plugin: &dynamic}); err != nil {
+	if _, err := s.addPlugin(&protocol.Request{Plugin: manifestJSON(t, dynamic)}); err != nil {
 		t.Fatal(err)
 	}
 	list2, err := s.toolModels(context.Background(), "acme/dyn", false)
@@ -406,7 +491,7 @@ func TestInFlightModelListDoesNotOverwriteAfterPluginUpdate(t *testing.T) {
 			Command: slowV1,
 		},
 	}
-	if _, err := s.addPlugin(&protocol.Request{Plugin: &manifest, Enable: true}); err != nil {
+	if _, err := s.addPlugin(&protocol.Request{Plugin: manifestJSON(t, manifest), Enable: true}); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan protocol.ToolModels, 1)
@@ -422,7 +507,7 @@ func TestInFlightModelListDoesNotOverwriteAfterPluginUpdate(t *testing.T) {
 	}
 	// Update manifest while the v1 model list command is still running.
 	manifest.Models.Command = fastV2
-	if _, err := s.addPlugin(&protocol.Request{Plugin: &manifest}); err != nil {
+	if _, err := s.addPlugin(&protocol.Request{Plugin: manifestJSON(t, manifest)}); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(release, nil, 0o600); err != nil {

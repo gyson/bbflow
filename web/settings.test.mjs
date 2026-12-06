@@ -159,20 +159,27 @@ test('a removal asks again when the tool became the default tool after the warni
   assert.deepEqual(saves.saved.tools, []);
 });
 
-test('the Settings page has a tool table, one editor dialog, and asks before a removal', () => {
+test('the Settings page has categories, one tool table, one editor dialog, and asks before a removal', () => {
   const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
-  // The built-in tools and the custom tools have a table each. The editor dialog opens from
-  // Add custom tool or Edit.
-  assert.match(html, /<tbody id="settings-builtin-tools">/);
-  assert.match(html, /<th scope="col">On<\/th><th scope="col">Name<\/th><th scope="col">Command<\/th><th scope="col">Default model<\/th>/);
-  // The custom tools have no type and no default model.
-  assert.match(html, /<th scope="col">On<\/th><th scope="col">Name<\/th><th scope="col">Command<\/th><th scope="col"><span class="sr-only">Actions/);
+  // Each category has a pane. General comes first, and it shows first.
+  const categories = [...html.matchAll(/<button id="settings-cat-(\w+)"/g)].map(match => match[1]);
+  assert.deepEqual(categories, ['general', 'sessions', 'prompts', 'server']);
+  assert.match(html, /<button id="settings-cat-general" type="button" aria-current="page">General<\/button>/);
+  assert.match(html, /<div id="settings-pane-general">/);
+  for (const name of ['sessions', 'prompts', 'server']) assert.match(html, new RegExp(`<div id="settings-pane-${name}" hidden>`));
+  // One table has all tools. The editor dialog opens from Add tool or Edit.
+  assert.match(html, /<tbody id="settings-tools">/);
+  assert.match(html, /<th scope="col">On<\/th><th scope="col">Name<\/th><th scope="col">Command<\/th><th scope="col">Default model<\/th><th scope="col"><span class="sr-only">Actions/);
   assert.doesNotMatch(html, /<th scope="col">Type<\/th>/);
-  assert.match(html, /<button id="tool-add" type="button" class="tool-add">＋ Add custom tool<\/button>/);
-  assert.match(html, /<dialog id="tool-editor-dialog" class="tool-editor-dialog" aria-labelledby="tool-editor-title">\s*<form id="tool-editor" class="tool-editor">/);
+  assert.match(html, /<button id="tool-add" type="button">＋ Add tool<\/button>/);
+  // Add tool has a tab for a custom tool and a tab for a CLI plugin, each with a form.
+  assert.match(html, /<dialog id="tool-editor-dialog" class="tool-editor-dialog" aria-labelledby="tool-editor-title">\s*<div class="dialog-heading">.*<\/div>\s*<div id="tool-tabs" class="dialog-tabs" role="tablist" aria-label="Kind of tool" hidden>/);
+  assert.match(html, /<form id="tool-editor" class="tool-editor">/);
+  assert.match(html, /<form id="plugin-editor" class="tool-editor" hidden novalidate>/);
+  assert.match(html, /<button id="plugin-submit" type="submit" class="primary" disabled>Install plugin<\/button>/);
   assert.match(html, /<dialog id="tool-remove-dialog"/);
-  // Tools come before the default tool that selects one of them.
-  assert.ok(html.indexOf('id="settings-tools"') < html.indexOf('id="settings-tool"'));
+  // Session defaults come before the tools. Default tool selects one of them.
+  assert.ok(html.indexOf('id="settings-tool"') < html.indexOf('id="settings-tools"'));
   // Test does not show before the first render.
   assert.match(html, /<button id="title-test" type="button" hidden disabled>/);
 });
