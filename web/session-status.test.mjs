@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { endReasonText, exitReason, forkShows, hasTerminal, listStatus, listStatusLabel, listStatusText, live, statusIcon, statusText, stopMembers, stopShows, stopText, terminalsChanged } from './dist/session-status.js';
+import { endReasonText, exitReason, forkShows, hasTerminal, listStatus, listStatusLabel, listStatusText, live, statusIcon, statusText, stopAsks, stopMembers, stopShows, stopText, terminalsChanged } from './dist/session-status.js';
 
 test('only running and idle sessions are live', () => {
   for (const status of ['running', 'idle']) assert.equal(live(status), true, status);
@@ -99,7 +99,7 @@ test('Stop family stops the members with a live terminal and names the members t
   assert.deepEqual(stopText(family[0], stop, starting, true), {
     title: 'Stop this family?',
     summary: 'This stops 2 sessions of the family “Parent”:',
-    lines: ['Parent · Idle', 'Tests · Running'],
+    lines: ['Parent', 'Tests · Running'],
     note: '“Docs” creates its worktree and has no terminal yet. It does not stop.',
     submit: 'Stop family',
   });
@@ -109,7 +109,7 @@ test('the Stop family text counts one session, uses derived titles, and joins se
   const root = { title: '', autoTitle: 'Fix links', status: 'ended' };
   const untitled = { title: '', autoTitle: '', status: 'idle' };
   const starting = ['A', 'B', 'C'].map(title => ({ title, status: 'running', preparation: { state: 'creating' } }));
-  assert.deepEqual(familyText(root, [untitled], []), { summary: 'This stops 1 session of the family “Fix links”:', lines: ['Untitled session · Idle'], note: '' });
+  assert.deepEqual(familyText(root, [untitled], []), { summary: 'This stops 1 session of the family “Fix links”:', lines: ['Untitled session'], note: '' });
   assert.equal(stopText(root, [untitled], starting.slice(0, 2), true).note, '“A” and “B” create their worktrees and have no terminals yet. They do not stop.');
   assert.equal(stopText(root, [untitled], starting, true).note, '“A”, “B”, and “C” create their worktrees and have no terminals yet. They do not stop.');
 });
@@ -119,12 +119,29 @@ function familyText(root, stop, starting) {
   return { summary, lines, note };
 }
 
-test('Stop session names one session and its status', () => {
+test('a stop from the sidebar asks first only while a session to stop is running or a member creates its worktree', () => {
+  const member = (title, status, extra = {}) => ({ title, status, ...extra });
+  const asks = members => {
+    const { stop, starting } = stopMembers(members);
+    return stopAsks(stop, starting);
+  };
+  assert.equal(asks([member('Review', 'idle')]), false);
+  assert.equal(asks([member('Review', 'running')]), true);
+  // A family stops at once when each member to stop is idle. Ended members and drafts do
+  // not stop, so they do not count.
+  assert.equal(asks([member('Parent', 'idle'), member('Tests', 'idle'), member('Ended', 'ended'), member('Draft', 'draft')]), false);
+  assert.equal(asks([member('Parent', 'idle'), member('Tests', 'running')]), true);
+  assert.equal(asks([member('Parent', 'running'), member('Tests', 'idle')]), true);
+  // A member that creates its worktree does not stop, and the dialog names it.
+  assert.equal(asks([member('Parent', 'idle'), member('Docs', 'running', { preparation: { state: 'creating' } })]), true);
+});
+
+test('Stop session names the running session', () => {
   const root = { title: '', autoTitle: 'Build tide chart', status: 'running' };
   assert.deepEqual(stopMembers([root]), { stop: [root], starting: [] });
   assert.deepEqual(stopText(root, [root], [], false), {
     title: 'Stop this session?',
-    summary: 'This stops “Build tide chart”. It is running.',
+    summary: '“Build tide chart” is running.',
     lines: [],
     note: '',
     submit: 'Stop session',

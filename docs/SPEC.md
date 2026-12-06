@@ -851,8 +851,9 @@ it. The page keeps the three newest toasts.
 
 Archive, restore, stop, and worktree removal show no confirmation. The list, the status,
 and the workspace line show the result. Project removal asks first. See
-[the project menu](#project-menu). A stop from the sidebar asks first too, because the
-view may not show the session. See [Stop from the sidebar](#stop-from-the-sidebar).
+[the project menu](#project-menu). A stop from the sidebar asks first while a session to
+stop is running or a family member creates its worktree. See
+[Stop from the sidebar](#stop-from-the-sidebar).
 
 ### Mobile layout
 
@@ -1199,9 +1200,11 @@ are the exception:
 #### Stop from the sidebar
 
 The row menu of a session can stop that session. The row menu of a top-level session
-can also stop the whole family. The stop items are the last items of the row menu, below
-a line. The line shows only while an item shows above it and a stop item shows below it.
-Archived has no stop items, because archived sessions have no live terminal.
+can also stop the whole family. A dialog asks first only while a session to stop is
+running, or while a member of the family creates its worktree. The stop items are the
+last items of the row menu, below a line. The line shows only while an item shows above
+it and a stop item shows below it. Archived has no stop items, because archived sessions
+have no live terminal.
 
 - **Stop session** shows while the session of the row has a live terminal. Top-level
   sessions and sub-sessions have it. It stops that session only. The other sessions of
@@ -1214,18 +1217,21 @@ Archived has no stop items, because archived sessions have no live terminal.
 - Each item first reads the session or the family from the server. The read also finds
   a family that another view pinned or unpinned, and a family that moved to Standalone
   after a project removal. When no session to stop has a live terminal then, the list
-  refreshes and no dialog opens. A session that another view archived has nothing to
+  refreshes and nothing stops. A session that another view archived has nothing to
   stop.
-- The family dialog lists the members that are live at that time. If the sub-sessions
-  ended after the menu opened, it lists only the top-level session.
-- A dialog asks first, because the view may not show the session. **Stop this
-  session?** names the session and its status. **Stop this family?** lists each member
-  with a live terminal, with its status: **Running** or **Idle**. A running session had
-  a screen change in the last 10 seconds, so its agent can still work.
-- A member that creates its worktree has no terminal yet. The family dialog names it
-  below the list, and it does not stop.
-- **Stop family** in the dialog stops only the listed members. A member that starts a
-  terminal after the dialog opened continues.
+- A family stop includes the members that are live at the time of the read. If the
+  sub-sessions ended after the menu opened, it includes only the top-level session.
+- A dialog asks first when the read finds a running session to stop. A running session
+  had a screen change in the last 10 seconds, so its agent can still work. The view may
+  not show that session.
+- When each session to stop is idle, the stop runs at once, without a dialog. An error
+  then shows in an error toast.
+- **Stop this session?** names the running session. **Stop this family?** lists each
+  member with a live terminal. The line of a running member ends with **Running**.
+- A member that creates its worktree has no terminal yet, and it shows as running. Thus
+  its family stop asks first. The dialog names it below the list, and it does not stop.
+- **Stop family** stops only the members of the read, which the dialog lists. A member
+  that starts a terminal later continues.
 - Each stop is the same as **Stop session** in the toolbar. Side terminals continue. The
   history of each session stays.
 - After the stop, the dialog closes, and the list shows the ended statuses. An error
@@ -1247,6 +1253,13 @@ opens the [Usage dialog](#usage-dialog), and it shows only when a tool with a
 [usage check](#usage-limits) is on. A newer release or a failed update shows as a
 [dot on Settings](#dot-on-settings). The instance directory shows below the row. The
 sidebar shows the server connection only while the server is unavailable.
+
+#### Limits of the sidebar
+
+- [Stop from the sidebar](#stop-from-the-sidebar) asks first only for a session that
+  shows as running. An idle session can still work, for example in a command that does
+  not change the screen. It can also wait for an answer. A stop from the sidebar ends
+  such a session without a dialog. See [Session status](#session-status).
 
 ### Home
 
@@ -6289,12 +6302,13 @@ at window widths of 1200, 1600, and 1920 pixels.
 - Server fixtures verify the base from a parent worktree after a branch switch and on a
   detached commit, and the rejection of a parent workspace before the first terminal of
   the parent.
-- Server fixtures verify that a family stop ends only the confirmed members. A live
-  sub-session that the user did not confirm continues, and so does another family. A
+- Server fixtures verify that a family stop ends only the listed members. A live
+  sub-session that the request does not list continues, and so does another family. A
   member of another family, a sub-session in place of the top-level session, and a
   missing session stop nothing. Members without a live terminal are skipped.
 - Web fixtures verify the sessions that Stop session and Stop family list, when each
-  item shows, a member that creates its worktree, and the dialog text.
+  item shows, when a stop asks first, a member that creates its worktree, and the
+  dialog text.
 - A browser check of a demo instance stopped a family with three live members and one
   draft. It used the Demo agent and the Busy agent. The dialog listed the live members
   with their status, and not the draft. The members ended with the run status
@@ -6334,6 +6348,20 @@ at window widths of 1200, 1600, and 1920 pixels.
   **Pin**, and **Edit** of a project ran the item. Each stop dialog then stopped its
   sessions after a tap on its submit button. A tap outside an open menu still closed
   it.
+- The six checks above ran when each stop from the sidebar asked first, also for idle
+  sessions.
+- A seventh check used headless Chrome 158 on a demo instance. It sent pointer and key
+  events through the DevTools protocol.
+  - **Stop session** on an idle session stopped it at once, without a dialog. This
+    applied to a choice with the pointer and with the keyboard. After the keyboard
+    choice, the focus returned to the ⋯ button of the row.
+  - **Stop session** on the running Busy agent session opened **Stop this session?**
+    with the summary **“Build tide chart” is running.** **✕** kept the session
+    running. **Stop session** in the dialog stopped it.
+  - **Stop family** on an idle parent with a new running sub-session opened **Stop
+    this family?**. Only the line of the sub-session ended with **Running**. After both
+    members were idle, **Stop family** stopped them at once.
+  - Each stopped session showed **Ended · stopped**.
 - A web fixture verifies that a focus move to the sidebar keeps a row menu open, and
   that a focus move to a control outside it closes the menu.
 

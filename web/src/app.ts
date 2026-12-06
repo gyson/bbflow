@@ -10,7 +10,7 @@ import { WorkspacePane } from './workspace-pane.js';
 import { fillToolMenu, toolGroups } from './tool-menu.js';
 import { UsageDialog, usageTools } from './usage.js';
 import { continueAction, continueDialogError, continueDialogProblem, defaultContinueTool } from './continue.js';
-import { endReasonText, exitReason, forkShows, hasTerminal, listStatus, listStatusLabel, listStatusText, live, statusIcon, statusText, stopMembers, stopShows, stopText, terminalsChanged } from './session-status.js';
+import { endReasonText, exitReason, forkShows, hasTerminal, listStatus, listStatusLabel, listStatusText, live, statusIcon, statusText, stopAsks, stopMembers, stopShows, stopText, terminalsChanged } from './session-status.js';
 import type { EndReason } from './session-status.js';
 import { Watch } from './watch.js';
 import { Terminal } from '@xterm/xterm';
@@ -1932,12 +1932,28 @@ async function familyChildren(session: ArchiveTarget): Promise<SessionInfo[]> {
 // the keyboard.
 let stopping: { session: SessionInfo; family: boolean; members: string[]; keyboard: boolean } | null = null;
 
-// Ask before a stop from the sidebar, because the view may not show the session. Stop
-// session asks about the session of the row. Stop family lists the members with a live
-// terminal and their status, and it names the members that cannot stop yet. When no
-// session to stop has a live terminal now, the list refresh shows that, and no dialog
-// opens.
-async function showStop(session: SessionInfo, family: boolean, keyboard: boolean): Promise<void> {
+// Send a stop from the sidebar. members holds the sessions to stop. A family stop sends
+// them, so a member that starts later continues.
+async function sendStop(session: SessionInfo, family: boolean, members: string[]): Promise<void> {
+  if (!server) return;
+  await call(server, { operation: 'session-stop', session: session.id, ...(family ? { members } : {}) });
+}
+
+// Show the result of a stop from the sidebar. The list shows the ended statuses. A view of
+// the live terminal gets the exit message. A view of an earlier terminal reads the stored
+// status of the stopped run.
+async function showStopped(members: string[]): Promise<void> {
+  await refreshSessions();
+  if (selected?.id && members.includes(selected.id)) await loadTerminals(selected.id);
+}
+
+// Stop from the sidebar. Stop session stops the session of the row. Stop family stops the
+// members with a live terminal. A dialog asks first only while a session to stop is
+// running or a member creates its worktree, because the view may not show them. The
+// dialog marks the running sessions, and it names the members that cannot stop yet.
+// Otherwise the stop runs at once. When no session to stop has a live terminal now, the
+// list refresh shows that, and nothing stops.
+async function requestStop(session: SessionInfo, family: boolean, keyboard: boolean): Promise<void> {
   // The read has no session that another view archived, so that session has nothing to
   // stop.
   const read = await readFamily(session);
@@ -1947,7 +1963,19 @@ async function showStop(session: SessionInfo, family: boolean, keyboard: boolean
     await refreshSessions();
     return;
   }
-  stopping = { session, family, members: stop.map(member => member.id), keyboard };
+  const members = stop.map(member => member.id);
+  if (!stopAsks(stop, starting)) {
+    try {
+      await sendStop(session, family, members);
+    } catch (error) {
+      // The sessions that stopped show in the list. The action shows the error in a toast.
+      await refreshSessions();
+      throw error;
+    }
+    await showStopped(members);
+    return;
+  }
+  stopping = { session, family, members, keyboard };
   const text = stopText(current ?? session, stop, starting, family);
   $('stop-title').textContent = text.title;
   $('stop-summary').textContent = text.summary;
@@ -1968,7 +1996,7 @@ async function showStop(session: SessionInfo, family: boolean, keyboard: boolean
 // keyboard user returns to it here when no dialog opens. The close of the dialog returns
 // it after a cancel.
 async function stopFromList(session: SessionInfo, family: boolean, keyboard: boolean): Promise<void> {
-  await action(() => showStop(session, family, keyboard), failed(family ? 'stop the family of' : 'stop', session));
+  await action(() => requestStop(session, family, keyboard), failed(family ? 'stop the family of' : 'stop', session));
   if (keyboard && !$('stop-dialog').open) refocusSidebar(`menu:${session.id}`);
 }
 
@@ -2078,7 +2106,7 @@ async function initialize() {
       // The ✕ button waits for the reply, as Escape does.
       $('cancel-stop').disabled = true;
       try {
-        await call(server, { operation: 'session-stop', session: session.id, ...(family ? { members } : {}) });
+        await sendStop(session, family, members);
       } catch (error) {
         // The sessions that stopped show in the list. An open dialog shows the error and
         // stays open for a retry. After a close by the browser, a toast shows the error.
@@ -2096,10 +2124,7 @@ async function initialize() {
       }
       stopping = null;
       $('stop-dialog').close();
-      // A view of the live terminal gets the exit message. A view of an earlier terminal
-      // reads the stored status of the stopped run.
-      await refreshSessions();
-      if (selected?.id && members.includes(selected.id)) await loadTerminals(selected.id);
+      await showStopped(members);
     }, failed(family ? 'stop the family of' : 'stop', session)).then(() => {
       if (keyboard && !$('stop-dialog').open) refocusSidebar(`menu:${session.id}`);
     });

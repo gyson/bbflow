@@ -864,11 +864,11 @@ func (s *Server) archiveSession(id history.SessionID, archived bool, members []h
 }
 
 // stopSession ends the live terminal of a session. With members, it stops a family:
-// id is a top-level session, and members are the sessions of its family that the user
-// confirmed. They can include id. Every member must be id or a sub-session of id, or
+// id is a top-level session, and members are the sessions of its family that the client
+// listed. They can include id. Every member must be id or a sub-session of id, or
 // nothing stops. A member without a live terminal is skipped, for example one that ended
-// after the confirmation. Other live sessions of the family continue. stopped is true when
-// the request ended at least one terminal. Side terminals continue.
+// after the client listed it. Other live sessions of the family continue. stopped is true
+// when the request ended at least one terminal. Side terminals continue.
 func (s *Server) stopSession(id history.SessionID, members []history.SessionID) (any, error) {
 	family := members != nil
 	if family {
