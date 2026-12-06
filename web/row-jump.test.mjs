@@ -187,17 +187,38 @@ test('an open that did not occur, a move, and another open stop the jump', async
   state.drawn = true;
   jump.rendered();
   assert.deepEqual(state.scrolled, []);
-  // A newer click stops an older click whose open still runs.
+  assert.deepEqual(state.toasts, []);
+});
+
+test('a newer click waits for the open of an older click, then shows its own row', async () => {
+  const { state, jump, target } = fixture();
   let release;
   state.hold = new Promise(done => { release = done; });
-  const older = jump.show(target('one', 'run-4'));
+  const older = jump.show(target('two', 'run-4'));
   await turns();
-  const newer = jump.show(target('one', 'run-5'));
+  // The page refuses a second open while the first runs. Thus the newer click waits.
+  const newer = jump.show({ ...target('three', 'run-5'), match: 'last', tail: '' });
+  await turns();
+  assert.deepEqual(state.opened, []);
   release();
   await older; await newer;
+  assert.deepEqual(state.opened, ['two/run-4', 'three/run-5']);
+  assert.deepEqual([state.session, state.shown], ['three', 'run-5']);
+  // The older click does not scroll. The newer click scrolls to its own row.
   state.drawn = true;
   jump.rendered();
-  assert.deepEqual(state.scrolled, []);
+  assert.deepEqual(state.scrolled, [2]);
+  // A newer click on a row of the shown terminal also waits, and then scrolls without
+  // an open.
+  state.hold = new Promise(done => { release = done; });
+  const third = jump.show(target('four', 'run-6'));
+  await turns();
+  const fourth = jump.show({ ...target('four', 'run-6'), match: 'first', tail: '' });
+  state.drawn = true;
+  release();
+  await third; await fourth;
+  assert.deepEqual(state.opened, ['two/run-4', 'three/run-5', 'four/run-6']);
+  assert.deepEqual(state.scrolled, [2, 0]);
   assert.deepEqual(state.toasts, []);
 });
 

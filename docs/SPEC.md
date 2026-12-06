@@ -4066,7 +4066,12 @@ The search icon in the toolbar shows the Search view. Command+Shift+F on macOS a
 Ctrl+Shift+F also show the view and move the focus to its search field. Ctrl+F remains
 available to terminal programs. A click on the icon moves the focus to the search field
 only with a mouse or a trackpad. On a touch screen, the on-screen keyboard would cover
-the results. The view does not send input, resize the PTY, or change sessions.
+the results. A search does not send input, resize the PTY, or change the selected
+session.
+
+The open view takes width from the session terminal, as the other views of the pane do.
+The terminal then fits its new width, and the PTY follows the [size owner](#size-owner)
+rules. A close of the view gives the width back in the same way.
 
 The view keeps its text, its scope, **Match case**, and its results in the browser tab
 while the page changes. A hidden view keeps them too, and its running search continues.
@@ -4087,6 +4092,9 @@ A reload resets them. Home, a draft, and Settings can show the view. See
   without a name. A long name shrinks the menu to the width of the view, and **Match
   case** keeps its place. The option uses current project membership. While the scope is
   the project, the option keeps its project when the page changes.
+- The option follows a rename of its project. After the removal of the project of the
+  page, the page has no project, and the option is off. A search of a removed project
+  changes to **All sessions**, which still includes the sessions of that project.
 - **Search this project** in the [project menu](#project-menu) shows the view with the
   scope of that project. The option then shows the name of that project, also when the
   page has another project.
@@ -4220,6 +4228,9 @@ the result has a mark until the next **Show in terminal**.
   Down move the focus between the results.
 - A newer click, another open of the session view, and a step or a jump to a sent
   message stop a jump that did not scroll yet.
+- A newer click waits until the open of an older click ends. Then it opens its own
+  terminal, or it scrolls when the view already shows that terminal. Thus the last click
+  decides the session, the terminal, and the row.
 
 #### Reads and cancellation
 
@@ -7323,21 +7334,23 @@ follows the selected session, and that a hidden view keeps its results and searc
 when it shows. A return to the session of the results keeps them, their scroll
 position, and their mark. Other scope fixtures verify that only a shown view changes
 **This session** to **All sessions** on a page without a session, that the next session
-returns the scope, and that a selected scope or **Show in terminal** keeps it. A fixture
-verifies when the view has the keyboard focus. Fixtures also verify rejection of stale
-search replies and of stale reads of recorded rows, and the status for terminals that
-are not ready. Fixtures for **Show in
-terminal** verify the line and the nearest lines that the view gives, the mark of the
-result, the names of other terminals, and the recorded rows after a jump that did not
-find its row. They also verify the count of the copies of a result below it, in its own
-terminal only and also from a later page. Other fixtures verify the search of the
-terminal rows: another width, an indent, a line that the terminal shows more than once,
-and a missing line. They verify that a line is not found inside a longer line, and that
-a side that the snippet cut has no such rule. Fixtures for copies verify the place of
-each copy, the next form for a copy that has too few places, no place for a copy that
-the scrollback dropped, and the comparison of the text without spaces. Jump fixtures verify a result of the shown terminal, an open of another
-terminal or session, the wait for the first frame, a second scroll after a full frame,
-and each way to stop a jump.
+returns the scope, and that a selected scope or **Show in terminal** keeps it. Fixtures
+verify that the project option follows a rename and a removal of its project, and when
+the view has the keyboard focus. Fixtures also verify rejection of stale search replies
+and of stale reads of recorded rows, and the status for terminals that are not ready.
+
+Fixtures for **Show in terminal** verify the line and the nearest lines that the view
+gives, the mark of the result, the names of other terminals, and the recorded rows after
+a jump that did not find its row. They also verify the count of the copies of a result
+below it, in its own terminal only and also from a later page. Other fixtures verify the
+search of the terminal rows: another width, an indent, a line that the terminal shows
+more than once, and a missing line. They verify that a line is not found inside a longer
+line, and that a side that the snippet cut has no such rule. Fixtures for copies verify
+the place of each copy, the next form for a copy that has too few places, no place for a
+copy that the scrollback dropped, and the comparison of the text without spaces. Jump
+fixtures verify a result of the shown terminal, an open of another terminal or session,
+the wait for the first frame, a second scroll after a full frame, each way to stop a
+jump, and a newer click that waits for the open of an older click.
 
 A real temporary server check searches two synthetic shell terminals while the latest
 terminal remains writable. Its second result is on the live screen. It reads the context
@@ -7373,6 +7386,13 @@ widths of 1600, 1100, and 390 pixels:
   sessions**, and the next session returned to **This session**.
 - At 1100 pixels, Search was open on Home. **Settings**, a draft, and Home after a
   session then each showed their page.
+- In **All sessions**, one script clicked a result of **Add orbit period endpoint** and
+  then at once a result of **Review test failures**. The page then showed **Review test
+  failures**, with its address, its **Shown** badge, the mark on the second result, and
+  the row of that result.
+- A rename of **Orbit API** in its project menu changed the project option at once. A
+  search of that project then gave 14 results. After the removal of the project, the
+  option was off, and the search changed to **All sessions**.
 - The browser reported no errors or warnings.
 
 A compiled server upgraded a copy of one real archive of 1.0 GB from format 24 to 25.

@@ -111,8 +111,10 @@ export interface RowJumpHost {
 // the result when the view shows another one. Then it finds the row by its text and
 // scrolls to it.
 //
-// A newer click stops an older one. Another open of the session view, and a move in the
-// shown terminal, also stop a jump that did not scroll yet. See cancel.
+// A newer click stops an older one. The newer click waits until the open of the older
+// click ends, so that the page does not refuse its own open. Thus the last click decides
+// the session, the terminal, and the row. Another open of the session view, and a move
+// in the shown terminal, also stop a jump that did not scroll yet. See cancel.
 //
 // A view that opens a terminal can fit its size after the first frame, for example
 // when the terminal selector takes a row. The server then sends a full frame, and a full
@@ -122,6 +124,7 @@ const holdTime = 2000;
 
 export class RowJump {
   private clicks = 0;
+  private opening: Promise<unknown> = Promise.resolve(); // The open of the last click.
   // The jump that waits for the first frame of its terminal.
   private waiting: { target: RowTarget; open: number } | null = null;
   // The last jump, the first row of the view after it, and the end of its hold.
@@ -139,11 +142,14 @@ export class RowJump {
     const click = ++this.clicks;
     this.waiting = this.placed = null;
     this.host.reveal();
+    await this.opening;
+    if (click !== this.clicks) return;
     if (this.host.session() === target.session && this.host.shownRun() === target.run && this.host.drawn()) {
       this.seek(target, true);
       return;
     }
-    const open = await this.host.open(target);
+    const opening = this.opening = this.host.open(target);
+    const open = await opening;
     if (open === null || click !== this.clicks || this.host.opens() !== open) return;
     this.waiting = { target, open };
     if (this.host.drawn()) this.rendered();

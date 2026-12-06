@@ -1173,6 +1173,7 @@ async function refreshSessions() {
     if (generation !== refreshGeneration) return;
     const recent = { sessions: recentPages.flatMap(page => page.sessions), more: recentPages.flatMap(page => page.more) };
     projects = nextProjects;
+    historySearch.projectsChanged(projects);
     const merged = mergeSessions(projects, recent, nextWindows, sessionStep, archivedList);
     sessions = merged.sessions;
     moreGroups = new Set(merged.more);

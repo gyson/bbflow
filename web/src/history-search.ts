@@ -1,6 +1,6 @@
 import { element } from './dom.js';
 import { call, errorMessage } from './protocol.js';
-import type { HistoryContext, HistoryCursor, HistoryFilter, HistoryHit, HistoryScope, ServerInfo, TerminalInfo } from './protocol.js';
+import type { HistoryContext, HistoryCursor, HistoryFilter, HistoryHit, HistoryScope, Project, ServerInfo, TerminalInfo } from './protocol.js';
 import { sameText } from './row-jump.js';
 import type { RowTarget } from './row-jump.js';
 import { isLive } from './terminal-picker.js';
@@ -110,6 +110,26 @@ export class HistorySearch {
     }
     this.scopeOptions();
     this.mark();
+  }
+
+  // The projects changed, for example after a rename or a removal. The project option
+  // shows the current name. A page whose project was removed has no project. A search of
+  // a removed project changes to All sessions.
+  projectsChanged(projects: readonly Pick<Project, 'id' | 'name'>[]): void {
+    const current = projects.find(project => project.id === this.page.project);
+    const page: SearchPage = this.page.session ? { session: this.page.session } : {};
+    this.page = current ? { ...page, project: current.id, projectName: current.name } : page;
+    let removed = false;
+    if (this.scope.value === 'project' && this.project) {
+      const id = this.project.id, scoped = projects.find(project => project.id === id);
+      if (scoped) this.project = { id, name: scoped.name || 'This project' };
+      else {
+        this.scope.value = 'all';
+        removed = true;
+      }
+    }
+    this.scopeOptions();
+    if (removed && this.shown) this.restart();
   }
 
   // Search this project, from the menu of a project. The project option then names that

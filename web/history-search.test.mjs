@@ -146,6 +146,30 @@ test('the menu of a project searches that project, also on a page without a sess
   assert.deepEqual(pending.at(-1).request.search, { query: 'needle', scope: 'all', matchCase: false });
 });
 
+test('the project option follows a rename and a removal of its project', () => {
+  const { nodes, pending, search, submit } = setup();
+  const scope = nodes['search-scope'];
+  const project = scope.options['option[value="project"]'];
+  submit('needle');
+  // A rename of the project of the page.
+  search.projectsChanged([{ id: 'project', name: 'Renamed' }, { id: 'other', name: 'Docs' }]);
+  assert.deepEqual([project.disabled, project.textContent], [false, 'Renamed']);
+  // A search of another project follows a rename of that project. A rename does not
+  // search again.
+  search.searchProject('other', 'Docs');
+  search.projectsChanged([{ id: 'project', name: 'Renamed' }, { id: 'other', name: 'Docs 2' }]);
+  assert.equal(project.textContent, 'Docs 2');
+  assert.equal(pending.length, 2);
+  // The removal of the searched project changes the search to All sessions.
+  search.projectsChanged([{ id: 'project', name: 'Renamed' }]);
+  assert.equal(scope.value, 'all');
+  assert.deepEqual(pending.at(-1).request.search, { query: 'needle', scope: 'all', matchCase: false });
+  assert.equal(project.textContent, 'Renamed');
+  // The removal of the project of the page leaves no project to select.
+  search.projectsChanged([]);
+  assert.deepEqual([project.disabled, project.textContent], [true, 'This project']);
+});
+
 test('a browser tab that opens on a page without a session searches all sessions', () => {
   const { nodes, pending, submit } = setup({ page: null });
   assert.equal(nodes['search-scope'].value, 'all');
