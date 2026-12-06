@@ -2310,5 +2310,3 @@ async function initialize() {
 }
 
 window.addEventListener('DOMContentLoaded', initialize);
-
-export const checksFailureProbe: number = "This commit fails the checks on purpose.";
