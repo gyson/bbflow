@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"cmp"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,70 +14,27 @@ import (
 	"bbflow/internal/plugin"
 )
 
-// Agy is the built-in plugin for Antigravity.
-type Agy struct{}
-
 var agyEfforts = []string{"minimal", "low", "medium", "high", "xhigh", "max"}
 
-func (Agy) Origin() plugin.Origin { return plugin.OriginBuiltin }
-
-func (Agy) Manifest() plugin.Manifest {
-	return plugin.Manifest{
-		APIVersion: plugin.CurrentAPIVersion,
-		ID:         AgyID,
-		Name:       "Antigravity",
-		Program:    "agy",
-		Session: &plugin.SessionSpec{
-			Permissions: []plugin.Permission{
-				{Value: "accept-edits", Label: "Accept edits", Args: []string{"--mode", "accept-edits"}},
-				{Value: "auto", Label: "Auto", Args: []string{"--mode", "auto"}},
-				{Value: "plan", Label: "Plan", Args: []string{"--mode", "plan"}},
-				{Value: "skip-permissions", Label: "Skip permissions", Args: []string{"--dangerously-skip-permissions"}},
-			},
-			FirstMessage: &plugin.FirstMessageSpec{Style: plugin.FirstFlagEquals, Flag: "--prompt-interactive"},
-		},
-		Models: &plugin.ModelSpec{
-			Source: plugin.SourceCommand,
-			Flag:   []string{"--model", "{model}"},
-			Effort: &plugin.EffortSpec{
-				Style: plugin.EffortModelSuffix,
-			},
-		},
-		Usage: &plugin.UsageSpec{},
+// TrustWorktreeArgs returns the --settings option of the built-in Antigravity plugin that
+// trusts a managed worktree folder for one session. Other plugins have no such option.
+// Inside single quotes, fish reads \\ and \' as escapes, so JSON escapes replace both
+// sequences for sh, bash, zsh, and fish compatibility.
+func TrustWorktreeArgs(p *plugin.Plugin, workspace string) (string, bool) {
+	if p == nil || p.Origin() != plugin.OriginBuiltin || p.Manifest().ID != AgyID {
+		return "", false
 	}
-}
-
-// TrustWorktreeArgs returns the Antigravity --settings option that trusts a managed
-// worktree folder for one session. Inside single quotes, fish reads \\ and \' as escapes,
-// so JSON escapes replace both sequences for sh, bash, zsh, and fish compatibility.
-func (Agy) TrustWorktreeArgs(workspace string) string {
 	// Marshal cannot fail for a list of strings.
 	settings, _ := json.Marshal(struct {
 		TrustedWorkspaces []string `json:"trustedWorkspaces"`
 	}{[]string{workspace}})
 	option := strings.NewReplacer(`\\`, `\u005c`, `'`, `\u0027`).Replace(string(settings))
-	return "--settings '" + option + "'"
+	return "--settings '" + option + "'", true
 }
 
-// ListModels runs `agy models` and parses the TSV model catalog.
-func (Agy) ListModels(ctx context.Context, run plugin.Runner, program string) (plugin.Catalog, error) {
-	exe := plugin.ResolveProgram(Agy{}.Manifest(), program)
-	command := exe + " models"
-	output, err := run.Exec(ctx, command, nil, plugin.ModelListTimeout, plugin.ModelListLimit)
-	if err != nil {
-		return plugin.Catalog{}, fmt.Errorf("Antigravity did not list its models: %w", err)
-	}
-	catalog, err := ParseAgyModels([]byte(output))
-	if err != nil {
-		return plugin.Catalog{}, fmt.Errorf("cannot read the output of %s: %w", command, err)
-	}
-	catalog.Source = command
-	return catalog, nil
-}
-
-// ParseAgyModels reads the lines of `agy models`.
-func ParseAgyModels(output []byte) (plugin.Catalog, error) {
-	catalog := plugin.Catalog{Type: AgyID, Models: []plugin.Model{}, Efforts: []string{}}
+// parseAgyModels reads the lines of `agy models`.
+func parseAgyModels(output []byte) (plugin.Catalog, error) {
+	catalog := plugin.Catalog{Models: []plugin.Model{}}
 	index := map[string]int{}
 	scanner := bufio.NewScanner(strings.NewReader(string(output)))
 	for scanner.Scan() {
@@ -124,21 +80,6 @@ func agyEffortName(effort string) string {
 	return strings.ToUpper(effort[:1]) + effort[1:]
 }
 
-// CheckUsage runs `agy -p /usage --output-format json` and parses the model groups.
-func (Agy) CheckUsage(ctx context.Context, run plugin.Runner, program string) (plugin.UsageReport, error) {
-	exe := plugin.ResolveProgram(Agy{}.Manifest(), program)
-	command := exe + " -p /usage --output-format json"
-	output, err := run.Exec(ctx, command, nil, plugin.UsageTimeout, plugin.UsageLimit)
-	if err != nil {
-		return plugin.UsageReport{}, fmt.Errorf("%s: %w", command, err)
-	}
-	report, err := ParseAgyUsage([]byte(output))
-	if err != nil {
-		return plugin.UsageReport{}, fmt.Errorf("%s: %w", command, err)
-	}
-	return report, nil
-}
-
 type agyBucket struct {
 	Name      string   `json:"name"`
 	Window    string   `json:"window"`
@@ -164,8 +105,8 @@ var agyWindows = map[string]struct {
 	order int
 }{"5h": {"5-hour", 0}, "weekly": {"Weekly", 1}}
 
-// ParseAgyUsage reads the usage of each model group of Antigravity.
-func ParseAgyUsage(output []byte) (plugin.UsageReport, error) {
+// parseAgyUsage reads the usage of each model group of Antigravity.
+func parseAgyUsage(output []byte) (plugin.UsageReport, error) {
 	var out agyOutput
 	if err := json.Unmarshal(bytes.TrimSpace(output), &out); err != nil {
 		return plugin.UsageReport{}, fmt.Errorf("cannot read the usage of Antigravity: %w", err)

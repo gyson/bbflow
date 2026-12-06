@@ -61,6 +61,44 @@ func TestPluginValidateOffline(t *testing.T) {
 	}
 }
 
+// The command of a manifest pipes the output of its CLI to bbflow plugin parse, as the
+// built-in manifests do. This test binary acts as BBFLOW_EXE.
+func TestPluginParseInTheCommandOfAManifest(t *testing.T) {
+	t.Setenv("SHELL", "/bin/sh")
+	dir := t.TempDir()
+	cli := filepath.Join(dir, "agy")
+	if err := os.WriteFile(cli, []byte("#!/bin/sh\nprintf 'gemini-4-neon-high\\tGemini 4 Neon (High)\\n'\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	manifest := filepath.Join(dir, "agy.json")
+	content := `{
+		"apiVersion": 1,
+		"id": "test/agy",
+		"name": "Agy",
+		"program": "` + cli + `",
+		"session": {},
+		"models": {
+			"source": "command",
+			"command": "\"$BBFLOW_PROGRAM\" models | \"$BBFLOW_EXE\" plugin parse agy-models",
+			"flag": ["--model", "{model}"],
+			"effort": {"style": "model-suffix"}
+		}
+	}`
+	if err := os.WriteFile(manifest, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"plugin", "validate", "--test-commands", manifest}); err != nil {
+		t.Fatalf("validate --test-commands: %v", err)
+	}
+	// A parse without a format fails before it reads its input.
+	if err := run([]string{"plugin", "parse"}); err == nil || !strings.Contains(err.Error(), "use parse FORMAT or codex-usage") {
+		t.Fatalf("parse without a format: %v", err)
+	}
+	if err := run([]string{"plugin", "parse", "gemini-models"}); err == nil || !strings.Contains(err.Error(), "unknown format") {
+		t.Fatalf("parse with an unknown format: %v", err)
+	}
+}
+
 func TestPluginLifecycleAgainstLiveServer(t *testing.T) {
 	directory := t.TempDir()
 	startTestServer(t, directory)

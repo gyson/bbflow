@@ -12,73 +12,10 @@ import (
 	"bbflow/internal/plugin"
 )
 
-// Codex is the built-in plugin for the Codex CLI.
-type Codex struct{}
-
-var codexEfforts = []string{"low", "medium", "high", "xhigh", "max"}
-
-func (Codex) Origin() plugin.Origin { return plugin.OriginBuiltin }
-
-func (Codex) Manifest() plugin.Manifest {
-	return plugin.Manifest{
-		APIVersion: plugin.CurrentAPIVersion,
-		ID:         CodexID,
-		Name:       "Codex",
-		Program:    "codex",
-		Session: &plugin.SessionSpec{
-			PresetArgs: []string{"--no-alt-screen"},
-			Permissions: []plugin.Permission{
-				{Value: "ask", Label: "Ask for approval", Args: []string{"--sandbox", "workspace-write", "--ask-for-approval", "on-request", "-c", "approvals_reviewer=user"}},
-				{Value: "approve-for-me", Label: "Approve for me", Args: []string{"--approve-for-me"}},
-				{Value: "read-only", Label: "Read Only", Args: []string{"--sandbox", "read-only", "--ask-for-approval", "on-request", "-c", "approvals_reviewer=user"}},
-				{Value: "full-access", Label: "Full Access", Args: []string{"--sandbox", "danger-full-access", "--ask-for-approval", "never"}},
-			},
-			FirstMessage: &plugin.FirstMessageSpec{Style: plugin.FirstPositionalAfterDash},
-		},
-		Title: &plugin.TitleSpec{
-			Name: "Codex",
-			ArgsPrefix: []string{
-				"exec", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "--ignore-rules",
-				"--sandbox", "read-only", "--disable", "shell_tool", "--disable", "unified_exec", "--disable", "view_image", "--disable", "code_mode_host",
-				"--disable", "apps", "--disable", "plugins", "--disable", "hooks", "--disable", "multi_agent", "--disable", "browser_use", "--disable", "computer_use",
-				"--disable", "image_generation", "--disable", "mentions_v2", "-c", "web_search=disabled",
-			},
-			ArgsSuffix:    []string{"-"},
-			DefaultModel:  "gpt-6-luna",
-			DefaultEffort: "low",
-		},
-		Models: &plugin.ModelSpec{
-			Source: plugin.SourceCommand,
-			Flag:   []string{"--model", "{model}"},
-			Effort: &plugin.EffortSpec{
-				Style:          plugin.EffortSeparate,
-				Flag:           []string{"-c", "model_reasoning_effort={effort}"},
-				DefaultChoices: slices.Clone(codexEfforts),
-			},
-		},
-		Usage: &plugin.UsageSpec{},
-	}
-}
-
-// ListModels runs `codex debug models` and parses the JSON model catalog.
-func (Codex) ListModels(ctx context.Context, run plugin.Runner, program string) (plugin.Catalog, error) {
-	exe := plugin.ResolveProgram(Codex{}.Manifest(), program)
-	command := exe + " debug models"
-	output, err := run.Exec(ctx, command, nil, plugin.ModelListTimeout, plugin.ModelListLimit)
-	if err != nil {
-		return plugin.Catalog{}, fmt.Errorf("Codex did not list its models: %w", err)
-	}
-	catalog, err := ParseCodexModels([]byte(output))
-	if err != nil {
-		return plugin.Catalog{}, fmt.Errorf("cannot read the output of %s: %w", command, err)
-	}
-	catalog.Source = command
-	return catalog, nil
-}
-
-// ParseCodexModels reads the JSON catalog of `codex debug models`.
-func ParseCodexModels(output []byte) (plugin.Catalog, error) {
-	catalog := plugin.Catalog{Type: CodexID, Models: []plugin.Model{}, Efforts: slices.Clone(codexEfforts)}
+// parseCodexModels reads the JSON catalog of `codex debug models`. The efforts of the
+// list are the default choices of the manifest.
+func parseCodexModels(output []byte) (plugin.Catalog, error) {
+	catalog := plugin.Catalog{Models: []plugin.Model{}}
 	var data struct {
 		Models []struct {
 			Slug       string `json:"slug"`
@@ -119,24 +56,23 @@ const codexUsageRequests = `{"method":"initialize","id":0,"params":{"clientInfo"
 {"method":"account/rateLimits/read","id":1}
 `
 
-// CodexDone accepts the reply of the rate limit request of codexUsageRequests.
-func CodexDone(line []byte) bool {
+// codexDone accepts the reply of the rate limit request of codexUsageRequests.
+func codexDone(line []byte) bool {
 	var reply struct {
 		ID json.RawMessage `json:"id"`
 	}
 	return json.Unmarshal(line, &reply) == nil && string(reply.ID) == "1"
 }
 
-// CheckUsage opens a JSON-RPC session with `codex app-server` and reads account rate
-// limits.
-func (Codex) CheckUsage(ctx context.Context, run plugin.Runner, program string) (plugin.UsageReport, error) {
-	exe := plugin.ResolveProgram(Codex{}.Manifest(), program)
-	command := exe + " app-server"
-	output, err := run.ExecUntil(ctx, command, codexUsageRequests, CodexDone, plugin.UsageTimeout, plugin.UsageLimit)
+// codexUsage opens a JSON-RPC session with `codex app-server` and reads the rate limits
+// of the account. program is the Codex CLI.
+func codexUsage(ctx context.Context, run plugin.Runner, program string) (plugin.UsageReport, error) {
+	command := plugin.FormatArg(program) + " app-server"
+	output, err := run.ExecUntil(ctx, command, codexUsageRequests, codexDone, plugin.UsageTimeout, plugin.UsageLimit)
 	if err != nil {
 		return plugin.UsageReport{}, fmt.Errorf("%s: %w", command, err)
 	}
-	report, err := ParseCodexUsage([]byte(output))
+	report, err := parseCodexUsage([]byte(output))
 	if err != nil {
 		return plugin.UsageReport{}, fmt.Errorf("%s: %w", command, err)
 	}
@@ -162,10 +98,10 @@ type codexReply struct {
 	} `json:"error"`
 }
 
-// ParseCodexUsage reads the JSON-RPC reply line of account/rateLimits/read.
-func ParseCodexUsage(output []byte) (plugin.UsageReport, error) {
+// parseCodexUsage reads the JSON-RPC reply line of account/rateLimits/read.
+func parseCodexUsage(output []byte) (plugin.UsageReport, error) {
 	for line := range bytes.Lines(output) {
-		if !CodexDone(bytes.TrimSpace(line)) {
+		if !codexDone(bytes.TrimSpace(line)) {
 			continue
 		}
 		var reply codexReply

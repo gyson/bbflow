@@ -29,7 +29,7 @@ local builds, and [SPEC.md](SPEC.md) for implementation details and current limi
 | [`bbflow query SQL`](#query-sqlite) | Read sessions, events, and run details with SQL. | Reads the archive. SQL selects the scope. Returns JSON. |
 | [`bbflow storage [--redact]`](#storage-report) | See which projects, sessions, and event kinds use the most space. | Reads the archive. Prints a Markdown report. |
 | [`bbflow tool list\|add\|remove\|enable\|disable`](#manage-tools) | Show, add, update, remove, or turn on and off tools from a script. | Changes saved settings. Starts no session. |
-| [`bbflow plugin list\|add\|remove\|validate`](#manage-plugins) | List, install, update, remove, or validate CLI plugins. | `add` and `remove` change saved settings without restarting the server. `validate` checks a file offline. |
+| [`bbflow plugin list\|add\|remove\|validate\|parse\|codex-usage`](#manage-plugins) | List, install, update, remove, or validate CLI plugins. Read the output of a CLI for the command of a manifest. | `add` and `remove` change saved settings without restarting the server. `validate` checks a file offline. `parse` and `codex-usage` print JSON and change nothing. |
 | [`bbflow settings get\|set`](#manage-settings) | Show or change appearance, session defaults, the update check, the server port, and remote access. | Changes saved settings. Starts no session. |
 | [`bbflow title-tool list\|show\|set\|test`](#title-tool) | Show, select, or test the tool for automatic session titles. | `set` and `test` run the tool once with a sample message. `set` saves the tool only after the test passes. Starts no session. |
 | [`bbflow skill`](#agent-guide) | Teach an agent how to read bbflow sessions and history. | Prints a Markdown guide. Does not contact a server. |
@@ -626,6 +626,8 @@ bbflow [--dir DIR] plugin list
 bbflow [--dir DIR] plugin add [--enable] [--reset-invalid-defaults] FILE
 bbflow [--dir DIR] plugin remove ID
 bbflow plugin validate [--test-commands] FILE
+bbflow plugin parse FORMAT
+bbflow plugin codex-usage
 ```
 
 ```sh
@@ -633,6 +635,7 @@ bbflow plugin validate --test-commands ./code-puppy.json
 bbflow plugin add --enable ./code-puppy.json
 bbflow plugin list
 bbflow plugin remove community/code-puppy
+codex debug models | bbflow plugin parse codex-models
 ```
 
 Use `bbflow plugin` to inspect built-in plugins and to install, update, remove, or check
@@ -668,14 +671,33 @@ install, update, and remove a plugin. See [Add a CLI plugin](GUIDE.md#add-a-cli-
 - `validate FILE` checks one JSON manifest file offline without contacting a server. With
   `--test-commands`, it also runs any declared `models.command` and `usage.command` in an
   empty temporary folder with `BBFLOW_PLUGIN_API=1`, `BBFLOW_PLUGIN_ID`,
-  `BBFLOW_PROGRAM`, and (for usage) `BBFLOW_NOW`, validates the JSON output, and prints
-  the normalized result. Put `--test-commands` before `FILE`.
+  `BBFLOW_PROGRAM`, `BBFLOW_EXE`, and (for usage) `BBFLOW_NOW`, validates the JSON output,
+  and prints the normalized result. Put `--test-commands` before `FILE`.
+- `parse FORMAT` reads the output of a CLI on standard input, at most 4 MiB. It prints
+  the model list or the usage report in the JSON format of `models.command` or
+  `usage.command`. The commands of the built-in manifests use it, and a third-party
+  manifest can use it too:
+
+  | `FORMAT` | Input |
+  | --- | --- |
+  | `codex-models` | The output of `codex debug models`. |
+  | `agy-models` | The output of `agy models`. |
+  | `claude-usage` | The output of `claude -p /usage --no-session-persistence`. It uses `BBFLOW_NOW` for a reset time without a date. |
+  | `agy-usage` | The output of `agy -p /usage --output-format json`. |
+
+  An unknown format, an empty input, and an input that the format cannot read are
+  errors.
+- `codex-usage` runs `codex app-server` and asks it for the rate limits of the account.
+  It runs `BBFLOW_PROGRAM`, or `codex` when that variable is empty. It prints the usage
+  report in the JSON format of `usage.command`.
 
 **Impact:** `add` and `remove` update the plugin catalog and tool list in SQLite, drop
 the cached model lists and usage reports of all plugins, and notify open browser tabs.
 They start no session and do not restart the server. `list` reads server state only.
 `validate` does not contact a server or modify durable data; `--test-commands` runs the
-commands declared in `FILE` locally.
+commands declared in `FILE` locally. `parse` and `codex-usage` do not contact a server
+or modify durable data. `codex-usage` starts Codex, which reads the account from its
+provider.
 
 ## Manage settings
 

@@ -7,20 +7,24 @@ import (
 
 // Registry holds all active built-in and external CLI plugins in deterministic order.
 type Registry struct {
-	byID map[ID]Plugin
-	all  []Plugin
+	byID map[ID]*Plugin
+	all  []*Plugin
 }
 
-// New constructs a Registry from built-in plugins (kept in registration order) and the
+// New constructs a Registry from the built-in manifests (kept in their order) and the
 // saved external manifests (kept in saved order). It validates each external manifest.
-func New(builtins []Plugin, externals []Manifest) (*Registry, error) {
+func New(builtins, externals []Manifest) (*Registry, error) {
 	r := &Registry{
-		byID: make(map[ID]Plugin, len(builtins)+len(externals)),
-		all:  make([]Plugin, 0, len(builtins)+len(externals)),
+		byID: make(map[ID]*Plugin, len(builtins)+len(externals)),
+		all:  make([]*Plugin, 0, len(builtins)+len(externals)),
 	}
-	for _, p := range builtins {
-		r.byID[p.Manifest().ID] = p
+	add := func(m Manifest, origin Origin) {
+		p := &Plugin{manifest: m, origin: origin}
+		r.byID[m.ID] = p
 		r.all = append(r.all, p)
+	}
+	for _, m := range builtins {
+		add(m, OriginBuiltin)
 	}
 	for _, m := range externals {
 		if err := ValidateManifest(m, OriginExternal); err != nil {
@@ -29,20 +33,18 @@ func New(builtins []Plugin, externals []Manifest) (*Registry, error) {
 		if _, dup := r.byID[m.ID]; dup {
 			return nil, fmt.Errorf("duplicate plugin %q", m.ID)
 		}
-		ext := NewExternal(m)
-		r.byID[m.ID] = ext
-		r.all = append(r.all, ext)
+		add(m, OriginExternal)
 	}
 	return r, nil
 }
 
 // Get returns the active plugin with the ID, or nil if absent.
-func (r *Registry) Get(id ID) Plugin {
+func (r *Registry) Get(id ID) *Plugin {
 	return r.byID[id]
 }
 
 // All returns all active plugins: built-ins in registration order, then externals.
-func (r *Registry) All() []Plugin {
+func (r *Registry) All() []*Plugin {
 	return slices.Clone(r.all)
 }
 
@@ -57,8 +59,8 @@ func (r *Registry) Descriptors() []Descriptor {
 
 // TitlePlugins returns all active plugins with automatic title support, built-ins first
 // then externals.
-func (r *Registry) TitlePlugins() []Plugin {
-	var out []Plugin
+func (r *Registry) TitlePlugins() []*Plugin {
+	var out []*Plugin
 	for _, p := range r.all {
 		if p.Manifest().HasTitle() {
 			out = append(out, p)

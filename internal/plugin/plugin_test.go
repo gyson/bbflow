@@ -70,6 +70,7 @@ func TestParseManifestStrict(t *testing.T) {
 		`{"apiVersion":1,"id":"acme/session-only","name":"Session Only","program":"minimal","session":{}}`,
 		`{"apiVersion":1,"id":"acme/title-only","name":"Title Only","program":"/usr/local/bin/titler","title":{"argsPrefix":["--short"]}}`,
 		`{"apiVersion":1,"id":"acme/both","name":"Both","program":"both","session":{"presetArgs":["-i"]},"title":{"name":"Both Short","argsPrefix":["-p"],"argsSuffix":["-"],"defaultModel":"m1"},"models":{"source":"static","flag":["--model","{model}"],"items":[{"id":"m1","name":"M1"}]}}`,
+		`{"apiVersion":1,"id":"acme/suffix","name":"Suffix","program":"x","session":{},"models":{"source":"static","flag":["--model","{model}"],"items":[{"id":"m","name":"M"}],"effort":{"style":"model-suffix"}}}`,
 	}
 	for _, body := range validCases {
 		if _, err := ParseManifest([]byte(body)); err != nil {
@@ -94,7 +95,7 @@ func TestParseManifestStrict(t *testing.T) {
 		"usage title-only": `{"apiVersion":1,"id":"acme/x","name":"X","program":"x","title":{},"usage":{"command":"echo ok"}}`,
 		"bad program":      `{"apiVersion":1,"id":"acme/x","name":"X","program":"x; id","session":{}}`,
 		"rel program":      `{"apiVersion":1,"id":"acme/x","name":"X","program":"./x","session":{}}`,
-		"model-suffix":     `{"apiVersion":1,"id":"acme/x","name":"X","program":"x","session":{},"models":{"source":"static","flag":["--model","{model}"],"items":[{"id":"m","name":"M"}],"effort":{"style":"model-suffix"}}}`,
+		"suffix flag":      `{"apiVersion":1,"id":"acme/x","name":"X","program":"x","session":{},"models":{"source":"static","flag":["--model","{model}"],"items":[{"id":"m","name":"M"}],"effort":{"style":"model-suffix","flag":["--effort","{effort}"]}}}`,
 		"empty usage":      `{"apiVersion":1,"id":"acme/x","name":"X","program":"x","session":{},"usage":{}}`,
 		"bad first":        `{"apiVersion":1,"id":"acme/x","name":"X","program":"x","session":{"firstMessage":{"style":"positional"}}}`,
 		"bad flag":         `{"apiVersion":1,"id":"acme/x","name":"X","program":"x","session":{"firstMessage":{"style":"flag-equals","flag":"prompt"}}}`,
@@ -257,7 +258,11 @@ func TestExternalCommandsAndValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantProgram := "BBFLOW_PROGRAM=" + filepath.Join(home, "bin/runner")
-	if !reflect.DeepEqual(gotEnv, []string{"BBFLOW_PLUGIN_API=1", "BBFLOW_PLUGIN_ID=acme/runner", wantProgram}) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(gotEnv, []string{"BBFLOW_PLUGIN_API=1", "BBFLOW_PLUGIN_ID=acme/runner", wantProgram, "BBFLOW_EXE=" + exe}) {
 		t.Fatalf("unexpected env: %#v", gotEnv)
 	}
 	if len(catalog.Models) != 1 || catalog.Models[0].ID != "m1" || catalog.Type != "acme/runner" {

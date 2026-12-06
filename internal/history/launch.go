@@ -219,7 +219,7 @@ func TitleToolsFor(reg *plugin.Registry) []string {
 
 // TitlePlugin returns the plugin of reg that provides the named automatic title tool, or
 // nil.
-func TitlePlugin(reg *plugin.Registry, id string) plugin.Plugin {
+func TitlePlugin(reg *plugin.Registry, id string) *plugin.Plugin {
 	if p := reg.Get(plugin.ID(id)); p != nil && p.Manifest().HasTitle() {
 		return p
 	}
@@ -282,7 +282,7 @@ func FallbackTool(settings Settings, leaving string) (string, bool) {
 var ErrToolOptions = errors.New("a custom tool or Shell has no model, effort, or permissions; put them in its command")
 
 // SessionPlugin returns the plugin of reg that starts the sessions of a tool type.
-func SessionPlugin(reg *plugin.Registry, toolType string) (plugin.Plugin, error) {
+func SessionPlugin(reg *plugin.Registry, toolType string) (*plugin.Plugin, error) {
 	plug := reg.Get(plugin.ID(toolType))
 	if plug == nil {
 		return nil, fmt.Errorf("plugin %q is not installed", toolType)
@@ -437,7 +437,7 @@ func (s *Store) SaveSettings(settings Settings) (Settings, error) {
 			if err = plugin.ValidPath(tool.Path); err != nil {
 				return settings, err
 			}
-			var plug plugin.Plugin
+			var plug *plugin.Plugin
 			if plug, err = SessionPlugin(reg, original.Type); err != nil {
 				return settings, err
 			}

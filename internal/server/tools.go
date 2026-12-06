@@ -20,13 +20,14 @@ import (
 // runs the startup command of its tool.
 func toolPrograms(settings history.Settings) map[string]string {
 	programs := map[string]string{}
-	plugins := builtin.All()
-	if reg, err := settings.Registry(); err == nil {
-		plugins = reg.All()
-	}
-	for _, p := range plugins {
-		m := p.Manifest()
+	for _, m := range builtin.Manifests() {
 		programs[string(m.ID)] = m.Program
+	}
+	if reg, err := settings.Registry(); err == nil {
+		for _, p := range reg.All() {
+			m := p.Manifest()
+			programs[string(m.ID)] = m.Program
+		}
 	}
 	for _, tool := range settings.Tools {
 		if tool.IsPlugin() && tool.Path != "" {

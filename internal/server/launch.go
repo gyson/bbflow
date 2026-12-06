@@ -229,7 +229,7 @@ func (s *Server) launchPrepared(ctx context.Context, id history.SessionID, revis
 		}
 	}
 	var command string
-	var plug plugin.Plugin
+	var plug *plugin.Plugin
 	var m plugin.Manifest
 	var settings history.Settings
 	if p.ToolType == "" || p.ToolType == plugin.Custom {

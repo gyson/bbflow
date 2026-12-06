@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	// MaxManifestBytes limits the size of a single external plugin manifest file.
+	// MaxManifestBytes limits the size of a single plugin manifest file.
 	MaxManifestBytes = 128 << 10
 	// MaxExternalPlugins limits the number of installed third-party plugins.
 	MaxExternalPlugins = 50
@@ -41,9 +41,22 @@ var (
 	reservedNamespaces = []string{"bbflow", "builtin"}
 )
 
-// ParseManifest strictly decodes a JSON external plugin manifest, rejecting unknown
-// fields, trailing content, and oversized inputs, and validates it for OriginExternal.
+// ParseManifest strictly decodes a JSON external plugin manifest and validates it for
+// OriginExternal.
 func ParseManifest(data []byte) (Manifest, error) {
+	m, err := DecodeManifest(data)
+	if err != nil {
+		return Manifest{}, err
+	}
+	if err := ValidateManifest(m, OriginExternal); err != nil {
+		return Manifest{}, err
+	}
+	return m, nil
+}
+
+// DecodeManifest decodes a JSON plugin manifest. It rejects unknown fields, trailing
+// content, and oversized inputs. It does not validate the manifest.
+func DecodeManifest(data []byte) (Manifest, error) {
 	if len(data) > MaxManifestBytes {
 		return Manifest{}, fmt.Errorf("plugin manifest exceeds %d bytes", MaxManifestBytes)
 	}
@@ -55,9 +68,6 @@ func ParseManifest(data []byte) (Manifest, error) {
 	}
 	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		return Manifest{}, errors.New("plugin manifest must contain one JSON object")
-	}
-	if err := ValidateManifest(m, OriginExternal); err != nil {
-		return Manifest{}, err
 	}
 	return m, nil
 }
@@ -141,7 +151,8 @@ func validateArgToken(token string) error {
 	return nil
 }
 
-// ValidateManifest checks all fields of a plugin Manifest for the given origin.
+// ValidateManifest checks all fields of a plugin Manifest. The origin selects the form of
+// the ID.
 func ValidateManifest(m Manifest, origin Origin) error {
 	if m.APIVersion != CurrentAPIVersion {
 		return fmt.Errorf("unsupported plugin apiVersion %d; supported version is %d", m.APIVersion, CurrentAPIVersion)
@@ -162,7 +173,7 @@ func ValidateManifest(m Manifest, origin Origin) error {
 		return errors.New("plugin must declare session, title, or both")
 	}
 	if m.Models != nil {
-		if err := validateModelSpec(m.Models, origin); err != nil {
+		if err := validateModelSpec(m.Models); err != nil {
 			return err
 		}
 	}
@@ -193,13 +204,11 @@ func ValidateManifest(m Manifest, origin Origin) error {
 		if m.Session == nil {
 			return errors.New("usage requires session support")
 		}
-		if origin == OriginExternal {
-			if strings.TrimSpace(m.Usage.Command) == "" {
-				return errors.New("usage.command is required for an external plugin")
-			}
-			if err := ValidateCommand(m.Usage.Command); err != nil {
-				return fmt.Errorf("usage.command: %w", err)
-			}
+		if strings.TrimSpace(m.Usage.Command) == "" {
+			return errors.New("usage.command is required")
+		}
+		if err := ValidateCommand(m.Usage.Command); err != nil {
+			return fmt.Errorf("usage.command: %w", err)
 		}
 	}
 	return nil
@@ -231,7 +240,7 @@ func validateTitleSpec(m Manifest) error {
 	return nil
 }
 
-func validateModelSpec(spec *ModelSpec, origin Origin) error {
+func validateModelSpec(spec *ModelSpec) error {
 	switch spec.Source {
 	case SourceStatic:
 		if len(spec.Items) == 0 {
@@ -265,13 +274,11 @@ func validateModelSpec(spec *ModelSpec, origin Origin) error {
 		if len(spec.Items) > 0 {
 			return errors.New("models.items is allowed only when models.source is static")
 		}
-		if origin == OriginExternal {
-			if strings.TrimSpace(spec.Command) == "" {
-				return errors.New("models.command is required when models.source is command")
-			}
-			if err := ValidateCommand(spec.Command); err != nil {
-				return fmt.Errorf("models.command: %w", err)
-			}
+		if strings.TrimSpace(spec.Command) == "" {
+			return errors.New("models.command is required when models.source is command")
+		}
+		if err := ValidateCommand(spec.Command); err != nil {
+			return fmt.Errorf("models.command: %w", err)
 		}
 	default:
 		return fmt.Errorf("models.source must be %q or %q", SourceStatic, SourceCommand)
@@ -286,9 +293,6 @@ func validateModelSpec(spec *ModelSpec, origin Origin) error {
 				return err
 			}
 		case EffortModelSuffix:
-			if origin == OriginExternal {
-				return errors.New("external plugins support only separate effort style")
-			}
 			if len(spec.Effort.Flag) > 0 {
 				return errors.New("model-suffix effort cannot define flag")
 			}
@@ -403,7 +407,7 @@ func ValidateFirstMessage(m Manifest, value string) (string, error) {
 	return FirstArgument, nil
 }
 
-// ValidateCatalog checks and normalizes a model catalog returned by an external command.
+// ValidateCatalog checks and normalizes a model catalog that models.command printed.
 func ValidateCatalog(catalog Catalog) (Catalog, error) {
 	if len(catalog.Models) == 0 {
 		return Catalog{}, errors.New("the list has no models")
@@ -456,10 +460,9 @@ func ValidateCatalog(catalog Catalog) (Catalog, error) {
 	return out, nil
 }
 
-// ValidateUsageReport checks and normalizes a usage report returned by an external
-// command. Unlike built-in adapters that adapt to specific provider quirks, external
-// commands must report finite percentages in [0, 100]; out-of-range values are rejected
-// rather than clamped.
+// ValidateUsageReport checks and normalizes a usage report that usage.command printed. A
+// report must have finite percentages in [0, 100]. It rejects other values rather than
+// clamping them.
 func ValidateUsageReport(report UsageReport) (UsageReport, error) {
 	if len(report.Groups) == 0 {
 		return UsageReport{}, errors.New("usage command printed no usage limits")

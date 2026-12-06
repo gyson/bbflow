@@ -109,8 +109,7 @@ func (s *Server) toolUsage(ctx context.Context, kind string, refresh bool) (prot
 		return protocol.ToolUsage{}, fmt.Errorf("%s has no usage check", kind)
 	}
 	m := plug.Manifest()
-	checker, hasUsage := plug.(plugin.UsageChecker)
-	if m.Usage == nil || !hasUsage {
+	if m.Usage == nil {
 		return protocol.ToolUsage{}, fmt.Errorf("%s has no usage check", m.Name)
 	}
 	if tool, ok := pluginTool(settings, kind); !ok || !tool.Enabled {
@@ -133,7 +132,7 @@ func (s *Server) toolUsage(ctx context.Context, kind string, refresh bool) (prot
 	if !entry.tried.IsZero() && (entry.tried.After(asked) || !refresh && time.Since(entry.tried) < usageFresh) {
 		return entry.reply(kind), nil
 	}
-	report, err := checker.CheckUsage(ctx, CLIRunner{}, program)
+	report, err := plug.CheckUsage(ctx, CLIRunner{}, program)
 	if ctx.Err() != nil {
 		return protocol.ToolUsage{}, ctx.Err()
 	}

@@ -2,11 +2,9 @@ package builtin
 
 import (
 	"cmp"
-	"context"
 	"errors"
 	"fmt"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -14,85 +12,14 @@ import (
 	"bbflow/internal/plugin"
 )
 
-// Claude is the built-in plugin for Claude Code.
-type Claude struct{}
-
-var claudeEfforts = []string{"low", "medium", "high", "xhigh", "max"}
-
-func (Claude) Origin() plugin.Origin { return plugin.OriginBuiltin }
-
-func (Claude) Manifest() plugin.Manifest {
-	items := []plugin.Model{
-		{ID: "fable", Name: "fable (latest Fable)"},
-		{ID: "opus", Name: "opus (latest Opus)"},
-		{ID: "sonnet", Name: "sonnet (latest Sonnet)"},
-		{ID: "haiku", Name: "haiku (latest Haiku)"},
-		{ID: "claude-fable-5-2", Name: "claude-fable-5-2"},
-		{ID: "claude-opus-5-5", Name: "claude-opus-5-5"},
-		{ID: "claude-sonnet-5-5", Name: "claude-sonnet-5-5"},
-		{ID: "claude-haiku-5-5", Name: "claude-haiku-5-5"},
-	}
-	for i := range items {
-		items[i].Efforts = slices.Clone(claudeEfforts)
-	}
-	return plugin.Manifest{
-		APIVersion: plugin.CurrentAPIVersion,
-		ID:         ClaudeID,
-		Name:       "Claude Code",
-		Program:    "claude",
-		Session: &plugin.SessionSpec{
-			Permissions: []plugin.Permission{
-				{Value: "manual", Label: "Manual", Args: []string{"--permission-mode", "manual"}},
-				{Value: "accept-edits", Label: "Accept edits", Args: []string{"--permission-mode", "acceptEdits"}},
-				{Value: "plan", Label: "Plan", Args: []string{"--permission-mode", "plan"}},
-				{Value: "auto", Label: "Auto", Args: []string{"--permission-mode", "auto"}},
-				{Value: "dont-ask", Label: "Don't Ask", Args: []string{"--permission-mode", "dontAsk"}},
-				{Value: "bypass-permissions", Label: "Bypass Permissions", Args: []string{"--permission-mode", "bypassPermissions"}},
-			},
-			FirstMessage: &plugin.FirstMessageSpec{Style: plugin.FirstPositionalAfterDash},
-		},
-		Title: &plugin.TitleSpec{
-			Name:         "Claude",
-			ArgsPrefix:   []string{"-p"},
-			ArgsSuffix:   []string{"--restricted", "--tools", "", "--strict-mcp-config"},
-			DefaultModel: "haiku",
-		},
-		Models: &plugin.ModelSpec{
-			Source: plugin.SourceStatic,
-			Flag:   []string{"--model", "{model}"},
-			Items:  items,
-			Effort: &plugin.EffortSpec{
-				Style:          plugin.EffortSeparate,
-				Flag:           []string{"--effort", "{effort}"},
-				DefaultChoices: slices.Clone(claudeEfforts),
-			},
-		},
-		Usage: &plugin.UsageSpec{},
-	}
-}
-
-// CheckUsage runs `claude -p /usage --no-session-persistence` and parses the usage lines.
-func (Claude) CheckUsage(ctx context.Context, run plugin.Runner, program string) (plugin.UsageReport, error) {
-	exe := plugin.ResolveProgram(Claude{}.Manifest(), program)
-	command := exe + " -p /usage --no-session-persistence"
-	output, err := run.Exec(ctx, command, nil, plugin.UsageTimeout, plugin.UsageLimit)
-	if err != nil {
-		return plugin.UsageReport{}, fmt.Errorf("%s: %w", command, err)
-	}
-	report, err := ParseClaudeUsage([]byte(output), time.Now())
-	if err != nil {
-		return plugin.UsageReport{}, fmt.Errorf("%s: %w", command, err)
-	}
-	return report, nil
-}
-
 var (
 	claudeLine  = regexp.MustCompile(`^Current (session|week)(?: \(([^)]*)\))?: ([0-9]+(?:\.[0-9]+)?)% used(?: · resets (.+))?$`)
 	claudeReset = regexp.MustCompile(`^(?:([A-Z][a-z]{2}) ([0-9]{1,2}) at )?([0-9]{1,2})(?::([0-9]{2}))?(am|pm)(?: \(([^)]+)\))?$`)
 )
 
-// ParseClaudeUsage reads the limit lines of `claude -p /usage`.
-func ParseClaudeUsage(output []byte, now time.Time) (plugin.UsageReport, error) {
+// parseClaudeUsage reads the limit lines of `claude -p /usage`. now resolves a reset time
+// without a date.
+func parseClaudeUsage(output []byte, now time.Time) (plugin.UsageReport, error) {
 	var windows []plugin.UsageWindow
 	for line := range strings.Lines(string(output)) {
 		line = strings.TrimSpace(line)

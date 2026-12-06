@@ -96,7 +96,8 @@ you do not want it in the menus of new sessions.
 A CLI plugin adds another agent CLI, with the same support as a built-in tool: sessions,
 automatic titles, models, permissions, the first message, and the usage check. A plugin
 is a JSON manifest. It can support sessions, automatic titles, or both. See
-[CLI plugins](SPEC.md#cli-plugins) for the fields.
+[CLI plugins](SPEC.md#cli-plugins) for the fields and for the manifests of the built-in
+tools, which are examples.
 
 1. In **Tools**, click **＋ Add tool**, then **CLI plugin**.
 2. Paste the manifest, or click **Open a file…** and choose its JSON file.

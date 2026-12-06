@@ -1,10 +1,14 @@
-// Package builtin provides the built-in CLI plugins bundled with bbflow: Codex, Claude
-// Code, Antigravity, and Apple Foundation Models.
+// Package builtin provides the built-in CLI plugins of bbflow: Codex, Claude Code,
+// Antigravity, and Apple Foundation Models. Each one is a manifest file in the format of
+// a third-party plugin. Their commands read the output of each CLI with the support
+// commands of Run.
 package builtin
 
 import (
+	"embed"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 
 	"bbflow/internal/plugin"
@@ -18,20 +22,42 @@ const (
 	AppleID  plugin.ID = "apple"
 )
 
-// All returns the built-in plugins in registration order.
-func All() []plugin.Plugin {
-	return []plugin.Plugin{
-		Codex{},
-		Claude{},
-		Agy{},
-		Apple{},
+//go:embed *.json
+var files embed.FS
+
+// manifests are the built-in manifests in registration order.
+var manifests = load(CodexID, ClaudeID, AgyID, AppleID)
+
+// load reads and validates the manifest file of each ID. It panics for an invalid file.
+func load(ids ...plugin.ID) []plugin.Manifest {
+	out := make([]plugin.Manifest, len(ids))
+	for i, id := range ids {
+		data, err := files.ReadFile(string(id) + ".json")
+		if err == nil {
+			out[i], err = plugin.DecodeManifest(data)
+		}
+		if err == nil {
+			err = plugin.ValidateManifest(out[i], plugin.OriginBuiltin)
+		}
+		if err == nil && out[i].ID != id {
+			err = fmt.Errorf("the file has the ID %q", out[i].ID)
+		}
+		if err != nil {
+			panic(fmt.Sprintf("built-in plugin %s: %v", id, err))
+		}
 	}
+	return out
+}
+
+// Manifests returns the built-in manifests in registration order.
+func Manifests() []plugin.Manifest {
+	return slices.Clone(manifests)
 }
 
 // Registry builds a plugin.Registry containing all built-in plugins and the supplied
 // external manifests.
 func Registry(externals []plugin.Manifest) (*plugin.Registry, error) {
-	return plugin.New(All(), externals)
+	return plugin.New(manifests, externals)
 }
 
 // percent rounds a used part to one decimal and keeps it from 0 to 100.

@@ -1,6 +1,9 @@
 package builtin
 
 import (
+	"bytes"
+	"context"
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
@@ -10,24 +13,40 @@ import (
 	"bbflow/internal/plugin"
 )
 
+const (
+	codexModels = `{"models":[
+{"slug":"gpt-6-luna","display_name":"GPT-6-Luna","visibility":"list","default_reasoning_level":"medium",
+ "supported_reasoning_levels":[{"effort":"low"},{"effort":"medium"},{"effort":"high"}]},
+{"slug":"hidden-model","visibility":"hide","supported_reasoning_levels":[]},
+{"slug":"gpt-6-sol","visibility":"list","default_reasoning_level":"unknown","supported_reasoning_levels":[{"effort":"ultra"},{"effort":"Bad Value"}]}
+]}`
+	agyModels       = "Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-neon-xhigh\tGemini 4 Neon (XHigh)\ngemini-4-neon-low\tGemini 4 Neon (Low)\n"
+	codexUsageReply = `{"id":1,"result":{"rateLimits":{"primary":{"usedPercent":38,"windowDurationMins":300,"resetsAt":1795617124},"secondary":{"usedPercent":45.25,"windowDurationMins":10080,"resetsAt":1796114125},"planType":"plus"}}}`
+	claudeUsage     = "Current session: 31% used · resets Nov 25 at 4:49am (America/Los_Angeles)\n"
+	agyUsage        = `{"status":"SUCCESS","command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"name":"Weekly","window":"weekly","remaining_fraction":0.5},{"name":"5h","window":"5h","remaining_fraction":0.94}]}]}}}`
+)
+
 func TestBuiltinRegistryAndDescriptors(t *testing.T) {
-	// The registry takes the built-in manifests as they are, so they must be valid.
-	for _, p := range All() {
-		if err := plugin.ValidateManifest(p.Manifest(), plugin.OriginBuiltin); err != nil || p.Origin() != plugin.OriginBuiltin {
-			t.Errorf("built-in plugin %q: origin %q, %v", p.Manifest().ID, p.Origin(), err)
-		}
-	}
 	reg, err := Registry(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	all := reg.All()
-	if len(all) != 4 {
-		t.Fatalf("got %d built-ins, want 4", len(all))
+	var ids []plugin.ID
+	for _, p := range reg.All() {
+		ids = append(ids, p.Manifest().ID)
+		if p.Origin() != plugin.OriginBuiltin {
+			t.Errorf("%s: origin %q", p.Manifest().ID, p.Origin())
+		}
 	}
-	ids := []plugin.ID{all[0].Manifest().ID, all[1].Manifest().ID, all[2].Manifest().ID, all[3].Manifest().ID}
-	if !reflect.DeepEqual(ids, []plugin.ID{CodexID, ClaudeID, AgyID, AppleID}) {
+	if !slices.Equal(ids, []plugin.ID{CodexID, ClaudeID, AgyID, AppleID}) {
 		t.Fatalf("unexpected built-in order: %v", ids)
+	}
+	// A built-in manifest is a valid third-party manifest. Only the form of the ID differs.
+	for _, m := range Manifests() {
+		m.ID = "sample/" + m.ID
+		if err := plugin.ValidateManifest(m, plugin.OriginExternal); err != nil {
+			t.Errorf("%s is not valid as a third-party manifest: %v", m.ID, err)
+		}
 	}
 
 	// Verify Apple descriptor: title-only built-in plugin pinned to /usr/bin/fm.
@@ -111,50 +130,106 @@ func TestBuiltinCommandEquivalence(t *testing.T) {
 }
 
 func TestBuiltinParsersEquivalence(t *testing.T) {
-	// Codex models.
-	codexOut := `{"models":[
-{"slug":"gpt-6-luna","display_name":"GPT-6-Luna","visibility":"list","default_reasoning_level":"medium",
- "supported_reasoning_levels":[{"effort":"low"},{"effort":"medium"},{"effort":"high"}]},
-{"slug":"hidden-model","visibility":"hide","supported_reasoning_levels":[]},
-{"slug":"gpt-6-sol","visibility":"list","default_reasoning_level":"unknown","supported_reasoning_levels":[{"effort":"ultra"},{"effort":"Bad Value"}]}
-]}`
-	cat, err := ParseCodexModels([]byte(codexOut))
+	cat, err := parseCodexModels([]byte(codexModels))
 	if err != nil || len(cat.Models) != 2 || cat.Models[0].Default != "medium" || cat.Models[1].ID != "gpt-6-sol" {
-		t.Fatalf("ParseCodexModels: %+v %v", cat, err)
+		t.Fatalf("parseCodexModels: %+v %v", cat, err)
 	}
-
-	// Agy models.
-	agyOut := "Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-neon-xhigh\tGemini 4 Neon (XHigh)\ngemini-4-neon-low\tGemini 4 Neon (Low)\n"
-	agyCat, err := ParseAgyModels([]byte(agyOut))
+	agyCat, err := parseAgyModels([]byte(agyModels))
 	if err != nil || len(agyCat.Models) != 1 || !reflect.DeepEqual(agyCat.Models[0].Efforts, []string{"low", "high", "xhigh"}) {
-		t.Fatalf("ParseAgyModels: %+v %v", agyCat, err)
+		t.Fatalf("parseAgyModels: %+v %v", agyCat, err)
 	}
-
-	// Codex usage.
-	codexUsage := `{"id":1,"result":{"rateLimits":{"primary":{"usedPercent":38,"windowDurationMins":300,"resetsAt":1795617124},"secondary":{"usedPercent":45.25,"windowDurationMins":10080,"resetsAt":1796114125},"planType":"plus"}}}`
-	report, err := ParseCodexUsage([]byte(codexUsage))
+	report, err := parseCodexUsage([]byte(codexUsageReply))
 	if err != nil || report.Plan != "plus" || len(report.Groups) != 1 || len(report.Groups[0].Windows) != 2 || report.Groups[0].Windows[1].Used != 45.3 {
-		t.Fatalf("ParseCodexUsage: %+v %v", report, err)
+		t.Fatalf("parseCodexUsage: %+v %v", report, err)
 	}
-
-	// Claude usage.
 	now := time.Date(2026, 11, 25, 10, 36, 0, 0, time.UTC)
-	claudeUsage := "Current session: 31% used · resets Nov 25 at 4:49am (America/Los_Angeles)\n"
-	cReport, err := ParseClaudeUsage([]byte(claudeUsage), now)
+	cReport, err := parseClaudeUsage([]byte(claudeUsage), now)
 	if err != nil || cReport.Groups[0].Windows[0].Used != 31 || cReport.Groups[0].Windows[0].Resets != "2026-11-25T12:49:00Z" {
-		t.Fatalf("ParseClaudeUsage: %+v %v", cReport, err)
+		t.Fatalf("parseClaudeUsage: %+v %v", cReport, err)
 	}
-
-	// Agy usage.
-	agyUsage := `{"status":"SUCCESS","command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"name":"Weekly","window":"weekly","remaining_fraction":0.5},{"name":"5h","window":"5h","remaining_fraction":0.94}]}]}}}`
-	aReport, err := ParseAgyUsage([]byte(agyUsage))
+	aReport, err := parseAgyUsage([]byte(agyUsage))
 	if err != nil || aReport.Groups[0].Windows[0].Label != "5-hour" || aReport.Groups[0].Windows[0].Used != 6 {
-		t.Fatalf("ParseAgyUsage: %+v %v", aReport, err)
+		t.Fatalf("parseAgyUsage: %+v %v", aReport, err)
 	}
+}
 
-	// Agy worktree trust escaping for sh/bash/zsh/fish.
-	option, ok := strings.CutPrefix((Agy{}).TrustWorktreeArgs(`/tmp/a'b\c`), "--settings '")
-	if !ok || !strings.HasSuffix(option, "'") || strings.Contains(option[:len(option)-1], `'`) || strings.Contains(option, `\\`) {
-		t.Fatalf("TrustWorktreeArgs: %q", option)
+func TestTrustWorktreeArgsIsOnlyForAntigravity(t *testing.T) {
+	reg, err := Registry(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The escapes keep the option the same in sh, bash, zsh, and fish.
+	args, ok := TrustWorktreeArgs(reg.Get(AgyID), `/tmp/a'b\c`)
+	option, prefixed := strings.CutPrefix(args, "--settings '")
+	if !ok || !prefixed || !strings.HasSuffix(option, "'") || strings.Contains(option[:len(option)-1], `'`) || strings.Contains(option, `\\`) {
+		t.Fatalf("TrustWorktreeArgs: %q", args)
+	}
+	for _, p := range []*plugin.Plugin{nil, reg.Get(CodexID), plugin.NewExternal(reg.Get(AgyID).Manifest())} {
+		if args, ok := TrustWorktreeArgs(p, "/tmp/w"); ok || args != "" {
+			t.Fatalf("a plugin other than the built-in Antigravity got %q", args)
+		}
+	}
+}
+
+// usageRunner answers ExecUntil like codex app-server. It records the command and the
+// input.
+type usageRunner struct {
+	command, input, output string
+	err                    error
+}
+
+func (r *usageRunner) Exec(context.Context, string, []string, time.Duration, int) (string, error) {
+	return "", errors.New("unexpected Exec")
+}
+
+func (r *usageRunner) ExecUntil(_ context.Context, command, input string, _ func([]byte) bool, _ time.Duration, _ int) (string, error) {
+	r.command, r.input = command, input
+	return r.output, r.err
+}
+
+func TestRunPrintsTheFormatsOfManifestCommands(t *testing.T) {
+	t.Setenv("BBFLOW_NOW", "2026-11-25T10:36:00Z")
+	t.Setenv("BBFLOW_PROGRAM", "/opt/codex")
+	run := func(runner *usageRunner, input string, args ...string) (string, error) {
+		var out bytes.Buffer
+		err := Run(context.Background(), args, strings.NewReader(input), &out, runner)
+		return out.String(), err
+	}
+	for _, tc := range []struct{ format, input, want string }{
+		{"codex-models", codexModels, `{"models":[{"id":"gpt-6-luna","name":"gpt-6-luna","efforts":["low","medium","high"],"default":"medium"},{"id":"gpt-6-sol","name":"gpt-6-sol","efforts":["ultra"]}]}`},
+		{"agy-models", agyModels, `{"models":[{"id":"gemini-4-neon","name":"Gemini 4 Neon","efforts":["low","high","xhigh"]}]}`},
+		{"claude-usage", claudeUsage, `{"groups":[{"windows":[{"label":"5-hour","used":31,"resets":"2026-11-25T12:49:00Z"}]}]}`},
+		{"agy-usage", agyUsage, `{"groups":[{"name":"Gemini Models","windows":[{"label":"5-hour","used":6},{"label":"Weekly","used":50}]}]}`},
+	} {
+		if got, err := run(nil, tc.input, "parse", tc.format); err != nil || got != tc.want+"\n" {
+			t.Errorf("parse %s = %q %v, want %s", tc.format, got, err, tc.want)
+		}
+	}
+	// codex-usage runs the program of BBFLOW_PROGRAM and keeps its input open.
+	runner := &usageRunner{output: codexUsageReply}
+	got, err := run(runner, "", "codex-usage")
+	if err != nil || runner.command != "/opt/codex app-server" || runner.input != codexUsageRequests ||
+		got != `{"plan":"plus","groups":[{"windows":[{"label":"5-hour","used":38,"resets":"2026-11-25T14:32:04Z"},{"label":"Weekly","used":45.3,"resets":"2026-12-01T08:35:25Z"}]}]}`+"\n" {
+		t.Fatalf("codex-usage = %q %v, ran %q", got, err, runner.command)
+	}
+	t.Setenv("BBFLOW_PROGRAM", "")
+	if _, err := run(&usageRunner{err: errors.New("exit status 127")}, "", "codex-usage"); err == nil || !strings.Contains(err.Error(), "codex app-server: exit status 127") {
+		t.Fatalf("a failed codex-usage: %v", err)
+	}
+	// A command reports its error, and it prints nothing.
+	for _, tc := range []struct {
+		input, want string
+		args        []string
+	}{
+		{"", "the CLI printed nothing", []string{"parse", "codex-models"}},
+		{" \n", "the CLI printed nothing", []string{"parse", "claude-usage"}},
+		{"{}", `unknown format "gemini-models"`, []string{"parse", "gemini-models"}},
+		{"Not logged in", "Claude Code printed no usage limits: Not logged in", []string{"parse", "claude-usage"}},
+		{"", "use parse FORMAT or codex-usage", []string{"parse"}},
+		{"", "use parse FORMAT or codex-usage", []string{"codex-usage", "extra"}},
+	} {
+		if got, err := run(nil, tc.input, tc.args...); err == nil || !strings.Contains(err.Error(), tc.want) || got != "" {
+			t.Errorf("%v with %q: %q %v, want the error %q", tc.args, tc.input, got, err, tc.want)
+		}
 	}
 }

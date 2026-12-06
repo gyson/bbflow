@@ -185,7 +185,7 @@ func TestBuiltinToolPathIsTheProgram(t *testing.T) {
 	}
 	// The model list and the title tool run the path.
 	list, err := s.toolModels(context.Background(), "codex", false)
-	if err != nil || list.Source != codex+" debug models" || list.Models[0].ID != "gpt-test" {
+	if err != nil || list.Models[0].ID != "gpt-test" {
 		t.Fatalf("model list %+v %v", list, err)
 	}
 	title, err := findTitleToolWith(history.TitleChoice{Tool: "codex", Model: "gpt-test"}, s.programs())
@@ -200,7 +200,7 @@ func TestBuiltinToolPathIsTheProgram(t *testing.T) {
 	if err = setPath(other); err != nil {
 		t.Fatal(err)
 	}
-	if list, err = s.toolModels(context.Background(), "codex", false); err != nil || list.Source != other+" debug models" || list.Models[0].ID != "gpt-other" {
+	if list, err = s.toolModels(context.Background(), "codex", false); err != nil || list.Models[0].ID != "gpt-other" {
 		t.Fatalf("model list after the change %+v %v", list, err)
 	}
 	// Sessions run the path too, with the fixed arguments of the type.

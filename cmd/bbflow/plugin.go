@@ -12,6 +12,7 @@ import (
 
 	"bbflow/internal/client"
 	"bbflow/internal/plugin"
+	"bbflow/internal/plugin/builtin"
 	"bbflow/internal/protocol"
 	"bbflow/internal/server"
 )
@@ -21,6 +22,8 @@ const pluginUsage = `Usage:
   bbflow [--dir DIR] plugin add [--enable] [--reset-invalid-defaults] FILE
   bbflow [--dir DIR] plugin remove ID
   bbflow plugin validate [--test-commands] FILE
+  bbflow plugin parse FORMAT
+  bbflow plugin codex-usage
 
 list prints each active built-in and external plugin: ID, name, origin, capabilities (session, title, or session,title), program, and on, off, or — (for title-only plugins), divided by tabs.
 add installs or updates a third-party CLI plugin from a JSON manifest file without restarting the server.
@@ -28,7 +31,10 @@ A newly added session-capable plugin starts off unless --enable is set.
 Put --enable and --reset-invalid-defaults before FILE.
 remove uninstalls an external plugin by its ID (namespace/name). Built-in plugins cannot be removed.
 validate checks a JSON manifest file offline without a running server.
---test-commands also runs models.command and usage.command and prints their normalized JSON output.`
+--test-commands also runs models.command and usage.command and prints their normalized JSON output.
+parse reads the output of a CLI on standard input and prints it in the JSON format of models.command or usage.command. FORMAT is codex-models, agy-models, claude-usage, or agy-usage.
+codex-usage asks codex app-server for the rate limits of the account and prints them in the JSON format of usage.command.
+The commands of the built-in manifests use parse and codex-usage.`
 
 func pluginCommand(target client.Target, args []string) error {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
@@ -196,7 +202,7 @@ func pluginCommand(target client.Target, args []string) error {
 			}
 			fmt.Printf("models:\n%s\n", encoded)
 		}
-		if manifest.Usage != nil && manifest.Usage.Command != "" {
+		if manifest.Usage != nil {
 			ran = true
 			report, err := ext.CheckUsage(ctx, runner, manifest.Program)
 			if err != nil {
@@ -212,6 +218,9 @@ func pluginCommand(target client.Target, args []string) error {
 			fmt.Println("This manifest has no dynamic models.command or usage.command to test.")
 		}
 		return nil
+
+	case "parse", "codex-usage":
+		return builtin.Run(context.Background(), args, os.Stdin, os.Stdout, server.CLIRunner{})
 
 	default:
 		return fmt.Errorf("unknown plugin command %q\n%s", args[0], pluginUsage)

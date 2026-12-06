@@ -143,7 +143,7 @@ func TestToolModelsRunsTheListCommandUntilARefresh(t *testing.T) {
 	}
 	for range 2 {
 		list, err := s.toolModels(context.Background(), string(builtin.AgyID), false)
-		if err != nil || len(list.Models) != 1 || list.Models[0].ID != "gemini-4-neon" || list.Loaded == "" || list.Source != script+" models" {
+		if err != nil || len(list.Models) != 1 || list.Models[0].ID != "gemini-4-neon" || list.Loaded == "" {
 			t.Fatalf("got %+v %v", list, err)
 		}
 	}

@@ -134,6 +134,12 @@ func TestMain(m *testing.M) {
 		main()
 		return
 	}
+	// The commands of a manifest run "$BBFLOW_EXE" plugin ..., and a test that runs them
+	// in this process has this test binary as BBFLOW_EXE.
+	if len(os.Args) > 1 && os.Args[1] == "plugin" {
+		main()
+		return
+	}
 	os.Setenv("SHELL", "/bin/sh")
 	os.Setenv("ENV", "")
 	os.Setenv("PS1", "BBFLOW_SHELL_PROMPT> ")

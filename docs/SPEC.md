@@ -2241,15 +2241,24 @@ CLI. It does not tell if the user is signed in.
 
 #### CLI plugins
 
-All built-in agent CLIs (`codex`, `claude`, `agy`, and title-only `apple`) and all
-third-party CLI plugins implement the same plugin contract in `internal/plugin`. Built-in
-plugins live in `internal/plugin/builtin`. Third-party plugin manifests are JSON objects
-stored in SQLite inside `settings.plugins` and managed live with
-[`bbflow plugin`](COMMANDS.md#manage-plugins).
+Each built-in agent CLI (`codex`, `claude`, `agy`, and title-only `apple`) and each
+third-party CLI plugin is a JSON manifest in the same format. The bbflow binary includes
+the built-in manifests [codex.json](../internal/plugin/builtin/codex.json),
+[claude.json](../internal/plugin/builtin/claude.json),
+[agy.json](../internal/plugin/builtin/agy.json), and
+[apple.json](../internal/plugin/builtin/apple.json). They are examples of third-party
+manifests. Third-party manifests are stored in SQLite inside `settings.plugins` and
+managed live with [`bbflow plugin`](COMMANDS.md#manage-plugins).
 
 Every plugin can support **interactive sessions**, **automatic titles**, or **both**.
-Built-in and third-party plugins have equal capabilities, except managed-worktree folder
-trust (`WorktreeTruster`), which stays a built-in-only Go interface for Antigravity.
+Built-in and third-party plugins have equal capabilities, except the managed-worktree
+folder trust of Antigravity. bbflow adds that option only for the built-in `agy` plugin.
+
+The model list and usage commands of the built-in manifests send the output of each CLI
+to [`bbflow plugin parse`](COMMANDS.md#manage-plugins). That command prints the output
+in the JSON format of `models.command` or `usage.command`. The usage command of Codex is
+`bbflow plugin codex-usage`. A third-party manifest can use these commands too, or its
+own script with the same output.
 
 A third-party manifest must be one JSON object of at most 128 KiB with no unknown fields,
 and must declare `session`, `title`, or both:
@@ -2262,11 +2271,11 @@ and must declare `session`, `title`, or both:
 | `program` | Default executable name or path starting with `/` or `~/`. Uses the [CLI path](#tool-program) character rules. |
 | `session` | Optional `{ presetArgs, permissions, firstMessage }`. Presence enables interactive sessions and creates a protected row in `settings.tools`. `presetArgs` tokens and `permissions[].args` must be valid UTF-8 without control characters, single quotes (`'`), or backslashes (`\`). `permissions[].value` is a lowercase ASCII slug (1–50 bytes). `firstMessage` is `{ style, flag }` with dash-safe style `positional-after-dash` or `flag-equals`. |
 | `title` | Optional `{ name, argsPrefix, argsSuffix, defaultModel, defaultEffort }`. Presence enables automatic session titles (`title-tools`, Settings → **Automatic titles**, and `bbflow title-tool`). The server sends the prompt on standard input and parses a line starting with `bbflow-title:` on standard output. `argsPrefix` and `argsSuffix` follow the same token rules as `presetArgs`. Model and effort flags from `models` go between `argsPrefix` and `argsSuffix`. |
-| `models` | Optional `{ source, flag, items, command, effort }` shared by sessions and automatic titles. `source` is `static` (requires non-empty `items`) or `command` (requires `command`). `flag` is an argument array containing `{model}` once. `effort` supports `style: "separate"` with `flag` containing `{effort}` once and optional `defaultChoices`. |
+| `models` | Optional `{ source, flag, items, command, effort }` shared by sessions and automatic titles. `source` is `static` (requires non-empty `items`) or `command` (requires `command`). `flag` is an argument array containing `{model}` once. `effort` has `style: "separate"` with `flag` containing `{effort}` once, or `style: "model-suffix"` without `flag`, which adds `-<effort>` to the model ID. It has optional `defaultChoices`. |
 | `usage` | Optional `{ command }` shell command that prints a JSON usage report. Requires `session`. |
 
-- Only built-in Antigravity implements `WorktreeTruster` (managed-worktree folder trust).
-  External manifests cannot declare worktree trust options.
+- Only the built-in Antigravity plugin has the managed-worktree folder trust. A manifest
+  cannot declare worktree trust options.
 - `bbflow plugin add` and the manifest editor of Settings install or update an external
   plugin without restarting the server. See
   [CLI plugins in Settings](#cli-plugins-in-settings). A new session-capable plugin
@@ -2298,12 +2307,13 @@ and must declare `session`, `title`, or both:
   that contain whitespace, shell metacharacters, `~`, or a leading `=` are single-quoted,
   and tokens reject `'` and `\` so `sh`, `bash`, `zsh`, and `fish` parse identical
   arguments.
-- External `models.command` and `usage.command` run through the server shell (`$SHELL -c`
-  or `/bin/sh -c`) in an empty temporary folder with `BBFLOW_PLUGIN_API=1`,
-  `BBFLOW_PLUGIN_ID`, `BBFLOW_PROGRAM` (leading `~/` expanded to `$HOME/`), and for usage
-  `BBFLOW_NOW` (UTC RFC 3339). Limits are 30 seconds and 4 MiB for models, and 20 seconds
-  and 1 MiB for usage. External usage commands must return finite `used` values in `0..100`
-  (out-of-range values return an error instead of clamping).
+- The `models.command` and `usage.command` of each plugin run through the server shell
+  (`$SHELL -c` or `/bin/sh -c`) in an empty temporary folder with `BBFLOW_PLUGIN_API=1`,
+  `BBFLOW_PLUGIN_ID`, `BBFLOW_PROGRAM` (leading `~/` expanded to `$HOME/`), `BBFLOW_EXE`
+  (the path of the running bbflow), and for usage `BBFLOW_NOW` (UTC RFC 3339). Limits are
+  30 seconds and 4 MiB for models, and 20 seconds and 1 MiB for usage. Usage commands
+  must return finite `used` values in `0..100` (out-of-range values return an error
+  instead of clamping).
 - Drafts store `resolvedOptions` (the formatted option arguments from the saved
   configuration). At Start, the server checks that the plugin is still installed with
   session support and that its current manifest produces the same `resolvedOptions`. If
@@ -2316,8 +2326,7 @@ and must declare `session`, `title`, or both:
 #### Limits of CLI plugins
 
 - An instance holds at most 50 installed third-party plugins.
-- External plugins have no managed-worktree trust option, and support only
-  `effort.style: "separate"` (`model-suffix` is reserved for built-in Antigravity).
+- External plugins have no managed-worktree trust option.
 - `usage` requires `session`, because usage checks run for enabled tools in Settings →
   **Tools**.
 - Removing an external plugin deletes its tool row and saved defaults from Settings, and
@@ -2342,9 +2351,9 @@ places, depending on the plugin's capabilities:
   any model, effort, and permission options. In a managed worktree, it also adds the
   trust option of Antigravity. See [Tool types and models](#tool-types-and-models).
 
-- The [model list](#model-lists) of plugins with a dynamic list command, for example
-  `/opt/homebrew/bin/codex debug models` or `BBFLOW_PROGRAM` in an external plugin's
-  `models.command`. Static lists such as Claude Code run no command.
+- The [model list](#model-lists) of plugins with a dynamic list command. The command gets
+  the program as `BBFLOW_PROGRAM`, for example `/opt/homebrew/bin/codex` in
+  `"$BBFLOW_PROGRAM" debug models`. Static lists such as Claude Code run no command.
 - The check for the CLI: at the first start, for the **NOT FOUND** mark in **Tools**, and
   for **(not found)** in **Automatic titles**. A plain name must be on the PATH of the
   server. A path must name an executable file.
@@ -2425,8 +2434,8 @@ folder:
 
 | Type | Command | Result |
 | --- | --- | --- |
-| Codex | `codex debug models` | The models with `visibility` `list`, with the efforts of each model and its default effort. |
-| Antigravity | `agy models` | Lines of an ID, a tab, and a name. IDs such as `gemini-4-neon-high` join to the model `gemini-4-neon` with its efforts. |
+| Codex | `codex debug models`, read by `bbflow plugin parse codex-models` | The models with `visibility` `list`, with the efforts of each model and its default effort. |
+| Antigravity | `agy models`, read by `bbflow plugin parse agy-models` | Lines of an ID, a tab, and a name. IDs such as `gemini-4-neon-high` join to the model `gemini-4-neon` with its efforts. |
 | Claude Code | None | A built-in static list of the aliases `fable`, `opus`, `sonnet`, and `haiku`, and full model names. |
 | External plugin | Manifest `models.command` (when `source` is `command`) | JSON catalog `{ models, efforts }`, or static `models.items` when `source` is `static`. |
 
@@ -2835,23 +2844,24 @@ no history.
 
 #### Checks of each CLI
 
-The server runs the [program](#tool-program) of the plugin tool in the shell of the
-server, in an empty temporary folder:
+The server runs the `usage.command` of the manifest in the shell of the server, in an
+empty temporary folder. The command runs the [program](#tool-program) of the plugin tool:
 
 | Type | Command | Output |
 | --- | --- | --- |
-| Codex | `codex app-server`. Standard input gets the JSON-RPC requests `initialize`, `initialized`, and `account/rateLimits/read`. | The JSON reply of `account/rateLimits/read`: the used percent, the length, and the reset time of each window, and the plan. |
-| Claude Code | `claude -p /usage --no-session-persistence` | Text. bbflow reads the lines that start with `Current session` and `Current week`. |
-| Antigravity | `agy -p /usage --output-format json` | JSON: the model groups, and the remaining part and the reset time of each limit. |
-| External plugin | Manifest `usage.command` with `BBFLOW_PLUGIN_API=1`, `BBFLOW_PLUGIN_ID`, `BBFLOW_PROGRAM`, and `BBFLOW_NOW` | JSON `{ plan, groups: [{ name, windows: [{ label, model, used, resets }] }] }`. |
+| Codex | `bbflow plugin codex-usage` runs `codex app-server`. Standard input gets the JSON-RPC requests `initialize`, `initialized`, and `account/rateLimits/read`. | The JSON reply of `account/rateLimits/read`: the used percent, the length, and the reset time of each window, and the plan. |
+| Claude Code | `claude -p /usage --no-session-persistence`, read by `bbflow plugin parse claude-usage` | Text. bbflow reads the lines that start with `Current session` and `Current week`. |
+| Antigravity | `agy -p /usage --output-format json`, read by `bbflow plugin parse agy-usage` | JSON: the model groups, and the remaining part and the reset time of each limit. |
+| External plugin | Manifest `usage.command` with `BBFLOW_PLUGIN_API=1`, `BBFLOW_PLUGIN_ID`, `BBFLOW_PROGRAM`, `BBFLOW_EXE`, and `BBFLOW_NOW` | JSON `{ plan, groups: [{ name, windows: [{ label, model, used, resets }] }] }`. |
 
-- External usage commands must return finite `used` percentages in `0..100` (rounded to
-  one decimal) and optional RFC 3339 reset times. Out-of-range `used` values return an
-  error instead of clamping.
+- A usage command must return finite `used` percentages in `0..100` (rounded to one
+  decimal) and optional RFC 3339 reset times. Out-of-range `used` values return an error
+  instead of clamping.
 
 - Codex exits at the end of its input without the answer of a pending request. Thus
-  standard input stays open until the reply line arrives. Then bbflow closes standard
-  input. If the process still runs 2 seconds later, bbflow stops its process group.
+  `bbflow plugin codex-usage` keeps standard input open until the reply line arrives.
+  Then it closes standard input. If the process still runs 2 seconds later, it stops the
+  process group of Codex.
 - A Codex window of 300 minutes is **5-hour**. A window of 10,080 minutes is
   **Weekly**. Another length gets a name such as **8-hour**.
 - The **Current session** line of Claude Code is **5-hour**. Each **Current week** line
@@ -2888,7 +2898,7 @@ server, in an empty temporary folder:
 
 #### Limits
 
-- The checks were verified with Codex 0.172.0, Claude Code 2.1.332, and agy 1.5.17.
+- The checks were verified with Codex 0.174.0, Claude Code 2.1.337, and agy 1.5.25.
   `codex app-server` is an experimental interface of Codex. The output of `claude -p
   /usage` is text for people. Other versions can change either output. A changed output
   shows as an error.
@@ -6881,9 +6891,17 @@ manifests with neither capability, rejecting `usage` on title-only plugins, unkn
 fields, trailing JSON, reserved namespaces, overlong IDs above 93 bytes, single quotes,
 and backslashes), cross-shell command building and quoting (including tokens with `~` or
 leading `=`), exact command equivalence for Codex, Claude Code, Antigravity, and Apple
-automatic titles, external model and usage runners (`BBFLOW_PLUGIN_API`,
-`BBFLOW_PLUGIN_ID`, `BBFLOW_PROGRAM` with tilde expansion, `BBFLOW_NOW`), and rejection
-of out-of-range `used` percentages instead of clamping.
+automatic titles, model and usage runners (`BBFLOW_PLUGIN_API`, `BBFLOW_PLUGIN_ID`,
+`BBFLOW_PROGRAM` with tilde expansion, `BBFLOW_EXE`, `BBFLOW_NOW`), and rejection of
+out-of-range `used` percentages instead of clamping. They verify that each built-in
+manifest file is valid as a third-party manifest with a namespaced ID, the exact JSON
+output of `bbflow plugin parse` for each format and of `bbflow plugin codex-usage`, and
+the errors of an unknown format, an empty input, and a failed Codex command. The trust
+option of a managed worktree is only for the built-in Antigravity plugin.
+
+The server and CLI fixtures run the built-in manifest commands end to end. The test
+binary acts as `BBFLOW_EXE`, so the commands reach `bbflow plugin parse` and `bbflow
+plugin codex-usage`.
 
 Server plugin fixtures verify `plugin-list`, `plugin-add` (starting off by default for
 session plugins, rejecting `--enable` on title-only plugins, updating without restart,
@@ -7010,7 +7028,7 @@ A later browser check with the demo instance verified the saves in Settings:
   nothing. They verify the rejection of a tool that is off and of a type without a
   check.
 - A server fixture with a script that acts like `codex app-server` verifies that
-  standard input stays open until the answer. The same script gives no answer when its
+  `bbflow plugin codex-usage` keeps standard input open until the answer. The same script gives no answer when its
   input closes at once. Other fixtures verify the time limit, a command that ends without
   an answer, a missing CLI, a command that runs after its answer, a reply line that
   arrives in parts, and a canceled request that starts no command.

@@ -1,0 +1,28 @@
+{
+  "apiVersion": 1,
+  "id": "agy",
+  "name": "Antigravity",
+  "program": "agy",
+  "session": {
+    "permissions": [
+      {"value": "accept-edits", "label": "Accept edits", "args": ["--mode", "accept-edits"]},
+      {"value": "auto", "label": "Auto", "args": ["--mode", "auto"]},
+      {"value": "plan", "label": "Plan", "args": ["--mode", "plan"]},
+      {
+        "value": "skip-permissions",
+        "label": "Skip permissions",
+        "args": ["--dangerously-skip-permissions"]
+      }
+    ],
+    "firstMessage": {"style": "flag-equals", "flag": "--prompt-interactive"}
+  },
+  "models": {
+    "source": "command",
+    "command": "\"$BBFLOW_PROGRAM\" models | \"$BBFLOW_EXE\" plugin parse agy-models",
+    "flag": ["--model", "{model}"],
+    "effort": {"style": "model-suffix"}
+  },
+  "usage": {
+    "command": "\"$BBFLOW_PROGRAM\" -p /usage --output-format json | \"$BBFLOW_EXE\" plugin parse agy-usage"
+  }
+}

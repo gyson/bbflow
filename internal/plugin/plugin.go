@@ -48,7 +48,8 @@ type EffortStyle string
 const (
 	// EffortSeparate passes the effort through EffortSpec.Flag.
 	EffortSeparate EffortStyle = "separate"
-	// EffortModelSuffix appends "-<effort>" to the model ID (Antigravity).
+	// EffortModelSuffix appends "-<effort>" to the model ID, as Antigravity names its
+	// models.
 	EffortModelSuffix EffortStyle = "model-suffix"
 )
 
@@ -104,7 +105,7 @@ type UsageReport struct {
 
 // Manifest declares the metadata, capabilities, launch options, title command, and
 // optional dynamic commands of a CLI plugin. A plugin must declare session, title, or
-// both. Built-in-only managed-worktree trust stays a Go interface (WorktreeTruster).
+// both. Built-in and external plugins use the same format.
 type Manifest struct {
 	APIVersion int          `json:"apiVersion"`
 	ID         ID           `json:"id"`
@@ -178,10 +179,10 @@ type FirstMessageSpec struct {
 	Flag  string            `json:"flag,omitempty"`
 }
 
-// UsageSpec declares that a plugin supports usage limit checks. External plugins specify
-// Command; built-in plugins implement UsageChecker directly in Go.
+// UsageSpec declares the usage limit check of a plugin. Command prints a UsageReport as
+// JSON.
 type UsageSpec struct {
-	Command string `json:"command,omitempty"`
+	Command string `json:"command"`
 }
 
 // ModelDescriptor is the client-facing view of ModelSpec (omitting Command and Items).
@@ -219,7 +220,7 @@ type Descriptor struct {
 }
 
 // Describe returns the client-facing Descriptor of a plugin.
-func Describe(p Plugin) Descriptor {
+func Describe(p *Plugin) Descriptor {
 	m := p.Manifest()
 	d := Descriptor{
 		ID:            m.ID,
@@ -251,28 +252,21 @@ func Describe(p Plugin) Descriptor {
 	return d
 }
 
-// Plugin is the base interface implemented by every built-in and external CLI plugin.
-type Plugin interface {
-	Manifest() Manifest
-	Origin() Origin
+// Plugin is an active CLI plugin: a valid manifest and its origin. Its model list and its
+// usage check run the commands of its manifest.
+type Plugin struct {
+	manifest Manifest
+	origin   Origin
 }
 
-// ModelLister is implemented by plugins with dynamic model discovery.
-type ModelLister interface {
-	ListModels(ctx context.Context, run Runner, program string) (Catalog, error)
+// NewExternal returns the plugin of a manifest that ValidateManifest accepted for
+// OriginExternal.
+func NewExternal(m Manifest) *Plugin {
+	return &Plugin{manifest: m, origin: OriginExternal}
 }
 
-// UsageChecker is implemented by plugins that can query account usage limits.
-type UsageChecker interface {
-	CheckUsage(ctx context.Context, run Runner, program string) (UsageReport, error)
-}
-
-// WorktreeTruster is a built-in-only interface for Antigravity managed-worktree folder
-// trust. External plugins must not implement it. TrustWorktreeArgs returns the formatted
-// options that trust the workspace for one session.
-type WorktreeTruster interface {
-	TrustWorktreeArgs(workspace string) string
-}
+func (p *Plugin) Manifest() Manifest { return p.manifest }
+func (p *Plugin) Origin() Origin     { return p.origin }
 
 // Runner executes non-interactive CLI commands in an empty temporary folder with the
 // server shell environment, timeout, stdout/stderr limits, and process-group cleanup.

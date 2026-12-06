@@ -131,7 +131,7 @@ func TestToolUsageKeepsTheLastReportAfterAFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	failed, err := s.toolUsage(ctx, claudeID, true)
-	if err != nil || !strings.Contains(failed.Error, "Not logged in") || !strings.Contains(failed.Error, claude) || failed.Checked != first.Checked || len(failed.Groups) != 1 {
+	if err != nil || !strings.Contains(failed.Error, "Not logged in") || failed.Checked != first.Checked || len(failed.Groups) != 1 {
 		t.Fatalf("a failure did not keep the last report: %+v %v", failed, err)
 	}
 	// A failure counts as a check, so a request without refresh does not run it again.

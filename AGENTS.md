@@ -184,8 +184,9 @@ it.
 - Keep the lossless recording separate from display updates.
 - Treat browser tabs as equal views. Every view can send input. Do not add a controller
   role.
-- The CLI opens the UI, manages the server, edits settings, and queries history. Do not
-  add a CLI terminal client or session commands.
+- The CLI opens the UI, manages the server, edits settings, queries history, and reads
+  the output of agent CLIs for the commands of plugin manifests. Do not add a CLI
+  terminal client or session commands.
 - Keep a future desktop shell separate from the server.
 - Do not record the [side terminal](docs/SPEC.md#side-terminal) in SQLite. It must not
   change session status, order, or handoff.

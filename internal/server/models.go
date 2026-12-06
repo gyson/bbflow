@@ -39,7 +39,7 @@ func (m *modelLists) lock(kind string) *sync.Mutex {
 
 // toolModels returns the model list of a plugin. A static plugin returns its static
 // catalog immediately with an empty Loaded time. A command-backed plugin runs its
-// ModelLister on the first request, on refresh, after a program change, or after a
+// models.command on the first request, on refresh, after a program change, or after a
 // new plugin revision. A failed command saves no list, so the next request runs it again.
 func (s *Server) toolModels(ctx context.Context, kind string, refresh bool) (protocol.ToolModels, error) {
 	reg, settings, err := s.registry()
@@ -60,10 +60,6 @@ func (s *Server) toolModels(ctx context.Context, kind string, refresh bool) (pro
 	if m.Models.Source == plugin.SourceStatic {
 		return protocol.ToolModels{Catalog: plugin.StaticCatalog(m)}, nil
 	}
-	lister, ok := plug.(plugin.ModelLister)
-	if !ok {
-		return protocol.ToolModels{}, fmt.Errorf("%s has no model list", m.Name)
-	}
 	program := toolPrograms(settings)[kind]
 	gen := s.plugins.Load()
 	lock := s.models.lock(kind)
@@ -76,7 +72,7 @@ func (s *Server) toolModels(ctx context.Context, kind string, refresh bool) (pro
 	if found && !refresh {
 		return cached.list, nil
 	}
-	catalog, err := lister.ListModels(ctx, CLIRunner{}, program)
+	catalog, err := plug.ListModels(ctx, CLIRunner{}, program)
 	if err != nil {
 		return protocol.ToolModels{}, err
 	}

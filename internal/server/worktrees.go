@@ -14,6 +14,7 @@ import (
 
 	"bbflow/internal/history"
 	"bbflow/internal/plugin"
+	"bbflow/internal/plugin/builtin"
 	agent "bbflow/internal/runtime"
 )
 
@@ -90,15 +91,11 @@ func within(parent, path string) bool {
 	return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
 }
 
-// trustWorktree asks a built-in WorktreeTruster plugin (Antigravity) for the option that
-// trusts a managed worktree folder for one session. External plugins never implement
-// WorktreeTruster. The command stays unchanged for other plugins, for a workspace
-// outside the managed worktrees, and when the option would make the command too long.
-func (s *Server) trustWorktree(plug plugin.Plugin, command, workspace string) string {
-	truster, ok := plug.(plugin.WorktreeTruster)
-	if !ok {
-		return command
-	}
+// trustWorktree adds the option of the built-in Antigravity plugin that trusts a managed
+// worktree folder for one session. See builtin.TrustWorktreeArgs. The command stays
+// unchanged for other plugins, for a workspace outside the managed worktrees, and when
+// the option would make the command too long.
+func (s *Server) trustWorktree(plug *plugin.Plugin, command, workspace string) string {
 	dataDir, err := agent.Canonical(s.info.DataDir)
 	if err != nil {
 		return command
@@ -108,7 +105,11 @@ func (s *Server) trustWorktree(plug plugin.Plugin, command, workspace string) st
 	if err != nil || workspace == root || !within(root, workspace) {
 		return command
 	}
-	trusted := strings.TrimRight(command, " ") + " " + truster.TrustWorktreeArgs(workspace)
+	option, ok := builtin.TrustWorktreeArgs(plug, workspace)
+	if !ok {
+		return command
+	}
+	trusted := strings.TrimRight(command, " ") + " " + option
 	if plugin.ValidateCommand(trusted) != nil {
 		return command
 	}

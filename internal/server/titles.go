@@ -37,7 +37,7 @@ const (
 // titleTool returns the title tool of a plugin with Title. Its command uses program as
 // the CLI path of a plugin with sessions, and the model and the effort. Model and Effort
 // of the tool are the defaults of the plugin.
-func titleTool(p plugin.Plugin, program, model, effort string) protocol.TitleTool {
+func titleTool(p *plugin.Plugin, program, model, effort string) protocol.TitleTool {
 	m := p.Manifest()
 	typ := ""
 	if m.Models != nil {
