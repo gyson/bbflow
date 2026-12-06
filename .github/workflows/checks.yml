@@ -8,8 +8,19 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels the run for its earlier commit. Each push to main
+# has a run of its own.
+concurrency:
+  group: checks-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
-  checks:
+  make:
+    name: make ${{ matrix.targets }}
+    strategy:
+      fail-fast: false
+      matrix:
+        targets: [test, race, check web-check skill-check]
     runs-on: macos-15
     # A test that stops must not use the default limit of six hours.
     timeout-minutes: 30
@@ -18,12 +29,29 @@ jobs:
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
+          cache: false
+      # The jobs build different results, so each job has a cache of its own.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/Library/Caches/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-${{ runner.arch }}-${{ matrix.targets }}-${{ hashFiles('go.mod', 'go.sum', 'tools/go.mod', 'tools/go.sum') }}
+          restore-keys: go-${{ runner.os }}-${{ runner.arch }}-${{ matrix.targets }}-
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '22'
       - run: npm --prefix web ci --ignore-scripts
-      - run: make test
-      - run: make check
-      - run: make race
-      - run: make web-check
-      - run: make skill-check
+      - run: make ${{ matrix.targets }}
+
+  # The "Protect main" ruleset requires this job. The job also runs after a failure,
+  # because a skipped job would pass that rule.
+  checks:
+    needs: make
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require each make job to pass
+        env:
+          RESULT: ${{ needs.make.result }}
+        run: test "$RESULT" = success
