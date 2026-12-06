@@ -609,8 +609,8 @@ the result then.
 
 ### Snippets and limits
 
-Search returns each match with two rows on each side. Load the selected result's larger
-context through `history-context`. Context failure must preserve search results. The
+Search returns each match with two rows on each side. Load more rows around a result
+through `history-context`. Context failure must preserve search results. The
 server reads the row log from a separate read-only SQLite connection. A match stays in
 one line. It never crosses a line break, a run, or a session.
 

@@ -11,16 +11,22 @@ class Node {
   // The shown width and the CSS minimum width.
   width = 400;
   minWidth = '0px';
+  // False when the CSS does not display the node, as a page that the pane covers.
+  displayed = true;
   setAttribute(key, value) { this.attributes.set(key, value); }
   getBoundingClientRect() { return { width: this.width }; }
+  getClientRects() { return this.displayed ? [{}] : []; }
 }
 
+// The views with a button in the view switch. Search has only its icon.
 const views = ['messages', 'changes', 'files', 'terminal'];
-const ids = ['session-view', 'workspace-pane', 'workspace-divider', 'diff-pane', 'side-terminal', 'side-close', 'messages-pane', 'sent-close',
-  'view-switch', 'view-session', ...views.flatMap(view => [`pane-${view}`, `view-${view}`])];
+const ids = ['session-view', 'home', 'settings-view', 'workspace-pane', 'workspace-divider', 'search-pane', 'search-close', 'pane-search', 'diff-pane', 'side-terminal', 'side-close',
+  'messages-pane', 'sent-close', 'view-switch', 'view-session', ...views.flatMap(view => [`pane-${view}`, `view-${view}`])];
 
 function setup() {
   const nodes = Object.fromEntries(ids.map(id => [id, new Node()]));
+  // The page shows a session. Home and Settings are hidden.
+  nodes.home.hidden = nodes['settings-view'].hidden = true;
   globalThis.HTMLElement = globalThis.HTMLButtonElement = Node;
   globalThis.window = { addEventListener() {} };
   globalThis.document = { getElementById: id => nodes[id] };
@@ -43,14 +49,15 @@ function setup() {
     select(session) { if (this.shown) this.selectedWhileShown.push(session); this.session = session; },
     setShown(shown) { this.shown = shown; },
   };
-  const pane = new WorkspacePane(changes, terminal, messages);
+  const search = { shown: false, click: false, setShown(shown, click) { this.shown = shown; this.click = shown && click; } };
+  const pane = new WorkspacePane(changes, terminal, messages, search);
   // Return the pressed view, or closed when the pane is hidden.
   const shown = () => {
     if (nodes['workspace-pane'].hidden) return 'closed';
-    return views.find(view => nodes[`pane-${view}`].attributes.get('aria-pressed') === 'true');
+    return ['search', ...views].find(view => nodes[`pane-${view}`].attributes.get('aria-pressed') === 'true');
   };
   const click = view => nodes[`pane-${view}`].onclick();
-  return { nodes, pane, changes, terminal, messages, shown, click };
+  return { nodes, pane, changes, terminal, messages, search, shown, click };
 }
 
 test('each session shows its own view, and a session not shown yet starts with a closed pane', () => {
@@ -134,21 +141,102 @@ test('the view switch shows the session or one view, and does not show without a
   assert.deepEqual(pressed(), ['files']);
 });
 
-test('a draft, Settings, or the home page hides the pane and its icons and keeps the state of each session', () => {
-  const { nodes, pane, shown, click } = setup();
+test('a draft, Settings, or the home page shows only Search and keeps the state of each session', () => {
+  const { nodes, pane, search, shown, click } = setup();
   pane.select('a');
   click('changes');
   pane.select('');
   assert.equal(shown(), 'closed');
   for (const view of views) assert.equal(nodes[`pane-${view}`].hidden, true, view);
+  assert.equal(nodes['pane-search'].hidden, false);
   click('terminal');
-  assert.equal(shown(), 'closed', 'an icon click without a session does not open the pane');
+  assert.equal(shown(), 'closed', 'an icon click without a session does not open a view of a session');
+  pane.show('messages');
+  assert.equal(shown(), 'closed');
+
+  // The pages without a session share one state.
+  click('search');
+  assert.equal(shown(), 'search');
+  assert.deepEqual([search.shown, search.click], [true, true]);
+  assert.deepEqual([nodes['search-pane'].hidden, nodes['diff-pane'].hidden], [false, true]);
+  pane.select('');
+  assert.equal(shown(), 'search');
 
   pane.select('a');
-  for (const view of views) assert.equal(nodes[`pane-${view}`].hidden, false, view);
+  for (const view of ['search', ...views]) assert.equal(nodes[`pane-${view}`].hidden, false, view);
   assert.equal(shown(), 'changes');
+  assert.equal(search.shown, false);
   assert.equal(nodes['diff-pane'].hidden, false);
   assert.equal(nodes['side-terminal'].hidden, true);
+  assert.equal(nodes['search-pane'].hidden, true);
+
+  pane.select('');
+  nodes['search-close'].onclick();
+  assert.equal(shown(), 'closed');
+  assert.equal(search.shown, false);
+});
+
+test('the search icon shows Search with its shortcut, and only a click moves the focus to the search field', () => {
+  const { nodes, pane, search, shown, click } = setup();
+  pane.select('a');
+  assert.equal(nodes['pane-search'].dataset.tip, 'Show search history (⌘⇧F or Ctrl+Shift+F)');
+  click('search');
+  assert.equal(shown(), 'search');
+  assert.equal(nodes['pane-search'].attributes.get('aria-label'), 'Hide search history');
+  assert.equal(search.click, true);
+  // The view switch has no Search button. Its Session button is not pressed.
+  assert.equal(nodes['view-session'].attributes.get('aria-pressed'), 'false');
+  click('search');
+  assert.equal(shown(), 'closed');
+
+  // The shortcut, a project menu, and a jump that did not find its row show the view.
+  pane.show('search');
+  assert.deepEqual([shown(), search.shown, search.click], ['search', true, false]);
+  click('messages');
+  assert.equal(search.shown, false);
+});
+
+test('covers tells when the open pane takes the place of the page', () => {
+  const { nodes, pane, click } = setup();
+  pane.select('a');
+  assert.equal(pane.covers(), false, 'a closed pane covers nothing');
+  click('search');
+  assert.equal(pane.covers(), false, 'a wide main area shows the page beside the pane');
+  nodes['session-view'].displayed = false;
+  assert.equal(pane.covers(), true);
+  // Home shows in place of the session.
+  nodes['session-view'].hidden = true;
+  nodes.home.hidden = false;
+  pane.select('');
+  click('search');
+  assert.equal(pane.covers(), false);
+  nodes.home.displayed = false;
+  assert.equal(pane.covers(), true);
+});
+
+test('a jump from Search to another session gives that session the Search view or a closed pane', () => {
+  const { pane, shown, click } = setup();
+  pane.select('b');
+  click('changes');
+  pane.select('a');
+  click('search');
+  // A wide main area keeps the pane open, so the next session shows Search too.
+  pane.follow('b');
+  pane.select('b');
+  assert.equal(shown(), 'search');
+
+  // A narrow main area closed the pane for the jump, so the next session shows its terminal.
+  pane.select('c');
+  click('files');
+  pane.select('b');
+  pane.close();
+  pane.follow('c');
+  pane.select('c');
+  assert.equal(shown(), 'closed');
+  // A jump inside the session keeps its state.
+  click('search');
+  pane.follow('c');
+  assert.equal(shown(), 'search');
 });
 
 test('the views hide before they select the next session, then show the view of that session', () => {

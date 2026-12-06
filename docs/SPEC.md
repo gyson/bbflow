@@ -47,7 +47,7 @@ The Web client section has these features:
 | [Session forks](#session-forks) | A new session that inherits the history of another session up to the time of the fork. |
 | [Earlier terminals](#earlier-terminals) | The terminal selector and the read-only view of an earlier terminal. |
 | [History search](#history-search) | Search of the rows that the terminals showed, and the jump to a result in its terminal. |
-| [Workspace pane](#workspace-pane) | The pane that shows Messages, Changes, Files, or Terminal. |
+| [Workspace pane](#workspace-pane) | The pane that shows Search, Messages, Changes, Files, or Terminal. |
 | [Changes pane](#changes-pane) | The Changes and Files views, images, the Markdown preview, and the file menu. |
 | [Side terminal](#side-terminal) | An ad hoc shell in the session workspace, without a recording. |
 
@@ -937,7 +937,7 @@ in the mobile layout. These rules apply there to a session with a terminal:
 - The pop-up closes when an action shows a terminal or leaves the session view. These
   actions are an open of a session, also of the session that the view shows,
   **Continue in new terminal**, a change of the shown terminal, **Show in terminal**
-  of the Messages view, a result of Search history, and an open of Settings.
+  of the Messages view and of the Search view, and an open of Settings.
 - The **＋** menu of the pop-up can be higher than a low pop-up. It then shows above
   the top of the pop-up and above the toolbar. The attached files scroll in a box of
   30% of the height of the pop-up.
@@ -1076,9 +1076,9 @@ computer with a mouse or a trackpad does not show it.
   pop-up does not open by itself for it.
 - On a phone, the status of a start that keeps the message in the editor shows only
   in the pop-up.
-- The **＋** menu of the pop-up was not checked with a viewport lower than 260 pixels,
-  and a result of Search history was not checked in a browser. It uses the function of
-  **Show in terminal**.
+- The **＋** menu of the pop-up was not checked with a viewport lower than 260 pixels.
+  The close of the pop-up for **Show in terminal** of the Search view was not checked in
+  a browser. It uses the function of **Show in terminal** of the Messages view.
 - A pinch zoom while the keyboard shows gives the page the full window height again.
 - The keyboard rules were checked only in Safari on an iPhone simulator. See
   [Checks of the side terminal and the workspace pane](#checks-of-the-side-terminal-and-the-workspace-pane).
@@ -1591,7 +1591,7 @@ these items:
 | --- | --- |
 | **Edit** | Opens the Edit project dialog. The dialog changes only the name. It shows the folder as text. |
 | **Copy folder path** | Copies the saved canonical folder of the project to the clipboard. |
-| **Search this project** | Opens [Search history](#history-search) with the scope of this project. The scope option shows the project name. **This session** is not available there. |
+| **Search this project** | Shows the Search view of [Search history](#history-search) with the scope of this project. The scope option shows the project name. |
 | **Remove project** | Opens a dialog that asks before the removal. The dialog names the project and its folder. |
 
 - **Remove project** is the last item, below a line. Its text has the danger color.
@@ -2805,8 +2805,8 @@ later terminal, each view shows the stored status of the later run.
   list with the new terminal arrives.
 - The toolbar does not show the startup command. The shell usually echoes it at the top
   of the terminal, and the start event records it.
-- At the right, a search icon opens **Search history**. Four icons show the Messages,
-  Changes, Files, and Terminal views of the workspace pane.
+- At the right, five icons show the Search, Messages, Changes, Files, and Terminal
+  views of the [workspace pane](#workspace-pane).
 - When the session ends, **Continue in new terminal** shows to the left of the icons in
   the latest terminal view.
 - **Stop session** is in the [More actions menu](#more-actions-menu), not in the
@@ -4054,27 +4054,40 @@ before it can lack the terminal that the server chose.
 ### History search
 
 **Search history** finds literal text in the rows that the terminals of one session, one
-project, or all sessions showed. Each result shows a snippet, and a context pane shows
-the rows around it. **Show in terminal** opens the terminal of a result at its row. The
-search reads the [row log](#row-log) and the screen of each live terminal. It does not
-change a session.
+project, or all sessions showed. It is the Search view of the
+[workspace pane](#workspace-pane). A heading names the terminal of each group of
+results. **Show in terminal** scrolls the terminal of a result to its row, and the list
+stays. The search reads the [row log](#row-log) and the screen of each live terminal. It
+does not change a session.
 
-#### Dialog and scope
+#### Search view and scope
 
-**Search history** opens a modal dialog with a result list and a context pane.
-Command+Shift+F on macOS and Ctrl+Shift+F open the same dialog. Ctrl+F remains available
-to terminal programs. The dialog does not send input, resize the PTY, or change
-sessions. Closing it leaves recording and the active session connection running.
+The search icon in the toolbar shows the Search view. Command+Shift+F on macOS and
+Ctrl+Shift+F also show the view and move the focus to its search field. Ctrl+F remains
+available to terminal programs. A click on the icon moves the focus to the search field
+only with a mouse or a trackpad. On a touch screen, the on-screen keyboard would cover
+the results. The view does not send input, resize the PTY, or change sessions.
 
-The selected session is the default scope. This scope includes all its earlier
-terminals. The project option shows the name of the project, or **This project**
-without a name. A long name shrinks the menu to the width of the dialog, and **Match
-case** keeps its place. The option uses current project membership. **All sessions** includes
-standalone sessions and other projects. Every scope includes archived sessions. Without
-a selected session, the dialog selects **All sessions** and waits for search text.
-**Search this project** in the [project menu](#project-menu) selects the project option
-for that project. The option then shows the name of that project, also when the selected
-session belongs to another project.
+The view keeps its text, its scope, **Match case**, and its results in the browser tab
+while the page changes. A hidden view keeps them too, and its running search continues.
+A reload resets them. Home, a draft, and Settings can show the view. See
+[pane state](#pane-state).
+
+- **This session** is the selected session. This scope includes all its earlier
+  terminals. When another session opens, a search of this scope runs again for that
+  session. A hidden view runs it when it shows.
+- A page without a session has no **This session**. A search of this scope changes to
+  **All sessions** there. A browser tab that opens on such a page starts with **All
+  sessions**.
+- The project option shows the name of the project of the page, or **This project**
+  without a name. A long name shrinks the menu to the width of the view, and **Match
+  case** keeps its place. The option uses current project membership. While the scope is
+  the project, the option keeps its project when the page changes.
+- **Search this project** in the [project menu](#project-menu) shows the view with the
+  scope of that project. The option then shows the name of that project, also when the
+  page has another project.
+- **All sessions** includes standalone sessions and other projects. Every scope includes
+  archived sessions.
 
 #### Matching
 
@@ -4097,8 +4110,12 @@ search index.
 #### Results and pages
 
 Results follow the terminals in start order, from the oldest. The rows of one terminal
-follow from its oldest row. Each result identifies its session, terminal number,
-recorded tool, and time. The time is the time of the output that moved the row out of
+follow from its oldest row. A heading above the results of each terminal names the
+terminal and its recorded tool, for example `Terminal 2 · Codex`. Outside **This
+session**, the heading names the session first. The heading of the terminal that the
+session view shows has the label **Shown**.
+
+Each result shows its time. The time is the time of the output that moved the row out of
 the screen. A row that a live screen still shows has the time of the search. Search and
 the terminal selector use the same tool-name fallback. For an older first terminal
 without a recorded tool, they use the saved preparation. Other missing names appear as
@@ -4134,49 +4151,64 @@ An incomplete scan can continue:
 Requests allow at most 50 results. There is no result-offset limit or rescan of the
 whole prefix.
 
-#### Snippets and context
+#### Snippets and recorded rows
 
 - Each result includes its match with two rows on each side, from the same terminal.
-  The result list shows the text around the match in at most three lines.
+  The result shows the text around the match in at most three lines.
 - The snippet reads of a page share a separate one-second budget. A failed snippet read
   keeps the match with the text of its line.
 - Each result keeps the text of its match. A row of a live screen can change after the
-  scan. A snippet read or a context read that finds another text at the place of the
-  match is an error. The result then keeps the text that the scan found.
-- Selecting a result loads 12 rows on each side separately, and the pane scrolls to the
-  match. A context error preserves the snippet and results.
-- **Show more before** and **Show more after** add 24 rows on their respective side.
-  Each side stops at 240 rows with an explicit limit label.
-- Context reads stay within the terminal of the match. They have a five-second timeout.
-- The context has a line break between two rows. Wrapped rows of one line join without
-  a line break.
-- **Source reference** gives the row number, the session, and the run of the match.
+  scan. A snippet read or a read of the recorded rows that finds another text at the
+  place of the match is an error. The result then keeps the text that the scan found.
+- When a jump does not find its row in the terminal, the result shows its recorded rows
+  below its snippet. The box has 12 rows on each side of the match from the row log,
+  and it scrolls to the match. Its **×** button removes it.
+- A failed read of the recorded rows keeps the result and its snippet. The box shows
+  the error.
+- The read stays within the terminal of the match. It has a five-second timeout.
+- The rows have a line break between two rows. Wrapped rows of one line join without a
+  line break.
 
 #### Show in terminal
 
-**Show in terminal** in the context pane closes the dialog and shows the selected
-result in its terminal.
+**Show in terminal** on a result shows the result in its terminal. The list stays, and
+the result has a mark until the next **Show in terminal**.
 
+- A result of another terminal of the selected session names that terminal, for
+  example **Show in terminal 1**. Its tooltip tells whether that terminal is the live
+  terminal or an earlier terminal.
 - When the view shows another terminal or another session, the view first opens the
   terminal of the result. An earlier terminal shows its saved final screen. The latest
   terminal of a live session joins its process.
-- In a narrow main area, the view first closes the workspace pane.
+- A result of another session opens that session with the Search view. See
+  [pane state](#pane-state).
+- In a narrow main area, the jump first closes the pane. The search icon then shows the
+  list again, at the same scroll position.
 - The view waits until the terminal draws its first frame. Then it searches the text
   rows of the terminal for the line of the match. The search ignores spaces and line
   breaks, because the view can have another width than the row log has.
 - The search first looks for the line together with the two lines above it and the two
   lines below it. Then it looks for the line with the lines below, then with the lines
   above, and last for the line alone. It takes the last place of the text.
+- Results of one terminal with the same text are copies, for example the same reply to
+  two messages. The text is the line and the lines around it, without spaces and line
+  breaks. For a result with copies below it in the list, the search skips one place for
+  each copy, from the end. Thus each copy goes to its own row.
+- When a form of the text has too few places for its copies, the search tries the next
+  form. Without enough places in any form, the jump does not find its row.
 - The line must be all of a line of the terminal. It starts at the start of a row and
   ends at the end of a row. Thus a result with the line `cat` does not go to a row with
-  `catalog`. The context of a result can end inside a long line. That side of the line
+  `catalog`. The snippet of a result can end inside a long line. That side of the line
   then has no such rule.
 - The view scrolls to the row of the match and marks that row for a moment.
 - A view that opens a terminal can fit its size after the first frame. The full frame
   of the new size shows the latest output. When such a frame comes within 2 seconds of
   the jump, the view scrolls to the row again.
-- When the terminal does not show the row, the view shows the terminal without a jump.
-  An error toast says that the terminal does not show this row.
+- When the terminal does not show the row, the pane shows the Search view again. The
+  result then shows its recorded rows. See
+  [Snippets and recorded rows](#snippets-and-recorded-rows).
+- In the search field, Down moves the focus to the first **Show in terminal**. Up and
+  Down move the focus between the results.
 - A newer click, another open of the session view, and a step or a jump to a sent
   message stop a jump that did not scroll yet.
 
@@ -4186,19 +4218,19 @@ Search reads the terminals of its scope first, then the rows of each terminal th
 the primary key of the row log. It reads the terminal number and the start event only
 for a terminal with a result.
 
-Changing the query or scope, closing the dialog, or selecting another result cancels
-obsolete requests. The client sends a cancel for each one on the shared connection. The
-server cancels their SQLite work at the cancel or at a disconnect.
+A change of the query or the scope, and a new search, cancel the obsolete requests. A
+new read of the recorded rows of a result cancels its earlier read. A hidden view does
+not cancel its search. The client sends a cancel for each request on the shared
+connection. The server cancels their SQLite work at the cancel or at a disconnect.
 
 #### Display of results
 
-The result list and context pane render text nodes with a highlighted match. They never
-execute terminal escapes or interpret HTML or Markdown. **Copy context** copies only the
-displayed text. Late replies cannot replace a newer search or a different selected
-result. On narrow screens, the result list appears above the context pane.
+The results and the recorded rows render text nodes with a highlighted match. They never
+execute terminal escapes or interpret HTML or Markdown. Late replies cannot replace a
+newer search or a newer read of recorded rows.
 
-The dialog labels its content as **Derived terminal output**. Input events, unsent
-drafts, and attachment contents are outside this search.
+The view labels its content as **Derived terminal output**. Input events, unsent drafts,
+and attachment contents are outside this search.
 
 #### Limits
 
@@ -4210,13 +4242,19 @@ drafts, and attachment contents are outside this search.
 - Search joins at most 256 wrapped rows into one line. It searches a longer line in
   parts of 256 rows, and it does not find a match across two parts.
 - A long line gives one result, also when it has more matches.
-- A row of a live screen can change after the search. A context read for a row that no
-  longer has the match is an error, and the snippet stays. A resize that moves the row
-  of a result back to the screen has the same effect, because the row gets a new number.
+- A row of a live screen can change after the search. A read of the recorded rows for a
+  row that no longer has the match is an error, and the snippet stays. A resize that
+  moves the row of a result back to the screen has the same effect, because the row gets
+  a new number.
 - **Show in terminal** derives the position from the text. It can scroll to another
   row with the same text. A terminal no longer shows a row that its scrollback dropped,
-  or that the application erased. The context pane still shows that row from the log.
-  See [Terminal scrollback](#terminal-scrollback).
+  or that the application erased. The result then shows that row from the log. See
+  [Terminal scrollback](#terminal-scrollback).
+- The count of copies uses only the results in the list. A copy on a page that did not
+  load does not count, and neither does a copy that the terminal showed after the
+  search. Each such copy moves the jump one copy later.
+- The recorded rows of a result have 12 rows on each side of the match. The view cannot
+  show more rows of the log. `bbflow query` reads all rows.
 - A view of an ended terminal shows the saved final screen at its saved size. A view of
   a live terminal can get a full frame more than 2 seconds after the jump. The view
   then shows the latest output.
@@ -4225,44 +4263,51 @@ drafts, and attachment contents are outside this search.
 
 ### Workspace pane
 
-The workspace pane is to the right of the terminal and the message editor. It shows one
-of four views:
+The workspace pane is to the right of the page. It shows one of five views:
 
+- **Search** finds rows of the recorded output. See [History search](#history-search).
 - **Messages** lists the [sent messages](#sent-messages) of the session.
 - **Changes** lists the changed files and shows their diffs.
 - **Files** shows the workspace folder as a tree and the current files.
 - **Terminal** shows the [side terminal](#side-terminal).
 
+A session can show each view. Home, a draft, and Settings can show only Search.
+
 #### Pane controls
 
-Each view has an icon in the session toolbar, after the search icon. The tooltips are
-**Show messages**, **Show changes**, **Show files**, and **Show terminal**. A click on
-an icon opens the pane with its view, or changes to its view. The icon of the shown
-view is pressed. A click on it closes the pane. **×** in the header of each view also
-closes the pane. Each view has a header with its name and only its own controls. In a
-narrow main area, the [view switch](#view-switch) replaces the icons and **×**.
+Each view has an icon in the toolbar. The search icon is the first. The tooltips are
+**Show search history**, **Show messages**, **Show changes**, **Show files**, and **Show
+terminal**. The tooltip of the search icon also gives its keyboard shortcut. A click on
+an icon opens the pane with its view, or changes to its view. The icon of the shown view
+is pressed. A click on it closes the pane. **×** in the header of each view also closes
+the pane. Each view has a header with its name and only its own controls. In a narrow
+main area, the [view switch](#view-switch) of a session replaces **×** of each view and
+the icons, except the search icon.
 
-Drafts have no workspace pane. Ended sessions keep it while their workspace exists. A
-drag on the divider or the Left and Right arrow keys change the pane width.
+Home, drafts, and Settings show only the search icon. Ended sessions keep the pane while
+their workspace exists. A drag on the divider or the Left and Right arrow keys change
+the pane width.
 
 #### Pane width
 
-The session keeps a width of at least 740 pixels, so that its terminal keeps about 80
+The page keeps a width of at least 740 pixels, so that a session terminal keeps about 80
 columns. The pane keeps at least 420 pixels. That gives a file view about 50 characters
 and the side terminal about 50 columns. When the window becomes narrower, the pane
 becomes narrower first. When the window becomes wider again, the pane goes back to the
-width that the user set. A drag cannot make the pane wider than the session allows.
-When the main area is narrower than 1187 pixels, it cannot hold both minimum widths.
-Then the open pane takes the place of the session, and the divider is not available.
-See [view switch](#view-switch). With the sidebar at its default width, this applies
-below a window width of 1484 pixels. A hidden sidebar gives its width to the main area.
+width that the user set. A drag cannot make the pane wider than the page allows. When
+the main area is narrower than 1187 pixels, it cannot hold both minimum widths. Then the
+open pane takes the place of the page, and the divider is not available. See
+[view switch](#view-switch). With the sidebar at its default width, this applies below a
+window width of 1484 pixels. A hidden sidebar gives its width to the main area. Home and
+Settings scroll beside the pane, so that the pane stays in place.
 
 #### View switch
 
-When the main area cannot hold the session and the pane, a view switch shows below the
-toolbar. It has five buttons: **Session**, **Messages**, **Changes**, **Files**, and
-**Terminal**. The button of the shown view is pressed. The switch is in the center of
-the main area. In the [mobile layout](#mobile-layout), it uses the full width.
+When the main area cannot hold the page and the pane, a session shows a view switch
+below the toolbar. It has five buttons: **Session**, **Messages**, **Changes**,
+**Files**, and **Terminal**. The button of the shown view is pressed. The switch is in
+the center of the main area. In the [mobile layout](#mobile-layout), it uses the full
+width.
 
 - **Session** shows the terminal and the message editor of the session.
 - The other buttons show a view of the pane in the full main area. A hidden session
@@ -4271,20 +4316,28 @@ the main area. In the [mobile layout](#mobile-layout), it uses the full width.
   its last shown size in the browser tab. Without that size, it uses the last shown size
   of another session terminal. Without any such size, it joins with 80 columns and 24
   rows.
-- The switch replaces the four pane icons of the toolbar and **×** in the header of
-  each view. The switch and the icons use the same [pane state](#pane-state). Thus a
-  change of the window width keeps the shown view.
+- The switch replaces the other four pane icons of the toolbar and **×** in the header
+  of each view. The search icon stays, because Search has no button in the switch. No
+  button is pressed while Search shows. **Session** or the search icon closes Search.
+  The switch and the icons use the same [pane state](#pane-state). Thus a change of the
+  window width keeps the shown view.
 - The sidebar stays, except in the [mobile layout](#mobile-layout).
-- Drafts, Settings, and Home have no switch.
+- Drafts, Settings, and Home have no switch. The open Search view takes the place of
+  the page there. Its **×** or the search icon closes it.
 
 #### Pane state
 
 Each session has its own open state and view in the browser tab. A session that the
 browser tab has not shown yet starts with a closed pane. A session that you start from a
 draft also starts with a closed pane. When you select a session again, its pane shows
-the view that it showed before. The width belongs to the browser tab, and all sessions
-use it. Other browser tabs keep their own state. A reload resets the open states, the
-views, and the width.
+the view that it showed before. Home, drafts, and Settings share one state.
+
+A jump from Search to another session gives that session the Search view. When the pane
+took the place of the page, the jump closed the pane, and that session shows its
+terminal.
+
+The width belongs to the browser tab, and all pages use it. Other browser tabs keep
+their own state. A reload resets the open states, the views, and the width.
 
 ### Changes pane
 
@@ -7252,28 +7305,49 @@ fails. Another fixture verifies the report of earlier terminals without a row lo
 the scope only. A fixture with a part of a log from an interrupted terminal verifies
 that search does not read it before the replay.
 
-Frontend fixtures verify oldest-first page appends, plain-text rendering of markup, and
-explicit scope changes. They verify that the project menu selects **This project**
-without a session. They also verify rejection of stale search and context replies, the
-row counts of the context requests and their limit, and the status for terminals that
-are not ready. Fixtures for **Show in terminal** verify the line and the nearest lines
-that the dialog gives, and the search of the terminal rows: another width, an indent, a
-line that the terminal shows more than once, and a missing line. They verify that a
-line is not found inside a longer line, and that a side that the context cut has no
-such rule. Jump fixtures verify a
-result of the shown terminal, an open of another terminal or session, the wait for the
-first frame, a second scroll after a full frame, and each way to stop a jump.
+Frontend fixtures verify oldest-first page appends, plain-text rendering of markup, the
+headings of the terminals, and explicit scope changes. They verify that the project
+menu selects its project also on a page without a session, that **This session**
+follows the selected session, and that a hidden view keeps its results and searches
+when it shows. They also verify rejection of stale search replies and of stale reads of
+recorded rows, and the status for terminals that are not ready. Fixtures for **Show in
+terminal** verify the line and the nearest lines that the view gives, the mark of the
+result, the names of other terminals, and the recorded rows after a jump that did not
+find its row. They also verify the count of the copies of a result below it, in its own
+terminal only and also from a later page. Other fixtures verify the search of the
+terminal rows: another width, an indent, a line that the terminal shows more than once,
+and a missing line. They verify that a line is not found inside a longer line, and that
+a side that the snippet cut has no such rule. Fixtures for copies verify the place of
+each copy, the next form for a copy that has too few places, no place for a copy that
+the scrollback dropped, and the comparison of the text without spaces. Jump fixtures verify a result of the shown terminal, an open of another
+terminal or session, the wait for the first frame, a second scroll after a full frame,
+and each way to stop a jump.
 
 A real temporary server check searches two synthetic shell terminals while the latest
 terminal remains writable. Its second result is on the live screen. It reads the context
 of both results, archives the session, restarts the server, and searches the same
 terminals again. No real agent CLI is used.
 
-A browser check with a demo instance and headless Chrome verified search in all
-sessions, the context rows, and **Show in terminal**. A result of an ended session
-opened that session from another session. A result near the start of a live terminal of
-296 rows scrolled that terminal to its row, also after the full frame of the first fit.
-The browser reported no errors or warnings. The demo was removed after the check.
+A browser check with a demo instance and headless Chrome verified the Search view at
+widths of 1600, 1100, and 390 pixels:
+
+- In the wide layout, **Show in terminal** kept the list beside the terminal and marked
+  the result. A result of an ended session in **All sessions** opened that session with
+  the Search view.
+- Home and Settings showed the view beside the page. A result on Home opened its
+  session with the view. Command+Shift+F showed the view with the focus in the search
+  field.
+- In the narrow and phone layouts, **Show in terminal** showed the session. The search
+  icon then showed the list at the same scroll position. The page did not scroll to the
+  side.
+- A Shell session printed 13,000 rows after a marker. The terminal view no longer had
+  the marker row, so its result showed its recorded rows with no error toast.
+- In the demo session **Tune the orbit solver**, the Detail agent printed the same reply
+  to eight messages. A search for `part5` gave eight results with the same text.
+  **Show in terminal** on each result put the row of its own reply at the top, and the
+  bar named the messages 1 to 8 in order. The terminal had ended, so the view showed its
+  saved final screen.
+- The browser reported no errors or warnings.
 
 A compiled server upgraded a copy of one real archive of 1.0 GB from format 24 to 25.
 The start took about 1 second. The replay of its 116 terminals took about 5 seconds.
@@ -7498,7 +7572,11 @@ repository, and a folder outside Git, each with a shell session.
   Changes, and Messages again. After each click, only the icon of the shown view had
   `aria-pressed="true"` and the selected background.
 - Web fixtures check the view switch: one pressed button, the same state as the icons,
-  a shell start from **Terminal**, and no switch without a session. They also check
+  a shell start from **Terminal**, and no switch without a session.
+- Web fixtures check the Search view of the pane: the search icon with its shortcut,
+  Search on a page without a session with one shared state, the focus after a click,
+  the pane that takes the place of the page, and the state that a jump gives another
+  session. They also check
   that a click on a file shows the file view, that **← Back**, a change between Changes
   and Files, and another session show the list, and that a return from Session or
   Terminal keeps the file view.

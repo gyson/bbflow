@@ -327,16 +327,28 @@ the earlier work. It does not copy the internal state of the first agent. See
 
 ## Search the history
 
-Click the search icon to search the output of a session, a project, or all sessions.
-Search reads the rows that each terminal showed. A status line or a progress bar that a
-tool draws again is in the results only once.
+Click the search icon in the toolbar to show **Search history** beside the page. As an
+alternative, press Command+Shift+F, or Ctrl+Shift+F on other systems. Search reads the
+rows that each terminal showed. A status line or a progress bar that a tool draws again
+is in the results only once.
 
-1. Enter the text, and select where to search.
-2. Click a result to read the rows around it.
-3. To see the result in its terminal, click **Show in terminal**.
+1. Enter the text, and select where to search: **This session**, the project, or **All
+   sessions**.
+2. Click **Show in terminal** on a result. The terminal scrolls to the row, and the list
+   stays. A result of another terminal or session opens that terminal first.
+3. To see the next result, click its **Show in terminal**. In the search field, press
+   Down to go to the first result. Press Up and Down to move between the results.
+
+If the terminal no longer shows the row, the result shows the recorded rows around it.
+
+In a narrow window, the list takes the place of the session. **Show in terminal** shows
+the session. To return to the list, click the search icon.
+
+The search stays while you change sessions. **This session** follows the session that
+you select.
 
 After the update that adds this search, bbflow reads the earlier terminals one time.
-The dialog tells you while some of them are not ready.
+The status line tells you while some of them are not ready.
 
 `bbflow query` reads the history with read-only SQL. An agent can run `bbflow skill` to
 learn these queries. See [COMMANDS.md](COMMANDS.md).

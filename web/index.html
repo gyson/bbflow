@@ -32,7 +32,7 @@
           <button id="continue-session" aria-describedby="continue-unavailable" data-tip="Start a new terminal in this session. The new agent can read the earlier terminals.">Continue in new terminal</button>
           <span id="continue-unavailable" hidden></span>
         </div>
-        <button id="history-open" class="toolbar-icon" disabled aria-label="Search history" data-tip="Search history (⌘⇧F or Ctrl+Shift+F)"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.75" cy="8.75" r="5.25"/><path d="M12.75 12.75l4 4"/></svg></button>
+        <button id="pane-search" class="toolbar-icon" aria-controls="workspace-pane" aria-pressed="false" aria-label="Show search history" aria-keyshortcuts="Meta+Shift+F Control+Shift+F" data-tip="Show search history (⌘⇧F or Ctrl+Shift+F)"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.75" cy="8.75" r="5.25"/><path d="M12.75 12.75l4 4"/></svg></button>
         <button id="pane-messages" class="toolbar-icon" aria-controls="workspace-pane" aria-pressed="false" aria-label="Show messages" data-tip="Show messages" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.75 3.75h10.5a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H9.75L6.5 16.5v-2.75H4.75a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z"/><path d="M6.5 7.5h7M6.5 10.25h4.5"/></svg></button>
         <button id="pane-changes" class="toolbar-icon" aria-controls="workspace-pane" aria-pressed="false" aria-label="Show changes" data-tip="Show changes" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 6.5h7M10 3v7M6.5 14.5h7"/><rect x="2.75" y="2.75" width="14.5" height="14.5" rx="2.5"/></svg></button>
         <button id="pane-files" class="toolbar-icon" aria-controls="workspace-pane" aria-pressed="false" aria-label="Show files" data-tip="Show files" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.75 6a2 2 0 0 1 2-2h3.2l1.8 2h5.5a2 2 0 0 1 2 2v6.25a2 2 0 0 1-2 2H4.75a2 2 0 0 1-2-2z"/></svg></button>
@@ -43,6 +43,7 @@
     </header>
     <div id="view-switch" class="segmented" role="group" aria-label="View" hidden><button id="view-session" type="button" aria-pressed="true">Session</button><button id="view-messages" type="button" aria-pressed="false">Messages</button><button id="view-changes" type="button" aria-pressed="false">Changes</button><button id="view-files" type="button" aria-pressed="false">Files</button><button id="view-terminal" type="button" aria-pressed="false">Terminal</button></div>
     <div id="toasts" aria-label="Errors"></div>
+    <div id="page-row">
     <section id="home" class="home" aria-label="Home">
       <p id="home-problem" role="status" hidden></p>
       <span id="home-new-box" class="action-menu-box home-new"><span id="home-new-status" class="sr-only" role="status"></span><button id="home-new-open" class="primary" aria-haspopup="menu" aria-expanded="false" aria-controls="home-new" hidden>＋ New session</button>
@@ -51,7 +52,6 @@
       <div id="home-groups" hidden></div>
       <p id="home-text" class="home-empty" hidden></p>
     </section>
-    <div id="session-row">
     <section id="session-view" hidden>
       <div id="terminal-pane">
         <div class="view-heading">
@@ -108,56 +108,6 @@
           <div id="composer-menu" class="action-menu" role="menu" aria-label="Add to message" hidden><div id="composer-menu-actions"><button id="composer-attach" type="button" role="menuitem" disabled title="You can also paste or drop files in the message editor.">Attach files…</button><button id="handoff-open" type="button" role="menuitem" hidden title="Show the prompt that points an agent to the earlier terminals of this session.">Handoff prompt…</button><div role="separator"></div></div><p class="menu-label" id="composer-prompts-label">Saved prompts</p><div id="composer-prompts" role="group" aria-labelledby="composer-prompts-label"></div><p id="composer-prompts-note" class="menu-note" hidden></p><div role="separator"></div><button id="composer-prompts-manage" type="button" role="menuitem">Manage prompts…</button><div id="composer-flyout" class="action-menu" role="menu" aria-label="Prompts of the group" hidden></div></div></span><input id="composer-picker" type="file" multiple hidden><span id="composer-status" role="status"></span><button id="composer-review" hidden>I checked the terminal · edit draft</button><button id="composer-submit" class="primary" disabled title="Paste the message into the terminal prompt and press Enter (⌘Enter or Ctrl+Enter)"><span id="composer-submit-label">Send</span><span class="send-keys"> ⌘↵</span></button></div>
       </section>
     </section>
-    <div id="workspace-divider" role="separator" tabindex="0" aria-label="Workspace pane width" aria-orientation="vertical" aria-controls="workspace-pane" title="Drag to resize. Use Left and Right arrow keys when focused." hidden></div>
-    <aside id="workspace-pane" aria-label="Workspace" hidden>
-      <section id="diff-pane" aria-label="Changes">
-      <div class="diff-toolbar">
-        <span id="diff-title" class="pane-title">Changes</span>
-        <span id="diff-controls">
-          <button id="diff-scope" type="button" class="scope-button" aria-haspopup="dialog" aria-expanded="false" aria-controls="diff-scope-menu"><span id="diff-scope-id" class="scope-id"></span><span id="diff-scope-label" class="scope-label"></span><span class="scope-arrow" aria-hidden="true">▾</span></button>
-          <span class="segmented" role="group" aria-label="Diff layout"><button id="diff-split" type="button" aria-pressed="true">Split</button><button id="diff-unified" type="button" aria-pressed="false">Unified</button></span>
-        </span>
-        <button id="diff-refresh" type="button" class="icon-button" title="Read the changes and the files again" aria-label="Refresh">↻</button>
-        <button id="diff-close" type="button" class="icon-button" title="Close the pane" aria-label="Close the pane">×</button>
-        <div id="diff-scope-menu" class="scope-menu" role="dialog" aria-label="Changes to show" hidden></div>
-      </div>
-      <p id="diff-status" role="status" hidden></p>
-      <div id="diff-body" class="diff-body">
-        <nav id="diff-files" class="diff-files" aria-label="Files">
-          <input id="diff-filter" type="search" maxlength="200" placeholder="Filter files" aria-label="Filter files">
-          <ul id="diff-list"></ul>
-        </nav>
-        <div id="diff-files-divider" role="separator" tabindex="0" aria-label="File list width" aria-orientation="vertical" aria-controls="diff-files" title="Drag to resize. Use Left and Right arrow keys when focused. Double-click to reset."></div>
-        <section class="diff-view" aria-label="File">
-          <div class="diff-file-header"><button id="diff-back" type="button" aria-label="Back to the file list">← Back</button><span class="diff-path-group"><span id="diff-path"></span><button id="diff-preview" type="button" title="Show the rendered Markdown of the current file" hidden>Preview</button></span><span id="diff-counts"></span><button id="diff-source" type="button" hidden>View source</button><button id="diff-toggle" type="button" hidden>View file</button><span id="diff-menu-box" class="action-menu-box"><span id="diff-menu-status" class="sr-only" role="status"></span><button id="diff-menu-open" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="diff-menu" aria-label="More file actions" data-tip="More file actions" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="4.5" cy="10" r="1.4"/><circle cx="10" cy="10" r="1.4"/><circle cx="15.5" cy="10" r="1.4"/></svg></button>
-            <div id="diff-menu" class="action-menu" role="menu" aria-label="More file actions" hidden><button id="diff-copy-path" type="button" role="menuitem" hidden>Copy path</button><button id="diff-copy-relative" type="button" role="menuitem" hidden>Copy relative path</button><div id="diff-reveal-line" role="separator" hidden></div><button id="diff-reveal" type="button" role="menuitem" hidden>Show in Finder</button><button id="diff-open" type="button" role="menuitem" title="Open the current file in your default browser" hidden>Open in browser</button></div></span></div>
-          <p id="diff-note" hidden></p>
-          <div id="diff-editor"></div>
-        </section>
-      </div>
-      </section>
-      <section id="side-terminal" aria-label="Terminal" hidden>
-        <div class="side-toolbar">
-          <span class="pane-title">Terminal</span>
-          <span id="side-status" role="status"></span>
-          <button id="side-start" type="button" hidden>Start shell</button>
-          <button id="side-stop" type="button" title="End the shell and its running command for every view." hidden>Stop shell</button>
-          <button id="side-close" type="button" class="icon-button" title="Close the pane. The shell continues." aria-label="Close the pane">×</button>
-        </div>
-        <div id="side-screen" aria-label="Side terminal screen"></div>
-        <div id="side-keys" class="key-bar" role="group" aria-label="Terminal keys"></div>
-      </section>
-      <section id="messages-pane" aria-label="Sent messages" hidden>
-        <div class="side-toolbar">
-          <span class="pane-title">Sent messages</span>
-          <button id="sent-close" type="button" class="icon-button" title="Close the pane" aria-label="Close the pane">×</button>
-        </div>
-        <button id="sent-more" hidden>Show older messages</button>
-        <ol id="sent-list" class="sent-list"></ol>
-        <p id="sent-status" role="status"></p>
-      </section>
-    </aside>
-    </div>
     <section id="settings-view" aria-label="Settings" hidden>
       <div class="settings-actions"><span id="settings-status" role="status"></span><button id="settings-close">Done</button></div>
       <div class="settings-content">
@@ -253,6 +203,67 @@
         </section>
       </div>
     </section>
+    <div id="workspace-divider" role="separator" tabindex="0" aria-label="Workspace pane width" aria-orientation="vertical" aria-controls="workspace-pane" title="Drag to resize. Use Left and Right arrow keys when focused." hidden></div>
+    <aside id="workspace-pane" aria-label="Workspace" hidden>
+      <section id="search-pane" aria-label="Search history" hidden>
+        <div class="side-toolbar">
+          <span class="pane-title">Search history</span>
+          <button id="search-close" type="button" class="icon-button" title="Close the pane" aria-label="Close the pane">×</button>
+        </div>
+        <form id="search-form" class="search-form"><label class="sr-only" for="search-query">Search recorded output</label><input id="search-query" type="search" maxlength="512" placeholder="Search recorded output…" autocomplete="off">
+          <div class="search-filters"><label for="search-scope">Search in <select id="search-scope"><option value="session">This session</option><option value="project">This project</option><option value="all">All sessions</option></select></label><label class="checkbox"><input id="search-case" type="checkbox">Match case</label></div></form>
+        <p id="search-status" role="status"></p>
+        <div id="search-results" class="search-results"><ol id="search-list" aria-label="Search results"></ol><button id="search-more" type="button" hidden>Show more results</button></div>
+        <p class="search-help">Derived terminal output</p>
+      </section>
+      <section id="diff-pane" aria-label="Changes">
+      <div class="diff-toolbar">
+        <span id="diff-title" class="pane-title">Changes</span>
+        <span id="diff-controls">
+          <button id="diff-scope" type="button" class="scope-button" aria-haspopup="dialog" aria-expanded="false" aria-controls="diff-scope-menu"><span id="diff-scope-id" class="scope-id"></span><span id="diff-scope-label" class="scope-label"></span><span class="scope-arrow" aria-hidden="true">▾</span></button>
+          <span class="segmented" role="group" aria-label="Diff layout"><button id="diff-split" type="button" aria-pressed="true">Split</button><button id="diff-unified" type="button" aria-pressed="false">Unified</button></span>
+        </span>
+        <button id="diff-refresh" type="button" class="icon-button" title="Read the changes and the files again" aria-label="Refresh">↻</button>
+        <button id="diff-close" type="button" class="icon-button" title="Close the pane" aria-label="Close the pane">×</button>
+        <div id="diff-scope-menu" class="scope-menu" role="dialog" aria-label="Changes to show" hidden></div>
+      </div>
+      <p id="diff-status" role="status" hidden></p>
+      <div id="diff-body" class="diff-body">
+        <nav id="diff-files" class="diff-files" aria-label="Files">
+          <input id="diff-filter" type="search" maxlength="200" placeholder="Filter files" aria-label="Filter files">
+          <ul id="diff-list"></ul>
+        </nav>
+        <div id="diff-files-divider" role="separator" tabindex="0" aria-label="File list width" aria-orientation="vertical" aria-controls="diff-files" title="Drag to resize. Use Left and Right arrow keys when focused. Double-click to reset."></div>
+        <section class="diff-view" aria-label="File">
+          <div class="diff-file-header"><button id="diff-back" type="button" aria-label="Back to the file list">← Back</button><span class="diff-path-group"><span id="diff-path"></span><button id="diff-preview" type="button" title="Show the rendered Markdown of the current file" hidden>Preview</button></span><span id="diff-counts"></span><button id="diff-source" type="button" hidden>View source</button><button id="diff-toggle" type="button" hidden>View file</button><span id="diff-menu-box" class="action-menu-box"><span id="diff-menu-status" class="sr-only" role="status"></span><button id="diff-menu-open" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="diff-menu" aria-label="More file actions" data-tip="More file actions" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="4.5" cy="10" r="1.4"/><circle cx="10" cy="10" r="1.4"/><circle cx="15.5" cy="10" r="1.4"/></svg></button>
+            <div id="diff-menu" class="action-menu" role="menu" aria-label="More file actions" hidden><button id="diff-copy-path" type="button" role="menuitem" hidden>Copy path</button><button id="diff-copy-relative" type="button" role="menuitem" hidden>Copy relative path</button><div id="diff-reveal-line" role="separator" hidden></div><button id="diff-reveal" type="button" role="menuitem" hidden>Show in Finder</button><button id="diff-open" type="button" role="menuitem" title="Open the current file in your default browser" hidden>Open in browser</button></div></span></div>
+          <p id="diff-note" hidden></p>
+          <div id="diff-editor"></div>
+        </section>
+      </div>
+      </section>
+      <section id="side-terminal" aria-label="Terminal" hidden>
+        <div class="side-toolbar">
+          <span class="pane-title">Terminal</span>
+          <span id="side-status" role="status"></span>
+          <button id="side-start" type="button" hidden>Start shell</button>
+          <button id="side-stop" type="button" title="End the shell and its running command for every view." hidden>Stop shell</button>
+          <button id="side-close" type="button" class="icon-button" title="Close the pane. The shell continues." aria-label="Close the pane">×</button>
+        </div>
+        <div id="side-screen" aria-label="Side terminal screen"></div>
+        <div id="side-keys" class="key-bar" role="group" aria-label="Terminal keys"></div>
+      </section>
+      <section id="messages-pane" aria-label="Sent messages" hidden>
+        <div class="side-toolbar">
+          <span class="pane-title">Sent messages</span>
+          <button id="sent-close" type="button" class="icon-button" title="Close the pane" aria-label="Close the pane">×</button>
+        </div>
+        <button id="sent-more" hidden>Show older messages</button>
+        <ol id="sent-list" class="sent-list"></ol>
+        <p id="sent-status" role="status"></p>
+      </section>
+    </aside>
+    </div>
   </main>
   <dialog id="project-dialog" aria-labelledby="project-title">
     <form id="project-form">
@@ -430,25 +441,6 @@
     <textarea id="handoff-text" class="prompt-text" rows="6" readonly aria-label="Handoff prompt"></textarea>
     <p id="handoff-status" class="form-help" role="status"></p>
     <div class="dialog-actions"><button id="handoff-copy" type="button">Copy prompt</button><button id="handoff-insert" type="button" class="primary">Insert in message</button></div>
-  </dialog>
-  <dialog id="history-dialog" class="history-dialog" aria-labelledby="history-title" aria-describedby="history-help">
-    <div class="dialog-heading"><h2 id="history-title">Search history</h2><button id="history-close" class="text-button" aria-label="Close history search">✕</button></div>
-    <form id="history-form" class="history-form"><label class="sr-only" for="history-query">Search recorded output</label><input id="history-query" type="search" maxlength="512" placeholder="Search recorded output…" autocomplete="off"><button class="primary" type="submit">Search</button></form>
-    <div class="history-filters"><label for="history-scope">Search in <select id="history-scope"><option value="session">This session</option><option value="project">This project</option><option value="all">All sessions</option></select></label><label class="checkbox"><input id="history-case" type="checkbox">Match case</label></div>
-    <div class="history-summary"><span id="history-status" role="status"></span></div>
-    <div class="history-body">
-      <div class="history-result-column"><ol id="history-results" aria-label="History search results"></ol><button id="history-more" hidden>Show more results</button></div>
-      <p id="history-context-empty" class="history-empty">Select a result to read its context.</p>
-      <section id="history-context" class="history-context" aria-label="Selected result context" hidden>
-        <h3 id="history-context-title"></h3><p id="history-context-meta"></p>
-        <button id="history-before" disabled>↑ Show more before</button>
-        <pre id="history-context-text"></pre>
-        <button id="history-after" disabled>↓ Show more after</button>
-        <div class="history-context-actions"><span><button id="history-show" disabled>Show in terminal</button><button id="history-copy" disabled>Copy context</button></span><span><button id="history-previous" disabled>Previous</button><button id="history-next" disabled>Next</button></span></div>
-        <p id="history-context-status" class="form-help" role="status"></p><details class="history-source"><summary>Source reference</summary><p id="history-source"></p></details>
-      </section>
-    </div>
-    <p id="history-help" class="history-help">Derived terminal output · Read only.</p>
   </dialog>
   <dialog id="preview-dialog" class="preview-dialog" aria-labelledby="preview-title">
     <div class="dialog-heading"><h2 id="preview-title"></h2><button type="button" id="preview-close" class="text-button" aria-label="Close preview">✕</button></div>

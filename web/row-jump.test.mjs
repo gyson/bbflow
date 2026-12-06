@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { RowJump, locateRow } from './dist/row-jump.js';
+import { RowJump, locateRow, sameText } from './dist/row-jump.js';
 
 const line = (lead, match, tail, before = [], after = []) => ({ before, lead, match, tail, after });
 const turns = async () => { for (let turn = 0; turn < 5; turn++) await Promise.resolve(); };
@@ -61,6 +61,44 @@ test('locateRow uses the lines around a line that the terminal shows more than o
   // An application that draws its output again leaves earlier copies above.
   const again = ['message', 'reply', 'message', 'reply', 'prompt'];
   assert.equal(locateRow(again, line('', 'message', '', [], ['reply'])), 2);
+});
+
+test('locateRow skips one place for each later copy of the target', () => {
+  // The same reply to three messages.
+  const reply = ['- Search "period"', '  1 matches', '- Read part5.go', '  62 lines', '- Search "period"'];
+  const rows = ['> first', ...reply, '> second', ...reply, '> third', ...reply];
+  const target = line('- Read ', 'part5', '.go', ['- Search "period"', '  1 matches'], ['  62 lines', '- Search "period"']);
+  assert.equal(locateRow(rows, target), 15);
+  assert.equal(locateRow(rows, { ...target, later: 0 }), 15);
+  assert.equal(locateRow(rows, { ...target, later: 1 }), 9);
+  assert.equal(locateRow(rows, { ...target, later: 2 }), 3);
+  // The scrollback dropped the first copy. No other place is taken for it.
+  assert.equal(locateRow(rows.slice(6), { ...target, later: 2 }), -1);
+  // A form with too few places goes to the next form. Here the line above the first copy
+  // changed after the search.
+  const changed = ['z', 'needle', 'y', 'x', 'needle', 'y', 'x', 'needle', 'y'];
+  const copy = line('', 'needle', '', ['x'], ['y']);
+  assert.equal(locateRow(changed, { ...copy, later: 2 }), 1);
+  assert.equal(locateRow(changed, { ...copy, later: 1 }), 4);
+  // A place that is not all of a line is not a copy.
+  assert.equal(locateRow(['cat', 'catalog', 'cat', 'concat'], { ...line('', 'cat', ''), later: 1 }), 0);
+});
+
+test('sameText compares the text that locateRow looks for', () => {
+  const target = line('- Read ', 'part5', '.go', ['- Search', '1 matches'], ['62 lines']);
+  assert.equal(sameText(target, { ...target }), true);
+  // Spaces and line breaks do not count.
+  assert.equal(sameText(target, line('-  Read ', 'part5', '.go', ['- Search', '  1 matches'], ['62 lines  '])), true);
+  assert.equal(sameText(target, line('- Read ', 'part5', '.go', ['- Search 1', 'matches'], ['62 lines'])), true);
+  // Another line, other lines around it, or another place of the match.
+  assert.equal(sameText(target, line('- Read ', 'Part5', '.go', ['- Search', '1 matches'], ['62 lines'])), false);
+  assert.equal(sameText(target, line('- Read ', 'part5', '.go', ['- Search', '2 matches'], ['62 lines'])), false);
+  assert.equal(sameText(target, line('- Read ', 'part5', '.go', ['- Search', '1 matches'], ['63 lines'])), false);
+  assert.equal(sameText(target, line('- Read ', 'part5', '.go', ['1 matches'], ['62 lines'])), false);
+  assert.equal(sameText(line('a ', 'b', ' b'), line('a b ', 'b', '')), false);
+  // A side that the context cut.
+  assert.equal(sameText(target, { ...target, cutStart: false, cutEnd: false }), true);
+  assert.equal(sameText(target, { ...target, cutEnd: true }), false);
 });
 
 // A fake host. An open shows the run at once and draws its frame when the test says so.

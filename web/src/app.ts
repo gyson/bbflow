@@ -3,6 +3,7 @@ import type { Handoff, PreparedSession, Project, Preparation, Run, Settings, Ter
 import { HandoffPrompt } from './handoff-prompt.js';
 import { ComposerMenu } from './composer-menu.js';
 import { HistorySearch } from './history-search.js';
+import type { SearchPage } from './history-search.js';
 import { DiffPane } from './diff-pane.js';
 import { SideTerminal } from './side-terminal.js';
 import { WorkspacePane } from './workspace-pane.js';
@@ -51,7 +52,6 @@ import { homePath, parseRoute, sessionURL, settingsPath } from './route.js';
 import { DialogEdits, lastReload, onServerReplaced, recordReload, reloadPlan, restartedMessage } from './restart.js';
 
 const elements = {
-  'history-open': element('history-open', HTMLButtonElement),
   'home-link': element('home-link', HTMLAnchorElement),
   'sessions-open': element('sessions-open', HTMLButtonElement),
   'archives-open': element('archives-open', HTMLButtonElement),
@@ -284,7 +284,14 @@ const terminalPicker = new TerminalPicker({
   select: run => action(async () => { if (selected?.id) await openSession(selected, undefined, run); }, failed('show the terminal of', selected), true),
   refresh: () => { if (selected?.id) void loadTerminals(selected.id); },
 });
-const historySearch = new HistorySearch(() => server, undefined, target => { void rowJump.show(target); });
+// The Search view of the workspace pane. Show in terminal jumps to the row of a result,
+// also in another session.
+const historySearch = new HistorySearch(() => server, {
+  show: target => { void rowJump.show(target); },
+  reveal: () => workspacePane.show('search'),
+  terminals: () => terminalPicker.all,
+  shown: () => terminalPicker.shown(),
+});
 const diffPane = new DiffPane(() => server);
 // Copy path of the file menu joins this workspace and the relative path of the file.
 diffPane.workspace = session => selected?.id === session ? selected.workspace : '';
@@ -335,11 +342,11 @@ function markEditorKey(): void {
   editorKey.setAttribute('aria-label', waiting ? 'Message editor, with a draft' : 'Message editor');
 }
 // Show the session terminal for a jump to one of its rows. A narrow main area shows
-// the workspace pane in place of the session, and the pop-up editor of a phone covers
+// the workspace pane in place of the page, and the pop-up editor of a phone covers
 // the terminal.
 function showTerminal(): void {
   closeEditor();
-  if (!terminalShown()) workspacePane.close();
+  if (workspacePane.covers()) workspacePane.close();
 }
 // The bar above the session terminal and the Messages view show the same positions.
 const messageNav: MessageNav = new MessageNav({
@@ -384,6 +391,7 @@ const rowJump = new RowJump({
   async open(target) {
     let open = null as number | null;
     const session: SessionView = sessions.find(item => item.id === target.session) ?? { id: target.session, title: target.title, workspace: target.workspace, status: 'unknown' };
+    workspacePane.follow(target.session);
     await action(async () => { open = await openSession(session, undefined, target.run); }, failed(`show terminal ${target.terminal} of`, session));
     // The terminal list of the open can change the height of the terminal.
     await settled;
@@ -417,7 +425,8 @@ const rowJump = new RowJump({
     const buffer = terminal?.buffer.active;
     return !buffer || buffer.viewportY >= buffer.baseY;
   },
-  failed: (target, detail) => toasts.show(failed(`show the row in terminal ${target.terminal} of`, target), detail),
+  // The Search view shows the recorded rows of the result in place of the jump.
+  failed: (target, detail) => { if (!historySearch.notShown(target)) toasts.show(failed(`show the row in terminal ${target.terminal} of`, target), detail); },
 });
 const sentHistory: SentHistory = new SentHistory(() => server, {
   state: revision => messageNav.state(revision),
@@ -428,7 +437,7 @@ const sentHistory: SentHistory = new SentHistory(() => server, {
   unread: () => !!messageNav.readError,
   retry: revision => { void messageJump.retry(revision); },
 });
-const workspacePane = new WorkspacePane(diffPane, sideTerminal, sentHistory);
+const workspacePane = new WorkspacePane(diffPane, sideTerminal, sentHistory, historySearch);
 // The address tells the view before a session of the address is open.
 const sidebar = new Sidebar();
 // Home shows the live sessions of all projects. It stays hidden while the page opens the
@@ -624,7 +633,6 @@ function hint(text = '', kind: '' | 'error' | 'info' = '') {
 }
 
 function controls() {
-  $('history-open').disabled = busy || !server;
   preparation.controls(busy, !!selected?.archived);
   $('sessions-open').disabled = $('archives-open').disabled = busy || !server;
   $('archive-session').hidden = showingSettings || !selected?.id || live(selected.status);
@@ -1027,7 +1035,7 @@ function renderSessions() {
       const menu = rowMenus.create(name, `project-menu:${id}`, [
         { label: 'Edit', run: () => showProject(project) },
         { label: 'Copy folder path', run: () => void copyFolder(project) },
-        { label: 'Search this project', run: () => historySearch.open({ project: project.id, projectName: name }, 'project') },
+        { label: 'Search this project', run: () => searchProject(project.id, name) },
         { label: 'Remove project', danger: true, divider: true, run: keyboard => showRemoveProject(project, keyboard) },
       ], { className: 'project-action', text: '⋯' });
       heading.append(menu.box);
@@ -1461,6 +1469,7 @@ async function showSession(session: SessionView, open: number, launch?: Launch, 
   home.show(false);
   $('session-view').hidden = false;
   const preparing = session.status === 'draft' && !start;
+  historySearch.select(searchPage(session, preparing));
   workspacePane.select(preparing ? '' : session.id ?? '');
   heading(sessionTitle(session) || (preparing ? 'Untitled draft' : 'Untitled session'));
   showWorkspace(session.workspace, session.worktree);
@@ -1517,6 +1526,7 @@ async function showSession(session: SessionView, open: number, launch?: Launch, 
       switch (message.type) {
         case 'session':
           selected.id = message.session;
+          historySearch.select(searchPage(selected, false));
           workspacePane.select(message.session);
           // A status message follows for a live terminal. A saved screen of the latest
           // terminal means that the session ended. A saved screen of an earlier terminal
@@ -1634,8 +1644,10 @@ async function loadTerminals(id: string, opening = false): Promise<void> {
   terminalPicker.update(terminals ?? [...terminalPicker.all]);
   if (terminals && fresh && open === opens) listed = open;
   messageNav.window(terminalPicker.shown());
-  // The Messages view names the terminal of each message.
+  // The Messages view names the terminal of each message, and the Search view names the
+  // terminal of each result.
   sentHistory.mark();
+  historySearch.mark();
   if (terminalPicker.shownRun && connection?.ready) hint(earlierHint(terminalPicker.shown()));
   // The tool on the workspace line comes from the shown terminal.
   if (selected && !showingSettings && !preparation.visible) showWorkspace(selected.workspace, selected.worktree);
@@ -1746,6 +1758,7 @@ async function showHome(): Promise<void> {
   await preparation.close();
   await composer.select('');
   selected = null;
+  historySearch.select({});
   workspacePane.select('');
   terminalPicker.update([]); terminalPicker.show('');
   messageNav.detach();
@@ -1770,6 +1783,7 @@ async function showSettings(): Promise<void> {
   await settingsView.open();
   sidebar.setDrawer(false);
   showingSettings = true;
+  historySearch.select({});
   workspacePane.select('');
   $('session-view').hidden = true;
   home.show(false);
@@ -1777,6 +1791,21 @@ async function showSettings(): Promise<void> {
   showWorkspace('');
   $('status').hidden = true;
   history.replaceState(null, '', settingsPath);
+}
+
+// The page of the Search view: the session, and the project of the session or the draft.
+function searchPage(session: SessionView, preparing: boolean): SearchPage {
+  const project = projects.find(item => item.id === session.projectId);
+  return { ...(!preparing && session.id ? { session: session.id } : {}), ...(project ? { project: project.id, projectName: project.name } : {}) };
+}
+
+// Search this project, from the menu of a project. The drawer of the mobile layout
+// closes, so that the Search view shows.
+function searchProject(project: string, name: string): void {
+  historySearch.searchProject(project, name);
+  workspacePane.show('search');
+  sidebar.setDrawer(false);
+  if (matchMedia('(pointer: fine)').matches) historySearch.focus();
 }
 
 function showProject(project: Project | null = null) {
@@ -2174,16 +2203,16 @@ async function initialize() {
       }
     }, failed('rename', selected));
   };
-  $('history-open').onclick = () => historySearch.open({
-    ...(selected?.id ? { session: selected.id, title: sessionTitle(selected) } : {}),
-    ...(selected?.projectId ? { project: selected.projectId, projectName: projects.find(project => project.id === selected?.projectId)?.name || 'This project' } : {}),
-  });
+  // Command+Shift+F or Ctrl+Shift+F shows the Search view and moves the focus to its
+  // search field.
   window.addEventListener('keydown', event => {
     if ((!event.metaKey && !event.ctrlKey) || !event.shiftKey || event.altKey || event.key.toLowerCase() !== 'f') return;
-    if (document.querySelector('dialog[open]') || $('history-open').disabled) return;
+    if (document.querySelector('dialog[open]')) return;
     event.preventDefault();
     event.stopPropagation();
-    if (!event.repeat) $('history-open').click();
+    if (event.repeat) return;
+    workspacePane.show('search');
+    historySearch.focus();
   }, true);
   $('filter').oninput = () => {
     // Invalidate pending results before the debounce delay ends.
