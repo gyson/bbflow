@@ -1,4 +1,4 @@
-package builtin
+package plugin
 
 import (
 	"cmp"
@@ -8,8 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"bbflow/internal/plugin"
 )
 
 var (
@@ -19,8 +17,8 @@ var (
 
 // parseClaudeUsage reads the limit lines of `claude -p /usage`. now resolves a reset time
 // without a date.
-func parseClaudeUsage(output []byte, now time.Time) (plugin.UsageReport, error) {
-	var windows []plugin.UsageWindow
+func parseClaudeUsage(output []byte, now time.Time) (UsageReport, error) {
+	var windows []UsageWindow
 	for line := range strings.Lines(string(output)) {
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, "Current ") {
@@ -28,9 +26,9 @@ func parseClaudeUsage(output []byte, now time.Time) (plugin.UsageReport, error) 
 		}
 		match := claudeLine.FindStringSubmatch(line)
 		if match == nil {
-			return plugin.UsageReport{}, fmt.Errorf("cannot read the usage line %q of Claude Code", line)
+			return UsageReport{}, fmt.Errorf("cannot read the usage line %q of Claude Code", line)
 		}
-		window := plugin.UsageWindow{Label: "5-hour"}
+		window := UsageWindow{Label: "5-hour"}
 		if match[1] == "week" {
 			window.Label = "Weekly"
 		}
@@ -39,13 +37,13 @@ func parseClaudeUsage(output []byte, now time.Time) (plugin.UsageReport, error) 
 		}
 		used, err := strconv.ParseFloat(match[3], 64)
 		if err != nil {
-			return plugin.UsageReport{}, fmt.Errorf("cannot read the usage line %q of Claude Code", line)
+			return UsageReport{}, fmt.Errorf("cannot read the usage line %q of Claude Code", line)
 		}
 		window.Used = percent(used)
 		if match[4] != "" {
 			resets, err := claudeResetTime(match[4], now)
 			if err != nil {
-				return plugin.UsageReport{}, fmt.Errorf("cannot read the reset time %q of Claude Code: %w", match[4], err)
+				return UsageReport{}, fmt.Errorf("cannot read the reset time %q of Claude Code: %w", match[4], err)
 			}
 			window.Resets = resets.UTC().Format(time.RFC3339)
 		}
@@ -53,11 +51,11 @@ func parseClaudeUsage(output []byte, now time.Time) (plugin.UsageReport, error) 
 	}
 	if len(windows) == 0 {
 		if line := firstLine(output); line != "" {
-			return plugin.UsageReport{}, fmt.Errorf("Claude Code printed no usage limits: %s", line)
+			return UsageReport{}, fmt.Errorf("Claude Code printed no usage limits: %s", line)
 		}
-		return plugin.UsageReport{}, errors.New("Claude Code printed no usage limits")
+		return UsageReport{}, errors.New("Claude Code printed no usage limits")
 	}
-	return plugin.UsageReport{Groups: []plugin.UsageGroup{{Windows: windows}}}, nil
+	return UsageReport{Groups: []UsageGroup{{Windows: windows}}}, nil
 }
 
 func claudeResetTime(text string, now time.Time) (time.Time, error) {

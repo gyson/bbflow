@@ -31,6 +31,16 @@ export function continueDialogError(error: DialogError, shown: string, problem: 
   return { error, shown: '', blocked: false };
 }
 
+// previewDialogError returns the error of a dialog after the reply of a command preview.
+// problem is the error of the reply, or empty. shown is the error of the earlier reply.
+// A passed preview hides only that error, so another error, such as the reason of a
+// failed start, stays.
+export function previewDialogError(error: DialogError, shown: string, problem: string): DialogError {
+  if (problem) return { text: problem, hidden: false };
+  if (shown && !error.hidden && error.text === shown) return { text: error.text, hidden: true };
+  return error;
+}
+
 // Return the first preferred tool that is still a choice. The view prefers the tool of
 // the latest terminal, then the tool that the session started with, then the default
 // tool. An undefined ID is unknown. tools are the tools that are on, in the order of the

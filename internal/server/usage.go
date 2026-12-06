@@ -97,6 +97,9 @@ func pluginTool(settings history.Settings, kind string) (history.Tool, bool) {
 // error. A change of the program or a new plugin revision forgets the last check. A
 // disconnect stops the command and saves nothing.
 func (s *Server) toolUsage(ctx context.Context, kind string, refresh bool) (protocol.ToolUsage, error) {
+	// The revision comes before the manifests, so a check of an old manifest never gets a
+	// new revision.
+	gen := s.plugins.Load()
 	reg, settings, err := s.registry()
 	if err != nil {
 		return protocol.ToolUsage{}, err
@@ -116,7 +119,6 @@ func (s *Server) toolUsage(ctx context.Context, kind string, refresh bool) (prot
 		return protocol.ToolUsage{}, fmt.Errorf("%s is off; turn it on in Settings", m.Name)
 	}
 	program := toolPrograms(settings)[kind]
-	gen := s.plugins.Load()
 	asked := time.Now()
 	lock := s.usage.lock(kind)
 	lock.Lock()
@@ -152,8 +154,9 @@ func (s *Server) toolUsage(ctx context.Context, kind string, refresh bool) (prot
 // JSON-RPC server. It writes input and keeps standard input open until done accepts a
 // line of the standard output. Then it closes standard input, waits a short time for the
 // exit, and stops the process group if it still runs. It returns the accepted line. Like
-// runCLI, it runs the command in the shell of the server, in an empty temporary folder.
-func runUntil(ctx context.Context, command, input string, done func([]byte) bool, timeout time.Duration, limit int) (string, error) {
+// runCLI, it runs the command in the shell of the server, in an empty temporary folder,
+// with extraEnv added to the environment.
+func runUntil(ctx context.Context, command, input string, done func([]byte) bool, extraEnv []string, timeout time.Duration, limit int) (string, error) {
 	// A canceled request starts no command.
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -170,7 +173,7 @@ func runUntil(ctx context.Context, command, input string, done func([]byte) bool
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.Command(shell, "-c", command)
-	cmd.Dir, cmd.Env = dir, env
+	cmd.Dir, cmd.Env = dir, append(env, extraEnv...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return "", err

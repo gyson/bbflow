@@ -9,7 +9,7 @@ import { SideTerminal } from './side-terminal.js';
 import { WorkspacePane } from './workspace-pane.js';
 import { fillToolMenu, toolGroups } from './tool-menu.js';
 import { UsageDialog, usageTools } from './usage.js';
-import { continueAction, continueDialogError, continueDialogProblem, defaultContinueTool } from './continue.js';
+import { continueAction, continueDialogError, continueDialogProblem, defaultContinueTool, previewDialogError } from './continue.js';
 import { endReasonText, exitReason, forkShows, hasTerminal, listStatus, listStatusLabel, listStatusText, live, statusIcon, statusText, stopAsks, stopMembers, stopShows, stopText, terminalsChanged } from './session-status.js';
 import type { EndReason } from './session-status.js';
 import { Watch } from './watch.js';
@@ -460,7 +460,6 @@ let showingSettings = false;
 // changes nothing.
 // The server does not tell this tab about a change in another tab.
 let usageRevision = -1;
-let pluginsRevision = -1;
 const continuePreviewReq = new PreviewRequester();
 function showUsageButton(settings: Settings): void {
   if (settings.revision < usageRevision) return;
@@ -677,7 +676,8 @@ function controls() {
   const continuable = !showingSettings && continuation.visible;
   continueControl.hidden = !continuable || mobile;
   $('menu-continue').hidden = !continuable || !mobile;
-  $('continue-session').disabled = $('menu-continue').disabled = $('continue-submit').disabled = busy || !!continuation.problem;
+  $('continue-session').disabled = $('menu-continue').disabled = busy || !!continuation.problem;
+  $('continue-submit').disabled = busy || !!continuation.problem || !!continuePreviewProblem;
   $('continue-unavailable').textContent = $('menu-continue-problem').textContent = continuation.problem;
   $('menu-continue-problem').hidden = $('menu-continue').hidden || !continuation.problem;
   if (continuation.problem) {
@@ -1125,18 +1125,14 @@ function watchStatuses(info: ServerInfo) {
       const titles = message.revision ?? 0;
       if ((changed || titles !== titleRevision) && !busy) void refreshSessions();
       titleRevision = titles;
-      // An external plugin was added, updated, or removed. Refresh descriptors,
-      // invalidate model caches, and update open views.
-      const nextPlugins = message.pluginsRevision ?? 0;
-      if (pluginsRevision < 0) pluginsRevision = nextPlugins;
-      else if (nextPlugins !== pluginsRevision) {
-        pluginsRevision = nextPlugins;
-        void applyPluginsRevision(info, nextPlugins).then(() => {
-          void call(info, { operation: 'settings-get' }).then(showUsageButton, () => {});
-          void settingsView.refreshPlugins();
-          if ($('continue-dialog').open) previewContinue();
-        });
-      }
+      // An external plugin was added, updated, or removed. Read the descriptors, and
+      // update the open views.
+      void applyPluginsRevision(info, message.pluginsRevision ?? 0).then(newer => {
+        if (!newer) return;
+        void call(info, { operation: 'settings-get' }).then(showUsageButton, () => {});
+        void settingsView.refreshPlugins();
+        if ($('continue-dialog').open) previewContinue();
+      });
     },
     // Without the watch, the list refresh supplies each status.
     failed() {
@@ -1731,16 +1727,32 @@ function selectContinueTool(): void {
 function previewContinue(): void {
   const tool = continueTool(), type = tool?.type ?? '';
   const base = tool?.command ?? '';
+  $('continue-command').textContent = base || '(no startup command)';
   if (!type || type === 'custom') {
     continuePreviewReq.cancel();
-    $('continue-command').textContent = base || '(no startup command)';
+    setContinuePreviewProblem('');
     return;
   }
   continuePreviewReq.request(
     server,
     { toolType: type, base, ...continueModels.options },
-    preview => { $('continue-command').textContent = preview.command || '(no startup command)'; },
+    preview => {
+      $('continue-command').textContent = preview.command || '(no startup command)';
+      setContinuePreviewProblem(preview.error ?? '');
+    },
   );
+}
+
+// continuePreviewProblem is the error of the latest command preview of the Continue in new
+// terminal dialog, such as a model that the plugin no longer accepts. It blocks the start.
+let continuePreviewProblem = '';
+
+function setContinuePreviewProblem(problem: string): void {
+  const next = previewDialogError({ text: $('continue-error').textContent ?? '', hidden: $('continue-error').hidden === true }, continuePreviewProblem, problem);
+  $('continue-error').textContent = next.text;
+  $('continue-error').hidden = next.hidden;
+  continuePreviewProblem = problem;
+  controls();
 }
 
 async function showContinue(): Promise<void> {
@@ -1777,7 +1789,7 @@ async function showContinue(): Promise<void> {
   $('continue-workspace').textContent = selected.worktree ? `⑂ ${selected.worktree.branch} · ${selected.workspace}` : selected.workspace;
   $('continue-warning').hidden = selected.run?.status !== 'interrupted';
   $('continue-error').hidden = true;
-  continueProblem = '';
+  continueProblem = continuePreviewProblem = '';
   $('continue-copy').textContent = 'Copy prompt';
   continueRun = selected.run?.id;
   showDialog($('continue-dialog'));

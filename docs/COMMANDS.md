@@ -29,7 +29,7 @@ local builds, and [SPEC.md](SPEC.md) for implementation details and current limi
 | [`bbflow query SQL`](#query-sqlite) | Read sessions, events, and run details with SQL. | Reads the archive. SQL selects the scope. Returns JSON. |
 | [`bbflow storage [--redact]`](#storage-report) | See which projects, sessions, and event kinds use the most space. | Reads the archive. Prints a Markdown report. |
 | [`bbflow tool list\|add\|remove\|enable\|disable`](#manage-tools) | Show, add, update, remove, or turn on and off tools from a script. | Changes saved settings. Starts no session. |
-| [`bbflow plugin list\|add\|remove\|validate\|parse\|codex-usage`](#manage-plugins) | List, install, update, remove, or validate CLI plugins. Read the output of a CLI for the command of a manifest. | `add` and `remove` change saved settings without restarting the server. `validate` checks a file offline. `parse` and `codex-usage` print JSON and change nothing. |
+| [`bbflow plugin list\|add\|remove\|validate`](#manage-plugins) | List, install, update, remove, or validate CLI plugins. | `add` and `remove` change saved settings without restarting the server. `validate` checks a file offline. |
 | [`bbflow settings get\|set`](#manage-settings) | Show or change appearance, session defaults, the update check, the server port, and remote access. | Changes saved settings. Starts no session. |
 | [`bbflow title-tool list\|show\|set\|test`](#title-tool) | Show, select, or test the tool for automatic session titles. | `set` and `test` run the tool once with a sample message. `set` saves the tool only after the test passes. Starts no session. |
 | [`bbflow skill`](#agent-guide) | Teach an agent how to read bbflow sessions and history. | Prints a Markdown guide. Does not contact a server. |
@@ -143,6 +143,7 @@ bbflow ui --help
 bbflow query --help
 bbflow storage --help
 bbflow tool --help
+bbflow plugin --help
 bbflow settings --help
 bbflow title-tool --help
 bbflow skill --help
@@ -577,8 +578,8 @@ bbflow tool add 'Codex (fast)' 'codex --no-alt-screen --profile fast'
 ```
 
 Each instance has a [built-in tool](SPEC.md#built-in-tools) for Codex, Claude Code, and
-Antigravity. Installed third-party [CLI plugins](SPEC.md#cli-plugins) with session
-support also have one protected tool row each. Title-only plugins (such as Apple) appear
+Antigravity. Each installed external [CLI plugin](SPEC.md#cli-plugins) with sessions
+also has a plugin tool. Title-only plugins (such as Apple) appear
 in `plugin list` and `title-tool list`, not in `tool list`. A script uses tool names,
 such as `Codex`.
 
@@ -626,8 +627,6 @@ bbflow [--dir DIR] plugin list
 bbflow [--dir DIR] plugin add [--enable] [--reset-invalid-defaults] FILE
 bbflow [--dir DIR] plugin remove ID
 bbflow plugin validate [--test-commands] FILE
-bbflow plugin parse FORMAT
-bbflow plugin codex-usage
 ```
 
 ```sh
@@ -635,69 +634,41 @@ bbflow plugin validate --test-commands ./code-puppy.json
 bbflow plugin add --enable ./code-puppy.json
 bbflow plugin list
 bbflow plugin remove community/code-puppy
-codex debug models | bbflow plugin parse codex-models
 ```
 
-Use `bbflow plugin` to inspect built-in plugins and to install, update, remove, or check
-third-party [CLI plugins](SPEC.md#cli-plugins). Third-party manifests are stored in
-SQLite, and changes apply immediately without a server restart. Settings can also
-install, update, and remove a plugin. See [Add a CLI plugin](GUIDE.md#add-a-cli-plugin).
+Use `bbflow plugin` to list the built-in plugins, and to install, update, remove, or
+check external [CLI plugins](SPEC.md#cli-plugins). An install, an update, or a removal
+applies while the server runs. Settings can also install, update, and remove a plugin.
+See [Add a CLI plugin](GUIDE.md#add-a-cli-plugin).
 
 ### Subcommands
 
-- `list` prints each active built-in and external plugin on one line: ID, name, origin
+- `list` prints each built-in and external plugin on one line: ID, name, origin
   (`builtin` or `external`), capabilities (`session`, `title`, or `session,title`),
-  effective program (its CLI path override or manifest program), and `on`, `off`, or `—`
-  (for title-only plugins), divided by tabs.
-- `add FILE` reads one JSON manifest file of at most 128 KiB and installs or updates the
-  plugin on the running server. Put `--enable` and `--reset-invalid-defaults` before
-  `FILE`.
-  - A plugin must declare `session`, `title`, or both.
-  - A new session-capable external plugin starts off unless `--enable` is set. `--enable`
-    is an error for a title-only plugin.
-  - Updating an installed plugin replaces its manifest and updates its tool name and base
-    command while keeping its saved CLI path, defaults, and enabled state (or turning it
-    on with `--enable`).
-  - If an updated manifest invalidates a saved tool default, removes `session` from a
-    tool with saved defaults, removes `title` while the plugin is the active title tool,
-    or invalidates saved title model/effort options, the update fails unless you pass
-    `--reset-invalid-defaults`.
-- `remove ID` uninstalls the external plugin with the namespaced ID `namespace/name` and
-  removes its tool row from Settings (if session-capable). If it was the default session
-  tool, Shell or the first remaining enabled tool becomes the default tool. If it was the
-  active automatic title tool, automatic titles reset to `none`. Built-in plugins cannot
-  be removed. Existing drafts that selected the removed plugin stay editable and cannot
-  start until the plugin is reinstalled with session support or another tool is selected.
-- `validate FILE` checks one JSON manifest file offline without contacting a server. With
-  `--test-commands`, it also runs any declared `models.command` and `usage.command` in an
-  empty temporary folder with `BBFLOW_PLUGIN_API=1`, `BBFLOW_PLUGIN_ID`,
-  `BBFLOW_PROGRAM`, `BBFLOW_EXE`, and (for usage) `BBFLOW_NOW`, validates the JSON output,
-  and prints the normalized result. Put `--test-commands` before `FILE`.
-- `parse FORMAT` reads the output of a CLI on standard input, at most 4 MiB. It prints
-  the model list or the usage report in the JSON format of `models.command` or
-  `usage.command`. The commands of the built-in manifests use it, and a third-party
-  manifest can use it too:
+  program (its CLI path or the program of the manifest), and `on`, `off`, or `—` for a
+  title-only plugin, divided by tabs.
+- `add FILE` reads one JSON manifest file of at most 128 KiB, and it installs or updates
+  the plugin on the running server. Put the options before `FILE`.
+  - `--enable` turns on the plugin tool of a new plugin with sessions, or of an updated
+    plugin. A new plugin tool starts off without it. A title-only plugin rejects it.
+  - `--reset-invalid-defaults` lets an update reset the saved settings that it makes
+    invalid. Without it, such an update fails and names them.
+  - After a name collision, the hint names the plugin tool by its new name.
+- `remove ID` removes the external plugin with the ID `namespace/name`. A built-in
+  plugin cannot be removed. An unknown ID is not installed.
+- `validate FILE` checks one JSON manifest file offline, without a server. With
+  `--test-commands`, it also runs `models.command` and `usage.command` of the manifest,
+  and it prints their normalized result. Put `--test-commands` before `FILE`.
 
-  | `FORMAT` | Input |
-  | --- | --- |
-  | `codex-models` | The output of `codex debug models`. |
-  | `agy-models` | The output of `agy models`. |
-  | `claude-usage` | The output of `claude -p /usage --no-session-persistence`. It uses `BBFLOW_NOW` for a reset time without a date. |
-  | `agy-usage` | The output of `agy -p /usage --output-format json`. |
+See [Plugin install, update, and removal](SPEC.md#plugin-install-update-and-removal)
+for the effects of `add` and `remove` on the saved settings, and
+[Output of plugin commands](SPEC.md#output-of-plugin-commands) for the commands of a
+manifest.
 
-  An unknown format, an empty input, and an input that the format cannot read are
-  errors.
-- `codex-usage` runs `codex app-server` and asks it for the rate limits of the account.
-  It runs `BBFLOW_PROGRAM`, or `codex` when that variable is empty. It prints the usage
-  report in the JSON format of `usage.command`.
-
-**Impact:** `add` and `remove` update the plugin catalog and tool list in SQLite, drop
-the cached model lists and usage reports of all plugins, and notify open browser tabs.
-They start no session and do not restart the server. `list` reads server state only.
-`validate` does not contact a server or modify durable data; `--test-commands` runs the
-commands declared in `FILE` locally. `parse` and `codex-usage` do not contact a server
-or modify durable data. `codex-usage` starts Codex, which reads the account from its
-provider.
+**Impact:** `add` and `remove` change the saved plugins and tools, and they notify open
+browser tabs. They start no session and do not restart the server. `list` reads server
+state only. `validate` does not contact a server or change durable data.
+`--test-commands` runs the commands of `FILE` on this computer.
 
 ## Manage settings
 

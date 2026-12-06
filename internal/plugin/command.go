@@ -41,7 +41,7 @@ func ResolveProgram(m Manifest, path string) string {
 	return m.Program
 }
 
-// BaseCommand returns the startup command of a session-capable plugin before model,
+// BaseCommand returns the startup command of a plugin with sessions before model,
 // effort, and permission options: its CLI path (or default program) followed by its fixed
 // preset arguments.
 func BaseCommand(m Manifest, path string) string {
@@ -146,11 +146,18 @@ func TitleCommand(m Manifest, program, model, effort string) string {
 }
 
 // StaticCatalog returns the model catalog of a plugin whose Models.Source is
-// SourceStatic.
+// SourceStatic. Each model has an efforts list, also when its item has none.
 func StaticCatalog(m Manifest) Catalog {
 	efforts := []string{}
 	if m.Models.Effort != nil {
 		efforts = append(efforts, m.Models.Effort.DefaultChoices...)
 	}
-	return Catalog{Type: m.ID, Models: m.Models.Items, Efforts: efforts}
+	models := make([]Model, len(m.Models.Items))
+	for i, item := range m.Models.Items {
+		models[i] = item
+		if models[i].Efforts == nil {
+			models[i].Efforts = []string{}
+		}
+	}
+	return Catalog{Type: m.ID, Models: models, Efforts: efforts}
 }

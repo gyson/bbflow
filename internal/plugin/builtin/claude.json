@@ -80,6 +80,7 @@
     }
   },
   "usage": {
-    "command": "\"$BBFLOW_PROGRAM\" -p /usage --no-session-persistence | \"$BBFLOW_EXE\" plugin parse claude-usage"
+    "command": "\"$BBFLOW_PROGRAM\" -p /usage --no-session-persistence",
+    "format": "claude-usage"
   }
 }

@@ -152,6 +152,7 @@
                     <p class="form-help">The command gets the request on standard input. It must print one line that starts with bbflow-title: and then the title. Prefer standard input to "$(cat)", because other programs on this Mac can read the arguments of a command.</p>
                   </form>
                   <p id="title-builtin" class="title-command" hidden>Command <code id="title-tool-command"></code></p>
+                  <p id="title-preview-error" class="form-error" role="alert" hidden></p>
                   <div id="title-notes" class="title-notes">
                     <p id="title-note-claude" class="form-help" hidden><strong>Claude</strong> must be installed on the PATH of the server and signed in. It sends your first message to its provider, with paths masked and the tools of the CLI turned off. It can save each call in its own history.</p>
                     <p id="title-note-codex" class="form-help" hidden><strong>Codex</strong> must be installed on the PATH of the server and signed in. It sends your first message to its provider, with paths masked and the tools of the CLI turned off.</p>
@@ -181,7 +182,7 @@
             </div>
             <div id="settings-pane-prompts" hidden>
               <section id="settings-prompts" class="settings-card" aria-labelledby="settings-prompts-title">
-                <div class="settings-heading"><h3 id="settings-prompts-title" tabindex="-1">Prompts</h3></div>
+                <h3 id="settings-prompts-title" class="sr-only" tabindex="-1">Prompts</h3>
                 <p class="form-help">Saved prompts are in the ＋ menu of the message editor, in every session and in this order. A prompt goes in at the cursor. You still send the message.</p>
                 <div id="settings-prompt-groups" class="prompt-groups"></div>
                 <p id="prompt-error" class="form-error" role="alert" hidden></p>
@@ -190,8 +191,8 @@
             </div>
             <div id="settings-pane-server" hidden>
               <form id="settings-port-form">
-                <section class="settings-card">
-                  <h3>Server</h3>
+                <section class="settings-card" aria-labelledby="settings-port-title">
+                  <h3 id="settings-port-title" class="sr-only">Server port</h3>
                   <label>Port<input id="settings-port" inputmode="numeric" placeholder="Automatic" spellcheck="false" autocomplete="off"></label>
                   <p id="settings-port-error" class="form-error" role="alert" hidden></p>
                   <p id="settings-port-status" class="form-help" role="status"></p>

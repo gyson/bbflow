@@ -61,9 +61,8 @@ func TestPluginValidateOffline(t *testing.T) {
 	}
 }
 
-// The command of a manifest pipes the output of its CLI to bbflow plugin parse, as the
-// built-in manifests do. This test binary acts as BBFLOW_EXE.
-func TestPluginParseInTheCommandOfAManifest(t *testing.T) {
+// A manifest can name the output format of its command, as the built-in manifests do.
+func TestPluginValidateReadsAnOutputFormat(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh")
 	dir := t.TempDir()
 	cli := filepath.Join(dir, "agy")
@@ -79,7 +78,8 @@ func TestPluginParseInTheCommandOfAManifest(t *testing.T) {
 		"session": {},
 		"models": {
 			"source": "command",
-			"command": "\"$BBFLOW_PROGRAM\" models | \"$BBFLOW_EXE\" plugin parse agy-models",
+			"command": "\"$BBFLOW_PROGRAM\" models",
+			"format": "agy-models",
 			"flag": ["--model", "{model}"],
 			"effort": {"style": "model-suffix"}
 		}
@@ -90,12 +90,12 @@ func TestPluginParseInTheCommandOfAManifest(t *testing.T) {
 	if err := run([]string{"plugin", "validate", "--test-commands", manifest}); err != nil {
 		t.Fatalf("validate --test-commands: %v", err)
 	}
-	// A parse without a format fails before it reads its input.
-	if err := run([]string{"plugin", "parse"}); err == nil || !strings.Contains(err.Error(), "use parse FORMAT or codex-usage") {
-		t.Fatalf("parse without a format: %v", err)
+	// The exit status of the CLI counts, also after a valid list.
+	if err := os.WriteFile(cli, []byte("#!/bin/sh\nprintf 'gemini-4-neon-high\\tGemini 4 Neon (High)\\n'\necho 'not signed in' >&2\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
 	}
-	if err := run([]string{"plugin", "parse", "gemini-models"}); err == nil || !strings.Contains(err.Error(), "unknown format") {
-		t.Fatalf("parse with an unknown format: %v", err)
+	if err := run([]string{"plugin", "validate", "--test-commands", manifest}); err == nil || !strings.Contains(err.Error(), "not signed in") {
+		t.Fatalf("validate --test-commands with a failed CLI: %v", err)
 	}
 }
 
@@ -142,7 +142,29 @@ func TestPluginLifecycleAgainstLiveServer(t *testing.T) {
 		t.Fatalf("plugin list after add:\n%s", got)
 	}
 	fails("bbflow plugin remove acme/minimal", "tool", "remove", "Acme Minimal")
-	fails("built-in", "plugin", "remove", "codex")
+	fails("built-in plugin \"codex\" cannot be removed; turn its tool off instead", "plugin", "remove", "codex")
+	fails("built-in plugin \"apple\" cannot be removed", "plugin", "remove", "apple")
+	fails("plugin \"foo\" is not installed", "plugin", "remove", "foo")
+
+	// After a name collision, the hint names the tool of the plugin.
+	cli("tool", "add", "Acme Collide", "echo collide")
+	if err := os.WriteFile(manifestPath, []byte(`{"apiVersion":1,"id":"acme/collide","name":"Acme Collide","program":"acme-co","session":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out = cli("plugin", "add", manifestPath); !strings.Contains(out, `bbflow tool enable "Acme Collide (plugin)"`) {
+		t.Fatalf("hint after a name collision: %q", out)
+	}
+	cli("tool", "enable", "Acme Collide (plugin)")
+	// An update without session support removes a tool that is on only with the reset.
+	if err := os.WriteFile(manifestPath, []byte(`{"apiVersion":1,"id":"acme/collide","name":"Acme Collide","program":"acme-co","title":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fails("pass --reset-invalid-defaults to remove its session tool", "plugin", "add", manifestPath)
+	cli("plugin", "add", "--reset-invalid-defaults", manifestPath)
+	if got := cli("tool", "list"); strings.Contains(got, "Acme Collide (plugin)") {
+		t.Fatalf("the reset kept the session tool:\n%s", got)
+	}
+	cli("plugin", "remove", "acme/collide")
 
 	// Add with --enable and add a title-only external plugin.
 	if err := os.WriteFile(manifestPath, []byte(`{"apiVersion":1,"id":"acme/enabled","name":"Acme Enabled","program":"acme-en","session":{}}`), 0o600); err != nil {

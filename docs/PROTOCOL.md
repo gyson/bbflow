@@ -295,7 +295,7 @@ See [Settings and prepared launches](#settings-and-prepared-launches).
 | `plugin-list` | None | `result`, containing `revision` and `plugins`: the capability descriptors of all active built-in and external plugins. See [Plugins and command preview](#plugins-and-command-preview). |
 | `plugin-check` | `plugin` manifest | `result`, containing `plugin`, optional `update`, `session`, `title`, `models`, `usage`, and `reset`. Checks a manifest as `plugin-add` does, and saves nothing. |
 | `plugin-add` | `plugin` manifest, optional `enable`, optional `resetInvalidDefaults` | `result`, containing `settings`, `added`, and `pluginsRevision`. Installs or updates an external plugin without restarting the server. |
-| `plugin-remove` | `pluginId` | `result`, containing `settings`, `name`, optional `titleReset`, and `pluginsRevision`. Removes an external plugin, its tool row (if session-capable), and resets automatic titles to `none` if active. |
+| `plugin-remove` | `pluginId` | `result`, containing `settings`, `name`, optional `titleReset`, and `pluginsRevision`. Removes an external plugin and its plugin tool. |
 | `tool-preview` | `toolType` (or `titleTool`), optional `path`, `base`, `model`, `effort`, `permission` | `result`, containing `command` and optional `error`. Builds the exact startup or title command with the server command builder. |
 | `tool-check` | None | `result`, containing `installed`: the plugin IDs whose [program](SPEC.md#tool-program) the server finds, such as `{"codex": true}`. It finds only the CLI. |
 | `tool-models` | `toolType`: any active plugin ID with a model list. Optional `refresh` | `result`, the model list of the plugin. See [Model lists](#model-lists). |
@@ -837,11 +837,11 @@ current revision.
 ### Settings
 
 - Settings contain revision, defaultTool (empty means Shell), worktree, base (default
-  HEAD), an ordered tools array, and `plugins` (installed third-party plugin manifests).
+  HEAD), an ordered tools array, and `plugins` (the manifests of installed external plugins).
   Each tool has a stable ID, name, command, type, model, effort, permission, `origin`,
   enabled, path, and firstMessage.
 - `origin` is `builtin` for a built-in plugin tool, `external` for an installed
-  third-party plugin tool, or `custom` for a user-authored custom tool. The server owns
+  external plugin tool, or `custom` for a custom tool of the user. The server owns
   `origin` and `plugins`. `settings-save` preserves `plugins`, keeps all built-in and
   external plugin rows first, cannot remove them or change their type, name, or command,
   and restores omitted plugin rows. Only `plugin-add` and `plugin-remove` change
@@ -856,8 +856,9 @@ current revision.
 - shellOff turns off the built-in Shell, the empty tool ID. defaultTool cannot be empty
   while shellOff is true. `session-config` and `session-continue` reject Shell that is
   off as a new choice.
-- type is a session-capable built-in plugin ID (`codex`, `claude`, or `agy`), an installed
-  session-capable external plugin ID (`namespace/name`), or `custom` for each other tool.
+- type is the ID of a built-in plugin with sessions (`codex`, `claude`, or `agy`), the ID
+  of an installed external plugin with sessions (`namespace/name`), or `custom` for each
+  other tool.
   Title-only plugins (such as `apple` or title-only external plugins) have no row in
   `tools`. A save with an empty type for another tool saves `custom`. model, effort, and
   permission of a plugin tool are the defaults of new drafts and new terminals. An empty
@@ -940,21 +941,22 @@ saves nothing. It runs no command of the manifest. Its reply has these fields:
 | `title` | For a plugin with titles, its title command with the default model and effort. |
 | `models` | The `models.command` of the manifest. |
 | `usage` | The `usage.command` of the manifest. |
-| `reset` | Set when the update makes saved defaults invalid. It names them, and `plugin-add` then needs `resetInvalidDefaults`. |
+| `reset` | Set when the update makes saved settings invalid. It names each of them and what the reset does, and `plugin-add` then needs `resetInvalidDefaults`. |
 
 `plugin-add` accepts `plugin`, optional `enable`, and optional `resetInvalidDefaults`.
-It installs or updates the plugin in SQLite, rebuilds the live server registry, drops
-the cached model lists and usage reports of all plugins, increments `pluginsRevision`,
-and notifies `status-watch` streams. `enable` is rejected for title-only plugins.
-Updating an existing plugin rejects changes that invalidate saved tool defaults, remove
-`session` from a tool with saved defaults, remove `title` while active, or invalidate
-saved title model/effort options unless `resetInvalidDefaults` is true.
+It installs or updates the plugin in SQLite, increments `pluginsRevision`, and notifies
+`status-watch` streams. `enable` is rejected for a title-only plugin. An update that
+makes saved settings invalid needs `resetInvalidDefaults`. Its reply has `settings`,
+`added`, and `pluginsRevision`.
 
-`plugin-remove` accepts `pluginId`, rejects built-in or unknown plugins, removes the
-manifest and any tool row from Settings, falls back `defaultTool` if needed, resets
-`titleTool` to `none` if it was the active title tool (`titleReset: true`), drops the
-cached model lists and usage reports of all plugins, increments `pluginsRevision`, and
-notifies `status-watch` streams.
+`plugin-remove` accepts `pluginId`. It rejects a built-in or unknown plugin. It removes
+the plugin, increments `pluginsRevision`, and notifies `status-watch` streams. Its reply
+has `settings`, `name`, `pluginsRevision`, and `titleReset`, which is true when the
+removal turned automatic titles off.
+
+See [Plugin install, update, and removal](SPEC.md#plugin-install-update-and-removal)
+for the effects of an install, an update, and a removal on the saved settings and the
+caches.
 
 `tool-preview` runs the server command builder and returns `{ "command": "...", "error":
 "..." }`:
@@ -990,7 +992,7 @@ launch adds the effort to the ID.
 ### Usage limits
 
 `tool-usage` runs the [usage check](SPEC.md#checks-of-each-cli) of an active plugin with
-the [program](SPEC.md#tool-program) of its tool row. The tool must be on. The reply has
+the [program](SPEC.md#tool-program) of its plugin tool. The tool must be on. The reply has
 these fields:
 
 | Field | Value |
@@ -1012,7 +1014,7 @@ Each window has these fields:
 
 A request without `refresh` gets the last check when it is less than 1 minute old. A
 failed check is a `result` with `error`, not an `error` message. An `error` message
-rejects a type without a check, a built-in tool that is off, and a request that cannot
+rejects a type without a check, a plugin tool that is off, and a request that cannot
 read the settings. A disconnect stops a running check. See [Cache of the
 server](SPEC.md#cache-of-the-server).
 
@@ -1038,21 +1040,25 @@ server](SPEC.md#cache-of-the-server).
 ### Preparation
 
 A prepared session includes preparation with revision, state, toolId, toolName,
-toolType, command, model, effort, permission, optional `resolvedOptions`, worktree,
-base, and branch. Configuration saves send the current preparation revision with toolId,
-model, effort, permission, worktree, base, and branch, plus name for the session title.
-Project, workspace, toolName, toolType, command, `resolvedOptions`, and state are not
-writable configuration fields. A change to toolId copies the name, type, and command of
-the selected tool from Settings. The save takes model, effort, and permission from the
-request, also for a new toolId, so the client sends the defaults of a newly selected
-tool. An omitted model, effort, or permission is empty. The server rejects a model, an
-effort, or a permission mode that the plugin does not accept, and records the formatted
-option arguments in `resolvedOptions`. Start re-validates the plugin and its options: it
-rejects a draft whose plugin is missing or whose current plugin manifest produces
-different option arguments than `resolvedOptions`, keeping the draft editable so the user
-can review and save the updated command. Start adds the options to the end of the
-command. In a managed worktree, an Antigravity start also adds an option that trusts the
-workspace. See [CLI plugins](SPEC.md#cli-plugins) and
+toolType, command, model, effort, permission, worktree, base, and branch. Configuration
+saves send the current preparation revision with toolId, model, effort, permission,
+worktree, base, and branch, plus name for the session title. Project, workspace,
+toolName, toolType, command, and state are not writable configuration fields.
+
+- A change to toolId copies the name, type, and command of the selected tool from
+  Settings.
+- The save takes model, effort, and permission from the request, also for a new toolId,
+  so the client sends the defaults of a newly selected tool. An omitted model, effort, or
+  permission is empty.
+- The server rejects a model, an effort, or a permission mode that the plugin does not
+  accept. A save that keeps the tool and its choices passes, also when the plugin is no
+  longer installed or no longer accepts a choice.
+- Start checks the plugin and the choices again. It rejects a draft whose plugin is
+  missing, has no sessions, or does not accept a choice, and the draft stays editable.
+  Start adds the options of the current manifest to the end of the command. In a managed
+  worktree, an Antigravity start also adds an option that trusts the workspace.
+
+See [Plugin commands and Start](SPEC.md#plugin-commands-and-start) and
 [Tool types and models](SPEC.md#tool-types-and-models).
 
 ### First message
@@ -1782,10 +1788,11 @@ versions.
   `plugin-remove`, and `tool-preview`, adds `pluginsRevision` to `statuses` messages,
   and makes session and automatic title capabilities orthogonal across built-in (`codex`,
   `claude`, `agy`, and title-only `apple`) and external plugins. Each tool in Settings
-  replaces `builtin` with `origin` (`builtin`, `external`, or `custom`), Settings gains
-  `plugins`, `TitleTool` adds `origin` and removes `prefix` and `suffix`,
-  `PluginRemoveResult` adds `titleReset`, and `Preparation` gains `resolvedOptions`.
-  SQLite format 30 converts `builtin` to `origin` and adds `plugins: []` to Settings.
+  replaces `builtin` with `origin` (`builtin`, `external`, or `custom`), and Settings
+  gains `plugins`. The `installed` reply of `tool-check` has each plugin ID, also of
+  `apple` and of external plugins. `title-tools` has each plugin with titles, and a
+  `TitleTool` adds `origin` and removes `prefix` and `suffix`. SQLite format 30 converts
+  `builtin` to `origin` and adds `plugins: []` to Settings.
 
 ## Source files
 

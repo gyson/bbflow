@@ -42,6 +42,9 @@ func (m *modelLists) lock(kind string) *sync.Mutex {
 // models.command on the first request, on refresh, after a program change, or after a
 // new plugin revision. A failed command saves no list, so the next request runs it again.
 func (s *Server) toolModels(ctx context.Context, kind string, refresh bool) (protocol.ToolModels, error) {
+	// The revision comes before the manifests, so a list of an old manifest never gets a
+	// new revision.
+	gen := s.plugins.Load()
 	reg, settings, err := s.registry()
 	if err != nil {
 		return protocol.ToolModels{}, err
@@ -61,7 +64,6 @@ func (s *Server) toolModels(ctx context.Context, kind string, refresh bool) (pro
 		return protocol.ToolModels{Catalog: plugin.StaticCatalog(m)}, nil
 	}
 	program := toolPrograms(settings)[kind]
-	gen := s.plugins.Load()
 	lock := s.models.lock(kind)
 	lock.Lock()
 	defer lock.Unlock()

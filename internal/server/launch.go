@@ -245,11 +245,7 @@ func (s *Server) launchPrepared(ctx context.Context, id history.SessionID, revis
 		}
 		m = plug.Manifest()
 		if err = plugin.ValidateChoices(m, p.Model, p.Effort, p.Permission); err != nil {
-			return session, nil, fmt.Errorf("the launch options of this draft are no longer valid for %s: %w; review and save the draft before starting", m.Name, err)
-		}
-		opts := plugin.BuildOptions(m, p.Model, p.Effort, p.Permission)
-		if p.ResolvedOptions != nil && *p.ResolvedOptions != opts {
-			return session, nil, fmt.Errorf("plugin %q changed the command options for this draft (%q -> %q); review the new command and save the draft before starting", m.Name, *p.ResolvedOptions, opts)
+			return session, nil, fmt.Errorf("the launch options of this draft are no longer valid for %s: %w; choose them again before starting", m.Name, err)
 		}
 		command = plugin.BuildCommand(m, p.Command, p.Model, p.Effort, p.Permission)
 	}

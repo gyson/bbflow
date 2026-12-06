@@ -47,7 +47,8 @@
   },
   "models": {
     "source": "command",
-    "command": "\"$BBFLOW_PROGRAM\" debug models | \"$BBFLOW_EXE\" plugin parse codex-models",
+    "command": "\"$BBFLOW_PROGRAM\" debug models",
+    "format": "codex-models",
     "flag": ["--model", "{model}"],
     "effort": {
       "style": "separate",
@@ -55,5 +56,5 @@
       "defaultChoices": ["low", "medium", "high", "xhigh", "max"]
     }
   },
-  "usage": {"command": "\"$BBFLOW_EXE\" plugin codex-usage"}
+  "usage": {"command": "\"$BBFLOW_PROGRAM\" app-server", "format": "codex-usage"}
 }

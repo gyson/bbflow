@@ -615,16 +615,16 @@ func TestToolFirstMessage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reconciled, _, err := store.AddPlugin(noFirstManifest, false, false)
+	added, _, err := store.AddPlugin(noFirstManifest, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	nfIdx := slices.IndexFunc(reconciled.Tools, func(tool Tool) bool { return tool.Type == "acme/nofirst" })
-	if nfIdx < 0 || reconciled.Tools[nfIdx].FirstMessage != plugin.FirstManual {
-		t.Fatalf("unexpected external tool without firstMessage: %+v", reconciled.Tools)
+	nfIdx := slices.IndexFunc(added.Tools, func(tool Tool) bool { return tool.Type == "acme/nofirst" })
+	if nfIdx < 0 || added.Tools[nfIdx].FirstMessage != plugin.FirstManual {
+		t.Fatalf("unexpected external tool without firstMessage: %+v", added.Tools)
 	}
-	reconciled.Tools[nfIdx].FirstMessage = plugin.FirstArgument
-	if _, err = store.SaveSettings(reconciled); err == nil {
+	added.Tools[nfIdx].FirstMessage = plugin.FirstArgument
+	if _, err = store.SaveSettings(added); err == nil {
 		t.Fatal("accepted argument firstMessage on plugin without firstMessage")
 	}
 }
@@ -741,9 +741,16 @@ func TestExternalPluginsAddUpdateRemoveAndSaveIsolation(t *testing.T) {
 		}
 	}
 
-	// Built-in plugins cannot be removed.
-	if _, _, _, err := store.RemovePlugin("codex"); err == nil {
-		t.Fatal("removed built-in codex plugin")
+	// Built-in plugins cannot be removed. A title-only built-in has no tool to turn off,
+	// and an unknown ID is not installed.
+	for id, message := range map[plugin.ID]string{
+		"codex": `built-in plugin "codex" cannot be removed; turn its tool off instead`,
+		"apple": `built-in plugin "apple" cannot be removed`,
+		"foo":   `plugin "foo" is not installed`,
+	} {
+		if _, _, _, err := store.RemovePlugin(id); err == nil || err.Error() != message {
+			t.Fatalf("RemovePlugin(%q): %v, want %q", id, err, message)
+		}
 	}
 
 	// Removing external plugin cleans both Plugins and Tools and falls back DefaultTool.
@@ -819,7 +826,7 @@ func TestExternalTitleOnlyAndSessionTitlePlugins(t *testing.T) {
 	}
 }
 
-func TestPreparationSnapshotsResolvedOptionsAndStaysEditableWhenPluginRemoved(t *testing.T) {
+func TestPreparationStaysEditableWhenItsPluginIsRemoved(t *testing.T) {
 	store, err := Open(filepath.Join(t.TempDir(), "history.sqlite"))
 	if err != nil {
 		t.Fatal(err)
@@ -848,16 +855,93 @@ func TestPreparationSnapshotsResolvedOptionsAndStaysEditableWhenPluginRemoved(t 
 	draft, err := store.CreatePreparation("Check", proj.Workspace, proj.ID, Preparation{
 		ToolID: "plugin-acme/guard", ToolName: "Guard", ToolType: "acme/guard", Command: "guard", Permission: "read-only", Base: "HEAD",
 	})
-	if err != nil || draft.Preparation == nil || draft.Preparation.ResolvedOptions == nil || *draft.Preparation.ResolvedOptions != "--sandbox read-only" {
+	if err != nil || draft.Preparation == nil || draft.Preparation.Permission != "read-only" {
 		t.Fatalf("unexpected preparation: %+v err=%v", draft.Preparation, err)
 	}
+	// A new choice is checked against the manifest.
+	invalid := *draft.Preparation
+	invalid.Permission = "full-access"
+	if _, err := store.SavePreparation(draft.ID, "Check", invalid); err == nil || !strings.Contains(err.Error(), "no permission mode") {
+		t.Fatalf("saved a permission mode that the plugin does not have: %v", err)
+	}
 
-	// Remove the plugin: renaming the draft keeps ResolvedOptions and stays editable.
+	// After a removal of the plugin, a save that keeps the choice passes, so the user can
+	// edit the other fields. A new choice of the missing plugin fails.
 	if _, _, _, err := store.RemovePlugin("acme/guard"); err != nil {
 		t.Fatal(err)
 	}
 	edited, err := store.SavePreparation(draft.ID, "Renamed while missing", *draft.Preparation)
-	if err != nil || edited.Title != "Renamed while missing" || edited.Preparation.ResolvedOptions == nil || *edited.Preparation.ResolvedOptions != "--sandbox read-only" {
+	if err != nil || edited.Title != "Renamed while missing" || edited.Preparation.Permission != "read-only" {
 		t.Fatalf("draft not editable after plugin removal: %+v err=%v", edited, err)
+	}
+	changed := *edited.Preparation
+	changed.Permission = ""
+	if _, err := store.SavePreparation(draft.ID, "Renamed while missing", changed); err == nil || !strings.Contains(err.Error(), "is not installed; choose another tool") {
+		t.Fatalf("saved a new choice of a missing plugin: %v", err)
+	}
+}
+
+func TestPluginUpdateReportsEachSettingThatItMakesInvalid(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "history.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	parse := func(body string) plugin.Manifest {
+		t.Helper()
+		m, err := plugin.ParseManifest([]byte(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	full := parse(`{"apiVersion": 1, "id": "acme/agent", "name": "Acme Agent", "program": "acme",
+		"session": {"permissions": [{"value": "ask", "label": "Ask", "args": ["--ask"]}]},
+		"title": {"defaultModel": "fast"},
+		"models": {"source": "static", "flag": ["--model", "{model}"], "items": [{"id": "fast", "name": "Fast"}]}}`)
+	settings, _, err := store.AddPlugin(full, true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The tool of the plugin is on, it is the default tool, and the plugin is the title tool.
+	settings.DefaultTool = "plugin-acme/agent"
+	for i := range settings.Tools {
+		if settings.Tools[i].ID == "plugin-acme/agent" {
+			settings.Tools[i].Permission = "ask"
+		}
+	}
+	if settings, err = store.SaveSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	if settings, err = store.SetTitleTool(TitleChoice{Tool: "acme/agent", Model: "fast"}, settings.Choice()); err != nil {
+		t.Fatal(err)
+	}
+
+	// An update without the permission mode and without models names both settings.
+	changed := parse(`{"apiVersion": 1, "id": "acme/agent", "name": "Acme Agent", "program": "acme",
+		"session": {}, "title": {}}`)
+	_, err = store.CheckPlugin(changed)
+	var invalid *InvalidDefaultsError
+	if !errors.As(err, &invalid) || !strings.Contains(invalid.Reason, "saved defaults") || !strings.Contains(invalid.Reason, "title model or effort") ||
+		invalid.Reset != "clear them and reset them" {
+		t.Fatalf("check of the update: %v", err)
+	}
+
+	// An update without session support needs the reset, because the tool is on and it is
+	// the default tool. The reset removes the tool and gives Shell the default.
+	titleOnly := parse(`{"apiVersion": 1, "id": "acme/agent", "name": "Acme Agent", "program": "acme", "title": {}}`)
+	if _, _, err := store.AddPlugin(titleOnly, false, false); !errors.As(err, &invalid) || !strings.Contains(invalid.Reason, "which is on, is the default tool") {
+		t.Fatalf("removed the tool that is on: %v", err)
+	}
+	settings, _, err = store.AddPlugin(titleOnly, false, true)
+	if err != nil || slices.ContainsFunc(settings.Tools, func(tool Tool) bool { return tool.ID == "plugin-acme/agent" }) || settings.DefaultTool == "plugin-acme/agent" {
+		t.Fatalf("reset: %+v %v", settings, err)
+	}
+	// A tool that is off and has no saved settings goes without the reset.
+	if _, _, err = store.AddPlugin(full, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if settings, _, err = store.AddPlugin(titleOnly, false, false); err != nil || slices.ContainsFunc(settings.Tools, func(tool Tool) bool { return tool.ID == "plugin-acme/agent" }) {
+		t.Fatalf("removal of an unused tool: %v", err)
 	}
 }

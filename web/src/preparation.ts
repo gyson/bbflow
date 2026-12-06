@@ -1,3 +1,4 @@
+import { previewDialogError } from './continue.js';
 import { element } from './dom.js';
 import { ModelPicker } from './model-choice.js';
 import { getPlugin, loadPlugins, onPluginsChanged, PreviewRequester } from './plugins.js';
@@ -48,9 +49,6 @@ export class PreparationEditor {
   private archived = false;
   // previewProblem blocks Start when a plugin is missing or options fail validation.
   private previewProblem = '';
-  // needsReview blocks Start when an updated plugin changed permission/option args on
-  // an existing draft, until the user reviews and accepts the new command.
-  private needsReview = false;
   // A sub-session can start in the parent workspace only after the first terminal of the
   // parent started. Before that, the parent has no launch workspace.
   private parentReady = true;
@@ -100,7 +98,7 @@ export class PreparationEditor {
   // True when the choices of the form allow a start. An action of the view does not
   // count, because the start is such an action.
   private get startable(): boolean {
-    return !this.archived && !this.checking && !this.previewProblem && !this.needsReview && !!this.session &&
+    return !this.archived && !this.checking && !this.previewProblem && !!this.session &&
       !(this.worktree.checked && !this.available) &&
       !(!!this.session.parentId && !this.worktree.checked && !this.parentReady);
   }
@@ -166,7 +164,6 @@ export class PreparationEditor {
     if (turn !== this.turns) return;
     this.session = session; this.edits = this.saved = 0;
     this.previewProblem = '';
-    this.needsReview = false;
     this.error.hidden = true;
     const p = session.preparation;
     this.name.value = session.title;
@@ -271,77 +268,37 @@ export class PreparationEditor {
     }
     if (!type || type === 'custom') {
       this.previewReq.cancel();
-      this.previewProblem = '';
-      this.needsReview = false;
       this.command.textContent = base || '(no startup command)';
-      this.error.hidden = true;
-      this.host.controls();
+      this.setPreviewProblem('');
       return;
     }
     const plugin = getPlugin(type);
     if (!plugin?.hasSession) {
       this.previewReq.cancel();
-      this.needsReview = false;
-      this.previewProblem = plugin
-        ? `${plugin.name} does not support interactive sessions. Choose another tool before starting.`
-        : `Plugin "${type}" is not installed. Choose another tool before starting.`;
       this.command.textContent = base || '(plugin unavailable)';
-      this.showError(this.previewProblem);
-      this.host.controls();
+      this.setPreviewProblem(plugin
+        ? `${plugin.name} does not support interactive sessions. Choose another tool before starting.`
+        : `Plugin "${type}" is not installed. Choose another tool before starting.`);
       return;
     }
-    const { model, effort, permission } = this.models.options;
     this.command.textContent = base || '(no startup command)';
     this.previewReq.request(
       this.host.server(),
-      { toolType: type, base, model, effort, permission },
+      { toolType: type, base, ...this.models.options },
       reply => {
         if (!this.session?.preparation) return;
-        const current = this.session.preparation;
         if (reply.command) this.command.textContent = reply.command;
-        if (reply.error) {
-          this.previewProblem = reply.error;
-          this.needsReview = false;
-          this.showError(reply.error);
-          this.host.controls();
-          return;
-        }
-        this.previewProblem = '';
-        const sameChoice = this.tool.value === current.toolId &&
-          model === current.model && effort === current.effort && permission === current.permission;
-        if (sameChoice && current.resolvedOptions !== undefined) {
-          const expected = current.resolvedOptions
-            ? `${current.command.replace(/ +$/, '')} ${current.resolvedOptions}`
-            : current.command;
-          if (reply.command !== expected) {
-            this.needsReview = true;
-            this.showReviewPrompt();
-            this.host.controls();
-            return;
-          }
-        }
-        this.needsReview = false;
-        this.error.hidden = true;
-        this.host.controls();
+        this.setPreviewProblem(reply.error ?? '');
       },
     );
   }
 
-  private showReviewPrompt(): void {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'link-button';
-    button.textContent = 'Accept updated command';
-    button.onclick = () => {
-      this.needsReview = false;
-      this.edits++;
-      void this.flush().then(() => this.preview(), () => {});
-    };
-    this.error.replaceChildren(
-      document.createTextNode('The plugin changed the command options for this draft. Review the command above before starting. '),
-      button,
-    );
-    this.error.hidden = false;
+  private setPreviewProblem(problem: string): void {
+    const next = previewDialogError({ text: this.error.textContent ?? '', hidden: this.error.hidden === true }, this.previewProblem, problem);
+    this.error.textContent = next.text;
+    this.error.hidden = next.hidden;
+    this.previewProblem = problem;
+    this.host.controls();
   }
 
   private changed(): void {
@@ -369,9 +326,9 @@ export class PreparationEditor {
     this.saving = (async () => {
       while (this.edits !== this.saved) {
         const version = this.edits;
+        // The save sends the choices of the preview.
         const preparation = { revision: session.preparation!.revision, toolId: this.tool.value,
-          model: this.models.model, effort: this.models.effort, permission: this.models.permission,
-          worktree: this.worktree.checked, base: this.base.value, branch: this.branch.value };
+          ...this.models.options, worktree: this.worktree.checked, base: this.base.value, branch: this.branch.value };
         const updated = await call(server, { operation: 'session-config', session: session.id,
           preparation, name: this.name.value });
         if (!updated.preparation) throw new Error("Session preparation is missing.");
@@ -379,7 +336,7 @@ export class PreparationEditor {
         session.title = updated.title; session.workspace = updated.workspace; session.projectId = updated.projectId;
         this.saved = version; this.host.changed(updated);
       }
-      if (!this.previewProblem && !this.needsReview) this.error.hidden = true;
+      if (!this.previewProblem) this.error.hidden = true;
     })();
     try { await this.saving; }
     catch (error) { this.showError(error, 'Launch settings not saved. '); throw error; }

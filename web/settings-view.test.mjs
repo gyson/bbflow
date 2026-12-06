@@ -51,9 +51,11 @@ const fixturePlugins = [
     permissions: [{ value: 'safe', label: 'Safe' }],
     firstMessage: true,
   },
+  { id: 'acme/local', name: 'Acme Local', origin: 'external', program: '/opt/acme/local', hasSession: true },
 ];
 
 function previewReply(req) {
+  if (req.titleTool === 'codex' && req.model === 'rejected') return { command: 'codex exec', error: 'Codex has no model "rejected"' };
   if (req.titleTool === 'codex') {
     const parts = ['codex exec'];
     if (req.model) parts.push(`--model ${req.model}`);
@@ -63,7 +65,7 @@ function previewReply(req) {
   }
   const plugin = fixturePlugins.find(p => p.id === req.toolType);
   const prog = req.path || plugin?.program || req.toolType;
-  const parts = [req.base || (req.toolType === 'codex' ? `${prog} --no-alt-screen` : req.toolType === 'apple' ? `${prog} chat` : prog)];
+  const parts = [req.base || (req.toolType === 'codex' ? `${prog} --no-alt-screen` : prog)];
   if (req.model) parts.push(`--model ${req.model}`);
   if (req.effort) parts.push(req.toolType === 'codex' ? `-c model_reasoning_effort=${req.effort}` : `--effort ${req.effort}`);
   if (req.permission === 'approve-for-me') parts.push('--approve-for-me');
@@ -146,7 +148,7 @@ const ids = ['settings-view', 'settings-form', 'settings-appearance', 'settings-
   'tool-model', 'tool-model-other', 'tool-model-help', 'tool-model-refresh', 'tool-effort', 'tool-effort-help', 'tool-permission', 'tool-first-message-field', 'tool-first-message',
   'tool-preview', 'tool-submit', 'tool-cancel', 'tool-editor-error', 'tool-remove-dialog', 'tool-remove-form',
   'cancel-tool-remove', 'tool-remove-summary', 'tool-remove-default', 'title-tool', 'title-spinner',
-  'title-builtin', 'title-tool-command', 'title-custom', 'title-custom-command', 'title-custom-save', 'title-test',
+  'title-builtin', 'title-tool-command', 'title-preview-error', 'title-custom', 'title-custom-command', 'title-custom-save', 'title-test',
   'title-test-result', 'title-test-sample', 'title-test-outcome', 'title-test-detail', 'title-model-save', 'title-models',
   'title-model', 'title-model-other', 'title-model-help', 'title-model-refresh', 'title-effort', 'title-effort-help',
   'settings-prompts', 'settings-prompts-title', 'settings-prompt-groups', 'prompt-group-add', 'prompt-error', 'prompt-editor-dialog',
@@ -171,7 +173,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 async function setup(titleTools = [{ id: 'codex', name: 'Codex', command: 'codex exec' }]) {
   // Each test starts without the model lists or plugin cache of an earlier test.
   forgetModelLists();
-  setPlugins([], -1, '');
+  setPlugins([], -1);
   const nodes = Object.fromEntries(ids.map(id => [id, new Node()]));
   nodes['tool-editor-error'].hidden = true;
   for (const id of ['tool-editor-error', 'settings-port-error', 'settings-remote-error', 'settings-remote-host-error', 'settings-remote-login-error', 'settings-error', 'tool-error', 'title-test-result', 'prompt-error', 'prompt-editor-error', 'prompt-group-error',
@@ -446,7 +448,7 @@ test('a custom title command that fails after Done leaves no entry', async () =>
   view.close();
   await fail('title-tool-set', 'Custom is not configured.');
   await reply('settings-get', structuredClone(saved));
-  assert.deepEqual(toasts, [['The title tool did not save.', 'Custom is not configured.']]);
+  assert.deepEqual(toasts, [['Automatic titles did not save.', 'Custom is not configured.']]);
   assert.equal(nodes['title-custom-command'].value, '');
   assert.equal(nodes['title-tool'].value, 'none');
   assert.ok(!view.unsaved);
@@ -887,6 +889,50 @@ test('each tool has a switch, a built-in tool has no Remove or move, and turning
   assert.deepEqual(nodes['settings-tool'].children.filter(child => child.tag === 'option').map(option => option.value), ['']);
 });
 
+test('a title tool without a model choice shows its note and waits for Save and test', async () => {
+  const codex = { id: 'codex', name: 'Codex', command: 'codex exec -', type: 'codex', model: 'gpt-6-luna', effort: 'low' };
+  const apple = { id: 'apple', name: 'Apple', origin: 'builtin', command: '/usr/bin/fm respond' };
+  const { nodes, pending } = await setup([codex, apple]);
+  // A model of another tool stays out of the save.
+  nodes['title-tool'].value = 'codex';
+  nodes['title-tool'].onchange();
+  await tick();
+  nodes['title-tool'].value = 'apple';
+  nodes['title-tool'].onchange();
+  await tick();
+  assert.ok(!pending.some(call => call.request.operation === 'title-tool-set'));
+  assert.ok(!nodes['title-note-apple'].hidden);
+  assert.ok(!nodes['title-model-save'].hidden);
+  assert.ok(nodes['title-models'].hidden);
+  assert.equal(nodes['title-tool-command'].textContent, apple.command);
+  assert.equal(nodes['settings-status'].textContent, 'Not saved: Automatic titles');
+  nodes['title-model-save'].onclick();
+  await tick();
+  const set = pending.find(call => call.request.operation === 'title-tool-set');
+  assert.deepEqual(set.request.settings, { titleTool: 'apple', titleCommand: '', titleModel: '', titleEffort: '' });
+});
+
+test('a title model that the preview rejects shows the error and cannot save', async () => {
+  const codex = { id: 'codex', name: 'Codex', command: 'codex exec --model gpt-6-luna -c model_reasoning_effort=low -', type: 'codex',
+    model: 'gpt-6-luna', effort: 'low' };
+  const { nodes } = await setup([codex]);
+  nodes['title-tool'].value = 'codex';
+  nodes['title-tool'].onchange();
+  await tick();
+  nodes['title-model'].value = 'rejected';
+  nodes['title-model'].onchange();
+  await tick();
+  assert.equal(nodes['title-preview-error'].textContent, 'Codex has no model "rejected"');
+  assert.ok(!nodes['title-preview-error'].hidden);
+  assert.ok(nodes['title-model-save'].disabled);
+  // Another model hides the error, and Save and test works again.
+  nodes['title-model'].value = 'gpt-6-sol';
+  nodes['title-model'].onchange();
+  await tick();
+  assert.ok(nodes['title-preview-error'].hidden);
+  assert.ok(!nodes['title-model-save'].disabled);
+});
+
 test('a title tool of an agent CLI waits for Save and test, with its default model', async () => {
   const codex = { id: 'codex', name: 'Codex', command: 'codex exec --model gpt-6-luna -c model_reasoning_effort=low -', type: 'codex',
     model: 'gpt-6-luna', effort: 'low' };
@@ -900,7 +946,7 @@ test('a title tool of an agent CLI waits for Save and test, with its default mod
   assert.ok(!nodes['title-model-save'].hidden);
   assert.ok(nodes['title-test'].hidden);
   assert.equal(nodes['title-tool-command'].textContent, codex.command);
-  assert.equal(nodes['settings-status'].textContent, 'Not saved: Title tool');
+  assert.equal(nodes['settings-status'].textContent, 'Not saved: Automatic titles');
 
   // A failed test keeps the selection and the model, so another model can be tried.
   nodes['title-model'].value = 'gpt-6-sol';
@@ -979,14 +1025,14 @@ test('a built-in tool shows only its CLI path, model, effort, and permissions, a
   assert.ok(pending.some(call => call.request.operation === 'title-tools'));
 });
 
-test('the editor of a plugin tool tells what bbflow runs its CLI path for, including Apple and external plugins', async () => {
+test('the editor of a plugin tool tells what bbflow runs its CLI path for, including an absolute program and external plugins', async () => {
   const claude = { id: 'builtin-claude', name: 'Claude Code', command: 'claude', type: 'claude', origin: 'builtin', model: '', effort: '', permission: '', enabled: true, path: '', firstMessage: 'argument' };
   const codex = { id: 'builtin-codex', name: 'Codex', command: 'codex --no-alt-screen', type: 'codex', origin: 'builtin', model: '', effort: '', permission: '', enabled: true, path: '', firstMessage: 'argument' };
   const agy = { id: 'builtin-agy', name: 'Antigravity', command: 'agy', type: 'agy', origin: 'builtin', model: '', effort: '', permission: '', enabled: true, path: '', firstMessage: 'argument' };
-  const apple = { id: 'builtin-apple', name: 'Apple Foundation Models', command: '/usr/bin/fm chat', type: 'apple', origin: 'builtin', model: '', effort: '', permission: '', enabled: true, path: '', firstMessage: 'manual' };
+  const local = { id: 'plugin-acme/local', name: 'Acme Local', command: '/opt/acme/local', type: 'acme/local', origin: 'external', model: '', effort: '', permission: '', enabled: true, path: '', firstMessage: 'manual' };
   const ext = { id: 'plugin-acme/demo', name: 'Acme Demo', command: 'acme-demo', type: 'acme/demo', origin: 'external', model: '', effort: '', permission: '', enabled: true, path: '', firstMessage: 'argument' };
   const { nodes, view } = await setup();
-  view.saves.update({ ...view.saves.saved, revision: 9, tools: [codex, claude, agy, apple, ext, agent] });
+  view.saves.update({ ...view.saves.saved, revision: 9, tools: [codex, claude, agy, local, ext, agent] });
   assert.match(nodes['settings-tools'].textContent, /Acme DemoPLUGIN.*acme\/demo/);
   document.getElementById('tool-edit-builtin-codex').onclick();
   assert.equal(nodes['tool-path-help'].textContent, 'Leave it empty to run codex from the PATH of the server. bbflow runs this program for sessions, the model list, the check for the CLI, automatic titles, and the usage check.');
@@ -999,10 +1045,10 @@ test('the editor of a plugin tool tells what bbflow runs its CLI path for, inclu
   assert.equal(nodes['tool-path-help'].textContent, 'Leave it empty to run claude from the PATH of the server. bbflow runs this program for sessions, the check for the CLI, automatic titles, and the usage check.');
   assert.equal(nodes['tool-preview'].textContent, 'claude');
   nodes['tool-cancel'].onclick();
-  document.getElementById('tool-edit-builtin-apple').onclick();
+  document.getElementById('tool-edit-plugin-acme/local').onclick();
   await tick();
-  assert.equal(nodes['tool-path-help'].textContent, 'Leave it empty to run /usr/bin/fm. bbflow runs this program for sessions and the check for the CLI.');
-  assert.equal(nodes['tool-preview'].textContent, '/usr/bin/fm chat');
+  assert.equal(nodes['tool-path-help'].textContent, 'Leave it empty to run /opt/acme/local. bbflow runs this program for sessions and the check for the CLI.');
+  assert.equal(nodes['tool-preview'].textContent, '/opt/acme/local');
   assert.ok(nodes['tool-first-message-field'].hidden);
   nodes['tool-cancel'].onclick();
   // External plugin with '/' in its ID opens safely and previews through tool-preview.
@@ -1100,7 +1146,7 @@ test('an unsaved title model goes after a close, and a newer model from another 
   view.close();
   await fail('title-tool-set', 'model not found');
   await reply('settings-get', structuredClone(view.saves.saved));
-  assert.deepEqual(toasts.at(-1), ['The title tool did not save.', 'model not found']);
+  assert.deepEqual(toasts.at(-1), ['Automatic titles did not save.', 'model not found']);
   assert.ok(!view.unsaved, 'the failed edit stayed after Settings closed');
   assert.equal(nodes['title-model'].value, 'gpt-6-sol');
 });
@@ -1394,9 +1440,11 @@ test('refreshPlugins updates the Automatic titles dropdown when external title p
     ],
     sample: 'Sample',
   });
-  await reply('tool-check', { installed: { codex: true, apple: true, 'acme/titler': true } });
+  await reply('tool-check', { installed: { codex: true, apple: false, 'acme/titler': true } });
   await refresh;
   assert.deepEqual(nodes['title-tool'].children.map(option => option.value), ['none', 'codex', 'apple', 'acme/titler', 'custom']);
+  // An external plugin shows its ID, and a missing CLI says so.
+  assert.deepEqual(nodes['title-tool'].children.map(option => option.text), ['None', 'Codex', 'Apple (not found)', 'Fast Titler (acme/titler)', 'Custom']);
 });
 
 test('the categories show one pane each, and Manage prompts opens Prompts', async () => {
@@ -1452,7 +1500,7 @@ test('the rows mark the default tool and the title tool, and their quick actions
   assert.ok(!pending.some(call => call.request.operation === 'title-tool-set'));
   assert.ok(!nodes['title-model-save'].hidden);
   assert.equal(document.activeElement, nodes['title-model-save']);
-  assert.equal(nodes['settings-status'].textContent, 'Not saved: Title tool');
+  assert.equal(nodes['settings-status'].textContent, 'Not saved: Automatic titles');
   assert.deepEqual(nodes['title-notes'].children.filter(note => !note.hidden).map(note => note.id), ['title-note-codex']);
   // Cancel shows the saved title tool again.
   assert.ok(!nodes['title-cancel'].hidden);
@@ -1560,6 +1608,24 @@ test('the manifest of an installed plugin updates, and an update that makes defa
   nodes['plugin-reset'].checked = true;
   nodes['plugin-reset'].onchange();
   assert.ok(!nodes['plugin-submit'].disabled);
+  // An edit that gives another reason clears the selection, so a reset applies only to
+  // the reasons that the user read.
+  const reason = 'updated manifest invalidates saved defaults of "Acme Demo" (permission "safe" is not offered); reset invalid defaults to clear them';
+  const check = async (text, reset) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    type('plugin-json', text);
+    t.mock.timers.tick(300);
+    t.mock.timers.reset();
+    await reply('plugin-check', { plugin: { ...fixturePlugins[4], permissions: undefined }, update: true, session: 'acme-demo', reset });
+  };
+  await check(JSON.stringify({ ...update, title: {} }), `${reason.split(';')[0]}; updated manifest removes title support; reset invalid defaults to clear them and reset automatic titles to none`);
+  assert.equal(nodes['plugin-reset'].checked, false);
+  assert.ok(nodes['plugin-submit'].disabled);
+  await check(JSON.stringify(update), reason);
+  assert.equal(nodes['plugin-reset'].checked, false);
+  nodes['plugin-reset'].checked = true;
+  nodes['plugin-reset'].onchange();
+  assert.ok(!nodes['plugin-submit'].disabled);
   nodes['plugin-editor'].onsubmit(event);
   await tick();
   const add = await reply('plugin-add', { settings: { ...view.saves.saved, revision: 10, tools: [{ ...tool, permission: '' }, agent], plugins: [update] }, added: false, pluginsRevision: 2 });
@@ -1574,7 +1640,7 @@ test('Remove of a plugin asks first, and it names the default tool and the title
   const tool = { id: 'plugin-acme/demo', name: 'Acme Demo', command: 'acme-demo', type: 'acme/demo', origin: 'external', model: '', effort: '', permission: '', enabled: true, path: '', firstMessage: 'manual' };
   const { nodes, pending, reply, view, plugins } = await setup([{ id: 'acme/titler', name: 'Fast Titler', origin: 'external', command: 'titler' }]);
   const titlerPlugin = { id: 'acme/titler', name: 'Acme Titler', origin: 'external', program: 'titler', hasTitle: true };
-  setPlugins([...fixturePlugins, titlerPlugin], 2, 'test');
+  setPlugins([...fixturePlugins, titlerPlugin], 2);
   view.saves.update({ ...view.saves.saved, revision: 9, tools: [tool, agent], plugins: [demo, titler], defaultTool: 'plugin-acme/demo', titleTool: 'acme/titler' });
   // An external plugin that makes only titles has Edit, for its manifest, and Remove.
   assert.match(nodes['settings-tools'].textContent, /Title only—Apple Foundation Models.*—Fast TitlerPLUGINTITLESNOT FOUNDacme\/titlertitler—EditRemove$/);

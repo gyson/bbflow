@@ -118,9 +118,8 @@ export interface TitleTool { id: string; name: string; origin?: PluginOrigin; co
 // sample is the message that a title test sends to the title tool.
 export interface TitleTools { tools: TitleTool[]; sample: string }
 // toolType is empty for Shell. The launch adds the options of model, effort, and
-// permission to the end of command. resolvedOptions snapshots the formatted option
-// fragment at save time so launch detects manifest updates that alter permission args.
-export interface Preparation { revision: number; state: string; toolId: string; toolName: string; toolType: string; command: string; model: string; effort: string; permission: string; resolvedOptions?: string; worktree: boolean; base: string; branch: string }
+// permission to the end of command.
+export interface Preparation { revision: number; state: string; toolId: string; toolName: string; toolType: string; command: string; model: string; effort: string; permission: string; worktree: boolean; base: string; branch: string }
 export interface Worktree { path: string; repository: string; base: string; commit: string; branch: string; state: string }
 export interface Run { id: string; status: string }
 // One terminal of a session. number counts from 1 in start order. A new terminal has an
@@ -382,9 +381,9 @@ export class ConnectionError extends Error {
 // waits a little longer for the reply. See titleTimeout in internal/server/titles.go.
 export const titleTestLimit = 100000;
 // A model list runs a list command of an agent CLI. The server stops it after 30 seconds,
-// so the browser waits a little longer. See modelListTimeout in internal/server/models.go.
+// so the browser waits a little longer. See ModelListTimeout in internal/plugin/plugin.go.
 export const modelListLimit = 35000;
-// A usage check stops after 20 seconds. See usageTimeout in internal/server/usage.go.
+// A usage check stops after 20 seconds. See UsageTimeout in internal/plugin/plugin.go.
 export const usageLimit = 25000;
 // The time that the browser waits for the reply of a request.
 export const responseLimit = (request: Request) => {

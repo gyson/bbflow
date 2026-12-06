@@ -159,6 +159,21 @@ func TestToolModelsRunsTheListCommandUntilARefresh(t *testing.T) {
 			t.Fatalf("failure not reported: %v", err)
 		}
 	}
+	// The server runs the CLI itself, so it tells when the CLI is missing.
+	if settings, err = s.store.Settings(); err != nil {
+		t.Fatal(err)
+	}
+	for i := range settings.Tools {
+		if settings.Tools[i].Type == string(builtin.CodexID) {
+			settings.Tools[i].Path = filepath.Join(dir, "absent")
+		}
+	}
+	if _, err := s.store.SaveSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.toolModels(context.Background(), string(builtin.CodexID), false); err == nil || !strings.Contains(err.Error(), "the CLI is not installed") {
+		t.Fatalf("a missing CLI: %v", err)
+	}
 	// Claude Code has a static list, and a custom tool has no list.
 	if list, err := s.toolModels(context.Background(), string(builtin.ClaudeID), false); err != nil || len(list.Models) == 0 || list.Loaded != "" {
 		t.Fatalf("got %+v %v", list, err)

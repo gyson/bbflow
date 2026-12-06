@@ -19,8 +19,8 @@ func (CLIRunner) Exec(ctx context.Context, command string, extraEnv []string, ti
 	return runCLI(ctx, command, "", extraEnv, timeout, limit)
 }
 
-func (CLIRunner) ExecUntil(ctx context.Context, command, input string, done func([]byte) bool, timeout time.Duration, limit int) (string, error) {
-	return runUntil(ctx, command, input, done, timeout, limit)
+func (CLIRunner) ExecUntil(ctx context.Context, command, input string, done func([]byte) bool, extraEnv []string, timeout time.Duration, limit int) (string, error) {
+	return runUntil(ctx, command, input, done, extraEnv, timeout, limit)
 }
 
 // registry returns the active plugin registry built from built-in plugins and the
@@ -37,14 +37,13 @@ func (s *Server) registry() (*plugin.Registry, history.Settings, error) {
 // listPlugins returns descriptors for every active built-in and external plugin and the
 // server's current plugin revision.
 func (s *Server) listPlugins() (protocol.PluginList, error) {
+	// The revision comes before the manifests, so old descriptors never get a new revision.
+	revision := s.plugins.Load()
 	reg, _, err := s.registry()
 	if err != nil {
 		return protocol.PluginList{}, err
 	}
-	return protocol.PluginList{
-		Revision: s.plugins.Load(),
-		Plugins:  reg.Descriptors(),
-	}, nil
+	return protocol.PluginList{Revision: revision, Plugins: reg.Descriptors()}, nil
 }
 
 // previewTool builds a startup or title command preview using the server's single Go

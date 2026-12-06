@@ -102,6 +102,27 @@ test('Claude Code has the CLI default first, and plugins without efforts hide ef
   assert.equal(effortChoices(applePlugin, null, '', '', false).show, false);
 });
 
+test('a model without the efforts key has no efforts, for both effort styles', () => {
+  const noKey = (type, effort) => ({ type, source: 'list', models: [{ id: 'm1', name: 'M1' }], efforts: effort ? ['low', 'high'] : [], loaded: '' });
+  // A model-suffix plugin hides the effort, and the model keeps no effort.
+  assert.deepEqual(effortChoices(agyPlugin, noKey('agy'), 'm1', 'high', false), { show: false, choices: [], note: 'This model has no effort levels.' });
+  assert.equal(fitEffort(agyPlugin, noKey('agy'), 'm1', 'high'), '');
+  // A separate plugin offers the model default and keeps a chosen effort.
+  assert.deepEqual(effortChoices(codexPlugin, noKey('codex', true), 'm1', '', false).choices.map(choice => choice.value), ['']);
+  assert.equal(fitEffort(codexPlugin, noKey('codex', true), 'm1', 'high'), 'high');
+});
+
+test('a static list offers the efforts of the chosen model when it has them', () => {
+  const plugin = { id: 'acme/static', name: 'Acme Static', origin: 'external', program: 'acme', hasSession: true,
+    models: { source: 'static', effort: { style: 'separate', defaultChoices: ['low', 'medium', 'high'] } } };
+  const list = { type: 'acme/static', source: '', loaded: '', efforts: ['low', 'medium', 'high'],
+    models: [{ id: 'small', name: 'Small', efforts: ['low'] }, { id: 'any', name: 'Any', efforts: [] }] };
+  assert.deepEqual(effortChoices(plugin, list, 'small', '', false).choices.map(choice => choice.value), ['', 'low']);
+  // The effort menu and fitEffort agree: an effort that the model does not have goes.
+  assert.equal(fitEffort(plugin, list, 'small', 'high'), '');
+  assert.deepEqual(effortChoices(plugin, list, 'any', '', false).choices.map(choice => choice.value), ['', 'low', 'medium', 'high']);
+});
+
 test('a summary names the model and the effort', () => {
   assert.equal(modelSummary('gpt-6-luna', 'xhigh'), 'gpt-6-luna · XHigh');
   assert.equal(modelSummary('', ''), 'CLI default');
@@ -148,7 +169,7 @@ test('ModelPicker hides controls per capability and refreshes open pickers on pl
 
   forgetModelLists();
   const server = { protocol: 'test', instance: 'inst-1', dataDir: '/d', port: 1 };
-  setPlugins([applePlugin, minimalExternal, permsOnlyExternal, dynamicExternal], 1, server.instance);
+  setPlugins([applePlugin, minimalExternal, permsOnlyExternal, dynamicExternal], 1);
 
   const calls = [];
   let resolveSlowV1;

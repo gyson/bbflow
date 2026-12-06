@@ -1,15 +1,13 @@
 // Package builtin provides the built-in CLI plugins of bbflow: Codex, Claude Code,
 // Antigravity, and Apple Foundation Models. Each one is a manifest file in the format of
-// a third-party plugin. Their commands read the output of each CLI with the support
-// commands of Run.
+// an external plugin. The managed-worktree trust option of Antigravity is the only
+// built-in behavior outside a manifest.
 package builtin
 
 import (
 	"embed"
 	"fmt"
-	"math"
 	"slices"
-	"strings"
 
 	"bbflow/internal/plugin"
 )
@@ -58,37 +56,4 @@ func Manifests() []plugin.Manifest {
 // external manifests.
 func Registry(externals []plugin.Manifest) (*plugin.Registry, error) {
 	return plugin.New(manifests, externals)
-}
-
-// percent rounds a used part to one decimal and keeps it from 0 to 100.
-func percent(used float64) float64 {
-	return math.Round(min(max(used, 0), 100)*10) / 10
-}
-
-// lengthLabel names a limit by its length in minutes.
-func lengthLabel(minutes int) string {
-	switch {
-	case minutes == 7*24*60:
-		return "Weekly"
-	case minutes > 0 && minutes%(24*60) == 0:
-		return fmt.Sprintf("%d-day", minutes/(24*60))
-	case minutes > 0 && minutes%60 == 0:
-		return fmt.Sprintf("%d-hour", minutes/60)
-	case minutes > 0:
-		return fmt.Sprintf("%d-minute", minutes)
-	}
-	return "Limit"
-}
-
-// firstLine returns the first non-empty line of output, truncated to 200 bytes.
-func firstLine(output []byte) string {
-	for line := range strings.Lines(string(output)) {
-		if line = strings.TrimSpace(line); line != "" {
-			if len(line) > 200 {
-				line = line[:200] + "…"
-			}
-			return line
-		}
-	}
-	return ""
 }

@@ -199,7 +199,7 @@ func TestRunUntilStopsACommandWithoutAnAnswer(t *testing.T) {
 	done := func(line []byte) bool { return string(line) == "answer" }
 	ctx := context.Background()
 	start := time.Now()
-	if _, err := runUntil(ctx, "sleep 30", "", done, 300*time.Millisecond, 1<<10); err == nil || !strings.Contains(err.Error(), "did not finish") {
+	if _, err := runUntil(ctx, "sleep 30", "", done, nil, 300*time.Millisecond, 1<<10); err == nil || !strings.Contains(err.Error(), "did not finish") {
 		t.Fatalf("got %v", err)
 	}
 	if time.Since(start) > 5*time.Second {
@@ -210,7 +210,7 @@ func TestRunUntilStopsACommandWithoutAnAnswer(t *testing.T) {
 		"echo 'no auth' >&2; exit 2":  "no auth",
 		"command-that-does-not-exist": "not installed",
 	} {
-		if _, err := runUntil(ctx, command, "", done, 5*time.Second, 1<<10); err == nil || !strings.Contains(err.Error(), message) {
+		if _, err := runUntil(ctx, command, "", done, nil, 5*time.Second, 1<<10); err == nil || !strings.Contains(err.Error(), message) {
 			t.Fatalf("%q: got %v, want %q", command, err, message)
 		}
 	}
@@ -218,7 +218,7 @@ func TestRunUntilStopsACommandWithoutAnAnswer(t *testing.T) {
 	ran := filepath.Join(t.TempDir(), "ran")
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err := runUntil(canceled, "touch '"+ran+"'; echo answer", "", done, 5*time.Second, 1<<10); err == nil {
+	if _, err := runUntil(canceled, "touch '"+ran+"'; echo answer", "", done, nil, 5*time.Second, 1<<10); err == nil {
 		t.Fatal("a canceled request ran")
 	}
 	if _, err := os.Stat(ran); !os.IsNotExist(err) {
@@ -227,7 +227,7 @@ func TestRunUntilStopsACommandWithoutAnAnswer(t *testing.T) {
 	// A command that keeps running after its answer stops when its input closes, or
 	// after a short wait.
 	start = time.Now()
-	if line, err := runUntil(ctx, "echo answer; sleep 30", "", done, 20*time.Second, 1<<10); err != nil || line != "answer" {
+	if line, err := runUntil(ctx, "echo answer; sleep 30", "", done, nil, 20*time.Second, 1<<10); err != nil || line != "answer" {
 		t.Fatalf("got %q %v", line, err)
 	}
 	if time.Since(start) > 10*time.Second {

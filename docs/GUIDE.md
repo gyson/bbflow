@@ -99,22 +99,24 @@ is a JSON manifest. It can support sessions, automatic titles, or both. See
 [CLI plugins](SPEC.md#cli-plugins) for the fields and for the manifests of the built-in
 tools, which are examples.
 
-1. In **Tools**, click **＋ Add tool**, then **CLI plugin**.
-2. Paste the manifest, or click **Open a file…** and choose its JSON file.
-3. Read the list below the field. It tells what the plugin supports and which commands
+1. Click **Settings**, then **Sessions**.
+2. In **Tools**, click **＋ Add tool**, then **CLI plugin**.
+3. Paste the manifest, or click **Open a file…** and choose its JSON file.
+4. Read the list below the field. It tells what the plugin supports and which commands
    bbflow runs for it. Add only a plugin from a source that you trust.
-4. For a plugin with sessions, keep **Turn on for new sessions** selected to use it at
+5. For a plugin with sessions, keep **Turn on for new sessions** selected to use it at
    once.
-5. Click **Install plugin**.
+6. Click **Install plugin**.
 
 A plugin with sessions gets a row with a **PLUGIN** mark in **Tools**. A plugin that
 makes only titles goes to the **Title only** group, and **Automatic titles** offers it.
 
 To update a plugin, click **Edit** in its row, then **Update manifest…**. For a plugin
 in **Title only**, **Edit** opens the manifest at once. Change the manifest, then click
-**Update plugin**. If the update makes a saved default of the plugin invalid, bbflow
-tells which one. Select **Reset invalid defaults** to clear it, then click **Update
-plugin**. To remove a plugin, click **Remove** in its row.
+**Update plugin**. If the update makes saved settings of the plugin invalid, bbflow
+names each of them and tells what a reset does. Select **Reset invalid defaults** to
+reset them, then click **Update plugin**. To remove a plugin, click **Remove** in its
+row.
 
 You can also manage plugins with `bbflow plugin`. See
 [Manage plugins](COMMANDS.md#manage-plugins).
@@ -128,12 +130,10 @@ the title. A title that you set has priority.
 2. In **Session defaults**, select a tool in **Automatic titles**. You can also point
    to its row in **Tools** and click **Use for titles**.
 3. Read the note below the list. It tells what the tool needs and where it sends your
-   message.
+   message. The note shows before bbflow runs the tool.
 4. For a tool with a model choice, such as Claude or Codex, select the **Model** and the
-   **Thinking effort**. Then click **Save and test**. For **Custom**, enter the command
-   that makes the title, then click **Save and test**. Other tools start the test at
-   once.
-5. Wait for the result. bbflow saves the title tool only after the tool makes a title
+   **Thinking effort**. For **Custom**, enter the command that makes the title.
+5. Click **Save and test**, and wait for the result. bbflow saves the title tool only after the tool makes a title
    from a sample message. The test can take up to 90 seconds.
 
 **Cancel** shows the saved title tool again. **Test** tries the saved title tool again.
@@ -317,8 +317,8 @@ see how much of each limit is left, do these steps:
    resets.
 3. To ask the agents again, click **Check now**.
 
-bbflow shows Codex, Claude Code, and Antigravity when their tools are on, and it hides
-**Usage** when none of them is on. It asks each CLI for the limits of your account.
+bbflow shows each plugin tool that is on and has a usage check, such as Codex, Claude
+Code, and Antigravity. It hides **Usage** when none of them is on. It asks each CLI for the limits of your account.
 Checking sends no prompt, so it does not use your limits. A limit with less than 20%
 left is amber, and an empty limit is red. If a section shows an error, sign in to the
 agent in a terminal, or set its **CLI path** in Settings. See [Usage
@@ -369,7 +369,8 @@ another approach in a different folder. The first session can be live.
 7. Click **Start session**. bbflow writes a read-only handoff folder with the terminals
    and the messages of the first session up to the fork. Then it starts the tool.
 
-A built-in tool gets the prompt when it starts. To change this, see
+A plugin tool that takes a first message, such as Codex, gets the prompt when it
+starts. To change this, see
 **First message of a session** in [Add your tools](#add-your-tools). With
 **Keep in the message editor**, and for a custom tool or Shell, the prompt stays in the
 message editor. Wait until the agent is ready, then click **Send**.

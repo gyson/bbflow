@@ -1552,7 +1552,7 @@ func TestPluginsUpgradeRollsBack(t *testing.T) {
 // existing tool IDs, paths, and order. FinishToolCheck then turns on the installed
 // built-in rows without a change of their IDs or paths, and it adds no row for the
 // title-only apple.
-func TestPluginsUpgradeAndReconcilePreservesExistingBuiltins(t *testing.T) {
+func TestPluginsUpgradePreservesExistingBuiltins(t *testing.T) {
 	path, db := oldDatabase(t, 29)
 	// Simulate an upgraded pre-17 database that still has checkTools=true, a non-standard
 	// Codex ID, a custom Codex CLI path, and Claude before Codex.
@@ -1577,21 +1577,21 @@ func TestPluginsUpgradeAndReconcilePreservesExistingBuiltins(t *testing.T) {
 		t.Fatal(err)
 	}
 	if settings.CheckTools || settings.Revision != 9 || len(settings.Tools) != 4 {
-		t.Fatalf("unexpected settings after reconcile: %+v", settings)
+		t.Fatalf("unexpected settings after the upgrade: %+v", settings)
 	}
 	// Existing built-in order (claude, codex, agy) stays intact, and title-only apple is not added to Tools.
 	gotOrder := []string{settings.Tools[0].ID, settings.Tools[1].ID, settings.Tools[2].ID, settings.Tools[3].ID}
 	wantOrder := []string{"custom-claude-id", "custom-codex-id", "builtin-agy", "example"}
 	if !slices.Equal(gotOrder, wantOrder) {
-		t.Fatalf("reconcile changed tool IDs or order: got %v, want %v", gotOrder, wantOrder)
+		t.Fatalf("the upgrade changed tool IDs or order: got %v, want %v", gotOrder, wantOrder)
 	}
 	// Existing Codex row kept its custom ID, custom path, and saved defaults while turning on.
 	codex := settings.Tools[1]
 	if !codex.Enabled || codex.Path != "/opt/b/codex" || codex.Model != "gpt-6-luna" || codex.Permission != "read-only" {
-		t.Fatalf("reconcile overwrote existing codex row: %+v", codex)
+		t.Fatalf("the upgrade changed the codex row: %+v", codex)
 	}
 	// Claude stayed enabled even though installed returned false for it.
 	if !settings.Tools[0].Enabled || settings.Tools[0].Path != "/opt/a/claude" {
-		t.Fatalf("reconcile turned off or changed claude row: %+v", settings.Tools[0])
+		t.Fatalf("the upgrade turned off or changed the claude row: %+v", settings.Tools[0])
 	}
 }

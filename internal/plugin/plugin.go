@@ -1,5 +1,5 @@
 // Package plugin defines the CLI plugin contract, manifest validation, command builder,
-// and registry shared by built-in and third-party agent CLIs.
+// and registry shared by built-in and external agent CLIs.
 package plugin
 
 import (
@@ -21,7 +21,7 @@ const (
 )
 
 // ID identifies a CLI plugin. Built-in plugin IDs are bare lowercase slugs without a
-// slash (such as "codex", "claude", "agy", "apple"). Third-party plugin IDs use the
+// slash (such as "codex", "claude", "agy", "apple"). External plugin IDs use the
 // namespaced form "<namespace>/<name>" (such as "community/code-puppy").
 type ID string
 
@@ -68,7 +68,7 @@ const (
 type Model struct {
 	ID      string   `json:"id"`
 	Name    string   `json:"name"`
-	Efforts []string `json:"efforts,omitempty"`
+	Efforts []string `json:"efforts"`
 	Default string   `json:"default,omitempty"`
 }
 
@@ -156,6 +156,7 @@ type ModelSpec struct {
 	Flag    []string    `json:"flag"`
 	Items   []Model     `json:"items,omitempty"`
 	Command string      `json:"command,omitempty"`
+	Format  Format      `json:"format,omitempty"`
 	Effort  *EffortSpec `json:"effort,omitempty"`
 }
 
@@ -180,9 +181,10 @@ type FirstMessageSpec struct {
 }
 
 // UsageSpec declares the usage limit check of a plugin. Command prints a UsageReport as
-// JSON.
+// JSON, or the output of Format.
 type UsageSpec struct {
 	Command string `json:"command"`
+	Format  Format `json:"format,omitempty"`
 }
 
 // ModelDescriptor is the client-facing view of ModelSpec (omitting Command and Items).
@@ -272,7 +274,7 @@ func (p *Plugin) Origin() Origin     { return p.origin }
 // server shell environment, timeout, stdout/stderr limits, and process-group cleanup.
 type Runner interface {
 	Exec(ctx context.Context, command string, extraEnv []string, timeout time.Duration, limit int) (string, error)
-	ExecUntil(ctx context.Context, command, input string, done func([]byte) bool, timeout time.Duration, limit int) (string, error)
+	ExecUntil(ctx context.Context, command, input string, done func([]byte) bool, extraEnv []string, timeout time.Duration, limit int) (string, error)
 }
 
 // The limits of a model list command and of a usage command.

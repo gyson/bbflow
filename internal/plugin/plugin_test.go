@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -211,15 +212,16 @@ func TestBuildCommandAndWithMessage(t *testing.T) {
 }
 
 type stubRunner struct {
-	exec func(ctx context.Context, command string, extraEnv []string, timeout time.Duration, limit int) (string, error)
+	exec  func(ctx context.Context, command string, extraEnv []string, timeout time.Duration, limit int) (string, error)
+	until func(command, input string, done func([]byte) bool, extraEnv []string) (string, error)
 }
 
 func (s stubRunner) Exec(ctx context.Context, command string, extraEnv []string, timeout time.Duration, limit int) (string, error) {
 	return s.exec(ctx, command, extraEnv, timeout, limit)
 }
 
-func (s stubRunner) ExecUntil(context.Context, string, string, func([]byte) bool, time.Duration, int) (string, error) {
-	return "", nil
+func (s stubRunner) ExecUntil(_ context.Context, command, input string, done func([]byte) bool, extraEnv []string, _ time.Duration, _ int) (string, error) {
+	return s.until(command, input, done, extraEnv)
 }
 
 func TestExternalCommandsAndValidation(t *testing.T) {
@@ -258,11 +260,7 @@ func TestExternalCommandsAndValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantProgram := "BBFLOW_PROGRAM=" + filepath.Join(home, "bin/runner")
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(gotEnv, []string{"BBFLOW_PLUGIN_API=1", "BBFLOW_PLUGIN_ID=acme/runner", wantProgram, "BBFLOW_EXE=" + exe}) {
+	if !reflect.DeepEqual(gotEnv, []string{"BBFLOW_PLUGIN_API=1", "BBFLOW_PLUGIN_ID=acme/runner", wantProgram}) {
 		t.Fatalf("unexpected env: %#v", gotEnv)
 	}
 	if len(catalog.Models) != 1 || catalog.Models[0].ID != "m1" || catalog.Type != "acme/runner" {
@@ -290,6 +288,40 @@ func TestExternalCommandsAndValidation(t *testing.T) {
 		}}
 		if _, err := ext.CheckUsage(context.Background(), badRun, ""); err == nil {
 			t.Errorf("CheckUsage accepted invalid report %s", bad)
+		}
+	}
+}
+
+// The clients read the efforts of each model, so a model list always has the key.
+func TestModelListsAlwaysHaveEfforts(t *testing.T) {
+	m := Manifest{
+		APIVersion: CurrentAPIVersion, ID: "acme/static", Name: "Static", Program: "static", Session: &SessionSpec{},
+		Models: &ModelSpec{Source: SourceStatic, Flag: []string{"--model", "{model}"}, Items: []Model{{ID: "m1", Name: "M1"}}},
+	}
+	catalog, err := json.Marshal(StaticCatalog(m))
+	if err != nil || !strings.Contains(string(catalog), `{"id":"m1","name":"M1","efforts":[]}`) {
+		t.Fatalf("static list %s %v", catalog, err)
+	}
+	listed, err := ValidateCatalog(Catalog{Models: []Model{{ID: "m2"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if catalog, err = json.Marshal(listed); err != nil || !strings.Contains(string(catalog), `{"id":"m2","name":"m2","efforts":[]}`) {
+		t.Fatalf("command list %s %v", catalog, err)
+	}
+}
+
+// A CLI path can have ~ in a folder name, as before format 30. The shell expands only a ~
+// at the start of a word.
+func TestValidPathAcceptsATildeInAFolderName(t *testing.T) {
+	for _, path := range []string{"/opt/tools~old/claude", "~/bin/claude", "claude"} {
+		if err := ValidPath(path); err != nil {
+			t.Errorf("%q: %v", path, err)
+		}
+	}
+	for _, path := range []string{"bin/claude", "/a b/claude", "$HOME/claude"} {
+		if err := ValidPath(path); err == nil {
+			t.Errorf("accepted %q", path)
 		}
 	}
 }

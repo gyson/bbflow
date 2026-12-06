@@ -293,7 +293,7 @@ func TestExternalTitleOnlyAndSessionTitlePlugins(t *testing.T) {
 	}
 }
 
-func TestDraftBlocksLaunchOnPermissionArgsChangeAndMissingPlugin(t *testing.T) {
+func TestDraftLaunchUsesTheCurrentManifestAndRefusesAMissingPlugin(t *testing.T) {
 	s, _ := composerServer(t)
 	project, err := s.addProject("Guard Project", t.TempDir())
 	if err != nil {
@@ -333,51 +333,36 @@ func TestDraftBlocksLaunchOnPermissionArgsChangeAndMissingPlugin(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Update manifest keeping "read-only" name but silently dropping its args to [].
-	weakened := manifest
-	weakenedSession := *manifest.Session
-	weakenedSession.Permissions = []plugin.Permission{{Value: "read-only", Label: "Read Only", Args: []string{}}}
-	weakened.Session = &weakenedSession
-	if _, err := s.addPlugin(&protocol.Request{Plugin: manifestJSON(t, weakened)}); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := s.launchPrepared(context.Background(), saved.ID, saved.Preparation.Revision, 0, protocol.Size{Rows: 24, Cols: 80}); err == nil || !strings.Contains(err.Error(), "changed the command options") {
-		t.Fatalf("expected launch refusal when permission args changed, got %v", err)
+	size := protocol.Size{Rows: 24, Cols: 80}
+	reinstall := func(permissions []plugin.Permission) {
+		t.Helper()
+		changed := manifest
+		session := *manifest.Session
+		session.Permissions = permissions
+		changed.Session = &session
+		if _, err := s.addPlugin(&protocol.Request{Plugin: manifestJSON(t, changed), Enable: true}); err != nil {
+			t.Fatal(err)
+		}
 	}
 
-	// Remove plugin: launch fails, and reinstalling with different args still blocks until reviewed/saved.
+	// A removed plugin, or a plugin without the permission mode of the draft, refuses the
+	// start and keeps the draft.
 	if _, err := s.removePlugin("acme/guard"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.launchPrepared(context.Background(), saved.ID, saved.Preparation.Revision, 0, protocol.Size{Rows: 24, Cols: 80}); err == nil || !strings.Contains(err.Error(), "not installed") {
+	if _, _, err := s.launchPrepared(context.Background(), saved.ID, saved.Preparation.Revision, 0, size); err == nil || !strings.Contains(err.Error(), "not installed") {
 		t.Fatalf("expected launch refusal when plugin removed, got %v", err)
 	}
-	reinstalled := manifest
-	reinstalledSession := *manifest.Session
-	reinstalledSession.Permissions = []plugin.Permission{{Value: "read-only", Label: "Read Only", Args: []string{"--ro"}}}
-	reinstalled.Session = &reinstalledSession
-	if _, err := s.addPlugin(&protocol.Request{Plugin: manifestJSON(t, reinstalled), Enable: true}); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := s.launchPrepared(context.Background(), saved.ID, saved.Preparation.Revision, 0, protocol.Size{Rows: 24, Cols: 80}); err == nil || !strings.Contains(err.Error(), "changed the command options") {
-		t.Fatalf("expected launch refusal after reinstall with changed args, got %v", err)
+	reinstall(nil)
+	if _, _, err := s.launchPrepared(context.Background(), saved.ID, saved.Preparation.Revision, 0, size); err == nil || !strings.Contains(err.Error(), "no longer valid") {
+		t.Fatalf("expected launch refusal without the permission mode, got %v", err)
 	}
 
-	// Reviewing and saving the draft updates ResolvedOptions and permits launch with the new args.
-	reviewed, err := s.savePreparation(&protocol.Request{
-		Session: saved.ID,
-		Preparation: &protocol.PreparationConfig{
-			Revision:   saved.Preparation.Revision,
-			ToolID:     "plugin-acme/guard",
-			Permission: "read-only",
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, run, err := s.launchPrepared(context.Background(), reviewed.ID, reviewed.Preparation.Revision, 0, protocol.Size{Rows: 24, Cols: 80})
+	// The start builds the options from the manifest at that time.
+	reinstall([]plugin.Permission{{Value: "read-only", Label: "Read Only", Args: []string{"--ro"}}})
+	_, run, err := s.launchPrepared(context.Background(), saved.ID, saved.Preparation.Revision, 0, size)
 	if err != nil || run.Command != "guard --ro" {
-		t.Fatalf("launch after review: run=%+v err=%v", run, err)
+		t.Fatalf("launch with the updated manifest: run=%+v err=%v", run, err)
 	}
 }
 
@@ -519,4 +504,33 @@ func TestInFlightModelListDoesNotOverwriteAfterPluginUpdate(t *testing.T) {
 	if err != nil || len(got.Models) != 1 || got.Models[0].ID != "fresh-v2" {
 		t.Fatalf("stale in-flight model list poisoned cache: %+v, err=%v", got, err)
 	}
+}
+
+// A view learns about a plugin change from status-watch. The first message has the
+// current plugin revision, and each change sends the next one.
+func TestStatusWatchPublishesThePluginRevision(t *testing.T) {
+	u := serveReleases(t, nil)
+	revision := func(reason string, want int64) {
+		t.Helper()
+		for {
+			u.watch.SetReadDeadline(time.Now().Add(5 * time.Second))
+			message, err := u.watch.Receive()
+			if err != nil {
+				t.Fatalf("%s: %v", reason, err)
+			}
+			if message.Type == "statuses" && message.PluginsRevision == want {
+				return
+			}
+		}
+	}
+	revision("first message", 0)
+	manifest := json.RawMessage(`{"apiVersion":1,"id":"acme/watch","name":"Acme Watch","program":"acme","session":{}}`)
+	if _, err := u.target.Call(protocol.Request{Operation: "plugin-add", Plugin: manifest}); err != nil {
+		t.Fatal(err)
+	}
+	revision("after plugin-add", 1)
+	if _, err := u.target.Call(protocol.Request{Operation: "plugin-remove", PluginID: "acme/watch"}); err != nil {
+		t.Fatal(err)
+	}
+	revision("after plugin-remove", 2)
 }

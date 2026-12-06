@@ -12,7 +12,6 @@ import (
 
 	"bbflow/internal/client"
 	"bbflow/internal/plugin"
-	"bbflow/internal/plugin/builtin"
 	"bbflow/internal/protocol"
 	"bbflow/internal/server"
 )
@@ -22,19 +21,14 @@ const pluginUsage = `Usage:
   bbflow [--dir DIR] plugin add [--enable] [--reset-invalid-defaults] FILE
   bbflow [--dir DIR] plugin remove ID
   bbflow plugin validate [--test-commands] FILE
-  bbflow plugin parse FORMAT
-  bbflow plugin codex-usage
 
 list prints each active built-in and external plugin: ID, name, origin, capabilities (session, title, or session,title), program, and on, off, or — (for title-only plugins), divided by tabs.
-add installs or updates a third-party CLI plugin from a JSON manifest file without restarting the server.
-A newly added session-capable plugin starts off unless --enable is set.
+add installs or updates a external CLI plugin from a JSON manifest file without restarting the server.
+The tool of a new plugin with sessions starts off unless --enable is set.
 Put --enable and --reset-invalid-defaults before FILE.
 remove uninstalls an external plugin by its ID (namespace/name). Built-in plugins cannot be removed.
 validate checks a JSON manifest file offline without a running server.
---test-commands also runs models.command and usage.command and prints their normalized JSON output.
-parse reads the output of a CLI on standard input and prints it in the JSON format of models.command or usage.command. FORMAT is codex-models, agy-models, claude-usage, or agy-usage.
-codex-usage asks codex app-server for the rate limits of the account and prints them in the JSON format of usage.command.
-The commands of the built-in manifests use parse and codex-usage.`
+--test-commands also runs models.command and usage.command and prints their normalized JSON output.`
 
 func pluginCommand(target client.Target, args []string) error {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
@@ -137,7 +131,14 @@ func pluginCommand(target client.Target, args []string) error {
 			case *enable:
 				fmt.Printf("Added and enabled plugin %q (%s).\n", manifest.Name, manifest.ID)
 			default:
-				fmt.Printf("Added plugin %q (%s). It starts off; turn it on with: bbflow tool enable %q\n", manifest.Name, manifest.ID, manifest.Name)
+				// The tool can have another name than the plugin after a name collision.
+				tool := manifest.Name
+				for _, row := range res.Settings.Tools {
+					if row.IsPlugin() && row.Type == string(manifest.ID) {
+						tool = row.Name
+					}
+				}
+				fmt.Printf("Added plugin %q (%s). It starts off; turn it on with: bbflow tool enable %q\n", manifest.Name, manifest.ID, tool)
 			}
 		} else {
 			fmt.Printf("Updated plugin %q (%s).\n", manifest.Name, manifest.ID)
@@ -218,9 +219,6 @@ func pluginCommand(target client.Target, args []string) error {
 			fmt.Println("This manifest has no dynamic models.command or usage.command to test.")
 		}
 		return nil
-
-	case "parse", "codex-usage":
-		return builtin.Run(context.Background(), args, os.Stdin, os.Stdout, server.CLIRunner{})
 
 	default:
 		return fmt.Errorf("unknown plugin command %q\n%s", args[0], pluginUsage)

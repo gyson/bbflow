@@ -18,11 +18,10 @@
   },
   "models": {
     "source": "command",
-    "command": "\"$BBFLOW_PROGRAM\" models | \"$BBFLOW_EXE\" plugin parse agy-models",
+    "command": "\"$BBFLOW_PROGRAM\" models",
+    "format": "agy-models",
     "flag": ["--model", "{model}"],
     "effort": {"style": "model-suffix"}
   },
-  "usage": {
-    "command": "\"$BBFLOW_PROGRAM\" -p /usage --output-format json | \"$BBFLOW_EXE\" plugin parse agy-usage"
-  }
+  "usage": {"command": "\"$BBFLOW_PROGRAM\" -p /usage --output-format json", "format": "agy-usage"}
 }

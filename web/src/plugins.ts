@@ -42,8 +42,8 @@ export function setPlugins(list: readonly PluginDescriptor[], revision = 0): voi
   inflight = null;
 }
 
-// onPluginsChanged registers a listener that runs when the plugin revision advances, and
-// again when the descriptors of that revision arrive.
+// onPluginsChanged registers a listener that runs once for each newer plugin revision,
+// after the descriptors of that revision load.
 export function onPluginsChanged(listener: () => void): void {
   listeners.add(listener);
 }
@@ -65,20 +65,18 @@ export function loadPlugins(server: ServerInfo, send: typeof call = call): Promi
   return promise;
 }
 
-// applyPluginsRevision takes a plugin revision from status-watch or from a plugin change
-// of this view. A newer revision tells the listeners at once, so that model caches drop
-// stale entries and replies. Then it reads the new descriptors and tells them again.
-export async function applyPluginsRevision(server: ServerInfo, revision: number, send: typeof call = call): Promise<void> {
-  if (revision <= knownRevision) return;
+// applyPluginsRevision takes the plugin revision of each status-watch message and of a
+// plugin change of this view. For a newer revision, it reads the new descriptors and then
+// tells the listeners, also when the read fails. Model lists and their replies of an
+// earlier revision do not apply after the revision changes. The result tells if the
+// revision was newer.
+export async function applyPluginsRevision(server: ServerInfo, revision: number, send: typeof call = call): Promise<boolean> {
+  if (revision <= knownRevision) return false;
   knownRevision = revision;
   inflight = null;
+  await loadPlugins(server, send).catch(() => { /* The earlier descriptors stay. */ });
   notifyPluginsChanged();
-  try {
-    await loadPlugins(server, send);
-  } catch {
-    return;
-  }
-  notifyPluginsChanged();
+  return true;
 }
 
 // pathUsesDescription returns the help text for the CLI path field of a plugin tool.

@@ -18,7 +18,7 @@ import (
 const (
 	// MaxManifestBytes limits the size of a single plugin manifest file.
 	MaxManifestBytes = 128 << 10
-	// MaxExternalPlugins limits the number of installed third-party plugins.
+	// MaxExternalPlugins limits the number of installed external plugins.
 	MaxExternalPlugins = 50
 	// MaxExternalIDBytes ensures `"plugin-" + id` stays within the 100-byte Tool.ID limit.
 	MaxExternalIDBytes = 93
@@ -73,7 +73,7 @@ func DecodeManifest(data []byte) (Manifest, error) {
 }
 
 // ValidateID checks a plugin ID of OriginBuiltin or OriginExternal. Built-in IDs are
-// bare slugs without "/". Third-party IDs use "<namespace>/<name>", and the pattern keeps
+// bare slugs without "/". External IDs use "<namespace>/<name>", and the pattern keeps
 // them within MaxExternalIDBytes.
 func ValidateID(id ID, origin Origin) error {
 	if origin == OriginBuiltin {
@@ -83,7 +83,7 @@ func ValidateID(id ID, origin Origin) error {
 		return nil
 	}
 	if !externalIDPattern.MatchString(string(id)) {
-		return fmt.Errorf("third-party plugin ID %q must use <namespace>/<name> in lowercase ASCII (at most %d bytes)", id, MaxExternalIDBytes)
+		return fmt.Errorf("external plugin ID %q must use <namespace>/<name> in lowercase ASCII (at most %d bytes)", id, MaxExternalIDBytes)
 	}
 	ns, _, _ := strings.Cut(string(id), "/")
 	if slices.Contains(reservedNamespaces, ns) {
@@ -104,9 +104,6 @@ func ValidPath(path string) error {
 	}
 	if strings.Contains(path, "/") && !strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "~/") {
 		return errors.New("a CLI path with a folder must start with / or ~/, because tools run in different folders")
-	}
-	if strings.Contains(path[1:], "~") {
-		return errors.New("a CLI path may use ~ only at its start")
 	}
 	return nil
 }
@@ -210,6 +207,9 @@ func ValidateManifest(m Manifest, origin Origin) error {
 		if err := ValidateCommand(m.Usage.Command); err != nil {
 			return fmt.Errorf("usage.command: %w", err)
 		}
+		if _, known := usageFormats[m.Usage.Format]; m.Usage.Format != "" && !known {
+			return fmt.Errorf("usage.format must be %q, %q, or %q", FormatCodexUsage, FormatClaudeUsage, FormatAgyUsage)
+		}
 	}
 	return nil
 }
@@ -246,8 +246,8 @@ func validateModelSpec(spec *ModelSpec) error {
 		if len(spec.Items) == 0 {
 			return errors.New("models.items must be non-empty when models.source is static")
 		}
-		if spec.Command != "" {
-			return errors.New("models.command is allowed only when models.source is command")
+		if spec.Command != "" || spec.Format != "" {
+			return errors.New("models.command and models.format are allowed only when models.source is command")
 		}
 		seen := map[string]bool{}
 		for _, item := range spec.Items {
@@ -279,6 +279,9 @@ func validateModelSpec(spec *ModelSpec) error {
 		}
 		if err := ValidateCommand(spec.Command); err != nil {
 			return fmt.Errorf("models.command: %w", err)
+		}
+		if _, known := modelFormats[spec.Format]; spec.Format != "" && !known {
+			return fmt.Errorf("models.format must be %q or %q", FormatCodexModels, FormatAgyModels)
 		}
 	default:
 		return fmt.Errorf("models.source must be %q or %q", SourceStatic, SourceCommand)

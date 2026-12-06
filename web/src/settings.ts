@@ -85,7 +85,7 @@ const portNotSaved = 'The port did not save.';
 const remoteNotSaved = 'Remote access did not save.';
 const remoteFieldNotSaved = 'Remote access stays off, because a field did not save. Correct the field, or press Esc to restore its saved value. Then turn the switch on.';
 const defaultNotSaved = 'A setting did not save.';
-const titleToolNotSaved = 'The title tool did not save.';
+const titleToolNotSaved = 'Automatic titles did not save.';
 
 // A field of remote access. It saves alone, as Port does, and it shows its own error.
 // sending is the running save of the current text, so that Enter and the blur after it
@@ -149,6 +149,8 @@ export class SettingsView {
   private readonly pluginResetReason = element('plugin-reset-reason', HTMLElement);
   private readonly pluginResetField = element('plugin-reset-field', HTMLElement);
   private readonly pluginReset = element('plugin-reset', HTMLInputElement);
+  // pluginResetFor is the reason of the reset that the checkbox applies to.
+  private pluginResetFor = '';
   private readonly pluginEnableField = element('plugin-enable-field', HTMLElement);
   private readonly pluginEnable = element('plugin-enable', HTMLInputElement);
   private readonly pluginError = element('plugin-editor-error', HTMLElement);
@@ -206,6 +208,7 @@ export class SettingsView {
   private readonly titleSpinner = element('title-spinner', HTMLElement);
   private readonly titleBuiltin = element('title-builtin', HTMLElement);
   private readonly titleCommand = element('title-tool-command', HTMLElement);
+  private readonly titlePreviewError = element('title-preview-error', HTMLElement);
   private readonly customForm = element('title-custom', HTMLFormElement);
   private readonly customCommand = element('title-custom-command', HTMLInputElement);
   private readonly customSave = element('title-custom-save', HTMLButtonElement);
@@ -455,7 +458,11 @@ export class SettingsView {
   // the current selection (or falling back to the saved title tool if removed).
   private renderTitleToolOptions(): void {
     const current = this.titleTool.value;
-    const label = (tool: TitleTool) => this.installed && !this.installed[tool.id] ? `${tool.name} (not found)` : tool.name;
+    // An external plugin shows its ID, so it differs from a built-in tool of the same name.
+    const label = (tool: TitleTool) => {
+      const notes = [tool.origin === 'external' ? tool.id : '', this.installed && !this.installed[tool.id] ? 'not found' : ''].filter(Boolean);
+      return notes.length ? `${tool.name} (${notes.join(', ')})` : tool.name;
+    };
     this.titleTool.replaceChildren(
       new Option('None', 'none'),
       ...this.titleTools.map(tool => new Option(label(tool), tool.id)),
@@ -549,7 +556,7 @@ export class SettingsView {
     for (const field of this.remoteFields) if (field.edit.edited) names.add(field.label);
     if (this.customOpen || this.customCommand.value !== this.renderedCustom) names.add('Custom title command');
     if (this.titleModelEdited()) names.add('Title model');
-    if (this.titlePending) names.add('Title tool');
+    if (this.titlePending) names.add('Automatic titles');
     if (this.adding && (this.toolName.value || this.toolCommand.value)) names.add('New tool');
     if ((this.adding || this.manifestOf) && this.pluginJSON.value.trim() !== this.pluginText.trim()) {
       names.add(this.manifestOf ? `Manifest of ${this.manifestOf.name}` : 'New plugin');
@@ -1073,6 +1080,11 @@ export class SettingsView {
     this.pluginPreview.replaceChildren(...rows);
     this.pluginPreview.hidden = !check;
     const reset = check?.reset ?? '';
+    // A selection applies only to the reason that the user read.
+    if (reset !== this.pluginResetFor) {
+      this.pluginReset.checked = false;
+      this.pluginResetFor = reset;
+    }
     this.pluginResetReason.textContent = reset ? `${reset.charAt(0).toUpperCase()}${reset.slice(1)}.` : '';
     this.pluginResetReason.hidden = this.pluginResetField.hidden = !reset;
     this.pluginEnableField.hidden = !check || !!check.update || !check.plugin.hasSession;
@@ -1292,11 +1304,18 @@ export class SettingsView {
       this.titlePreviewReq.request(
         this.server(),
         { titleTool: shown.id, model, effort },
-        preview => { if (preview.command) this.titleCommand.textContent = preview.command; },
+        preview => {
+          if (preview.command) this.titleCommand.textContent = preview.command;
+          // A model or an effort that the plugin rejects cannot save.
+          this.titlePreviewError.textContent = preview.error ?? '';
+          this.titlePreviewError.hidden = !preview.error;
+          this.titleModelSave.disabled = this.busy || !!preview.error;
+        },
       );
     } else {
       this.titlePreviewReq.cancel();
       this.titleCommand.textContent = controls.command;
+      this.titlePreviewError.hidden = true;
     }
     this.titleBuiltin.hidden = !controls.command;
     this.customForm.hidden = this.customSave.hidden = !controls.custom;
@@ -1375,13 +1394,14 @@ export class SettingsView {
     if (tool !== 'custom') {
       this.customOpen = false;
       this.customCommand.value = this.renderedCustom;
-      // A newly selected tool of an agent CLI shows its default model and effort, and
-      // waits for Save and test. The saved tool, None, and Apple save at once.
+      // A newly selected tool shows its note and waits for Save and test, so the user
+      // reads the note before its command runs. A tool with a model choice shows its
+      // default model and effort. None saves at once.
       const defaults = this.titleTools.find(candidate => candidate.id === tool);
-      if (defaults?.type && tool !== this.saved?.titleTool) {
+      if (tool !== 'none' && tool !== this.saved?.titleTool) {
         this.titlePending = tool;
         this.renderedTitle = '';
-        this.titleModels.set(defaults.type, defaults.model ?? '', defaults.effort ?? '');
+        this.titleModels.set(defaults?.type ?? '', defaults?.model ?? '', defaults?.effort ?? '');
         this.testResult.hidden = true;
         this.render();
         return;

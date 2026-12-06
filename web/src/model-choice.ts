@@ -47,6 +47,8 @@ export function effortChoices(plugin: PluginDescriptor | undefined, list: ToolMo
   const spec = plugin?.models?.effort;
   if (!plugin?.models || !spec) return { show: false, choices: [], note: '' };
   const known = other ? undefined : list?.models.find(m => m.id === model);
+  // A model without the efforts key has no efforts.
+  const modelEfforts = known?.efforts ?? [];
   const choices = (values: string[], first?: string): Choice[] => {
     const result = first === undefined ? [] : [{ value: '', label: first }];
     for (const value of values) result.push({ value, label: effortName(value) });
@@ -56,15 +58,16 @@ export function effortChoices(plugin: PluginDescriptor | undefined, list: ToolMo
   if (spec.style === 'model-suffix') {
     if (other) return { show: false, choices: [], note: 'Type the whole model ID, with its effort.' };
     if (!model) return { show: false, choices: [], note: 'Choose a model to choose its effort.' };
-    if (known && !known.efforts.length) return { show: false, choices: [], note: 'This model has no effort levels.' };
+    if (known && !modelEfforts.length) return { show: false, choices: [], note: 'This model has no effort levels.' };
     if (!known && !effort) return { show: false, choices: [], note: '' };
-    return { show: true, choices: choices(known?.efforts ?? []), note: `${plugin.name} names the effort in the model ID.` };
+    return { show: true, choices: choices(modelEfforts), note: `${plugin.name} names the effort in the model ID.` };
   }
   const fallback = list?.efforts.length ? list.efforts : (spec.defaultChoices ?? []);
-  if (known && (known.default || plugin.models.source === 'command')) {
+  // A model of a list command, or a model with its own efforts, offers its efforts.
+  if (known && (known.default || plugin.models.source === 'command' || modelEfforts.length)) {
     return {
       show: true,
-      choices: choices(known.efforts, known.default ? `Model default (${effortName(known.default)})` : 'Model default'),
+      choices: choices(modelEfforts, known.default ? `Model default (${effortName(known.default)})` : 'Model default'),
       note: '',
     };
   }
@@ -78,12 +81,13 @@ export function fitEffort(plugin: PluginDescriptor | undefined, list: ToolModels
   const spec = plugin?.models?.effort;
   if (!spec) return '';
   const known = list?.models.find(m => m.id === model);
+  const efforts = known?.efforts ?? [];
   if (spec.style === 'model-suffix') {
-    if (!known || !known.efforts.length) return '';
-    if (known.efforts.includes(effort)) return effort;
-    return known.efforts.includes('medium') ? 'medium' : known.efforts[0]!;
+    if (!efforts.length) return '';
+    if (efforts.includes(effort)) return effort;
+    return efforts.includes('medium') ? 'medium' : efforts[0]!;
   }
-  if (known && effort && known.efforts.length && !known.efforts.includes(effort)) return '';
+  if (effort && efforts.length && !efforts.includes(effort)) return '';
   return effort;
 }
 
@@ -180,9 +184,12 @@ export class ModelPicker {
 
   get model(): string { return this.chosen; }
   // options are the model, the effort, and the permission mode of a command of the type
-  // of the picker. A choice that its plugin does not support is empty.
+  // of the picker. A choice that its plugin does not support is empty. Without the plugin,
+  // the choices stay, so a draft of a removed plugin keeps them.
   get options(): { model: string; effort: string; permission: string } {
-    const plugin = getPlugin(this.type), models = hasModels(plugin);
+    const plugin = getPlugin(this.type);
+    if (!plugin) return { model: this.chosen, effort: this.chosenEffort, permission: this.chosenPermission };
+    const models = hasModels(plugin);
     return { model: models ? this.chosen : '', effort: models ? this.chosenEffort : '', permission: hasPermissions(plugin) ? this.chosenPermission : '' };
   }
   get effort(): string { return this.chosenEffort; }

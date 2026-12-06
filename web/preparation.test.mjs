@@ -9,6 +9,7 @@ const defaultPlugins = [
   { id: 'claude', name: 'Claude Code', origin: 'builtin', program: 'claude', hasSession: true, models: { source: 'static', effort: { style: 'separate' } }, permissions: [{ value: 'plan', label: 'Plan' }], firstMessage: true, hasUsage: true, hasTitle: true, titleUsesPath: true },
   { id: 'agy', name: 'Antigravity', origin: 'builtin', program: 'agy', hasSession: true, models: { source: 'command', effort: { style: 'model-suffix' } }, permissions: [{ value: 'plan', label: 'Plan' }], firstMessage: true, hasUsage: true },
   { id: 'apple', name: 'Apple Foundation Models', origin: 'builtin', program: '/usr/bin/fm', hasSession: false, hasTitle: true, titleUsesPath: false },
+  { id: 'acme/local', name: 'Acme Local', origin: 'external', program: '/opt/acme/local', hasSession: true },
 ];
 
 let ports = 1234;
@@ -22,7 +23,7 @@ const draft = (id, title) => ({
 // parent read until the test releases it. Each fixture has its own server, so that it
 // gets a new connection for its calls.
 function fixture(t) {
-  setPlugins([], -1, '');
+  setPlugins([], -1);
   const server = { protocol: VERSION, instance: `fixture-${ports}`, dataDir: '/fixture', port: ports++ };
   class Node {
     hidden = false; disabled = false; textContent = ''; value = ''; checked = false;
@@ -32,7 +33,7 @@ function fixture(t) {
     querySelectorAll() { return []; }
   }
   const nodes = {};
-  const reads = [], parents = [], inspections = [], checks = [], saves = [];
+  const reads = [], parents = [], inspections = [], checks = [], saves = [], previews = [], prepared = [];
   // The replies about the workspace wait when the test sets checks. tools are the tools
   // of Settings.
   const hold = { checks: false, tools: [], plugins: defaultPlugins, preview: req => ({ command: req.base || '' }) };
@@ -46,12 +47,12 @@ function fixture(t) {
       const { id, request } = JSON.parse(text);
       if (!request || request.operation === 'calls') return;
       if (request.operation === 'plugin-list') this.reply(id, { revision: 1, plugins: hold.plugins });
-      if (request.operation === 'tool-preview') this.reply(id, hold.preview(request));
+      if (request.operation === 'tool-preview') { previews.push(request); this.reply(id, hold.preview(request)); }
       if (request.operation === 'settings-get') reads.push(() => this.reply(id, { revision: 1, tools: hold.tools, shellOff: false }));
       if (request.operation === 'session-config' && request.preparation) {
         saves.push(request.name);
-        const resolvedOptions = hold.resolvedOptions ?? '';
-        this.reply(id, { id: request.session, title: request.name, workspace: '/w', projectId: 'repo', preparation: { ...request.preparation, resolvedOptions, revision: request.preparation.revision + 1 } });
+        prepared.push(request.preparation);
+        this.reply(id, { id: request.session, title: request.name, workspace: '/w', projectId: 'repo', preparation: { ...request.preparation, revision: request.preparation.revision + 1 } });
       } else if (request.operation === 'session-config') {
         parents.push({ reply: () => this.reply(id, { id: request.session, workspace: '/parent', run: { id: 'run', status: 'running' } }), fail: () => this.fail(id, 'no parent') });
       }
@@ -76,7 +77,7 @@ function fixture(t) {
   }
   const editor = new PreparationEditor({ server: () => server, changed() {}, start() {}, controls() {} });
   nodes.preparation.hidden = true;
-  return { editor, reads, parents, inspections, checks, saves, hold, name: nodes['launch-name'], error: nodes['launch-error'], command: nodes['launch-command'],
+  return { editor, reads, parents, inspections, checks, saves, previews, prepared, hold, name: nodes['launch-name'], error: nodes['launch-error'], command: nodes['launch-command'],
     placeTitle: nodes['launch-place-title'], parentPath: nodes['launch-parent-path'], placeLabel: nodes['launch-place-parent-label'],
     placeHelp: nodes['launch-place-help'], worktreeOption: nodes['launch-worktree-option'], form: nodes['launch-form'] };
 }
@@ -249,8 +250,8 @@ test('the form hides when the view selects another session, and stays for its ow
 
 test('the start follows the first message choice of the tool, also for a tool that is off', async t => {
   const { editor, reads, hold } = fixture(t);
-  const tool = (id, type, firstMessage, enabled = true) => ({ id, name: id, command: id, type, origin: type === 'custom' ? 'custom' : 'builtin', model: '', effort: '', permission: '', enabled, path: '', firstMessage });
-  hold.tools = [tool('builtin-codex', 'codex', 'argument'), tool('builtin-claude', 'claude', 'manual', false), tool('builtin-apple', 'apple', 'manual'), tool('script', 'custom', 'manual')];
+  const tool = (id, type, firstMessage, enabled = true) => ({ id, name: id, command: id, type, origin: type === 'custom' ? 'custom' : type.includes('/') ? 'external' : 'builtin', model: '', effort: '', permission: '', enabled, path: '', firstMessage });
+  hold.tools = [tool('builtin-codex', 'codex', 'argument'), tool('builtin-claude', 'claude', 'manual', false), tool('plugin-acme/local', 'acme/local', 'manual'), tool('script', 'custom', 'manual')];
   const open = async (toolId, toolType) => {
     const session = draft('a', 'First draft');
     Object.assign(session.preparation, { toolId, toolType });
@@ -263,24 +264,26 @@ test('the start follows the first message choice of the tool, also for a tool th
   assert.equal(await open('builtin-codex', 'codex'), 'argument');
   // The draft keeps a tool that was turned off. Its choice in Settings still applies.
   assert.equal(await open('builtin-claude', 'claude'), 'manual');
-  assert.equal(await open('builtin-apple', 'apple'), 'manual');
+  assert.equal(await open('plugin-acme/local', 'acme/local'), 'manual');
   assert.equal(await open('script', 'custom'), 'manual');
-  // A tool that Settings removed has the default of its plugin. Apple & Shell stay manual.
+  // A tool that Settings removed has the default of its plugin. A plugin without the first
+  // message, a custom tool, and Shell stay manual.
   assert.equal(await open('removed', 'claude'), 'argument');
-  assert.equal(await open('removed', 'apple'), 'manual');
+  assert.equal(await open('removed', 'acme/local'), 'manual');
   assert.equal(await open('removed', 'custom'), 'manual');
   assert.equal(await open('', ''), 'manual');
 });
 
-test('a draft with a missing plugin or changed permission args blocks Start until reviewed', async t => {
-  const { editor, reads, hold, error } = fixture(t);
+test('a draft with a missing plugin cannot start, and the preview keeps the reason of a failed start', async t => {
+  const { editor, reads, hold, error, previews, prepared, name } = fixture(t);
   hold.plugins = [
     ...defaultPlugins,
-    { id: 'acme/guard', name: 'Acme Guard', origin: 'external', program: 'guard', hasSession: true, permissions: [{ value: 'read-only', label: 'Read Only' }] },
+    { id: 'acme/guard', name: 'Acme Guard', origin: 'external', program: 'guard', hasSession: true },
+    { id: 'acme/titler', name: 'Acme Titler', origin: 'external', program: 'titler', hasSession: false, hasTitle: true },
   ];
   // 1. Missing plugin disables Start and shows an error while keeping the draft open.
   const missing = draft('m', 'Missing plugin draft');
-  Object.assign(missing.preparation, { toolId: 'plugin-acme/gone', toolName: 'Gone', toolType: 'acme/gone', command: 'gone' });
+  Object.assign(missing.preparation, { toolId: 'plugin-acme/gone', toolName: 'Gone', toolType: 'acme/gone', command: 'gone', permission: 'plan' });
   let opened = editor.open(missing);
   await settle();
   reads.shift()();
@@ -289,31 +292,48 @@ test('a draft with a missing plugin or changed permission args blocks Start unti
   assert.equal(editor.visible, true);
   assert.equal(editor.canStart, false);
   assert.match(error.textContent, /not installed/);
+  // A save of another field keeps the choices of the missing plugin, so the server keeps the draft.
+  name.value = 'Renamed draft';
+  name.oninput();
+  await editor.flush();
+  assert.equal(prepared.at(-1).permission, 'plan');
 
-  // 2. Updated plugin keeping "read-only" name but dropping args to [] blocks Start until accepted.
+  // 2. The app shows the reason of a failed start after it opens the draft again. The reply
+  // of the preview of the open does not hide it.
   hold.preview = () => ({ command: 'guard' });
-  hold.resolvedOptions = '';
-  const changed = draft('c', 'Changed args draft');
-  Object.assign(changed.preparation, {
-    toolId: 'plugin-acme/guard', toolName: 'Acme Guard', toolType: 'acme/guard',
-    command: 'guard', permission: 'read-only', resolvedOptions: '--sandbox read-only',
-  });
-  opened = editor.open(changed);
+  const guarded = draft('g', 'Guard draft');
+  Object.assign(guarded.preparation, { toolId: 'plugin-acme/guard', toolName: 'Acme Guard', toolType: 'acme/guard', command: 'guard', permission: 'read-only' });
+  opened = editor.open(guarded);
   await settle();
   reads.shift()();
   await opened;
+  editor.showError(new Error('the launch options of this draft are no longer valid'));
   await settle();
-  assert.equal(editor.canStart, false);
   assert.equal(error.hidden, false);
-  const acceptButton = error.children.find(child => child.onclick);
-  assert.ok(acceptButton, 'expected Accept updated command button');
-  acceptButton.onclick();
-  await settle();
+  assert.match(error.textContent, /no longer valid/);
   assert.equal(editor.canStart, true);
+  // A preview problem replaces the error, and it hides again when the preview passes.
+  hold.preview = () => ({ command: 'guard', error: 'guard: invalid model' });
+  name.oninput();
+  await settle();
+  assert.equal(error.textContent, 'guard: invalid model');
+  assert.equal(editor.canStart, false);
+  hold.preview = () => ({ command: 'guard' });
+  name.oninput();
+  await settle();
+  assert.equal(error.hidden, true);
+  assert.equal(editor.canStart, true);
+  // The plugin has no permission modes now. The preview and the save both leave out the
+  // saved mode, so the start runs the command of the preview.
+  assert.equal(previews.at(-1).permission, '');
+  name.value = 'Guard draft again';
+  name.oninput();
+  await editor.flush();
+  assert.equal(prepared.at(-1).permission, '');
 
-  // 3. A title-only plugin (hasSession: false) cannot start a session.
+  // 3. A plugin that an update made title-only cannot start a session.
   const titleOnly = draft('t', 'Title-only draft');
-  Object.assign(titleOnly.preparation, { toolId: 'builtin-apple', toolName: 'Apple Foundation Models', toolType: 'apple', command: '/usr/bin/fm' });
+  Object.assign(titleOnly.preparation, { toolId: 'plugin-acme/titler', toolName: 'Acme Titler', toolType: 'acme/titler', command: 'titler' });
   opened = editor.open(titleOnly);
   await settle();
   reads.shift()();

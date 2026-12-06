@@ -25,8 +25,8 @@ is `50000`, the Tailscale host name is `my-mac.example.ts.net`, and the Tailscal
 is `user@example.com`.
 
 1. Set a fixed port, so that the server tries the same port at each start. In Settings,
-   click **Server**, and use **Port** in the **Server** card. You can also run the first
-   command below. Then restart the server. A restart ends the sessions of the instance.
+   click **Server**, and use **Port**. You can also run the first command below. Then
+   restart the server. A restart ends the sessions of the instance.
 
    ```sh
    bbflow settings set port 50000
