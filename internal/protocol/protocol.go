@@ -76,10 +76,10 @@ type Request struct {
 	Message int64             `json:"message,omitempty"`
 	Project history.ProjectID `json:"project,omitempty"`
 	Parent  history.SessionID `json:"parent,omitempty"` // The parent session of a new sub-session draft.
-	// Members are the sessions of a family that the user confirmed. For session-archive,
-	// they are the sub-sessions. Nil confirms none, and the archive fails if the session
-	// has other sub-sessions. For session-stop, they are the sessions to stop, and they can
-	// include Session. Nil stops only Session.
+	// Members are sessions of a family that the client listed. For session-archive, they
+	// are the sub-sessions that the user confirmed. Nil confirms none, and the archive
+	// fails if the session has other sub-sessions. For session-stop, they are the sessions
+	// to stop, and they can include Session. Nil stops only Session.
 	Members   []history.SessionID `json:"members,omitempty"`
 	Name      string              `json:"name,omitempty"`
 	Workspace string              `json:"workspace,omitempty"`

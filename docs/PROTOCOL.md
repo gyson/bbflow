@@ -480,8 +480,8 @@ dimensions does not resize the PTY or request an application redraw.
 - With `members`, `session` must be a top-level session. Each member must be `session`
   or one of its sub-sessions. Otherwise the request fails, and nothing stops.
 - The server ends the live terminal of each member at the same time. A member without a
-  live terminal is skipped, for example a member that ended after the confirmation or
-  that creates its worktree. Other live sessions of the family continue.
+  live terminal is skipped, for example a member that ended after the client listed it,
+  or a member that creates its worktree. Other live sessions of the family continue.
 - `stopped` is true when the request ended at least one terminal.
 - The request waits up to 10 seconds for the terminals to end. Then it fails with an
   error, and the terminals that ended stay ended.

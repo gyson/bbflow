@@ -108,6 +108,13 @@ export function stopShows(members: Member[], family: boolean): boolean {
   return (family ? members.slice(1) : members).some(member => hasTerminal(member));
 }
 
+// Tell whether a stop from the sidebar asks first. It asks while a session to stop is
+// running, because its agent can still work. It also asks while a member creates its
+// worktree, because that member does not stop. Otherwise the stop runs at once.
+export function stopAsks(stop: Member[], starting: Member[]): boolean {
+  return starting.length > 0 || stop.some(member => member.status === 'running');
+}
+
 const title = (member: Member) => member.title || member.autoTitle || 'Untitled session';
 const quoted = (member: Member) => `“${title(member)}”`;
 
@@ -116,17 +123,18 @@ function names(members: Member[]): string {
   return all.length < 3 ? all.join(' and ') : `${all.slice(0, -1).join(', ')}, and ${all.at(-1)}`;
 }
 
-// The text of the stop dialog. lines has one line for each session that stops. It is
-// empty for Stop session, because the summary names the session. note names the sessions
-// that cannot stop, or it is empty.
+// The text of the stop dialog. lines has one line for each session that stops, and the
+// line of a running session marks it. lines is empty for Stop session, because the
+// summary names the session. note names the sessions that cannot stop, or it is empty.
 export interface StopText { title: string; summary: string; lines: string[]; note: string; submit: string }
 
 // Return the text of the stop dialog. family is true for Stop family, which stops the
 // sessions in stop, and then session is the top-level session. Otherwise the dialog is for
-// Stop session, and stop holds session only.
+// Stop session, and stop holds session only. The dialog shows only when stopAsks is true,
+// so the summary of Stop session names a running session.
 export function stopText(session: Member, stop: Member[], starting: Member[], family: boolean): StopText {
   if (!family) {
-    return { title: 'Stop this session?', summary: `This stops ${quoted(session)}. It is ${session.status}.`, lines: [], note: '', submit: 'Stop session' };
+    return { title: 'Stop this session?', summary: `${quoted(session)} is ${session.status}.`, lines: [], note: '', submit: 'Stop session' };
   }
   const count = stop.length === 1 ? '1 session' : `${stop.length} sessions`;
   let note = '';
@@ -135,7 +143,7 @@ export function stopText(session: Member, stop: Member[], starting: Member[], fa
   return {
     title: 'Stop this family?',
     summary: `This stops ${count} of the family ${quoted(session)}:`,
-    lines: stop.map(member => `${title(member)} · ${statusText(member.status)}`),
+    lines: stop.map(member => member.status === 'running' ? `${title(member)} · ${statusText(member.status)}` : title(member)),
     note,
     submit: 'Stop family',
   };

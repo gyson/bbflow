@@ -152,9 +152,10 @@ tool, the message stays in the editor. Click **Send** after the agent is ready.
 - Close the tab when you want. The session and its recording continue in the server.
 - To end the session, click **Stop session** in the **More actions** (⋯) menu.
 - To end a session or a sub-session from the sidebar, point to it and click its ⋯
-  button. Click **Stop session**. Then confirm in the dialog.
+  button. Click **Stop session**. If the session is running, confirm in the dialog.
 - To end a top-level session and its sub-sessions together, click **Stop family** in the
-  ⋯ menu of the top-level session. This item shows while a sub-session is live.
+  ⋯ menu of the top-level session. This item shows while a sub-session is live. If a
+  member is running, confirm in the dialog.
 
 ### Go to a sent message
 
