@@ -136,8 +136,7 @@ func TestOnlyChangedResizeStartsEchoWindow(t *testing.T) {
 }
 
 // Agent CLIs write output that changes nothing on the screen while they wait. Such output
-// keeps the session idle. The archive marks it quiet, so it does not move the session in
-// the session list.
+// keeps the session idle, and the archive marks it quiet.
 func TestOutputThatChangesNothingIsQuiet(t *testing.T) {
 	var quiet []int64
 	r := &runningSession{id: "fixture", terminal: terminal.New(protocol.Size{Cols: 80, Rows: 24}),
@@ -180,8 +179,7 @@ func TestOutputThatChangesNothingIsQuiet(t *testing.T) {
 
 // Claude Code 2.1.332 shows "Checking for updates…" in its footer every 30 minutes, and
 // it erases the notice about 0.2 seconds later. A burst of changes that puts the screen
-// back as it was is not activity: the session stays idle, and its output is quiet. The
-// session list waits for the end of the burst.
+// back as it was is not activity: the session stays idle, and its output is quiet.
 func TestChangeThatIsChangedBackIsQuiet(t *testing.T) {
 	var quiet []int64
 	r := &runningSession{id: "fixture", terminal: terminal.New(protocol.Size{Cols: 173, Rows: 30}),
@@ -364,8 +362,7 @@ func TestViewActionEndsABurst(t *testing.T) {
 	check("an input after the erased notice", "idle", 3, 4)
 }
 
-// A quiet flag that the server cannot write stays pending. The session list does not
-// count the output until a later write succeeds.
+// A quiet flag that the server cannot write stays pending. A later write sets it.
 func TestFailedQuietFlagIsWrittenLater(t *testing.T) {
 	var quiet []int64
 	failed := false

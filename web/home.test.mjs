@@ -31,10 +31,19 @@ test('Running sorts by title, and Idle shows the latest recency first', () => {
     session('r1', { status: 'running', title: 'Alpha', updated: '2026-11-26T09:00:00Z' }),
     session('r3', { status: 'running', title: '', autoTitle: 'alpha' }),
     session('i-old', { status: 'idle', updated: '2026-11-26T08:00:00Z' }),
-    session('i-new', { status: 'idle', updated: '2026-11-26T09:30:00Z' }),
     session('i-none', { status: 'idle' }),
+    session('i-new', { status: 'idle', updated: '2026-11-26T09:30:00Z' }),
   ];
   assert.deepEqual(ids(homeGroups(listed, [], {})), { running: ['r1', 'r3', 'r2'], idle: ['i-new', 'i-old', 'i-none'] });
+  // The server omits trailing zeros of a fraction, so the order follows the times, not
+  // the texts.
+  const fractions = [
+    session('whole', { status: 'idle', updated: '2026-11-26T10:00:00Z' }),
+    session('tenths', { status: 'idle', updated: '2026-11-26T10:00:00.12Z' }),
+    session('latest', { status: 'idle', updated: '2026-11-26T10:00:00.123456789Z' }),
+    session('none', { status: 'idle' }),
+  ];
+  assert.deepEqual(ids(homeGroups(fractions, [], {})).idle, ['latest', 'tenths', 'whole', 'none']);
 });
 
 test('a saved draft is an unsent message unless it is empty or pending', () => {

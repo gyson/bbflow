@@ -38,8 +38,8 @@ const (
 )
 
 // The recording kinds that blocks hold, in the order of their codes in meta. The start,
-// run, and notice events of a run stay rows: the terminal list and the session order
-// read them.
+// run, and notice events of a run stay rows. The terminal list, search, and the recency
+// fill read the start event from its row.
 var blockKinds = [...]EventKind{EventOutput, EventInput, EventResize, EventTerminalResponse}
 
 // kindSet is a set of event kinds, for a filter of rows and of block events.

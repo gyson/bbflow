@@ -4237,7 +4237,8 @@ independently. bbflow sends no prompt by itself.
 - `sessions.fork_source` keeps the source of a fork. `sessions.fork_cutoff` keeps its
   cutoff. Both are set when the draft is created, and they do not change. A session that
   is not a fork has no source and the cutoff 0.
-- The cutoff is the sequence of the latest event of the archive at that time. Event
+- The cutoff is the sequence of the latest event of the archive at that time, also when
+  that event is in a block of a [compacted terminal](#compacted-terminals). Event
   sequences are shared by all sessions, and they only increase. Thus the inherited
   history is each event of the source with a sequence up to the cutoff.
 - The cutoff of a fork can be 0. The row of the first terminal of an archive exists
@@ -5877,8 +5878,9 @@ compacted archive is much smaller.
 - The `terminal_blocks` table has the blocks. One block has consecutive events of one
   run in sequence order. A block is complete at 256 KiB of data or 4,096 events.
 - The blocks hold the `output`, `input`, `resize`, and `terminal-response` events. The
-  `start`, `run`, and `notice` events stay rows, because the terminal list reads them.
-  Session events, such as drafts and attachments, stay rows.
+  `start`, `run`, and `notice` events stay rows. The terminal list, search, and the
+  recency fill read the `start` event from its row. Session events, such as drafts and
+  attachments, stay rows.
 - `first_seq` and `last_seq` are the first and the last event of a block. `events`
   counts its events, and `bytes` counts their data bytes before compression.
 - `meta` holds the kind, the quiet flag, the sequence, the time, and the data length of
@@ -8697,7 +8699,9 @@ a rename do not. They check the start time of a run without a recency event, the
 run of a session, the sequence for equal times, creation order for equal times, and a
 second open. A history fixture fills the recency of a compacted run, of a run with only
 a start, and of a partly compacted run, from rows and blocks. A canceled fill saves
-nothing. Server tests cover start/stop/restart, instance isolation, stale
+nothing, also after a cancellation between two blocks of a run. A web fixture sorts
+**Idle** on Home by time when two update times have fractions of different lengths, and
+puts a row without a time last. Server tests cover start/stop/restart, instance isolation, stale
 or tampered metadata, protocol checks, idle peers, and shutdown with stalled views.
 
 A browser check without the controller role used a temporary instance and a synthetic
@@ -8771,7 +8775,9 @@ The final display kept its recorded width. This check did not run a real agent C
   chunks share. They compare the readers before and after compaction: the replay,
   `terminal_events` with its derived text and with `seq` bounds, the terminal list, the
   session order, the saved screen, the time of a search result, and the storage report.
-  An event after the last status event of the terminal moves into a block.
+  An event after the last status event of the terminal moves into a block. When that
+  event is the latest event of the archive, a fork still gets its sequence as the
+  cutoff.
   A fixture compacts one block, verifies the readers of the partly compacted run, and
   continues the compaction after a canceled one. A live terminal waits. Upper and lower
   `seq` bounds of text, BLOB, and NULL values give the rows of SQLite comparison rules.

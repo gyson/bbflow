@@ -113,3 +113,61 @@ func TestFillRecencyReadsRowsAndBlocks(t *testing.T) {
 		t.Fatal("a run still has no recency", got)
 	}
 }
+
+// cancelAfter is a context whose Err reports cancellation after n calls.
+type cancelAfter struct {
+	context.Context
+	calls, n int
+}
+
+func (c *cancelAfter) Err() error {
+	if c.calls++; c.calls > c.n {
+		return context.Canceled
+	}
+	return nil
+}
+
+// A cancellation during the read of the blocks of a run stops before the next block and
+// saves nothing. The blocks of the run hold only output, so the read examines each block.
+func TestFillRecencyStopsBetweenBlocks(t *testing.T) {
+	s := testStore(t)
+	run, err := s.NewRun(create(t, s).ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start, err := s.Append(run.SessionID, run.ID, "start", []byte(`{"cols":80,"rows":24}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 300 {
+		if _, err = s.Append(run.SessionID, run.ID, "output", bytes.Repeat([]byte("output\r\n"), 512), ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run.Status, run.Ended = RunExited, Now()
+	if err = s.SaveRun(run); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.CompactRun(context.Background(), *run); err != nil {
+		t.Fatal(err)
+	}
+	if got := sqlRows(t, s.db, "SELECT count(*) FROM terminal_blocks"); got[0][0].(int64) < 3 {
+		t.Fatal("the run has fewer than three blocks", got)
+	}
+	if _, err = s.db.Exec("UPDATE runs SET recency='',recency_seq=0"); err != nil {
+		t.Fatal(err)
+	}
+	ctx := &cancelAfter{Context: context.Background(), n: 1}
+	if err = s.FillRecency(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatal("a fill that was canceled during the read did not stop", err)
+	}
+	if got := sqlRows(t, s.db, "SELECT recency_seq FROM runs"); got[0][0] != int64(0) {
+		t.Fatal("a canceled fill saved a recency", got)
+	}
+	if err = s.FillRecency(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := sqlRows(t, s.db, "SELECT recency,recency_seq FROM runs"); got[0][0] != start.Created || got[0][1] != start.Seq {
+		t.Fatalf("the run has the recency %v, expected its start %s and %d", got[0], start.Created, start.Seq)
+	}
+}

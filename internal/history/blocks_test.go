@@ -624,3 +624,33 @@ func mustCount(t *testing.T, s *Store, run RunID) int64 {
 	}
 	return n
 }
+
+// Compaction can move the latest event of the archive into a block: here, output after
+// the last status event of an ended run. A fork then still inherits that event, because
+// its cutoff is the latest sequence of the rows and the blocks.
+func TestForkCutoffCountsTheLatestEventInABlock(t *testing.T) {
+	s := testStore(t)
+	project, err := s.CreateProject("Project", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := s.CreateSession("Source", project.Workspace, project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := recordedRun(t, s, source.ID, 20)
+	late, err := s.Append(source.ID, run.ID, "output", []byte("late"), "late")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.CompactRun(context.Background(), *run); err != nil {
+		t.Fatal(err)
+	}
+	if got := sqlRows(t, s.db, "SELECT max(seq) FROM events"); got[0][0].(int64) >= late.Seq {
+		t.Fatal("the latest event is still a row", got, late.Seq)
+	}
+	fork, err := s.CreateFork(source.ID, "Fork", source.Workspace, project.ID, Preparation{})
+	if err != nil || fork.ForkCutoff != late.Seq {
+		t.Fatalf("the fork has the cutoff %d, expected the latest event %d: %v", fork.ForkCutoff, late.Seq, err)
+	}
+}

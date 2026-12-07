@@ -27,8 +27,15 @@ export function homeGroups(listed: SessionInfo[], extra: SessionInfo[], statuses
     else if (status === 'idle') groups.idle.push(session);
   }
   groups.running.sort(byTitle);
-  groups.idle.sort((a, b) => b.updated.localeCompare(a.updated) || byTitle(a, b));
+  groups.idle.sort((a, b) => updatedTime(b) - updatedTime(a) || byTitle(a, b));
   return groups;
+}
+
+// The update time in milliseconds. The server writes no trailing zeros of a fraction, so
+// the texts of two times do not sort as the times. A session without a time comes last.
+function updatedTime(session: SessionInfo): number {
+  const time = Date.parse(session.updated);
+  return Number.isNaN(time) ? -Infinity : time;
 }
 
 // Return the IDs of the live terminals that the list does not hold.
