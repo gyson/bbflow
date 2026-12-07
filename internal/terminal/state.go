@@ -224,9 +224,11 @@ func (s *State) resize(cols, rows int) {
 		// rows first, so that the resize allocates no more than widenCells.
 		s.trimHistory(widenCells / cols)
 	}
-	resume := s.beforeReflow()
+	// The moves change no row number of the buffer. Thus beforeReflow sees them, and the
+	// log gets the rows that leave the screen before the resize can drop old rows.
 	s.pullHistory(rows)
 	s.pushHistory(rows)
+	resume := s.beforeReflow()
 	s.term.Resize(cols, rows)
 	resume()
 	s.limitHistory()

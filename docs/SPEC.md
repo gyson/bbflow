@@ -5352,7 +5352,9 @@ writes the report to the PTY, as it writes other input. A frame causes no input,
 
 Each view shows the terminal at the PTY size. Each frame has that size. A smaller
 terminal area scrolls in both directions. A larger area shows blank space at the right
-and below the terminal.
+and below the terminal. The blank space is outside xterm.js, so a click there makes no
+mouse report. The overview ruler of the terminal is at its right edge, beside the last
+column.
 
 - The area shows the part with the cursor row, with the rules of the
   [on-screen keyboard](#on-screen-keyboard).
@@ -5774,10 +5776,12 @@ the scrollback.
   gets no more rows, and search does not read it. The end of the terminal builds the
   log from the recorded events.
 - `runs.row_log` is the format of the complete row log of a run. It is 0 for a live
-  terminal and for an ended terminal without a complete log. The current format is 1.
+  terminal and for an ended terminal without a complete log. The current format is 2.
+  Format 2 has the rules of a [resize](#resize) that keep the bottom row of the screen.
 - After its start, the server builds the log of each ended terminal without a complete
-  log, from the oldest. These are the terminals from before format 25, and the terminals
-  that a server stop interrupted. The server serves requests during this work. Search
+  log of the current format, from the oldest. These are the terminals from before
+  format 25, the terminals that a server stop interrupted, and the terminals with a log
+  of an earlier format. The server serves requests during this work. Search
   does not read a log that is not complete.
 - The replay applies the recorded start, resize, and output events in order to a new
   emulator. It gives the rows and the row numbers of a live terminal. It skips an event
@@ -8461,6 +8465,13 @@ repository, and a folder outside Git, each with a shell session.
   - **Fit to this view** at the phone width recorded one `resize`, to 28 rows and 42
     columns. Back at 1400 × 900, the item showed, and the area had blank space at the
     right of the 42 columns.
+  - A 42-column shell with SGR mouse reports showed in a 1400 × 900 window. A click 80
+    pixels at the right of the grid and a click below the grid sent no input. A click
+    on the last column sent a press and a release. A drag from the grid to the blank
+    space sent the press and the release on the nearest column. The overview ruler
+    showed beside the last column, also in a phone viewport where the terminal was
+    wider than its area. Before the change, the ruler covered the last two columns
+    there.
   - **Continue in new terminal** in an ended Shell session started terminals of 27 × 42
     at 400 × 800, 24 × 57 at 768 × 812, and 30 × 130 at 1400 × 900. Each terminal fitted
     its area after the list of terminals arrived. **Fit to this view** stayed hidden, and
@@ -8530,6 +8541,12 @@ repository, and a folder outside Git, each with a shell session.
   row, and the cursor stays on its text. Another test checks that fewer rows keep the
   first rows of a screen that never scrolled. A third test resizes the terminal while
   the alternate screen shows, and the saved cursor returns to its text.
+- A row log test fills the history of a 20-column terminal to its limit, then resizes a
+  screen with a status row below the cursor to fewer rows. The resize also drops the
+  oldest rows. The rows that left the screen are in the log, and each line of the screen
+  is in the log or on the screen once.
+- A history test sets the format of a complete row log to an earlier format. Search
+  then does not read the log, and the server lists the terminal to build its log again.
 - An offline replay used three recorded runs of Claude Code 2.1.336 with height-only
   resizes: 23 to 19 to 23 rows, 35 to 33 rows, and 41 to 33 rows. It fed the recorded
   output and resizes to the emulator with and without the rule above, and compared the

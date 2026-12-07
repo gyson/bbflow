@@ -324,10 +324,14 @@ h1 { margin: 0; font-size: 18px; font-weight: 600; overflow: hidden; text-overfl
    does not pan the page for it. */
 #terminal .xterm, #side-screen .xterm { touch-action: pan-x pinch-zoom; }
 .terminal-host { height: 100%; }
-/* A session terminal keeps its PTY size, which can be larger than its area. Its host has
-   the size of the terminal, so that the area scrolls to the padding after the last row
-   and the last column. See requestFit in app.ts. */
-#terminal .terminal-host { height: auto; width: max-content; min-width: 100%; }
+/* A session terminal keeps its PTY size, which can be larger or smaller than its area.
+   Its host has the size of the terminal, so that the area scrolls to the padding after
+   the last row and the last column. Blank space beside a smaller terminal is outside
+   xterm.js, so a click there makes no mouse report. The margin is the width of the
+   overview ruler in makeTerminal, which xterm.js draws at the right edge of the host.
+   See requestFit in app.ts. */
+#terminal .terminal-host { height: auto; width: max-content; }
+#terminal .xterm-screen { margin-right: 14px; }
 /* The footer shows only while it has a hint, Reconnect, or Back to live terminal. */
 /* The key bar of a terminal. See key-bar.ts. It shows on a device whose main pointer is
    a finger. The keys share the width, so the bar has one row on a phone. */

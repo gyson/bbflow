@@ -267,6 +267,28 @@ func TestRowLogSurvivesTheHistoryLimit(t *testing.T) {
 	}
 }
 
+// A resize to fewer rows moves the top rows of the screen into the history. When the
+// history is full, the same resize drops the oldest rows. The log must still get the
+// rows that left the screen.
+func TestRowLogHasTheRowsThatAResizeMovesIntoAFullHistory(t *testing.T) {
+	f := newRowLog(t, 20, 6)
+	var history strings.Builder
+	for i := range ScrollbackRows(20) + 10 {
+		fmt.Fprintf(&history, "h%d\r\n", i)
+	}
+	f.write(history.String())
+	// The status row is below the cursor, which is on the row of C.
+	f.write("A\r\nB\r\nC\r\nD\r\nE\r\nstatus\x1b[3;1H")
+	f.resize(20, 4)
+	lines := f.lines()
+	if got := lines[len(lines)-6:]; !reflect.DeepEqual(got, []string{"A", "B", "C", "D", "E", "status"}) {
+		t.Fatalf("the last lines are %q", got)
+	}
+	if got := texts(f.rows[len(f.rows)-2:]); !reflect.DeepEqual(got, []string{"A", "B"}) {
+		t.Fatalf("the log ends with %q", got)
+	}
+}
+
 func TestRowLogContinuesAfterAnEmulatorPanic(t *testing.T) {
 	f := newRowLog(t, 20, 3)
 	f.write("a\r\nb\r\nc\r\nd\r\n")

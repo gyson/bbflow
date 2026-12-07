@@ -477,6 +477,16 @@ func TestHistorySearchReportsTerminalsWithoutRowLog(t *testing.T) {
 	if runs, err = s.RunsWithoutRows(); err != nil || len(runs) != 0 {
 		t.Fatal(runs, err)
 	}
+	// A complete log of an earlier format is out of date. The server builds it again.
+	if _, err = s.db.Exec("UPDATE runs SET row_log=? WHERE id=?", RowLogFormat-1, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !preparing(own) {
+		t.Fatal("search reads a log of an earlier format")
+	}
+	if runs, err = s.RunsWithoutRows(); err != nil || len(runs) != 1 || runs[0].ID != run.ID {
+		t.Fatal(runs, err)
+	}
 }
 
 func TestRowLogWritesEraseAndComplete(t *testing.T) {
