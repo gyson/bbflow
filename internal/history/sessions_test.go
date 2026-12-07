@@ -9,7 +9,11 @@ import (
 	"testing"
 )
 
-func TestRecentSessionsUseTerminalActivity(t *testing.T) {
+// A session moves up only for a recency event of one of its runs: a start, or an input
+// that is not quiet. Output, run status changes, view events, quiet input, drafts, and a
+// rename do not move it. A run without a recency event uses its start time, and a session
+// without runs uses its creation time.
+func TestSessionOrderFollowsRecencyEvents(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "history.sqlite")
 	store, err := Open(path)
 	if err != nil {
@@ -28,89 +32,92 @@ func TestRecentSessionsUseTerminalActivity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const early = "2026-01-01T00:00:00Z"
-	const later = "2026-01-02T00:00:00Z"
-	const activity = "2026-01-03T00:00:00Z"
-	const ignored = "2026-01-04T00:00:00Z"
-	for id, created := range map[SessionID]string{older.ID: early, newer.ID: later} {
+	// Fixed times for the creation of the sessions and the start of the runs, before the
+	// times of the events. Thus no two of them share a millisecond.
+	const olderCreated, newerCreated = "2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z"
+	const olderStarted, newerStarted = "2026-01-03T00:00:00Z", "2026-01-04T00:00:00Z"
+	for id, created := range map[SessionID]string{older.ID: olderCreated, newer.ID: newerCreated} {
 		if _, err = store.db.Exec("UPDATE sessions SET created=? WHERE id=?", created, id); err != nil {
 			t.Fatal(err)
 		}
 	}
-	record := func(add func(sid SessionID, rid RunID, kind EventKind, data []byte, text string) (Event, error), id SessionID, kind EventKind, created string) int64 {
+	newRun := func(id SessionID, started string) *Run {
 		t.Helper()
-		event, err := add(id, "", kind, nil, "")
+		run, err := store.NewRun(id)
+		if err == nil {
+			_, err = store.db.Exec("UPDATE runs SET started=? WHERE id=?", started, run.ID)
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err = store.db.Exec("UPDATE events SET created=? WHERE seq=?", created, event.Seq); err != nil {
+		return run
+	}
+	record := func(add func(sid SessionID, rid RunID, kind EventKind, data []byte, text string) (Event, error), run *Run, kind EventKind) Event {
+		t.Helper()
+		event, err := add(run.SessionID, run.ID, kind, nil, "")
+		if err != nil {
 			t.Fatal(err)
 		}
-		return event.Seq
+		return event
 	}
-	appendAt := func(id SessionID, kind EventKind, created string) int64 {
+	first := func(reason string, id SessionID, updated string) {
 		t.Helper()
-		return record(store.Append, id, kind, created)
-	}
-	assertRecent := func(id SessionID, updated string) {
-		t.Helper()
-		listed, err := store.ListSessions(SessionFilter{Limit: 1})
+		listed, err := store.ListSessions(SessionFilter{Limit: 2})
 		items := listed.Sessions
-		if err != nil || len(items) != 1 || items[0].ID != id || items[0].Updated != updated {
-			t.Fatalf("recent = %+v, %v; want %s at %s", items, err, id, updated)
+		if err != nil || len(items) != 2 || items[0].ID != id || items[0].Updated != updated {
+			t.Fatalf("%s: list = %+v, %v; want %s first at %s", reason, items, err, id, updated)
 		}
 	}
-	// Sessions with no terminal events use creation time, even with newer drafts.
-	appendAt(older.ID, "draft", ignored)
-	assertRecent(newer.ID, later)
-	appendAt(older.ID, "output", activity)
-	appendAt(newer.ID, "output", activity)
-	assertRecent(newer.ID, activity)
-	for _, kind := range []EventKind{"resize", "draft", "attachment", "terminal-response", "terminal-screen"} {
-		appendAt(older.ID, kind, ignored)
-		assertRecent(newer.ID, activity)
-	}
-	// Quiet events are not activity: a focus report of a view, and output that changed
-	// nothing on the screen.
-	record(store.AppendQuiet, older.ID, "input", ignored)
-	assertRecent(newer.ID, activity)
-	if err = store.MarkQuiet(appendAt(older.ID, "output", ignored)); err != nil {
+	if _, err = store.Append(older.ID, "", "draft", nil, ""); err != nil {
 		t.Fatal(err)
 	}
-	assertRecent(newer.ID, activity)
+	first("a draft", newer.ID, newerCreated)
+	olderRun := newRun(older.ID, olderStarted)
+	first("a run without a recency event", older.ID, olderStarted)
+	newerRun := newRun(newer.ID, newerStarted)
+	first("a later run without a recency event", newer.ID, newerStarted)
+	start := record(store.Append, olderRun, "start")
+	first("a start", older.ID, start.Created)
+	for _, kind := range []EventKind{"output", "resize", "terminal-response", "terminal-screen", "notice", "run"} {
+		record(store.Append, newerRun, kind)
+		first("a "+string(kind)+" event", older.ID, start.Created)
+	}
+	record(store.AppendQuiet, newerRun, "input")
+	first("a quiet input", older.ID, start.Created)
+	newerRun.Status, newerRun.Ended = RunExited, Now()
+	if err = store.SaveRun(newerRun); err != nil {
+		t.Fatal(err)
+	}
+	first("the end of a run", older.ID, start.Created)
+	input := record(store.Append, newerRun, "input")
+	first("an input", newer.ID, input.Created)
+	record(store.Append, olderRun, "output")
 	if err = store.RenameSession(older.ID, "renamed"); err != nil {
 		t.Fatal(err)
 	}
-	assertRecent(newer.ID, activity)
-	// Only qualifying event sequences determine the order when timestamps are equal. This
-	// includes input and lifecycle events without associated output.
-	for _, kind := range []EventKind{"start", "run", "input", "output", "notice"} {
-		appendAt(older.ID, kind, activity)
-		assertRecent(older.ID, activity)
-		appendAt(newer.ID, "output", activity)
-		assertRecent(newer.ID, activity)
+	first("output and a rename", newer.ID, input.Created)
+	// For equal times, the higher sequence of the recency event comes first.
+	if _, err = store.db.Exec("UPDATE runs SET recency=?", start.Created); err != nil {
+		t.Fatal(err)
 	}
-	appendAt(older.ID, "draft", ignored)
+	first("equal times", newer.ID, start.Created)
 	if err = store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	store, err = Open(path)
-	if err != nil {
+	if store, err = Open(path); err != nil {
 		t.Fatal(err)
 	}
-	assertRecent(newer.ID, activity)
+	first("a second open", newer.ID, start.Created)
 }
 
-// The server records output before it sets the quiet flag of the output. Until then, the
-// output does not count. Other events count, because their flags are final when they are
-// recorded.
-func TestOrderSkipsOutputBeforeItsQuietFlag(t *testing.T) {
+// The latest recency of all runs of a session gives its position and its update time.
+func TestSessionRecencyUsesTheLatestRun(t *testing.T) {
 	store, err := Open(filepath.Join(t.TempDir(), "history.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { store.Close() })
-	live, err := store.CreateSession("live", "/tmp", "")
+	session, err := store.CreateSession("session", "/tmp", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,39 +125,32 @@ func TestOrderSkipsOutputBeforeItsQuietFlag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	record := func(id SessionID, kind EventKind) int64 {
-		t.Helper()
-		event, err := store.Append(id, "run", kind, nil, "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		return event.Seq
+	firstRun, err := store.NewRun(session.ID)
+	if err != nil {
+		t.Fatal(err)
 	}
-	first := func(reason string, bounds *OutputBounds, want SessionID) {
-		t.Helper()
-		listed, err := store.ListSessions(SessionFilter{Limit: 2, Bounds: bounds})
-		if err != nil || len(listed.Sessions) != 2 || listed.Sessions[0].ID != want {
-			t.Fatalf("%s: list is %+v, %v, expected %s first", reason, listed, err, want)
-		}
+	if _, err = store.Append(session.ID, firstRun.ID, "start", nil, ""); err != nil {
+		t.Fatal(err)
 	}
-	// In an empty archive, the server reads 0 as the latest event. A terminal that starts
-	// during the list read then records output after it.
-	empty := &OutputBounds{}
-	record(live.ID, "output")
-	first("without bounds", nil, live.ID)
-	first("output after an empty archive", empty, other.ID)
-	start := record(live.ID, "start")
-	latest := record(other.ID, "output")
-	output := record(live.ID, "output")
-	first("output before its quiet flag", &OutputBounds{Recorded: output, Classified: map[SessionID]int64{live.ID: start}}, other.ID)
-	first("output with its quiet flag", &OutputBounds{Recorded: output, Classified: map[SessionID]int64{live.ID: output}}, live.ID)
-	// A terminal that started after the server read the latest event has no entry. Its
-	// output after that event does not count yet.
-	first("output after the recorded event", &OutputBounds{Recorded: latest}, other.ID)
-	first("output up to the recorded event", &OutputBounds{Recorded: output}, live.ID)
-	record(live.ID, "input")
-	first("input after the classified event", &OutputBounds{Recorded: output, Classified: map[SessionID]int64{live.ID: start}}, live.ID)
-	first("input after the recorded event", &OutputBounds{Recorded: latest}, live.ID)
+	otherRun, err := store.NewRun(other.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = store.Append(other.ID, otherRun.ID, "start", nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	secondRun, err := store.NewRun(session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, err := store.Append(session.ID, secondRun.ID, "input", []byte("x"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed, err := store.ListSessions(SessionFilter{Limit: 2})
+	if err != nil || len(listed.Sessions) != 2 || listed.Sessions[0].ID != session.ID || listed.Sessions[0].Updated != input.Created {
+		t.Fatalf("list = %+v, %v; want %s first at %s", listed.Sessions, err, session.ID, input.Created)
+	}
 }
 
 // Sessions with equal times keep their creation order, newest first. Session IDs are

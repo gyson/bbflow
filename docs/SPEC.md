@@ -1167,8 +1167,8 @@ Server-side search matches project names and paths, or session titles, workspace
 IDs, before the group limits. A match of a sub-session also shows its top-level session
 as context. It uses SQLite's case-insensitive ASCII matching and treats wildcard
 characters literally. This UI does not search message or terminal
-contents. Each refresh reads the most recent sessions again, so activity changes can
-move a session into or out of the shown part of a group.
+contents. Each refresh reads the most recent sessions again, so a change of
+[recency](#recency) can move a session into or out of the shown part of a group.
 
 #### Refresh and selection
 
@@ -1315,7 +1315,7 @@ of its session, and a mark when the session has an unsent message.
 - The status watch supplies the status, as for the sidebar. A status change moves a row
   to the other group at once.
 - **Running** sorts its rows by title. **Idle** shows the session with the latest
-  activity first. Thus a row keeps its place while its session writes output.
+  [recency](#recency) first. Thus a row keeps its place while its session writes output.
 - A change of the rows keeps the button of each session. Home moves as few buttons as
   possible. Thus the main area keeps its scroll position.
 - A click on a row opens the session.
@@ -1328,7 +1328,7 @@ A row has these parts:
 | --- | --- |
 | Status icon | The [sidebar icon](#status-in-the-sidebar) of `running` or `idle`, with the status text of the sidebar as its tooltip. |
 | Title | The session title, or **Untitled session**. |
-| Time | For an idle session, the time since the update time of the session list, such as **12 min**. The tooltip shows that date and time. A running session shows no time. |
+| Time | For an idle session, the time since the update time of the session list, such as **12 min**. The tooltip shows **Last used** and that date and time. A running session shows no time. |
 | Place | The project name, the tool of the latest terminal, and **worktree** for a managed worktree. A sub-session adds **↳** and the title of its top-level session. A session without a saved project shows its workspace in place of the project name. |
 | Latest message | The text of the latest sent message on one line, and its age, such as **5 min ago**. A message without text shows the number of its attachments. A session without a sent message has no such line. |
 | **Unsent message** | A mark for a saved draft that has text or attachments and is not pending. |
@@ -1342,8 +1342,7 @@ its age below.
 #### Data of Home
 
 - The session list supplies the title, the project, the worktree, and the update time
-  of each row. The update time is the time of the latest session activity. See
-  [Session list order](#session-list-order).
+  of each row. The update time is the [recency](#recency) of the session.
 - The sidebar list holds only the most recent families of each group. For a live
   session outside that list, Home reads `session-config`.
 - A live session that leaves the sidebar list keeps its row. The row shows the data of
@@ -1411,7 +1410,8 @@ inherits no history, draft, or settings from its parent.
   shows the other sub-sessions in this view until reload, and the keyboard focus moves
   to the first of them.
 - A search shows every matching sub-session, and a selected sub-session always shows.
-- The latest activity of any member in the list gives the position of the family.
+- The latest [recency](#recency) of any member in the list gives the position of the
+  family.
 - The tooltip of the status icon of a sub-session tells where it works: **parent
   workspace**, **own worktree**, **own folder**, or, for a draft, **new worktree**.
 - A ⑂ mark after the title shows an own worktree or a draft for a new worktree.
@@ -1482,7 +1482,7 @@ pins.
   the More actions menu of the toolbar. For a pinned session, **Unpin** replaces it.
 - A pin moves the family to the top of **Pinned** and expands that group.
 - An unpin returns the family to its project group, at the position of its latest
-  activity, and expands that group. A family that is older than the shown families of
+  [recency](#recency), and expands that group. A family that is older than the shown families of
   the group is then behind **Show more**.
 - After a pin or an unpin with the keyboard from a row menu, the focus moves to the ⋯
   button of the row in its new place. When the row is behind **Show more**, the focus
@@ -1496,7 +1496,7 @@ pins.
 #### Pinned group
 
 - **Pinned** comes first in the list. It shows only when it has families.
-- The newest pin comes first. Activity does not change the order.
+- The newest pin comes first. Recency does not change the order.
 - Each top-level row shows the name of its project below the title. A session without a
   saved project shows its workspace there.
 - **Pinned** has no ＋ button, no ⋯ button, and no **Show more**. Its arrow collapses
@@ -3060,8 +3060,7 @@ Thus a notice that an agent CLI shows and erases within 1 second does not make a
 The quiet flags of a burst that does not count are final up to 2 seconds after its first
 change.
 
-The archive marks output that does not count as a quiet event. See
-[session list order](#session-list-order).
+The archive marks output that does not count as a [quiet event](#quiet-events).
 
 `idle` means only that there was no recent application output. The application can be
 complete, can wait for an answer or a permission, or can work without a change on the
@@ -4238,7 +4237,8 @@ independently. bbflow sends no prompt by itself.
 - `sessions.fork_source` keeps the source of a fork. `sessions.fork_cutoff` keeps its
   cutoff. Both are set when the draft is created, and they do not change. A session that
   is not a fork has no source and the cutoff 0.
-- The cutoff is the sequence of the latest event of the archive at that time. Event
+- The cutoff is the sequence of the latest event of the archive at that time, also when
+  that event is in a block of a [compacted terminal](#compacted-terminals). Event
   sequences are shared by all sessions, and they only increase. Thus the inherited
   history is each event of the source with a sequence up to the cutoff.
 - The cutoff of a fork can be 0. The row of the first terminal of an archive exists
@@ -5585,58 +5585,75 @@ Only an explicit `session-continue` starts a new terminal in an ended session.
 
 ### Session list order
 
-The server orders families by the most recent member in the collection, with the rules
-below. A family lists its top-level session first, then its sub-sessions in creation
-order. The UI requests 101 to display 100 entries and detect another page. Normal
-listing excludes archived sessions. Archived listing includes only archived sessions,
-and the parents of archived sub-sessions as context. Ordering follows the latest
-terminal input, output, or run lifecycle event (`start`, `run`, or interruption
-`notice`), newest first. Quiet events do not count. Sessions without these events use
-their creation time.
+The server orders families by the [recency](#recency) of their most recent member in
+the collection, newest first. Only the start of a terminal and input move a session.
+Output, such as a recap or a notice of an agent CLI, does not move it. The end of a
+terminal does not move it either: an exit, **Stop session**, **Stop family**, or a
+server stop. A family lists its top-level
+session first, then its sub-sessions in creation order. The UI requests 101 to display
+100 entries and detect another page.
 
-Timestamps compare in whole milliseconds. For equal timestamps, the higher event
-sequence comes first. Sessions without these events sort after sessions with them.
-Remaining ties use creation order, newest first. The order is deterministic, so offset
-pages do not overlap while the list is unchanged.
+#### Listing
 
-The server sets the derived `events.quiet` flag for an event that is not session
-activity:
+- Normal listing excludes archived sessions. Archived listing includes only archived
+  sessions, and the parents of archived sub-sessions as context.
+- Timestamps compare in whole milliseconds. For equal timestamps, the higher sequence of
+  the recency event comes first. A session without a recency event sorts after a session
+  with one at the same time. Remaining ties use creation order, newest first.
+- The order is deterministic, so offset pages do not overlap while the list is
+  unchanged.
+- Summaries contain ID, title, project ID (empty for standalone), parent ID (empty for
+  a top-level session), workspace, update time, status, archive flag, view count, and a
+  context flag. The update time is the recency of the session.
+
+#### Recency
+
+- A recency event is the `start` event of a terminal, or an `input` event that is not
+  [quiet](#quiet-events). Typed input, a paste, a key such as Esc, a message from the
+  message editor, and the startup command of a draft are such input.
+- The recency of a terminal is the time and the sequence of its latest recency event.
+  The writer saves them in `runs.recency` and `runs.recency_seq`, in the transaction of
+  the event.
+- The recency of a session is the latest recency of its terminals. A terminal without a
+  known recency gives its start time. A session without terminals gives its creation
+  time.
+- Output, `run` and `notice` events, drafts, attachments, terminal replies, and saved
+  screens are not recency events. Viewing, resizing, focus changes, and renaming do not
+  change the recency either. The [side terminal](#side-terminal) records nothing, so it
+  does not change the recency.
+- [Compaction](#compaction) moves the input events of a terminal into blocks. The
+  recency stays in `runs`, so the order does not change.
+- The upgrade from format 30 reads the recency of each terminal without blocks from its
+  events. After the start, the server reads the recency of each other terminal from its
+  blocks, newest first, in the background. Until then, such a terminal gives its start
+  time. See [Database upgrades](#database-upgrades).
+
+#### Quiet events
+
+The server sets the derived `events.quiet` flag for these events:
 
 - A focus report or a mouse report of a view. The server sets the flag when it records
   the input.
 - Output that is not [application output](#activity-detection): output that changes
   nothing on the screen, the output of a burst that leaves the screen as it was, and
   output in the 300 milliseconds after a view action. The server records output before
-  it compares the screen. It sets the flag just after, or when the burst ends.
+  it compares the screen. It sets the flag just after, or when the burst ends. A
+  `bbflow query` read can see the output with `quiet` 0 for up to 2 seconds before the
+  server sets the flag.
 - No other event. Only `input` and `output` events can be quiet. Events from before
   format 21 are not quiet.
-
-The session list does not count the output of a terminal before its flag is final. For
-each list read, the server gives the query two bounds:
-
-1. The sequence of the latest event in the archive, or 0 without events. The server
-   reads it first.
-2. For each live terminal, the sequence of the latest event with a final flag. During a
-   burst, this is the event before the burst. It is also before each quiet flag that
-   the server did not write yet.
-
-The output of a session counts up to its second bound, or up to the first bound when
-the session has no live terminal entry. A terminal that starts during the list read
-records only output after the first bound. The server ends each burst before the
-terminal leaves. A `bbflow query` read can see the output with `quiet` 0 for up to 2
-seconds before the server sets the flag.
 
 If the server cannot write a quiet flag when a burst ends on its own, it tries again
 with the next output of the terminal or at the end of the next burst. A failed write
 while the server handles new output stops the terminal, as a failed record does. A
-flag that is not written when the terminal ends stays 0, so that output counts.
+flag that is not written when the terminal ends stays 0.
 
-Viewing, resizing, focus changes, renaming, saving drafts, attachments, terminal replies,
-and saved screens do not change recency. Fresh application output still counts,
-including output while detached. The redraw after a size change does not count.
-Summaries contain ID, title, project ID
-(empty for standalone), parent ID (empty for a top-level session), workspace, update
-time, status, archive flag, view count, and a context flag.
+#### Limits
+
+- The end of the reply of an agent does not move its session. The
+  [status](#session-status) shows whether the terminal is `running` or `idle`.
+- A turn that an agent starts without input, such as after a background task, does not
+  move its session.
 
 ## Concurrency and recovery
 
@@ -5890,8 +5907,9 @@ compacted archive is much smaller.
 - The `terminal_blocks` table has the blocks. One block has consecutive events of one
   run in sequence order. A block is complete at 256 KiB of data or 4,096 events.
 - The blocks hold the `output`, `input`, `resize`, and `terminal-response` events. The
-  `start`, `run`, and `notice` events stay rows, because the terminal list and the
-  session order read them. Session events, such as drafts and attachments, stay rows.
+  `start`, `run`, and `notice` events stay rows. The terminal list, search, and the
+  recency fill read the `start` event from its row. Session events, such as drafts and
+  attachments, stay rows.
 - `first_seq` and `last_seq` are the first and the last event of a block. `events`
   counts its events, and `bytes` counts their data bytes before compression.
 - `meta` holds the kind, the quiet flag, the sequence, the time, and the data length of
@@ -5921,8 +5939,6 @@ compacted archive is much smaller.
   more than 64 KiB of data, a time that does not come back as the same RFC 3339 text,
   and an event of another session than its run. Thus a run can have rows between its
   blocks.
-- The events after the last `run` or `notice` event of a run stay rows. Thus the latest
-  activity of a session stays a row, and the session order does not change.
 - Each block moves in one transaction. The transaction reads the stored block again,
   decodes it, and compares each event with its row. Then it removes the rows, and it
   checks that it removed one row for each event. A failure rolls back that block. The
@@ -6079,9 +6095,8 @@ loads them. The embedded files stay as released.
 - Format 19 gains `prompts: []`, the [saved prompts](#saved-prompts), in the settings
   JSON through migration 20. The settings revision and the other values stay.
 - Format 20 gains the `events.quiet` column through migration 21. It marks the
-  [quiet events](#session-list-order) that the session list order skips. Existing events
-  are not quiet. The column has no `CHECK` constraint, so the addition of the column does
-  not read the existing events. The foreign-key check of the upgrade transaction still
+  [quiet events](#quiet-events). Existing events are not quiet. The column has no
+  `CHECK` constraint, so the addition of the column does not read the existing events. The foreign-key check of the upgrade transaction still
   reads all events, as in each upgrade.
 - Format 21 gains `permission: ""` on each tool in the settings JSON and on each
   preparation, through migration 22. The empty [permission mode](#permission-modes) adds
@@ -6144,7 +6159,12 @@ loads them. The embedded files stay as released.
   - Existing tool IDs, names, commands, options, order, settings revision, and
     preparation revisions stay unchanged. Title-only built-ins (such as Apple) have no
     row in `tools`.
-- Format 30 opens without running scripts or rewriting history, settings, or metadata.
+- Format 30 gains `runs.recency` and `runs.recency_seq`, the [recency](#recency) of each
+  terminal, through migration 31. Each terminal without blocks gets the time and the
+  sequence of its latest `start` event or `input` event that is not quiet. Each other
+  terminal gets `recency_seq` 0, and the server reads its blocks after the start. The
+  events do not change.
+- Format 31 opens without running scripts or rewriting history, settings, or metadata.
 
 #### Preserved data
 
@@ -6789,8 +6809,9 @@ at window widths of 1200, 1600, and 1920 pixels.
 ### Checks of pinned sessions
 
 - Pin fixtures verify the Pinned group: the newest pin first, also for pins in quick
-  succession and after the clock moved back, an order that activity does not change, families that leave their project group, sub-sessions, search
-  context, paging, and an included session. They verify that Archived ignores pins, that
+  succession and after the clock moved back, an order that recency does not change,
+  families that leave their project group, sub-sessions, search context, paging, and an
+  included session. They verify that Archived ignores pins, that
   an unpin returns the family to its project group, and that a pin stays after project
   removal.
 - Pin fixtures verify the rules: a sub-session, an archived session, and a missing
@@ -7341,9 +7362,8 @@ A later browser check with the demo instance verified the saves in Settings:
 - A server fixture checks that output without a change keeps `idle` and is quiet. It
   also checks that the reply to a focus report and the echo of typed input are quiet.
 - A server fixture uses the frames of the update notice of Claude Code 2.1.332. The
-  notice and its erase keep `idle`, and they become quiet 1 second after the erase.
-  Until then, the classified sequence stays before the burst. A notice that stays and a
-  blink for 1 second show `running`. Two changes 900 milliseconds apart show `running`
+  notice and its erase keep `idle`, and they become quiet 1 second after the erase. A
+  notice that stays and a blink for 1 second show `running`. Two changes 900 milliseconds apart show `running`
   1 second after the first change. Each of these three shows `running` until 10 seconds
   after its latest change, and `idle` from then. An echo after an erased notice ends the burst as
   quiet. An echo during a change ends the burst as activity, and the echo stays quiet.
@@ -7351,20 +7371,13 @@ A later browser check with the demo instance verified the saves in Settings:
 - A server fixture sends an input that the application does not echo. The input ends
   the burst of a notice that still shows, and the notice counts. An input after a
   notice and its erase ends the burst as quiet.
-- A server fixture fails the write of one quiet flag at the end of a burst. The
-  classified sequence stays before that event, and the next output writes the flag.
-- A server fixture holds the quiet flag of a frame before the server sets it. A list
-  read in that time does not count the frame. The same fixture checks that a change
-  does not move the session before its burst ends. In a second fixture, a terminal starts
-  after a list read took its bounds, and the read does not count its frame either. This
-  fixture runs in an empty archive and in an archive with events. A history fixture
-  checks both bounds, the bound 0 of an empty archive, and that input after them
-  counts.
+- A server fixture fails the write of one quiet flag at the end of a burst. The next
+  output writes the flag.
 - A third PTY fixture starts an application that turns focus reports on. It writes a
   frame without a change ten times each second. The session becomes `idle`. The frames
   and a focus report of a view are quiet and do not change the list order. List reads
   without a pause for 3 seconds never put the session first. Output that changes the
-  screen then shows `running` and puts the session first.
+  screen then shows `running`, and the session keeps its place in the list.
 - A fourth PTY fixture shows a notice in the footer and erases it 200 milliseconds
   later. The session stays `idle`, both frames are quiet, and list reads never put the
   session first.
@@ -8726,11 +8739,19 @@ repository, and a folder outside Git, each with a shell session.
 - CLI fixtures check the home-page opener, instance selection, invalid arguments,
   removed session commands, and opener failures.
 
-Activity fixtures check stable ordering across same-size reattachment, real PTY resize
-notifications, and promotion by detached output. The redraw after a real size change
-does not promote the session. History tests exclude drafts, display events, and quiet
-events from recency and its timestamp tie-break. They also check creation order
-for equal timestamps. Server tests cover start/stop/restart, instance isolation, stale
+Order fixtures check that same-size reattachment, a real PTY size change with its
+redraw, and detached output do not move a session. Typed input then moves it. A
+fixture stops a single shell with **Stop session**, and a shell with a live sub-session
+with **Stop family**. The order and the update times of the list stay the same. History
+tests check that only a `start` and an `input` that is not quiet move a session. Output,
+`run` and `notice` events, the end of a run, display events, a quiet input, drafts, and
+a rename do not. They check the start time of a run without a recency event, the latest
+run of a session, the sequence for equal times, creation order for equal times, and a
+second open. A history fixture fills the recency of a compacted run, of a run with only
+a start, and of a partly compacted run, from rows and blocks. A canceled fill saves
+nothing, also after a cancellation between two blocks of a run. A web fixture sorts
+**Idle** on Home by time when two update times have fractions of different lengths, and
+puts a row without a time last. Server tests cover start/stop/restart, instance isolation, stale
 or tampered metadata, protocol checks, idle peers, and shutdown with stalled views.
 
 A browser check without the controller role used a temporary instance and a synthetic
@@ -8744,7 +8765,7 @@ The final display kept its recorded width. This check did not run a real agent C
 
 ### Checks of storage and upgrades
 
-- Frozen schemas from repository history test upgrades from formats 3–29 to format 30
+- Frozen schemas from repository history test upgrades from formats 3–30 to format 31
   and verify that reopen preserves the upgraded data. The format 16 fixture has Codex
   and Code Puppy tools, and the upgrade gives them their types. A blocked preparation
   update rolls back migration 17. The format 17 fixture has both values of remote
@@ -8781,7 +8802,12 @@ The final display kept its recorded width. This check did not run a real agent C
   Migration 30 converts each tool's `builtin` flag to `origin` (`builtin` or `custom`),
   adds `plugins: []` to Settings, and keeps tool IDs, names, commands, options, order,
   and revisions. A blocked settings update rolls back migration 30.
-  Four concurrent opens upgrade a format 19, 20, 21, 23, 24, 26, 27, 28, or 29 archive once.
+  Migration 31 gives a run without blocks the time and the sequence of its latest input
+  that is not quiet, and it keeps the events. A run with blocks and a run without
+  recency events get `recency_seq` 0. A `recency_seq` column that exists before the
+  upgrade rolls back migration 31.
+  Four concurrent opens upgrade a format 19, 20, 21, 23, 24, 26, 27, 28, 29, or 30
+  archive once.
 - Concurrent appends from several terminals keep the order of each terminal. A failed
   write in a shared transaction undoes only its own changes. A panic in a write fails
   only that write.
@@ -8799,6 +8825,9 @@ The final display kept its recorded width. This check did not run a real agent C
   chunks share. They compare the readers before and after compaction: the replay,
   `terminal_events` with its derived text and with `seq` bounds, the terminal list, the
   session order, the saved screen, the time of a search result, and the storage report.
+  An event after the last status event of the terminal moves into a block. When that
+  event is the latest event of the archive, a fork still gets its sequence as the
+  cutoff.
   A fixture compacts one block, verifies the readers of the partly compacted run, and
   continues the compaction after a canceled one. A live terminal waits. Upper and lower
   `seq` bounds of text, BLOB, and NULL values give the rows of SQLite comparison rules.

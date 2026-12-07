@@ -34,10 +34,11 @@ func TestForkHandoffEndsAtTheCutoff(t *testing.T) {
 	second := recordRun(t, s, source.ID, map[string]any{"tool": "Other", "continues": first.ID}, "second output\r\n", "running", false)
 	send(t, s, source.ID, "second request", false)
 
-	cutoff, err := s.store.LastEvent()
+	latest, err := s.store.Query(ctx, "SELECT max(seq) FROM events")
 	if err != nil {
 		t.Fatal(err)
 	}
+	cutoff, _ := latest.Rows[0][0].(int64)
 	fork, err := s.forkSession(ctx, source.ID)
 	if err != nil {
 		t.Fatal(err)

@@ -32,21 +32,6 @@ type SessionFilter struct {
 	Include  SessionID // A session ID whose family is listed outside its group limit. It needs no Offset.
 	Archived bool
 	Query    string
-	// Bounds keeps output out of the order until its quiet flag is final. Nil counts all
-	// output.
-	Bounds *OutputBounds
-}
-
-// OutputBounds keeps output out of the session order until its quiet flag is final. The
-// server records output before it sets the flag. The output of a session counts up to
-// its Classified sequence, or up to Recorded when it has no entry.
-type OutputBounds struct {
-	// Recorded is the latest event sequence before the server read Classified, or 0 when
-	// the archive had no event.
-	Recorded int64
-	// Classified gives, for a live terminal, the sequence of the latest event whose quiet
-	// flag is final.
-	Classified map[SessionID]int64
 }
 
 // SessionPage lists matching families, most recent first. Each family lists its
@@ -73,13 +58,14 @@ const MaxPinned = 20
 // is their time order, in nanoseconds. Two pins in one millisecond keep their order.
 const pinFormat = "2006-01-02T15:04:05.000000000Z07:00"
 
-// ListSessions orders families by the terminal input, output, and run lifecycle activity
-// of their members in the archive collection. This includes output while detached. View
-// changes, quiet events, unsent drafts, and output after its OutputBounds do not count.
-// SQLite compares these times in whole
-// milliseconds. For equal times, the event sequence and then the creation order decide.
-// The rowid keeps the creation order. The Pinned group orders its families by the time
-// of the pin, newest first, and activity does not change that order. Search and archive filters apply to each member
+// ListSessions orders families by the recency of their members in the archive
+// collection. The recency of a session is the latest recency of its runs, see
+// recencyEvent, or its creation time without runs. A run with an unknown recency uses
+// its start time. Output, run status changes, view changes, quiet input, and drafts do
+// not count. SQLite compares these times in whole milliseconds. For equal times, the
+// event sequence and then the creation order decide. The rowid keeps the creation order.
+// The Pinned group orders its families by the time of the pin, newest first, and recency
+// does not change that order. Search and archive filters apply to each member
 // before the group limits, including to old sessions. A family is listed when one of its
 // members in the collection matches. A match of the top-level session lists all members
 // in the collection. Otherwise the top-level session shows as context for the matching
@@ -103,20 +89,9 @@ func (s *Store) ListSessions(filter SessionFilter) (SessionPage, error) {
 	if err != nil {
 		return SessionPage{}, err
 	}
-	// Without bounds, a NULL recorded bound counts all output.
-	var recorded any
-	classified := []byte("{}")
-	if filter.Bounds != nil {
-		recorded = filter.Bounds.Recorded
-		if filter.Bounds.Classified != nil {
-			if classified, err = json.Marshal(filter.Bounds.Classified); err != nil {
-				return SessionPage{}, err
-			}
-		}
-	}
 	// Each group reads one family more than its limit to report more families.
 	rows, err := s.db.Query(listSessionsSQL, filter.Archived, strings.TrimSpace(filter.Query), filter.Offset, filter.Limit,
-		filter.Groups == nil, string(groups), filter.Include, string(classified), recorded)
+		filter.Groups == nil, string(groups), filter.Include)
 	if err != nil {
 		return SessionPage{}, err
 	}
@@ -183,18 +158,26 @@ func family(session Session) SessionID {
 // The parameters are ?1 archived, ?2 query, ?3 offset, ?4 limit, ?5 all groups, ?6 the
 // group keys as JSON, and ?7 the included session ID.
 //
-// listed holds the sessions of the collection and the top-level sessions of its
-// sub-sessions. A member is in the collection and matches, or its top-level session
-// matches. A family with a member is listed. Its latest member in the collection gives
-// its position in its group. The top-level session always shows with a listed family.
-// In the list that is not archived, a pinned top-level session puts its family in the
-// Pinned group. There, the time of the pin gives the position. pin is NULL in the other
-// groups, so it does not change their order. pinFormat makes the text order exact.
-const listSessionsSQL = `WITH listed AS (
+// recent holds the latest recency of each session with runs. listed holds the sessions
+// of the collection and the top-level sessions of its sub-sessions. A member is in the
+// collection and matches, or its top-level session matches. A family with a member is
+// listed. Its latest member in the collection gives its position in its group. The
+// top-level session always shows with a listed family. In the list that is not
+// archived, a pinned top-level session puts its family in the Pinned group. There, the
+// time of the pin gives the position. pin is NULL in the other groups, so it does not
+// change their order. pinFormat makes the text order exact.
+const listSessionsSQL = `WITH recent AS (
+        SELECT session_id,time,seq FROM (
+            SELECT session_id,CASE WHEN recency_seq>0 THEN recency ELSE started END AS time,recency_seq AS seq,
+                ROW_NUMBER() OVER (PARTITION BY session_id
+                    ORDER BY julianday(CASE WHEN recency_seq>0 THEN recency ELSE started END) DESC,recency_seq DESC,rowid DESC) AS latest
+            FROM runs)
+        WHERE latest=1
+    ), listed AS (
         SELECT sessions.id,title,auto_title,workspace,sessions.created,COALESCE(project_id,'') AS project,archived,
             COALESCE(parent_id,'') AS parent,COALESCE(parent_id,sessions.id) AS family,
-            COALESCE(activity.created,sessions.created) AS updated,julianday(COALESCE(activity.created,sessions.created)) AS day,
-            COALESCE(activity.seq,0) AS activity,sessions.rowid AS creation,pinned_at IS NOT NULL AS pinned,
+            COALESCE(recent.time,sessions.created) AS updated,julianday(COALESCE(recent.time,sessions.created)) AS day,
+            COALESCE(recent.seq,0) AS recency,sessions.rowid AS creation,pinned_at IS NOT NULL AS pinned,
             CASE WHEN NOT ?1 THEN pinned_at END AS pin,
             CASE WHEN NOT ?1 AND pinned_at IS NOT NULL THEN '` + PinnedGroup + `'
                 WHEN EXISTS (SELECT 1 FROM projects WHERE projects.id=project_id) THEN project_id ELSE '' END AS grp,
@@ -203,12 +186,7 @@ const listSessionsSQL = `WITH listed AS (
                 OR instr(lower(workspace),lower(?2))>0 OR instr(lower(sessions.id),lower(?2))>0
                 OR EXISTS (SELECT 1 FROM projects WHERE projects.id=project_id
                     AND (instr(lower(projects.name),lower(?2))>0 OR instr(lower(projects.workspace),lower(?2))>0))) AS hit
-        FROM sessions LEFT JOIN json_each(?8) AS classified ON classified.key=sessions.id
-        LEFT JOIN events AS activity ON activity.seq=(
-            SELECT seq FROM events WHERE session_id=sessions.id
-            AND kind IN ('start','run','input','output','notice') AND quiet=0
-            AND (kind<>'output' OR seq<=COALESCE(classified.value,?9,seq)) ORDER BY seq DESC LIMIT 1
-        )
+        FROM sessions LEFT JOIN recent ON recent.session_id=sessions.id
         WHERE archived=?1 OR sessions.id IN (SELECT parent_id FROM sessions WHERE archived=?1 AND parent_id IS NOT NULL)
     ), members AS (
         SELECT *,shown AND (hit OR MAX(parent='' AND hit) OVER (PARTITION BY family)) AS member FROM listed
@@ -216,11 +194,11 @@ const listSessionsSQL = `WITH listed AS (
         SELECT *,MAX(member) OVER (PARTITION BY family) AS listed_family,
             MAX(CASE WHEN parent='' THEN grp END) OVER (PARTITION BY family) AS family_group,
             MAX(CASE WHEN parent='' THEN pin END) OVER (PARTITION BY family) AS family_pin,
-            ROW_NUMBER() OVER (PARTITION BY family ORDER BY shown DESC,day DESC,activity DESC,creation DESC) AS latest
+            ROW_NUMBER() OVER (PARTITION BY family ORDER BY shown DESC,day DESC,recency DESC,creation DESC) AS latest
         FROM members
     ), positions AS (
-        SELECT family,family_group,family_pin AS pin,day,activity,creation,
-            ROW_NUMBER() OVER (PARTITION BY family_group ORDER BY family_pin DESC,day DESC,activity DESC,creation DESC) AS position
+        SELECT family,family_group,family_pin AS pin,day,recency,creation,
+            ROW_NUMBER() OVER (PARTITION BY family_group ORDER BY family_pin DESC,day DESC,recency DESC,creation DESC) AS position
         FROM ranked WHERE latest=1 AND listed_family
     )
     SELECT r.id,r.title,r.auto_title,r.workspace,r.created,r.project,r.archived,r.updated,r.parent,r.pinned,NOT r.member,
@@ -228,7 +206,7 @@ const listSessionsSQL = `WITH listed AS (
     FROM ranked AS r JOIN positions AS p ON p.family=r.family
     WHERE (r.member OR r.parent='') AND (?5 OR p.family_group IN (SELECT value FROM json_each(?6)))
         AND p.position>?3 AND (p.position<=?3+?4+1 OR r.family IN (SELECT COALESCE(parent_id,id) FROM sessions WHERE id=?7))
-    ORDER BY p.pin DESC,p.day DESC,p.activity DESC,p.creation DESC,r.parent<>'',r.creation`
+    ORDER BY p.pin DESC,p.day DESC,p.recency DESC,p.creation DESC,r.parent<>'',r.creation`
 
 // SetSessionArchived archives or restores a session and returns the IDs of the changed
 // sessions. Archive changes affect visibility only.

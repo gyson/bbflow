@@ -106,7 +106,7 @@ function familyRuns(sessions: SessionInfo[]): SessionInfo[][] {
 }
 
 // Join the recent page and the windows of each group into one list. Separate replies can
-// see different activity. Thus the merge drops a repeated family. A skipped family shows
+// see a different recency. Thus the merge drops a repeated family. A skipped family shows
 // again at the next refresh. archived tells that the pages are from Archived.
 export function mergeSessions(projects: Project[], recent: SessionPage, windows: SessionWindow[], step: number, archived = false): SessionPage {
   const known = new Set(projects.map(project => project.id));

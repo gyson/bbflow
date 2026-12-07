@@ -9,6 +9,7 @@ import (
 	"math/rand"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -219,8 +220,8 @@ func TestCompactionKeepsTheRecording(t *testing.T) {
 	s := testStore(t)
 	session := create(t, s)
 	run := recordedRun(t, s, session.ID, 3000)
-	// Events that stay rows: data above the limit of a block, a time that a block cannot
-	// give back, and an event after the last status event.
+	// Events that stay rows: data above the limit of a block, and a time that a block
+	// cannot give back. An event after the last status event moves into a block too.
 	large := bytes.Repeat([]byte("paste "), blockEventBytes/5)
 	if _, err := s.Append(session.ID, run.ID, "input", large, ""); err != nil {
 		t.Fatal(err)
@@ -265,14 +266,14 @@ func TestCompactionKeepsTheRecording(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Blocks < 3 || result.Events < int64(len(rows))-3 || result.Screens != 0 || result.Stored >= result.Bytes/5 {
+	if result.Blocks < 3 || result.Events < int64(len(rows))-2 || result.Screens != 0 || result.Stored >= result.Bytes/5 {
 		t.Fatalf("wrong compaction %+v of %d rows", result, len(rows))
 	}
 	var kept []int64
 	for _, row := range recordingRows(t, s, run.ID) {
 		kept = append(kept, row.Seq)
 	}
-	if len(kept) != 3 || kept[2] != late.Seq || int64(len(rows))-result.Events != 3 {
+	if len(kept) != 2 || slices.Contains(kept, late.Seq) || int64(len(rows))-result.Events != 2 {
 		t.Fatal("wrong rows stay", kept, result.Events)
 	}
 	if got := terminalEventRows(t, s, run.ID); !reflect.DeepEqual(got, rows) {
@@ -355,7 +356,7 @@ func TestStoppedCompactionContinues(t *testing.T) {
 	run := recordedRun(t, s, session.ID, 600)
 	rows := recordingRows(t, s, run.ID)
 	replayed := replay(t, s, run)
-	if _, _, _, err := s.compactBlock(*run, 0, 1<<62); err != nil {
+	if _, _, _, err := s.compactBlock(*run, 0); err != nil {
 		t.Fatal(err)
 	}
 	left := recordingRows(t, s, run.ID)
@@ -622,4 +623,34 @@ func mustCount(t *testing.T, s *Store, run RunID) int64 {
 		t.Fatal(err)
 	}
 	return n
+}
+
+// Compaction can move the latest event of the archive into a block: here, output after
+// the last status event of an ended run. A fork then still inherits that event, because
+// its cutoff is the latest sequence of the rows and the blocks.
+func TestForkCutoffCountsTheLatestEventInABlock(t *testing.T) {
+	s := testStore(t)
+	project, err := s.CreateProject("Project", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := s.CreateSession("Source", project.Workspace, project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := recordedRun(t, s, source.ID, 20)
+	late, err := s.Append(source.ID, run.ID, "output", []byte("late"), "late")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.CompactRun(context.Background(), *run); err != nil {
+		t.Fatal(err)
+	}
+	if got := sqlRows(t, s.db, "SELECT max(seq) FROM events"); got[0][0].(int64) >= late.Seq {
+		t.Fatal("the latest event is still a row", got, late.Seq)
+	}
+	fork, err := s.CreateFork(source.ID, "Fork", source.Workspace, project.ID, Preparation{})
+	if err != nil || fork.ForkCutoff != late.Seq {
+		t.Fatalf("the fork has the cutoff %d, expected the latest event %d: %v", fork.ForkCutoff, late.Seq, err)
+	}
 }

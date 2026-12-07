@@ -1093,8 +1093,10 @@ func (s *Store) createPreparation(session Session, p Preparation) (Session, erro
 			return Session{}, err
 		}
 		// The store has one connection, so no event can come between this read and the
-		// insert. Event sequences only grow, so the cutoff is after each earlier cutoff.
-		if err = tx.QueryRow("SELECT COALESCE(MAX(seq),0) FROM events").Scan(&session.ForkCutoff); err != nil {
+		// insert. Event sequences only grow, so the cutoff is after each earlier cutoff. The
+		// latest event can be in a block of a compacted terminal.
+		if err = tx.QueryRow(`SELECT max(COALESCE((SELECT MAX(seq) FROM events),0),
+            COALESCE((SELECT MAX(last_seq) FROM terminal_blocks),0))`).Scan(&session.ForkCutoff); err != nil {
 			return Session{}, err
 		}
 	}

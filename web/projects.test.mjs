@@ -66,8 +66,8 @@ test('the place of a sub-session names its workspace', () => {
 
 test('the recent page and the group windows join in order without a repeated family', () => {
   // repo shows 2 recent families, the selected family r9, and windows at offsets 2 and 4.
-  // The window at offset 4 repeats the family r4, because activity changed between the
-  // replies. Each family keeps its sub-sessions.
+  // The window at offset 4 repeats the family r4, because its recency changed between
+  // the replies. Each family keeps its sub-sessions.
   const recent = { sessions: [session('r1', 'repo'), session('r1a', 'repo', { parentId: 'r1' }), session('g1', 'notes'), session('r2', 'repo'), session('r9', 'repo'), session('x1', 'removed')], more: ['repo', ''] };
   const windows = [
     { group: 'repo', offset: 4, page: { sessions: [session('r4', 'repo'), session('r4a', 'repo', { parentId: 'r4' }), session('r5', 'repo')], more: [] } },

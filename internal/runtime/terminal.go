@@ -47,7 +47,7 @@ type Launch struct {
 }
 
 // recording commits terminal events and run states. save also commits the run event of
-// the state. A side terminal keeps nothing. A quiet event is not session activity, see
+// the state. A side terminal keeps nothing. A quiet input is not a recency event, see
 // history.Store.AppendQuiet.
 type recording struct {
 	append func(kind history.EventKind, data []byte, text string, quiet bool) (history.Event, error)
@@ -342,7 +342,7 @@ wait:
 			}
 			switch control.Type {
 			case "input":
-				// A focus report or a mouse report of a view is not session activity.
+				// A focus report or a mouse report of a view is quiet.
 				if err := appendEvent(history.EventInput, control.Data, "", control.Report); err != nil {
 					if control.Ack != nil {
 						control.Ack(err)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,7 +16,8 @@ import (
 	"bbflow/internal/protocol"
 )
 
-func TestSessionViewsDoNotChangeActivityOrder(t *testing.T) {
+// Views, size changes, and output do not move a session in the session list. Input does.
+func TestOnlyInputMovesASession(t *testing.T) {
 	directory := t.TempDir()
 	startTestServer(t, directory)
 	store := archive(t, directory)
@@ -44,7 +46,7 @@ func TestSessionViewsDoNotChangeActivityOrder(t *testing.T) {
 	}
 	for i := range before {
 		if after[i].ID != before[i].ID || after[i].Updated != before[i].Updated {
-			t.Fatalf("viewing changed activity order: before=%+v after=%+v", before, after)
+			t.Fatalf("viewing changed the order: before=%+v after=%+v", before, after)
 		}
 	}
 	events, err := recordedEvents(t, store, firstID)
@@ -60,8 +62,8 @@ func TestSessionViewsDoNotChangeActivityOrder(t *testing.T) {
 	if err = resumed.conn.Send(protocol.Message{Type: "resize", Size: protocol.Size{Rows: 30, Cols: 100}}); err != nil {
 		t.Fatal(err)
 	}
-	// The redraw after a size change is a quiet event, so it does not move the session.
-	// The server marks the output quiet just after it records the output.
+	// The redraw after a size change is a quiet event. The server marks the output quiet
+	// just after it records the output.
 	waitFor(t, func() bool {
 		result, err := store.Query(context.Background(), "SELECT count(*) FROM "+recording(firstID)+" WHERE kind='output' AND quiet=1 AND instr(CAST(data AS TEXT),'RESIZED=30x100')>0")
 		return err == nil && result.Rows[0][0] == int64(1)
@@ -98,14 +100,63 @@ func TestSessionViewsDoNotChangeActivityOrder(t *testing.T) {
 	if sessionInfos(t, 10)[0].ID == firstID {
 		t.Fatal("terminal interaction did not promote the second session")
 	}
-	// Output in the 300 milliseconds after the size change would be a quiet event too.
+	// Output after the 300 milliseconds of the size change is application output. It does
+	// not move the session, also after the screen stays the same for one second.
 	time.Sleep(400 * time.Millisecond)
 	if err = os.WriteFile(trigger, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool { return strings.Contains(recordedOutput(t, store, firstID), "BACKGROUND_ACTIVITY") })
-	// The output counts after the screen stays the same for one second.
+	time.Sleep(1500 * time.Millisecond)
+	if sessionInfos(t, 10)[0].ID == firstID {
+		t.Fatal("detached output promoted the first session")
+	}
+	typed := resumeView(t, firstID)
+	waitFor(t, func() bool { return strings.Contains(typed.text(), "READY") })
+	if _, err = typed.Write([]byte("x")); err != nil {
+		t.Fatal(err)
+	}
 	waitFor(t, func() bool { return sessionInfos(t, 10)[0].ID == firstID })
+}
+
+// Stop session and Stop family end terminals. The end of a terminal is not a recency
+// event, so the stopped sessions keep their places and their update times.
+func TestStopDoesNotMoveSessions(t *testing.T) {
+	startTestServer(t, t.TempDir())
+	target := client.Target{Dir: os.Getenv("BBFLOW_DIR")}
+	newShell(t, t.TempDir(), "Parent")
+	parent := sessionInfos(t, 10)[0].ID
+	data, err := target.Call(protocol.Request{Operation: "project-draft", Parent: parent})
+	if err != nil {
+		t.Fatalf("sub-session draft: %s %v", data, err)
+	}
+	var child history.Session
+	if err = json.Unmarshal(data, &child); err != nil {
+		t.Fatal(err)
+	}
+	view := openSessionView(t, protocol.Request{Operation: "session-start", Session: child.ID, Revision: child.Preparation.Revision, Size: protocol.Size{Rows: 24, Cols: 80}})
+	waitFor(t, func() bool { return strings.Contains(view.text(), "BBFLOW_SHELL_PROMPT> ") })
+	newShell(t, t.TempDir(), "Single")
+	single := sessionInfos(t, 10)[0].ID
+	newShell(t, t.TempDir(), "Newest")
+	before := settledInfos(t)
+	if len(before) != 4 || before[0].ID == single || before[0].ID == parent {
+		t.Fatalf("wrong order before the stops: %+v", before)
+	}
+	stopTestSession(t, single)
+	if output, err := target.Call(protocol.Request{Operation: "session-stop", Session: parent, Members: []history.SessionID{parent, child.ID}}); err != nil {
+		t.Fatalf("stop family: %s %v", output, err)
+	}
+	after := sessionInfos(t, 10)
+	stopped := map[history.SessionID]bool{single: true, parent: true, child.ID: true}
+	for i := range before {
+		if after[i].ID != before[i].ID || after[i].Updated != before[i].Updated {
+			t.Fatalf("a stop changed the order: before=%+v after=%+v", before, after)
+		}
+		if stopped[after[i].ID] && after[i].Status != "ended" {
+			t.Fatalf("session %s did not stop: %+v", after[i].ID, after[i])
+		}
+	}
 }
 
 func TestSessionStatusFollowsApplicationOutput(t *testing.T) {
@@ -148,7 +199,7 @@ func TestSessionStatusFollowsApplicationOutput(t *testing.T) {
 
 // An agent CLI that waits for input can write output that changes nothing on the screen.
 // The session becomes idle anyway. That output and a focus report of a view are quiet
-// events, so they do not move the session in the session list.
+// events. Like other output, they do not move the session in the session list.
 func TestOutputThatChangesNothingKeepsTheSessionIdle(t *testing.T) {
 	directory := t.TempDir()
 	startTestServer(t, directory)
@@ -185,8 +236,6 @@ func TestOutputThatChangesNothingKeepsTheSessionIdle(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool { return quiet("input", 1) == 1 })
-	// The server records each frame before it sets the quiet flag. A list read at any
-	// time must not count the frame.
 	frames := quiet("output", 1)
 	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
 		if infos := sessionInfos(t, 10); infos[0].ID == id {
@@ -205,11 +254,15 @@ func TestOutputThatChangesNothingKeepsTheSessionIdle(t *testing.T) {
 	if got := status(); got != "idle" {
 		t.Fatalf("output that changes nothing gave the status %s", got)
 	}
-	// Output that changes the screen is activity.
+	// Output that changes the screen is application output. It changes the status, not the
+	// order.
 	if err := os.WriteFile(trigger, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, func() bool { return status() == "running" && sessionInfos(t, 10)[0].ID == id })
+	waitFor(t, func() bool { return status() == "running" })
+	if infos := sessionInfos(t, 10); infos[0].ID == id {
+		t.Fatalf("application output promoted the session: %+v", infos)
+	}
 }
 
 // A view that reconnects sends its size again. The runtime ignores an unchanged size, so
@@ -235,7 +288,7 @@ func TestUnchangedResizeDoesNotHideApplicationOutput(t *testing.T) {
 }
 
 // An agent CLI can show a notice while it waits and erase it soon after. The session
-// stays idle. Both frames are quiet, so they do not move the session in the session list.
+// stays idle, and both frames are quiet.
 func TestNoticeThatIsErasedKeepsTheSessionIdle(t *testing.T) {
 	directory := t.TempDir()
 	startTestServer(t, directory)
@@ -335,9 +388,7 @@ func (w *statusWatch) of(id history.SessionID) string {
 	return strings.Join(statuses, ",")
 }
 
-// settledInfos returns the session list after the latest output of each session counts.
-// The server knows that a change of the screen is activity only after the screen stays
-// the same for one second.
+// settledInfos returns the session list when two reads 1.5 seconds apart agree.
 func settledInfos(t *testing.T) []protocol.SessionInfo {
 	t.Helper()
 	order := func(infos []protocol.SessionInfo) string {

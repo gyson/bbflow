@@ -93,6 +93,8 @@ One row for each terminal of a session. Sort by `started` to get the terminal or
 | `detail` | Failure or interruption detail. It can be empty. |
 | `row_log` | The format of the complete rows of the terminal in `terminal_rows`, now `2`. `0` for a live terminal, and for an ended terminal that the server did not read yet. An earlier format means that the server builds the rows again. |
 | `blocks` | `1` when the server compacted the recording of the ended terminal into `terminal_blocks`. `0` for a live terminal, and for an ended terminal that waits. |
+| `recency` | Time of the latest recency event of the terminal: its `start`, or an `input` with `quiet` 0. Empty while `recency_seq` is `0`. |
+| `recency_seq` | Sequence of that event. `0` when the recency is not known yet: the server reads it from the blocks of a terminal that an earlier version compacted. |
 
 ### `events`
 
@@ -112,7 +114,7 @@ After a terminal ends, the server compacts its recording. Its `output`, `input`,
 | `data` | Original bytes of the event, as a BLOB. |
 | `text` | Derived text. Only some kinds have it. |
 | `created` | Time of the event. |
-| `quiet` | `1` for an `input` or `output` event that is not session activity, else `0`. It is derived. See the note after the event kinds. |
+| `quiet` | `1` for a quiet `input` or `output` event, else `0`. It is derived. See the note after the event kinds. |
 
 Event kinds:
 
@@ -138,8 +140,10 @@ the application erased within 1 second. The server sets the flag of an `output` 
 seconds after it records the output, so a query can see `0` for that time. Events from
 before the `quiet` column have `0`.
 
-The session list orders sessions by their latest `start`, `run`, `input`, `output`, or
-`notice` event with `quiet` 0. The Pinned group orders by `pinned_at` instead.
+The session list orders sessions by the latest `recency` of their terminals. A terminal
+with `recency_seq` 0 gives its `started` time, and a session without terminals gives
+its `created` time. Output and status events do not change the order. The Pinned group
+orders by `pinned_at` instead.
 
 ### `terminal_rows`
 

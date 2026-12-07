@@ -15,7 +15,7 @@ const byTitle = (a: SessionInfo, b: SessionInfo) =>
 // live terminals. An extra session counts only while it has a pushed status, because its
 // own status can be old.
 // The order of a group does not follow the output of the sessions. Running sorts by
-// title. Idle shows the session with the latest activity first.
+// title. Idle shows the session with the latest recency first.
 export function homeGroups(listed: SessionInfo[], extra: SessionInfo[], statuses: Record<string, string>): HomeGroups {
   const groups: HomeGroups = { running: [], idle: [] };
   const seen = new Set<string>();
@@ -27,8 +27,15 @@ export function homeGroups(listed: SessionInfo[], extra: SessionInfo[], statuses
     else if (status === 'idle') groups.idle.push(session);
   }
   groups.running.sort(byTitle);
-  groups.idle.sort((a, b) => b.updated.localeCompare(a.updated) || byTitle(a, b));
+  groups.idle.sort((a, b) => updatedTime(b) - updatedTime(a) || byTitle(a, b));
   return groups;
+}
+
+// The update time in milliseconds. The server writes no trailing zeros of a fraction, so
+// the texts of two times do not sort as the times. A session without a time comes last.
+function updatedTime(session: SessionInfo): number {
+  const time = Date.parse(session.updated);
+  return Number.isNaN(time) ? -Infinity : time;
 }
 
 // Return the IDs of the live terminals that the list does not hold.
@@ -266,7 +273,8 @@ export function longestIncreasing(positions: number[]): Set<number> {
 // The contents of one row.
 interface RowModel {
   id: string; status: 'running' | 'idle'; title: string; place: string;
-  // The time since the latest activity and that activity time, or '' for no time.
+  // The time since the recency of the session and the time of the recency, or '' for no
+  // time.
   time: string; updated: string;
   tip: string;
   // The latest sent message and its age, or '' for none.
@@ -290,7 +298,7 @@ function showRow(parts: RowParts, item: RowModel): void {
   write(parts.title, item.title);
   write(parts.time, item.time);
   parts.time.hidden = !item.time;
-  parts.time.title = item.time ? `Latest activity: ${new Date(item.updated).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}` : '';
+  parts.time.title = item.time ? `Last used: ${new Date(item.updated).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}` : '';
   write(parts.place, item.place);
   write(parts.words, item.last);
   write(parts.sent, item.sent ? `${item.sent} ago` : '');
@@ -400,9 +408,8 @@ export class HomeView {
         id: session.id, status,
         title: sessionTitle(session) || 'Untitled session',
         place: placeLine(session, this.projects, session.parentId ? this.rows.session(session.parentId) : undefined, detail?.tool),
-        // The group tells that a session runs, so only an idle row shows a time. The
-        // update time of a running session changes with each list read. The row does not
-        // show it, so it must not replace the buttons.
+        // The group tells that a session runs, so only an idle row shows a time. A running
+        // row keeps no update time, so an input in its session does not change the row.
         time: status === 'idle' ? since(session.updated, now) : '',
         updated: status === 'idle' ? session.updated : '',
         tip: listStatusText(status, session),
