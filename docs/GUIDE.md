@@ -207,6 +207,10 @@ editor. Click **Send** after the agent is ready.
   the device does not resize it, and the terminal area scrolls instead. To give the
   terminal the size of the area that you see, click **Fit to this view** in the
   **More actions** (⋯) menu. The agent then draws its screen again.
+- To reference a session without switching views, point to it in the sidebar and click
+  its ⋯ button. Click **Copy session ID** or **Copy workspace path**. Both items are also
+  in the **More actions** (⋯) menu of the toolbar. The ⋯ button shows **Session ID
+  copied** or **Workspace path copied** for a short time.
 - Close the tab when you want. The session and its recording continue in the server.
 - To end the session, click **Stop session** in the **More actions** (⋯) menu.
 - To end a session or a sub-session from the sidebar, point to it and click its ⋯

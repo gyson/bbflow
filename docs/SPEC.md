@@ -817,7 +817,7 @@ The page has no general message banner. Each message shows next to the item that
 about:
 
 - A start warning from the server, such as a base fetch that failed, shows as
-  **⚠ Start warning** at the end of the workspace line. Its tooltip gives the text. A
+  **⚠ Start warning** at the end of the subtitle line. Its tooltip gives the text. A
   click also shows the text. The page keeps the warning of each session until the page
   reloads. bbflow does not record it.
 - A lost connection, an end with an error, and a stop without effect show in the hint
@@ -853,7 +853,7 @@ toolbar. The toast names the action and the session, for example
 it. The page keeps the three newest toasts.
 
 Archive, restore, stop, and worktree removal show no confirmation. The list, the status,
-and the workspace line show the result. Project removal asks first. See
+and the subtitle line show the result. Project removal asks first. See
 [the project menu](#project-menu). A stop from the sidebar asks first while a session to
 stop is running or a family member creates its worktree. See
 [Stop from the sidebar](#stop-from-the-sidebar).
@@ -901,7 +901,7 @@ once and keeps the selected session and the shown view.
 
 #### Toolbar in the mobile layout
 
-The toolbar has one row: the sidebar button, the title with its status and workspace
+The toolbar has one row: the sidebar button, the title with its status and subtitle
 line, the search icon, and **More actions**. **Continue in new terminal** moves to the
 top of the [More actions menu](#more-actions-menu). When a new terminal cannot start,
 the menu shows the reason below the disabled item.
@@ -1528,9 +1528,10 @@ all recorded data. There is no permanent delete action.
   top-level session outside Archived, **New sub-session** for a top-level session,
   [**Fork session**](#session-forks) for a session with a terminal and a saved project
   outside Archived, **Copy session ID** for a started session, **Copy workspace path**
-  for a started session with an active workspace, and **Archive**, or **Restore** in
-  Archived. Below a line, a live session also has **Stop session**, and a top-level
-  session has **Stop family** while one of its sub-sessions is live. See
+  for a started session, and **Archive**, or **Restore** in Archived. **Copy workspace
+  path** does not show while a worktree is creating or after the managed worktree of
+  that session is removed. Below a line, a live session also has **Stop session**, and a
+  top-level session has **Stop family** while one of its sub-sessions is live. See
   [Stop from the sidebar](#stop-from-the-sidebar). A row without such an item has no ⋯
   button.
 - While a row menu is open, a list refresh keeps the buttons of the list. The list then
@@ -2852,9 +2853,10 @@ escaping subfolders fail the launch and preserve the checkout for inspection and
 explicit cleanup.
 
 SQLite records the checkout path, repository, requested base, resolved commit, creation
-branch, and lifecycle state. Sessions retain their actual launch paths. The session
-header shows the creation branch and launch path. After removal, **(worktree removed)**
-follows the path, and the tooltip shows the creation branch.
+branch, and lifecycle state. Sessions retain their actual launch paths. The subtitle line
+of the [session toolbar](#session-toolbar) shows the creation branch. After removal,
+**(worktree removed)** follows the tool in the subtitle line, and the tooltip shows the
+creation branch.
 
 Only committed files are checked out. Uncommitted changes, untracked/ignored files,
 dependencies, and local environment files are not copied. Worktree files remain outside
@@ -3101,13 +3103,13 @@ later terminal, each view shows the stored status of the later run.
 #### Session toolbar
 
 - The session toolbar shows the status next to the session title.
-- Below the title, a line shows the tool of the shown terminal and the active worktree
-  branch, for example `Codex · ⑂ feature`. It does not show the workspace path.
-- Each terminal records its own tool, so the line changes when a view shows an earlier
-  terminal with another tool. A draft has no such line.
-- Until the terminal list loads, or when it cannot load, the line shows no tool. A
-  start or a continue clears the list of the view, so the line shows no tool until the
-  list with the new terminal arrives.
+- Below the title, the subtitle line shows the tool of the shown terminal and the active
+  worktree branch, for example `Codex · ⑂ feature`. It does not show the workspace path.
+- Each terminal records its own tool, so the subtitle line changes when a view shows an
+  earlier terminal with another tool. A draft has no subtitle line.
+- Until the terminal list loads, or when it cannot load, the subtitle line shows no tool.
+  A start or a continue clears the list of the view, so the subtitle line shows no tool
+  until the list with the new terminal arrives.
 - The toolbar does not show the startup command. The shell usually echoes it at the top
   of the terminal, and the start event records it.
 - At the right, five icons show the Search, Messages, Changes, Files, and Terminal
@@ -3149,10 +3151,10 @@ also shows the reason, and **Reconnect** shows next to the hint.
   button then shows **Session ID copied** for a short time. **Copy session ID** is also
   in the row menu of each started session in the sidebar.
 - **Copy workspace path** copies the workspace path of a started session to the
-  clipboard. It does not show for a draft, while a worktree is creating, or after a
-  worktree is removed. The menu button then shows **Workspace path copied** for a short
-  time. **Copy workspace path** is also in the row menu of each started session in the
-  sidebar.
+  clipboard. It does not show for a draft, while a worktree is creating, or after the
+  managed worktree of that session is removed. The menu button then shows **Workspace
+  path copied** for a short time. **Copy workspace path** is also in the row menu of
+  each started session in the sidebar.
 - **Archive** shows for `draft` and `ended` sessions. It changes to **Restore** for an
   archived session.
 - **Remove worktree** and **Stop session** appear below a line when another item shows
@@ -3196,6 +3198,10 @@ process.
   does not show `running`.
 - The 10 second, 1 second, and 300 millisecond values are not verified with an agent
   that works on a task.
+- A sub-session or a fork that used the worktree of another session has no worktree
+  record of its own, so **Copy workspace path** still shows for it after that worktree
+  is removed. bbflow also does not check whether a non-worktree folder still exists on
+  disk.
 
 ### Session titles
 
@@ -6802,9 +6808,8 @@ at window widths of 1200, 1600, and 1920 pixels.
   removal of the project of the selected draft kept the drawer open and moved the focus
   to the search box.
 - Web fixtures check the order of the project menu items, the line above **Remove
-  project**, a copy confirmation that stays on the new ⋯ button after a list refresh
-  (including upward placement near the bottom of the list), and the visibility rules of
-  **Copy workspace path**.
+  project**, and a copy confirmation that stays on the new ⋯ button after a list refresh,
+  including upward placement near the bottom of the list.
 
 No real agent CLI was used for these project checks.
 
@@ -7356,7 +7361,7 @@ tab continued the session and stopped the new terminal. Both tabs then showed
 - A browser check of the session toolbar used a temporary instance, a fixture
   repository, and a Shell session. It checked the draft, running, and ended states, the
   tooltips, the pressed pane icon, and the **More actions** menu with its keys. It also
-  checked a long workspace path, a 700-pixel window, and an empty browser console.
+  checked a 700-pixel window and an empty browser console.
 - A later check verified that Tab and Shift+Tab from each menu item close the menu and
   move the focus out of it. It also verified that the Rename dialog returns the focus to
   the menu button.
@@ -7366,8 +7371,8 @@ tab continued the session and stopped the new terminal. Both tabs then showed
 
 - A web fixture covers the send shortcut of the message editor.
 - A live check of the simplified layout used a demo instance and headless Chrome.
-- A live view had no hint and no row above the terminal. Its toolbar line showed the
-  tool before the workspace path.
+- A live view had no hint and no row above the terminal. Its subtitle line showed the
+  tool.
 - A Shell session that continued with the demo agent showed **Shell** for terminal 1 and
   the demo agent for terminal 2.
 - Command-Enter sent the saved draft, and the terminal printed the reply of the demo
@@ -7385,8 +7390,8 @@ tab continued the session and stopped the new terminal. Both tabs then showed
 
 - A browser check of **Stop session** in the More actions menu used a demo instance.
 - At a width of 1,280 pixels, the toolbar of a live session had no **Stop session**.
-  The menu listed **Rename**, **Copy session ID**, **New sub-session**, and **Stop
-  session**. The focus went to **Rename** when the menu opened.
+  The menu had **Stop session** as its last item, and the focus went to the first item
+  when the menu opened.
 - **Stop session** in the menu ended the session with **Ended · stopped**. The focus
   went back to the menu button. **Continue in new terminal** then showed in the
   toolbar, and the menu no longer had **Stop session**.
@@ -7394,6 +7399,19 @@ tab continued the session and stopped the new terminal. Both tabs then showed
 - At a width of 375 pixels, the menu of a live session had **Stop session** last. The
   menu of an ended session had **Continue in new terminal** first.
 - The browser console had no errors. The check used a desktop browser with a mouse.
+- A web fixture checks the visibility rules of **Copy workspace path** across draft,
+  creating, running, idle, ended, removed worktree, and empty workspace states.
+- A headless Chrome check with a demo instance verified the aligned sidebar and toolbar
+  menus and the subtitle line. A draft had no subtitle line and listed **Unpin**,
+  **New sub-session**, and **Archive** with no line. A live worktree session showed
+  `Demo agent · ⑂ demo/refactor-orbit`. Its toolbar menu listed **Fit to this view**,
+  **Rename**, **Unpin**, **New sub-session**, **Fork session**, **Copy session ID**,
+  **Copy workspace path**, a line, and **Stop session**. **Copy workspace path** copied
+  the worktree path and showed **Workspace path copied**. An ended session showed
+  `Demo agent` and had no line in its menu. In a 520-pixel-tall window, **Copy session
+  ID** in the row menu of the last row copied the ID of that session without switching
+  views. The ⋯ button stayed visible and opened **Session ID copied** upward. The
+  browser console had no errors.
 
 ### Checks of session titles
 

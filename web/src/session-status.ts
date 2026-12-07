@@ -101,7 +101,8 @@ export function forkShows(session: { status: string; runStatus?: string; prepara
 }
 
 // Tell whether Copy workspace path shows for a session. A draft has no worktree yet, a
-// session that creates its worktree has no path yet, and a removed worktree is gone.
+// session that creates its worktree has no path yet, and a removed managed worktree of
+// that session is gone.
 export function workspacePathShows(session: { status: string; workspace?: string; preparation?: { state: string }; worktree?: { state: string } } | null | undefined): boolean {
   return !!session?.workspace && session.status !== 'draft' && session.preparation?.state !== 'creating' && session.worktree?.state !== 'removed';
 }
