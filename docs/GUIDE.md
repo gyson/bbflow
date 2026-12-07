@@ -360,7 +360,8 @@ A fork is a new session that starts with the history of another session. Use it 
 continue with a different agent while the first session stays as it is, or to try
 another approach in a different folder. The first session can be live.
 
-1. In the sidebar, point to the session and click its ⋯ button.
+1. In the sidebar, point to the session and click its ⋯ button. As an alternative, click
+   the **More actions** (⋯) button in the toolbar of the session.
 2. Click **Fork session**. bbflow opens a draft with the name **Fork of** and the title
    of the session.
 3. Select the **Tool**, as in a new session.

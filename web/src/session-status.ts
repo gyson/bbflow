@@ -100,6 +100,12 @@ export function forkShows(session: { status: string; runStatus?: string; prepara
   return hasTerminal(session) || (session.status === 'ended' && !!session.runStatus);
 }
 
+// Tell whether Copy workspace path shows for a session. A draft has no worktree yet, a
+// session that creates its worktree has no path yet, and a removed worktree is gone.
+export function workspacePathShows(session: { status: string; workspace?: string; preparation?: { state: string }; worktree?: { state: string } } | null | undefined): boolean {
+  return !!session?.workspace && session.status !== 'draft' && session.preparation?.state !== 'creating' && session.worktree?.state !== 'removed';
+}
+
 // Tell whether a stop item of the sidebar shows. members holds the sessions that the item
 // can stop. For Stop family, family is true and members holds the top-level session first.
 // Stop session shows while its session has a live terminal. Stop family shows while a

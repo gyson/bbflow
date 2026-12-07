@@ -838,8 +838,9 @@ about:
   The update bar follows the update state of the status watch in each view. Thus a
   failed update removes it, and the **Updates** card of Settings shows the failure. A
   restart replaces the update bar. The restart bar has **Reload page**.
-- After **Copy session ID**, the More actions button shows **Session ID copied** as its
-  tooltip for a short time.
+- After **Copy session ID** or **Copy workspace path**, the More actions button or the ⋯
+  button of the session row shows **Session ID copied** or **Workspace path copied** as
+  its tooltip for a short time. A list refresh keeps the tooltip on the new ⋯ button.
 - After **Copy folder path**, the ⋯ button of the project shows **Folder path copied**
   as its tooltip for a short time. A list refresh keeps it on the new button. See
   [the project menu](#project-menu).
@@ -1523,13 +1524,15 @@ all recorded data. There is no permanent delete action.
 - The ⋯ button of a row opens its row menu, so one click never archives a session. The
   button shows on pointer hover and on keyboard focus. On devices without hover, it
   always shows.
-- The row menu has **New sub-session** for a top-level session, **Pin** or **Unpin** for
-  a top-level session outside Archived, and **Archive**, or **Restore** in Archived. A
-  session with a terminal and a saved project also has
-  [**Fork session**](#session-forks) outside Archived. A live session also has
-  **Stop session**. A top-level session has **Stop family** while
-  one of its sub-sessions is live. See [Stop from the sidebar](#stop-from-the-sidebar).
-  A row without such an item has no ⋯ button.
+- The row menu lists the actions that apply in this order: **Pin** or **Unpin** for a
+  top-level session outside Archived, **New sub-session** for a top-level session,
+  [**Fork session**](#session-forks) for a session with a terminal and a saved project
+  outside Archived, **Copy session ID** for a started session, **Copy workspace path**
+  for a started session with an active workspace, and **Archive**, or **Restore** in
+  Archived. Below a line, a live session also has **Stop session**, and a top-level
+  session has **Stop family** while one of its sub-sessions is live. See
+  [Stop from the sidebar](#stop-from-the-sidebar). A row without such an item has no ⋯
+  button.
 - While a row menu is open, a list refresh keeps the buttons of the list. The list then
   changes after the menu closes.
 - Escape, a choice, or a click outside the menu closes it. The Up and Down arrow keys
@@ -3098,10 +3101,10 @@ later terminal, each view shows the stored status of the later run.
 #### Session toolbar
 
 - The session toolbar shows the status next to the session title.
-- Below the title, a line shows the tool of the shown terminal, the worktree branch,
-  and the workspace path, for example `Codex · ⑂ feature · /path/to/workspace`.
+- Below the title, a line shows the tool of the shown terminal and the active worktree
+  branch, for example `Codex · ⑂ feature`. It does not show the workspace path.
 - Each terminal records its own tool, so the line changes when a view shows an earlier
-  terminal with another tool. A draft shows only its path.
+  terminal with another tool. A draft has no such line.
 - Until the terminal list loads, or when it cannot load, the line shows no tool. A
   start or a continue clears the list of the view, so the line shows no tool until the
   list with the new terminal arrives.
@@ -3117,7 +3120,7 @@ later terminal, each view shows the stored status of the later run.
 - Each toolbar icon and text button shows a tooltip on hover and on keyboard focus. The
   tooltip of an icon gives its name and its keyboard shortcut. Each icon also has an
   accessible name.
-- A long title or workspace path shortens before the actions wrap.
+- A long title or subtitle line shortens before the actions wrap.
 - The [mobile layout](#mobile-layout) has a shorter toolbar.
 
 #### Hint below the terminal
@@ -3136,14 +3139,24 @@ also shows the reason, and **Reconnect** shows next to the hint.
   [Terminal size](#terminal-size).
 - **Rename** shows for started sessions. The field shows the user title, or the derived
   title as a placeholder. An empty field removes the user title.
-- **Copy session ID** copies the ID of a started session to the clipboard. The menu
-  button then shows **Session ID copied** for a short time.
-- **New sub-session** shows for a session that is not archived and has a saved project.
-  See [session families](#session-families).
 - **Pin** shows for a top-level session that is not archived. It changes to **Unpin**
   for a pinned session. See [pinned sessions](#pinned-sessions).
+- **New sub-session** shows for a session that is not archived and has a saved project.
+  See [session families](#session-families).
+- **Fork session** shows for a session that is not archived, has a saved project, and
+  has a terminal. See [session forks](#session-forks).
+- **Copy session ID** copies the ID of a started session to the clipboard. The menu
+  button then shows **Session ID copied** for a short time. **Copy session ID** is also
+  in the row menu of each started session in the sidebar.
+- **Copy workspace path** copies the workspace path of a started session to the
+  clipboard. It does not show for a draft, while a worktree is creating, or after a
+  worktree is removed. The menu button then shows **Workspace path copied** for a short
+  time. **Copy workspace path** is also in the row menu of each started session in the
+  sidebar.
 - **Archive** shows for `draft` and `ended` sessions. It changes to **Restore** for an
   archived session.
+- **Remove worktree** and **Stop session** appear below a line when another item shows
+  above them.
 - **Remove worktree** shows for a session that is not live and has a managed worktree.
 - **Stop session** shows when you view the live terminal. It stops the terminal of the
   session for every view. It is the last item, away from the toolbar icons. Thus a
@@ -4183,7 +4196,8 @@ independently. bbflow sends no prompt by itself.
 #### Fork action
 
 - **Fork session** is in the row menu of each session that has a terminal and a saved
-  project, outside Archived. A sub-session has the item too.
+  project, outside Archived. It is also in the More actions menu of the toolbar. A
+  sub-session has the item too.
 - A session without a terminal does not have the item. Such a session is a draft, a
   session that creates its worktree, or an ended session whose launch stopped before its
   first terminal.
@@ -6788,8 +6802,9 @@ at window widths of 1200, 1600, and 1920 pixels.
   removal of the project of the selected draft kept the drawer open and moved the focus
   to the search box.
 - Web fixtures check the order of the project menu items, the line above **Remove
-  project**, and a copy confirmation that stays on the new ⋯ button after a list
-  refresh.
+  project**, a copy confirmation that stays on the new ⋯ button after a list refresh
+  (including upward placement near the bottom of the list), and the visibility rules of
+  **Copy workspace path**.
 
 No real agent CLI was used for these project checks.
 

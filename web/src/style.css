@@ -138,11 +138,11 @@ input, textarea, select { width: 100%; border: 1px solid var(--border); backgrou
 .session-row { position: relative; }
 .session-row:has(> .row-menu-box .row-menu-button:not([hidden])) > .session-item .session-line { padding-right: 24px; }
 .row-menu-box { position: absolute; top: 6px; right: 5px; z-index: 5; }
-/* An open menu covers the ⋯ buttons of the rows below it. */
-.row-menu-box.open { z-index: 7; }
+/* An open menu or its confirmation covers the ⋯ buttons of the rows below it. */
+.row-menu-box.open, .row-menu-box:has(> .tip-open) { z-index: 7; }
 .row-menu-button { display: flex; padding: 4px; border-color: transparent; background: transparent; color: var(--text-muted); opacity: 0; }
 .row-menu-button svg { width: 16px; height: 16px; fill: currentColor; }
-.session-row:hover > .row-menu-box .row-menu-button:not(:disabled), .row-menu-button:focus-visible, .row-menu-box.open .row-menu-button { opacity: 1; }
+.session-row:hover > .row-menu-box .row-menu-button:not(:disabled), .row-menu-button:focus-visible, .row-menu-button.tip-open, .row-menu-box.open .row-menu-button { opacity: 1; }
 .row-menu-button:hover:not(:disabled), .row-menu-box.open .row-menu-button { color: var(--text); background: var(--hover); border-color: transparent; }
 @media (hover: none) { .row-menu-button:not(:disabled) { opacity: 1; } }
 .row-menu { position: absolute; top: calc(100% + 4px); right: 0; display: flex; flex-direction: column; min-width: 160px; padding: 5px; background: var(--surface); border: 1px solid var(--border); border-radius: 9px; box-shadow: 0 10px 30px var(--shadow-overlay); }
@@ -212,6 +212,7 @@ body.resizing-sidebar, body.resizing-sidebar * { cursor: col-resize !important; 
 [data-tip]:hover::after, [data-tip]:focus-visible::after { opacity: 1; transition-delay: .35s; }
 /* A short confirmation, such as after a copy, shows the tooltip at once. */
 [data-tip].tip-open::after { opacity: 1; transition-delay: 0s; }
+[data-tip].tip-up::after { top: auto; bottom: calc(100% + 7px); }
 [data-tip]:disabled::after, .action-menu-box > [aria-expanded="true"]::after, .row-menu-box > [aria-expanded="true"]::after { display: none; }
 .toolbar-title [data-tip]::after { right: auto; left: 0; }
 /* A container query on the width of the main area puts the workspace pane below the session. */
@@ -239,6 +240,9 @@ h1 { margin: 0; font-size: 18px; font-weight: 600; overflow: hidden; text-overfl
 /* A note below an item tells why the item is not available. */
 .action-menu .menu-note { max-width: 240px; margin: 0 10px 6px; color: var(--text-muted); font-size: 11px; line-height: 1.5; white-space: normal; }
 .action-menu [role="separator"] { height: 1px; margin: 4px 6px; background: var(--border); }
+/* Show the separator of the session menu only when an item above and below it show. */
+#session-menu [role="separator"]:not(button:not([hidden]) ~ *),
+#session-menu [role="separator"]:not(:has(~ button:not([hidden]))) { display: none; }
 .badge { font-size: 10px; text-transform: uppercase; letter-spacing: .7px; color: var(--accent-text); background: var(--selected); border-radius: 5px; padding: 6px 9px; }
 /* Home has the New session menu, then the live sessions of all projects in two groups.
    Without a project, the Project button takes the place of the menu. Without a project
@@ -460,7 +464,7 @@ form input, form textarea, form select { margin-top: 8px; font-weight: 400; }
 .project-action { font-size: 18px; line-height: 1; }
 /* The ⋯ button of a project opens its row menu. Its menu and its tooltip cover the rows below. */
 .project-heading > .row-menu-box { position: relative; top: auto; right: auto; z-index: 6; display: flex; }
-.project-heading > .row-menu-box.open { z-index: 7; }
+.project-heading > .row-menu-box.open, .project-heading > .row-menu-box:has(> .tip-open) { z-index: 7; }
 .row-menu-box.open > .project-action { background: var(--hover); }
 .project-sessions { padding-left: 10px; border-left: 1px solid var(--border); margin: 5px 0 0 9px; }
 .project-empty { font-size: 11px; color: var(--text-muted); line-height: 1.6; margin: 9px 6px; }

@@ -13,9 +13,10 @@ export interface RowButton { className: string; text: string }
 interface OpenMenu { box: HTMLElement; button: HTMLButtonElement; menu: HTMLElement }
 
 // Show a confirmation as the tooltip of a ⋯ button.
-function mark(button: HTMLButtonElement, text: string): void {
+function mark(button: HTMLButtonElement, text: string, up = false): void {
   button.dataset.tip = text;
   button.classList.add('tip-open');
+  if (up) button.classList.add('tip-up');
 }
 
 const dotsIcon = '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="4.5" cy="10" r="1.4"/><circle cx="10" cy="10" r="1.4"/><circle cx="15.5" cy="10" r="1.4"/></svg>';
@@ -23,7 +24,7 @@ const dotsIcon = '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="4.5" c
 export class RowMenus {
   private current: OpenMenu | null = null;
   // The confirmation that shows now, and the focus key of its ⋯ button.
-  private confirmation: { key: string; text: string } | null = null;
+  private confirmation: { key: string; text: string; up: boolean } | null = null;
   private confirmTimer: ReturnType<typeof setTimeout> | undefined;
 
   // closed runs after a menu closes. The host then applies the list changes that it kept.
@@ -52,7 +53,7 @@ export class RowMenus {
     else button.innerHTML = dotsIcon;
     button.dataset.focus = focus;
     // A list refresh replaces the buttons. The new button keeps the confirmation.
-    if (this.confirmation?.key === focus) mark(button, this.confirmation.text);
+    if (this.confirmation?.key === focus) mark(button, this.confirmation.text, this.confirmation.up);
     const menu = document.createElement('div');
     menu.className = 'row-menu';
     menu.setAttribute('role', 'menu');
@@ -118,11 +119,17 @@ export class RowMenus {
   // that opened the menu, so the key selects the button.
   confirm(key: string, text: string): void {
     this.clear();
-    this.confirmation = { key, text };
-    this.status.textContent = text;
+    let up = false;
     for (const button of document.querySelectorAll<HTMLButtonElement>('.row-menu-box > button')) {
-      if (button.dataset.focus === key) mark(button, text);
+      if (button.dataset.focus !== key) continue;
+      // Show the confirmation above the button when the list has no room below it.
+      const list = button.closest('#sessions')?.getBoundingClientRect();
+      const rect = button.getBoundingClientRect();
+      up = !!list && list.bottom - rect.bottom < 40 && rect.top - list.top >= 40;
+      mark(button, text, up);
     }
+    this.confirmation = { key, text, up };
+    this.status.textContent = text;
     this.confirmTimer = setTimeout(() => this.clear(), 1800);
   }
 
@@ -132,7 +139,7 @@ export class RowMenus {
     this.status.textContent = '';
     for (const button of document.querySelectorAll<HTMLButtonElement>('.row-menu-box > .tip-open')) {
       delete button.dataset.tip;
-      button.classList.remove('tip-open');
+      button.classList.remove('tip-open', 'tip-up');
     }
   }
 

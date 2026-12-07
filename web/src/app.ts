@@ -10,7 +10,7 @@ import { WorkspacePane } from './workspace-pane.js';
 import { fillToolMenu, toolGroups } from './tool-menu.js';
 import { UsageDialog, usageTools } from './usage.js';
 import { continueAction, continueDialogError, continueDialogProblem, defaultContinueTool, previewDialogError } from './continue.js';
-import { endReasonText, exitReason, forkShows, hasTerminal, listStatus, listStatusLabel, listStatusText, live, statusIcon, statusText, stopAsks, stopMembers, stopShows, stopText, terminalsChanged } from './session-status.js';
+import { endReasonText, exitReason, forkShows, hasTerminal, listStatus, listStatusLabel, listStatusText, live, statusIcon, statusText, stopAsks, stopMembers, stopShows, stopText, terminalsChanged, workspacePathShows } from './session-status.js';
 import type { EndReason } from './session-status.js';
 import { Watch } from './watch.js';
 import { Terminal } from '@xterm/xterm';
@@ -87,6 +87,7 @@ const elements = {
   'row-menu-status': element('row-menu-status', HTMLElement),
   'rename-session': element('rename-session', HTMLButtonElement),
   'new-sub-session': element('new-sub-session', HTMLButtonElement),
+  'fork-session': element('fork-session', HTMLButtonElement),
   'archive-dialog': element('archive-dialog', HTMLDialogElement),
   'archive-form': element('archive-form', HTMLFormElement),
   'archive-summary': element('archive-summary', HTMLElement),
@@ -104,6 +105,7 @@ const elements = {
   'cancel-stop': element('cancel-stop', HTMLButtonElement),
   'cancel-archive': element('cancel-archive', HTMLButtonElement),
   'copy-session-id': element('copy-session-id', HTMLButtonElement),
+  'copy-workspace-path': element('copy-workspace-path', HTMLButtonElement),
   'rename-dialog': element('rename-dialog', HTMLDialogElement),
   'rename-form': element('rename-form', HTMLFormElement),
   'rename-name': element('rename-name', HTMLInputElement),
@@ -205,7 +207,7 @@ let renderedSidebar = '';
 // is true when the menu has an item that applies in each status. fork is the Fork
 // session item, which a draft does not show. Each stop item follows
 // the statuses of the sessions that it stops. family is true for Stop family.
-const statusMarks: { session: SessionInfo; button: HTMLElement; icon: HTMLElement; label: HTMLElement; place: string; archive: HTMLButtonElement; fork: HTMLButtonElement | undefined; menu: HTMLButtonElement; fixed: boolean; stops: { item: HTMLButtonElement; members: SessionInfo[]; family: boolean }[] }[] = [];
+const statusMarks: { session: SessionInfo; button: HTMLElement; icon: HTMLElement; label: HTMLElement; place: string; copyId: HTMLButtonElement; copyWorkspace: HTMLButtonElement; archive: HTMLButtonElement; fork: HTMLButtonElement | undefined; menu: HTMLButtonElement; fixed: boolean; stops: { item: HTMLButtonElement; members: SessionInfo[]; family: boolean }[] }[] = [];
 let selected: SessionView | null = null;
 let continueRun: string | undefined;
 // The reason that the open Continue dialog shows for a session change, or empty.
@@ -605,18 +607,19 @@ function shownTool(): string {
 // base fetch that failed. This page keeps it for each session until the page reloads.
 const startWarnings = new Map<string, string>();
 
-// Show the tool of the shown terminal, the worktree branch, and the workspace path. An
-// empty path hides the line. A start warning of the session shows as a mark at the end.
+// Show the tool of the shown terminal and the active worktree branch below the session
+// title. An empty path hides the line. A start warning shows as a mark at the end.
 function showWorkspace(path: string, worktree?: Worktree) {
-  const tool = shownTool();
-  const branch = worktree ? `⑂ ${worktree.branch}` : '';
-  const removed = worktree?.state === 'removed';
-  const label = [tool, removed ? '' : branch, path].filter(Boolean).join(' · ');
-  $('workspace').hidden = !path;
-  $('workspace-path').textContent = label;
-  $('workspace-removed').hidden = !removed;
-  $('workspace').title = removed ? `${label} · ${branch}` : label;
+  const tool = path ? shownTool() : '';
+  const branch = path && worktree ? `⑂ ${worktree.branch}` : '';
+  const removed = !!path && worktree?.state === 'removed';
+  const label = [tool, removed ? '' : branch].filter(Boolean).join(' · ');
   const warning = path && !removed && selected?.id ? startWarnings.get(selected.id) ?? '' : '';
+  $('workspace').hidden = !label && !removed && !warning;
+  $('workspace-path').textContent = label;
+  $('workspace-path').hidden = !label;
+  $('workspace-removed').hidden = !removed;
+  $('workspace').title = removed ? [label, branch].filter(Boolean).join(' · ') : label;
   const mark = $('workspace-warning');
   mark.hidden = !warning;
   mark.dataset.tip = warning;
@@ -704,15 +707,19 @@ function controls() {
   terminalPicker.controls(busy);
   $('project-submit').disabled = $('remove-project-submit').disabled = $('rename-submit').disabled = busy;
   $('rename-session').hidden = $('copy-session-id').hidden = showingSettings || !selected?.id || selected.status === 'draft';
+  $('copy-workspace-path').hidden = showingSettings || !selected?.id || !workspacePathShows(selected);
   // A family has one level. On a sub-session, New sub-session adds one to the same parent.
-  // A sub-session draft needs a saved project. The server checks the other rules too.
+  // A sub-session draft and a fork need a saved project. The server checks the other rules too.
   const organize = !showingSettings && !!selected?.id && !selected.archived;
-  $('new-sub-session').hidden = !organize || !projects.some(project => project.id === selected?.projectId);
+  const hasProject = organize && projects.some(project => project.id === selected?.projectId);
+  $('new-sub-session').hidden = !hasProject;
   $('new-sub-session').textContent = selected?.parentId ? 'New sub-session in this family' : 'New sub-session';
-  $('new-sub-session').disabled = $('archive-submit').disabled = $('stop-submit').disabled = busy;
+  const runStatus = selected?.run?.status ?? (selected?.id ? sessions.find(item => item.id === selected?.id)?.runStatus : undefined);
+  $('fork-session').hidden = !hasProject || !selected || !forkShows({ ...selected, ...(runStatus ? { runStatus } : {}) });
+  $('new-sub-session').disabled = $('fork-session').disabled = $('archive-submit').disabled = $('stop-submit').disabled = busy;
   // The More menu lists only the actions that apply. A live session keeps its worktree.
   $('remove-worktree').hidden = showingSettings || !selected?.worktree || selected.worktree.state === 'removed' || live(selected.status);
-  $('remove-worktree').disabled = $('rename-session').disabled = $('copy-session-id').disabled = busy;
+  $('remove-worktree').disabled = $('rename-session').disabled = $('copy-session-id').disabled = $('copy-workspace-path').disabled = busy;
   sessionMenu.controls();
   $('project-name').disabled = $('project-workspace').disabled = $('rename-name').disabled = busy;
   for (const button of $('sessions').querySelectorAll('button')) button.disabled = button.classList.contains('session-item') ? rowsOff : busy;
@@ -819,6 +826,9 @@ function sessionRow(session: SessionInfo, options: RowOptions): HTMLElement {
   row.append(button);
   // The ⋯ button opens the actions of the row, so one click never runs an action.
   const actions: RowAction[] = [];
+  // Only a top-level session outside Archived can have a pin.
+  const canPin = !parent && !context && !archivedList;
+  if (canPin) actions.push({ label: session.pinned ? 'Unpin' : 'Pin', run: keyboard => void pinFromList(session, keyboard) });
   // A sub-session draft needs a saved project. A family has one level.
   const canAdd = !parent && !context && !archivedList && projects.some(project => project.id === session.projectId);
   if (canAdd) actions.push({ label: 'New sub-session', run: () => void action(() => showSubLaunch(session.id), failed('add a sub-session to', session)) });
@@ -827,9 +837,10 @@ function sessionRow(session: SessionInfo, options: RowOptions): HTMLElement {
   const fork: RowAction = { label: 'Fork session', run: () => void action(() => showFork(session.id), failed('fork', session)) };
   const canFork = !context && !archivedList && projects.some(project => project.id === session.projectId);
   if (canFork) actions.push(fork);
-  // Only a top-level session outside Archived can have a pin.
-  const canPin = !parent && !context && !archivedList;
-  if (canPin) actions.push({ label: session.pinned ? 'Unpin' : 'Pin', run: keyboard => void pinFromList(session, keyboard) });
+  // Copy session ID applies to started sessions. Copy workspace path also needs an active workspace.
+  const copyId: RowAction = { label: 'Copy session ID', run: () => void copySessionID(session) };
+  const copyWorkspace: RowAction = { label: 'Copy workspace path', run: () => void copyWorkspacePath(session) };
+  if (!context) actions.push(copyId, copyWorkspace);
   // A context row is not in this collection. Its own row in the other list changes it.
   const archive: RowAction = { label: session.archived ? 'Restore' : 'Archive', run: keyboard => void archiveFromList(session, keyboard) };
   if (!context) actions.push(archive);
@@ -850,7 +861,13 @@ function sessionRow(session: SessionInfo, options: RowOptions): HTMLElement {
     row.append(menu.box);
     if (!context) {
       statusMarks.push({
-        ...mark, archive: menu.items[actions.indexOf(archive)]!, fork: canFork ? menu.items[actions.indexOf(fork)] : undefined, menu: menu.button, fixed: canAdd || canPin,
+        ...mark,
+        copyId: menu.items[actions.indexOf(copyId)]!,
+        copyWorkspace: menu.items[actions.indexOf(copyWorkspace)]!,
+        archive: menu.items[actions.indexOf(archive)]!,
+        fork: canFork ? menu.items[actions.indexOf(fork)] : undefined,
+        menu: menu.button,
+        fixed: canAdd || canPin,
         stops: stops.map(stop => ({ item: menu.items[actions.indexOf(stop.action)]!, members: stop.members, family: stop.family })),
       });
     }
@@ -913,6 +930,22 @@ function familyBlock(family: Family, showWorkspace: boolean, pinned = false): HT
   return block;
 }
 
+// Copy the ID of a session from its row menu.
+async function copySessionID(session: SessionInfo): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(session.id);
+    rowMenus.confirm(`menu:${session.id}`, 'Session ID copied');
+  } catch (error) { toasts.show(failed('copy the session ID of', session), errorMessage(error)); }
+}
+
+// Copy the workspace path of a session from its row menu.
+async function copyWorkspacePath(session: SessionInfo): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(session.workspace);
+    rowMenus.confirm(`menu:${session.id}`, 'Workspace path copied');
+  } catch (error) { toasts.show(failed('copy the workspace path of', session), errorMessage(error)); }
+}
+
 // Archive or restore a session from its row menu. The row leaves the list. A keyboard user
 // then gets the nearest session row that shows, or else a sidebar control.
 async function archiveFromList(session: SessionInfo, keyboard: boolean): Promise<void> {
@@ -968,13 +1001,15 @@ function showListStatuses() {
   for (const mark of statusMarks) {
     const shown = rowStatus(mark.session);
     showRowStatus(mark, shown);
+    mark.copyId.hidden = shown === 'draft';
+    mark.copyWorkspace.hidden = !workspacePathShows({ ...mark.session, status: shown });
     // The server archives only drafts and ended sessions. See stopShows for the stop
     // items. A menu without items does not show its button.
     mark.archive.hidden = live(shown);
     // A session without a terminal has no history, so it cannot be the source of a fork.
     if (mark.fork) mark.fork.hidden = !forkShows({ ...mark.session, status: shown });
     for (const stop of mark.stops) stop.item.hidden = !stopShows(stop.members.map(member => ({ ...member, status: rowStatus(member) })), stop.family);
-    mark.menu.hidden = !mark.fixed && mark.archive.hidden && (mark.fork?.hidden ?? true) && mark.stops.every(stop => stop.item.hidden);
+    mark.menu.hidden = !mark.fixed && mark.copyId.hidden && mark.copyWorkspace.hidden && mark.archive.hidden && (mark.fork?.hidden ?? true) && mark.stops.every(stop => stop.item.hidden);
   }
 }
 
@@ -2218,6 +2253,9 @@ async function initialize() {
   $('new-sub-session').onclick = () => action(async () => {
     if (selected?.id) await showSubLaunch(selected.id);
   }, failed('add a sub-session to', selected));
+  $('fork-session').onclick = () => action(async () => {
+    if (selected?.id) await showFork(selected.id);
+  }, failed('fork', selected));
   $('archives-open').onclick = () => action(async () => {
     archivedList = !archivedList;
     await refreshSessions();
@@ -2316,6 +2354,11 @@ async function initialize() {
     await navigator.clipboard.writeText(selected.id);
     sessionMenu.confirm('Session ID copied');
   }, failed('copy the session ID of', selected));
+  $('copy-workspace-path').onclick = () => action(async () => {
+    if (!selected?.workspace) return;
+    await navigator.clipboard.writeText(selected.workspace);
+    sessionMenu.confirm('Workspace path copied');
+  }, failed('copy the workspace path of', selected));
   $('cancel-rename').onclick = () => $('rename-dialog').close();
   $('rename-form').onsubmit = event => {
     event.preventDefault();

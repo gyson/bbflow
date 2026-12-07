@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { endReasonText, exitReason, forkShows, hasTerminal, listStatus, listStatusLabel, listStatusText, live, statusIcon, statusText, stopAsks, stopMembers, stopShows, stopText, terminalsChanged } from './dist/session-status.js';
+import { endReasonText, exitReason, forkShows, hasTerminal, listStatus, listStatusLabel, listStatusText, live, statusIcon, statusText, stopAsks, stopMembers, stopShows, stopText, terminalsChanged, workspacePathShows } from './dist/session-status.js';
 
 test('only running and idle sessions are live', () => {
   for (const status of ['running', 'idle']) assert.equal(live(status), true, status);
@@ -180,4 +180,15 @@ test('Stop family shows only while a sub-session has a live terminal', () => {
   assert.equal(stopShows([member('Parent', 'ended'), member('Child', 'draft'), member('Tests', 'idle')], true), true);
   assert.equal(stopShows([member('Parent', 'running'), member('Docs', 'running', { preparation: { state: 'creating' } })], true), false);
   assert.equal(stopShows([member('Parent', 'ended'), member('Child', 'ended')], true), false);
+});
+
+test('Copy workspace path shows only for a started session with an existing workspace', () => {
+  assert.equal(workspacePathShows({ status: 'running', workspace: '/repo', preparation: { state: 'launched' } }), true);
+  assert.equal(workspacePathShows({ status: 'idle', workspace: '/wt', worktree: { state: 'active' } }), true);
+  assert.equal(workspacePathShows({ status: 'ended', workspace: '/repo' }), true);
+  assert.equal(workspacePathShows({ status: 'draft', workspace: '/repo', preparation: { state: 'draft' } }), false);
+  assert.equal(workspacePathShows({ status: 'running', workspace: '/repo', preparation: { state: 'creating' } }), false);
+  assert.equal(workspacePathShows({ status: 'ended', workspace: '/wt', worktree: { state: 'removed' } }), false);
+  assert.equal(workspacePathShows({ status: 'running', workspace: '' }), false);
+  assert.equal(workspacePathShows(null), false);
 });
