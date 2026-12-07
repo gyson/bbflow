@@ -278,6 +278,15 @@ func TestLineChangesFitTheSides(t *testing.T) {
 			t.Errorf("%+v: fit is not %v", c.changes, c.fit)
 		}
 	}
+	// Only the CR of a CRLF line end does not count. A final LF counts.
+	for _, sides := range [][2]string{{"end\n", "end"}, {"end\r", "end"}, {"end\r\n", "end"}} {
+		if fits(nil, sides[0], sides[1]) {
+			t.Errorf("%q and %q fit without changes", sides[0], sides[1])
+		}
+	}
+	if !fits(nil, "a\r\nend", "a\nend") {
+		t.Error("a CRLF line end does not fit an LF line end")
+	}
 }
 
 func TestJoinNearKeepsTheLimit(t *testing.T) {
@@ -294,20 +303,30 @@ func TestJoinNearKeepsTheLimit(t *testing.T) {
 	if got := joinNear(changes[:3]); !reflect.DeepEqual(got, changes[:3]) {
 		t.Fatalf("a list at the limit changed: %+v", got)
 	}
+	// Of equal gaps, only the first ones join.
+	equal := []protocol.LineChange{block(0, 1), block(3, 4), block(6, 7), block(9, 10)}
+	if got, want := joinNear(equal), []protocol.LineChange{block(0, 4), block(6, 7), block(9, 10)}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("equal gaps: joined %+v, want %+v", got, want)
+	}
 }
 
 func TestParseHunksReadsHeaders(t *testing.T) {
 	out := "diff --git a/old b/new\n--- a/old\n+++ b/new\n@@ -2 +2 @@ a\n-b\n+@@ -9 +9 @@\n@@ -4,0 +5,2 @@ d\n+e\n+f\n@@ -7,3 +8,0 @@\n-g\n-h\n-i\n\\ No newline at end of file\n"
-	changes, err := parseHunks([]byte(out))
+	changes, err := parseHunks(strings.NewReader(out))
 	want := []protocol.LineChange{{OldFrom: 1, OldTo: 2, NewFrom: 1, NewTo: 2}, {OldFrom: 4, OldTo: 4, NewFrom: 4, NewTo: 6}, {OldFrom: 6, OldTo: 9, NewFrom: 8, NewTo: 8}}
 	if err != nil || !reflect.DeepEqual(changes, want) {
 		t.Fatalf("changes %+v, %v", changes, err)
 	}
-	if changes, err := parseHunks([]byte("@@ -0,0 +1,3 @@\n")); err != nil || !reflect.DeepEqual(changes, []protocol.LineChange{{OldFrom: 0, OldTo: 0, NewFrom: 0, NewTo: 3}}) {
+	if changes, err := parseHunks(strings.NewReader("@@ -0,0 +1,3 @@\n")); err != nil || !reflect.DeepEqual(changes, []protocol.LineChange{{OldFrom: 0, OldTo: 0, NewFrom: 0, NewTo: 3}}) {
 		t.Fatalf("empty old side: %+v, %v", changes, err)
 	}
+	// A part of a long line can start with "@@ -", but it is not a header.
+	long := "@@ -1 +1 @@\n+" + strings.Repeat("x", 64<<10-1) + "@@ -9 +9 @@\n@@ -3 +3 @@\n"
+	if changes, err := parseHunks(strings.NewReader(long)); err != nil || !reflect.DeepEqual(changes, []protocol.LineChange{{OldFrom: 0, OldTo: 1, NewFrom: 0, NewTo: 1}, {OldFrom: 2, OldTo: 3, NewFrom: 2, NewTo: 3}}) {
+		t.Fatalf("long line: %+v, %v", changes, err)
+	}
 	for _, header := range []string{"@@ -1 @@\n", "@@ -x +1 @@\n", "@@ -0 +1 @@\n", "@@ -1,-2 +1 @@\n", "@@ -1 +1\n"} {
-		if _, err := parseHunks([]byte(header)); err == nil {
+		if _, err := parseHunks(strings.NewReader(header)); err == nil {
 			t.Errorf("%q: no error", header)
 		}
 	}
@@ -1048,17 +1067,27 @@ func TestWorkspaceRequestsOverWebSocket(t *testing.T) {
 		t.Fatalf("folders reply: %+v", folders)
 	}
 	// Two text sides at the limit with a change on every second line fit in one message.
-	// Git gives one hunk for each change, and the server joins them.
-	count := maxFileSide / 3
-	writeFiles(t, repo, map[string]string{"lines.txt": strings.Repeat("a\n\n", count)})
-	fixtureGit(t, repo, "add", "lines.txt")
-	fixtureGit(t, repo, "commit", "-q", "-m", "lines")
-	writeFiles(t, repo, map[string]string{"lines.txt": strings.Repeat("b\n\n", count)})
-	var lines protocol.WorkspaceFile
-	requestResult(t, s, protocol.Request{Operation: "workspace-file", Session: id, Diff: &protocol.DiffRequest{Baseline: "head", Path: "lines.txt"}}, &lines)
-	last := 2*count - 1
-	if want := []protocol.LineChange{{OldFrom: 0, OldTo: last, NewFrom: 0, NewTo: last}}; !reflect.DeepEqual(lines.Changes, want) || len(lines.New.Text) != 3*count {
-		t.Fatalf("line changes: %+v", lines.Changes)
+	// Git gives one hunk for each change, and the server joins the first ones. With a
+	// long first line, Git repeats that line after each hunk header. Then the patch is
+	// much larger than the sides.
+	for _, start := range []string{"", "long context " + strings.Repeat("x", 66) + "\n"} {
+		count := (maxFileSide - len(start)) / 3
+		writeFiles(t, repo, map[string]string{"lines.txt": start + strings.Repeat("!\n\n", count)})
+		fixtureGit(t, repo, "add", "lines.txt")
+		fixtureGit(t, repo, "commit", "-q", "-m", "lines")
+		writeFiles(t, repo, map[string]string{"lines.txt": start + strings.Repeat("?\n\n", count)})
+		var lines protocol.WorkspaceFile
+		requestResult(t, s, protocol.Request{Operation: "workspace-file", Session: id, Diff: &protocol.DiffRequest{Baseline: "head", Path: "lines.txt"}}, &lines)
+		first := strings.Count(start, "\n")
+		block := func(from, to int) protocol.LineChange {
+			return protocol.LineChange{OldFrom: first + from, OldTo: first + to, NewFrom: first + from, NewTo: first + to}
+		}
+		joined := count - maxLineChanges
+		changes := lines.Changes
+		if len(changes) != maxLineChanges || changes[0] != block(0, 2*joined+1) || changes[1] != block(2*joined+2, 2*joined+3) ||
+			changes[len(changes)-1] != block(2*count-2, 2*count-1) || len(lines.New.Text) != len(start)+3*count {
+			t.Fatalf("%q: %d line changes, from %+v to %+v", start, len(changes), changes[0], changes[len(changes)-1])
+		}
 	}
 }
 

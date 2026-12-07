@@ -5116,9 +5116,12 @@ The server runs Git with these rules:
 - When both sides of a file are text, the server finds their changed lines with `git
   diff -U0 --inter-hunk-context=0`. It uses the commits and paths of the line counts.
   Thus the file attributes apply, such as an `eol` setting.
+- The server reads the hunk headers while Git writes its output, and it keeps no other
+  output. Git repeats a line of the file after each hunk header, so a patch can be
+  much larger than the file. Thus the size of the patch has no limit.
 - The changed lines must fit the two sides of the reply. The blocks must follow each
-  other, and the lines between them must be equal. A CR before a line end does not
-  count.
+  other, and the lines between them must be equal. Only the CR of a CRLF line end does
+  not count.
 - When the changed lines do not fit, the server writes copies of the two sides to a
   temporary folder. It compares them with `git diff --no-index`. This happens when a
   file changes between the reads. It also happens when Git compares other sides, for
@@ -5149,7 +5152,7 @@ The server gets the ignore marks of the tree with these rules:
 | Folders in one request | 200 | A refresh closes the open folders above this number. |
 | Reads for the line counts of untracked files, for each list | 32 MiB | Later untracked files show no count. The line total is a minimum. |
 | Commits in the commit list | 30 | The menu shows "Older commits are not listed." |
-| Blocks of changed lines in one file | 10,000 | The server joins the blocks with the shortest gaps. A joined block includes the unchanged lines between its parts. |
+| Blocks of changed lines in one file | 10,000 | The server joins the blocks with the shortest gaps, and the first ones of equal gaps, until 10,000 blocks remain. A joined block includes the unchanged lines between its parts. |
 | Block for marks of changed text | 4,000 characters on each side | All text of the block has the stronger fill. |
 | Time for marks of changed text, for each file | 0.5 seconds | All text of each later block has the stronger fill. |
 
@@ -8088,11 +8091,13 @@ These checks apply to the [Changes pane](#changes-pane) and its file menu.
   cover the sides of a commit and two near changes with `diff.interHunkContext` set.
 - They also cover a CRLF file with `eol=crlf` that has the line counts of Git, and the
   copies after `git rm --cached`. Fit fixtures cover blocks out of order, blocks past
-  the end, and unequal lines between blocks.
+  the end, unequal lines between blocks, a final LF, and a final lone CR.
 - A WebSocket fixture sends two text sides at the size limit with a change on every
-  second line. The server joins the blocks, and the reply fits in one message. A join
-  fixture covers the block limit.
-- Hunk header fixtures cover omitted counts, empty sides, and malformed headers.
+  second line, also with a long first line that Git repeats after each hunk header.
+  The patch is then larger than 16 MiB. The server joins exactly the blocks above the
+  limit, and the reply fits in one message. A join fixture covers equal gaps.
+- Hunk header fixtures cover omitted counts, empty sides, malformed headers, and a long
+  line with `@@ -` in it.
 - Web fixtures convert the changed lines of a synthetic file of 6,000 lines with a
   change every 500 lines. They mark only the 12 changed lines and the changed words.
   They also cover CRLF, a lone CR, a last line without a line break, a file without
