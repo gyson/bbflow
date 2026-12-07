@@ -5129,6 +5129,7 @@ The server gets the ignore marks of the tree with these rules:
 | Folders in one request | 200 | A refresh closes the open folders above this number. |
 | Reads for the line counts of untracked files, for each list | 32 MiB | Later untracked files show no count. The line total is a minimum. |
 | Commits in the commit list | 30 | The menu shows "Older commits are not listed." |
+| Detailed diff of the shown file | 1.5 seconds | The rest of the diff uses a faster match. A changed block can then include unchanged lines. |
 
 File content has these limits:
 
@@ -5155,6 +5156,10 @@ File content has these limits:
 The views have these limits:
 
 - The pane shows one file at a time.
+- The browser computes the diff of the shown file, and Git computes the line counts.
+  Thus the changed blocks can differ a little from the counts.
+- The browser does not respond while it computes a diff. In a long file with changes in
+  many places, this can take about 2 seconds.
 - The **Uncommitted changes** row has no file count.
 - The filter of **Files** does not find ignored files.
 - The tree has no arrow key navigation. Use Tab and Enter.
@@ -8058,6 +8063,8 @@ These checks apply to the [Changes pane](#changes-pane) and its file menu.
   failed list read after it, and a late file reply after a new choice. They also cover
   two dots, a cancel with the same dot, a range of every row, the focus after a row,
   the keys, a base that is gone, and the notice of omitted commits with an empty list.
+- A diff fixture uses a synthetic file of 6,000 lines with a change every 500 lines.
+  The diff marks only the 12 changed lines.
 
 #### Fixtures for folders and lists
 

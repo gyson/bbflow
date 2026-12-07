@@ -11,9 +11,10 @@ import { fenceLanguage, languageName, type DiffLayout } from './diff-model.js';
 export interface CodeView { destroy(): void }
 
 const collapse = { margin: 3, minSize: 4 };
-// Stop the diff of a large file early. The result is then less exact, but the tab
-// stays responsive.
-const diffConfig = { scanLimit: 5000, timeout: 1500 };
+// After 1.5 seconds, the diff uses a faster match for the rest of the file. The result
+// is then less exact. Do not set scanLimit. With it, the library marks a long range
+// between two changes as changed, even when most of its lines are unchanged.
+export const diffConfig = { timeout: 1500 };
 
 const theme = EditorView.theme({
   '&': { fontSize: '12px', backgroundColor: 'var(--diff-background)', color: 'var(--text)' },
