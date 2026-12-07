@@ -7382,7 +7382,7 @@ tab continued the session and stopped the new terminal. Both tabs then showed
 - The home page, a draft, Settings, and two dialogs also showed correctly.
 - With the Files pane open in a window 1,152 pixels wide, the action row of the message
   editor wrapped, and **Send** stayed inside the editor.
-- A dropped `session-terminals` request left the toolbar line without a tool.
+- A dropped `session-terminals` request left the subtitle line without a tool.
 - During a continue with another tool, a delayed list left the line without a tool until
   the new list arrived. Then the line showed the new tool.
 - After Command-Enter, the keyboard focus was in the editor again. The check did not use
