@@ -12,7 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"bbflow/internal/models"
+	"bbflow/internal/plugin"
+	"bbflow/internal/plugin/builtin"
 )
 
 func rawDatabase(t *testing.T, path string) *sql.DB {
@@ -220,13 +221,36 @@ func assertSnapshot(t *testing.T, db *sql.DB, snapshot map[string][][]any, inclu
 			original["tools"] = kept
 			// Migration 28 removes Code Mode from each tool, and gives each tool the first
 			// message choice of its type.
+			reg, err := builtin.Registry(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
 			for _, item := range kept {
 				tool := item.(map[string]any)
 				delete(tool, "codeMode")
-				tool["firstMessage"], _ = models.FirstMessage(tool["type"].(string), "")
+				if plug := reg.Get(plugin.ID(tool["type"].(string))); plug != nil {
+					tool["firstMessage"], _ = plugin.ValidateFirstMessage(plug.Manifest(), "")
+				} else {
+					tool["firstMessage"] = plugin.FirstManual
+				}
 			}
 			if original["titleTool"] == "code-puppy" {
 				original["titleTool"], original["titleModel"], original["titleEffort"] = "none", "", ""
+			}
+			// Migration 30 adds settings.plugins and replaces builtin with origin.
+			if _, exists := original["plugins"]; !exists {
+				original["plugins"] = []any{}
+			}
+			for _, item := range kept {
+				tool := item.(map[string]any)
+				if b, ok := tool["builtin"].(bool); ok {
+					if b {
+						tool["origin"] = string(plugin.OriginBuiltin)
+					} else {
+						tool["origin"] = string(plugin.OriginCustom)
+					}
+					delete(tool, "builtin")
+				}
 			}
 			if !reflect.DeepEqual(saved, original) {
 				t.Fatal("migration changed existing settings", saved, original)
@@ -266,20 +290,25 @@ func assertSnapshot(t *testing.T, db *sql.DB, snapshot map[string][][]any, inclu
 	}
 }
 
-// presetTools are the built-in tools of a new database, before the tool check.
+// presetTools are the built-in tools of a new database, before FinishToolCheck.
 func presetTools() []Tool {
 	return firstMessages([]Tool{
-		{ID: "builtin-codex", Name: "Codex", Command: "codex --no-alt-screen", Type: "codex", Builtin: true},
-		{ID: "builtin-claude", Name: "Claude Code", Command: "claude", Type: "claude", Builtin: true},
-		{ID: "builtin-agy", Name: "Antigravity", Command: "agy", Type: "agy", Builtin: true},
+		{ID: "builtin-codex", Name: "Codex", Command: "codex --no-alt-screen", Type: "codex", Origin: plugin.OriginBuiltin},
+		{ID: "builtin-claude", Name: "Claude Code", Command: "claude", Type: "claude", Origin: plugin.OriginBuiltin},
+		{ID: "builtin-agy", Name: "Antigravity", Command: "agy", Type: "agy", Origin: plugin.OriginBuiltin},
 	})
 }
 
 // firstMessages gives each tool the first message choice of its type, as migration 28
 // does.
 func firstMessages(tools []Tool) []Tool {
+	reg, _ := builtin.Registry(nil)
 	for i := range tools {
-		tools[i].FirstMessage, _ = models.FirstMessage(tools[i].Type, "")
+		if plug := reg.Get(plugin.ID(tools[i].Type)); plug != nil {
+			tools[i].FirstMessage, _ = plugin.ValidateFirstMessage(plug.Manifest(), "")
+		} else {
+			tools[i].FirstMessage = plugin.FirstManual
+		}
 	}
 	return tools
 }
@@ -347,7 +376,7 @@ func inferredType(command string) string {
 }
 
 func TestMigrationsPreserveReleasedArchives(t *testing.T) {
-	for _, version := range []int{3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28} {
+	for _, version := range []int{3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) {
 			path, db := oldDatabase(t, version)
 			before := snapshotDatabase(t, db)
@@ -384,7 +413,7 @@ func TestMigrationsPreserveReleasedArchives(t *testing.T) {
 			if version >= 17 {
 				remoteHost, remoteLogin = "my-mac.example.ts.net", "user@example.com"
 			}
-			if err != nil || settings.Appearance != appearance || settings.TitleTool != titleTool || settings.TitleCommand != titleCommand || settings.UpdateCheck != (version < 12) || settings.Port != port || settings.RemoteHost != remoteHost || settings.RemoteLogin != remoteLogin || settings.RemoteOn != (version >= 17) || (version < 5 && !reflect.DeepEqual(settings, Settings{Appearance: "system", Base: "HEAD", Tools: presetTools(), TitleTool: "none", CheckTools: true, UpdateCheck: true, Prompts: []Prompt{}, PromptGroups: []PromptGroup{}})) {
+			if err != nil || settings.Appearance != appearance || settings.TitleTool != titleTool || settings.TitleCommand != titleCommand || settings.UpdateCheck != (version < 12) || settings.Port != port || settings.RemoteHost != remoteHost || settings.RemoteLogin != remoteLogin || settings.RemoteOn != (version >= 17) || (version < 5 && !reflect.DeepEqual(settings, Settings{Appearance: "system", Base: "HEAD", Tools: presetTools(), Plugins: []plugin.Manifest{}, TitleTool: "none", CheckTools: true, UpdateCheck: true, Prompts: []Prompt{}, PromptGroups: []PromptGroup{}})) {
 				t.Fatal("invalid migrated settings", settings, err)
 			}
 			session, err := store.Session("saved")
@@ -432,15 +461,15 @@ func TestMigrationsPreserveReleasedArchives(t *testing.T) {
 				claude := presets[1]
 				claude.Name = "Claude Code (built-in)"
 				want := []Tool{
-					{ID: "codex", Name: "Codex", Command: "codex --no-alt-screen", Type: "codex", Builtin: true, Enabled: true},
-					{ID: "agy", Name: "Antigravity", Command: "/opt/tools/bin/agy", Type: "agy", Builtin: true, Enabled: true, Path: "/opt/tools/bin/agy"},
+					{ID: "codex", Name: "Codex", Command: "codex --no-alt-screen", Type: "codex", Origin: plugin.OriginBuiltin, Enabled: true},
+					{ID: "agy", Name: "Antigravity", Command: "/opt/tools/bin/agy", Type: "agy", Origin: plugin.OriginBuiltin, Enabled: true, Path: "/opt/tools/bin/agy"},
 					claude,
-					{ID: "example", Name: "Example", Command: "example --interactive", Type: "custom", Enabled: true},
-					{ID: "plain", Name: "Plain", Command: "plain", Type: "custom", Enabled: true},
-					{ID: "path", Name: "Path", Command: "/opt/tools/bin/other codex", Type: "custom", Enabled: true},
-					{ID: "search", Name: "Codex search", Command: "codex --no-alt-screen --search", Type: "custom", Enabled: true},
-					{ID: "claude", Name: "Claude Code", Command: "claude --model opus", Type: "custom", Enabled: true},
-					{ID: "quoted", Name: "Quoted", Command: "'/opt/my tools/claude'", Type: "custom", Enabled: true},
+					{ID: "example", Name: "Example", Command: "example --interactive", Type: "custom", Origin: plugin.OriginCustom, Enabled: true},
+					{ID: "plain", Name: "Plain", Command: "plain", Type: "custom", Origin: plugin.OriginCustom, Enabled: true},
+					{ID: "path", Name: "Path", Command: "/opt/tools/bin/other codex", Type: "custom", Origin: plugin.OriginCustom, Enabled: true},
+					{ID: "search", Name: "Codex search", Command: "codex --no-alt-screen --search", Type: "custom", Origin: plugin.OriginCustom, Enabled: true},
+					{ID: "claude", Name: "Claude Code", Command: "claude --model opus", Type: "custom", Origin: plugin.OriginCustom, Enabled: true},
+					{ID: "quoted", Name: "Quoted", Command: "'/opt/my tools/claude'", Type: "custom", Origin: plugin.OriginCustom, Enabled: true},
 				}
 				firstMessages(want)
 				if !reflect.DeepEqual(settings.Tools, want) || settings.Revision != 9 || !settings.CheckTools {
@@ -872,10 +901,10 @@ func TestFirstMessageUpgrade(t *testing.T) {
 		t.Fatal("wrong settings after the upgrade", settings, err)
 	}
 	want := firstMessages([]Tool{
-		{ID: "builtin-codex", Name: "Codex", Command: "codex --no-alt-screen", Type: "codex", Model: "gpt-6-luna", Effort: "high", Permission: "approve-for-me", Builtin: true, Enabled: true},
-		{ID: "claude", Name: "Claude Code", Command: "/opt/tools/bin/claude", Type: "claude", Model: "opus", Permission: "auto", Builtin: true, Enabled: true, Path: "/opt/tools/bin/claude"},
-		{ID: "builtin-agy", Name: "Antigravity", Command: "agy", Type: "agy", Builtin: true},
-		{ID: "example", Name: "Example", Command: "example --interactive", Type: "custom", Enabled: true},
+		{ID: "builtin-codex", Name: "Codex", Command: "codex --no-alt-screen", Type: "codex", Origin: plugin.OriginBuiltin, Model: "gpt-6-luna", Effort: "high", Permission: "approve-for-me", Enabled: true},
+		{ID: "claude", Name: "Claude Code", Command: "/opt/tools/bin/claude", Type: "claude", Origin: plugin.OriginBuiltin, Model: "opus", Permission: "auto", Enabled: true, Path: "/opt/tools/bin/claude"},
+		{ID: "builtin-agy", Name: "Antigravity", Command: "agy", Type: "agy", Origin: plugin.OriginBuiltin},
+		{ID: "example", Name: "Example", Command: "example --interactive", Type: "custom", Origin: plugin.OriginCustom, Enabled: true},
 	})
 	if !reflect.DeepEqual(settings.Tools, want) {
 		t.Fatalf("wrong tools after the upgrade:\ngot  %+v\nwant %+v", settings.Tools, want)
@@ -1083,10 +1112,10 @@ func TestBuiltinToolNamesUpgrade(t *testing.T) {
 			t.Fatal("wrong settings after the upgrade", settings, err)
 		}
 		want := []Tool{
-			{ID: "builtin-codex", Name: "Codex", Command: "codex --no-alt-screen", Type: "codex", Model: "gpt-6-luna", Effort: "high", Permission: "approve-for-me", Builtin: true, Enabled: true},
-			{ID: "claude", Name: "Claude Code", Command: "/opt/tools/bin/claude", Type: "claude", Model: "opus", Permission: "auto", Builtin: true, Enabled: true, Path: "/opt/tools/bin/claude"},
-			{ID: "builtin-agy", Name: "Antigravity", Command: "agy", Type: "agy", Builtin: true},
-			{ID: "example", Name: "Example", Command: "example --interactive", Type: "custom", Enabled: true},
+			{ID: "builtin-codex", Name: "Codex", Command: "codex --no-alt-screen", Type: "codex", Origin: plugin.OriginBuiltin, Model: "gpt-6-luna", Effort: "high", Permission: "approve-for-me", Enabled: true},
+			{ID: "claude", Name: "Claude Code", Command: "/opt/tools/bin/claude", Type: "claude", Origin: plugin.OriginBuiltin, Model: "opus", Permission: "auto", Enabled: true, Path: "/opt/tools/bin/claude"},
+			{ID: "builtin-agy", Name: "Antigravity", Command: "agy", Type: "agy", Origin: plugin.OriginBuiltin},
+			{ID: "example", Name: "Example", Command: "example --interactive", Type: "custom", Origin: plugin.OriginCustom, Enabled: true},
 		}
 		firstMessages(want)
 		if !reflect.DeepEqual(settings.Tools, want) {
@@ -1105,20 +1134,20 @@ func TestBuiltinToolNamesUpgrade(t *testing.T) {
 			"updateCheck": true, "port": 0, "remoteHost": "", "remoteLogin": "", "remoteOn": false,
 			"defaultTool": "claude", "worktree": false, "base": "HEAD", "checkTools": false, "shellOff": false,
 			"prompts": []any{}, "promptGroups": []any{},
-			"tools": []Tool{
-				{ID: "codex", Name: "codex", Command: "codex --no-alt-screen", Type: "codex", Builtin: true, Enabled: true},
-				{ID: "claude", Name: "Claude Code (built-in a1b2c3)", Command: "claude", Type: "claude", Builtin: true, Enabled: true},
-				{ID: "agy", Name: "Antigravity (built-in d4e5f6)", Command: "agy", Type: "agy", Builtin: true, Enabled: true},
-				{ID: "puppy", Name: "code-puppy", Command: "code-puppy", Type: "code-puppy", Builtin: true, Enabled: true},
-				{ID: "custom-codex", Name: "Codex", Command: "codex --search", Type: "custom", Enabled: true},
-				{ID: "custom-codex-builtin", Name: "Codex (built-in)", Command: "./codex.sh", Type: "custom", Enabled: true},
-				{ID: "custom-codex-2", Name: "Codex (built-in 2)", Command: "./codex2.sh", Type: "custom", Enabled: true},
-				{ID: "custom-claude", Name: "Claude Code", Command: "claude --model opus", Type: "custom", Enabled: true},
-				{ID: "custom-claude-builtin", Name: "Claude Code (built-in)", Command: "./claude.sh", Type: "custom", Enabled: true},
-				{ID: "custom-agy", Name: "Antigravity", Command: "agy --fast", Type: "custom", Enabled: true},
-				{ID: "custom-agy-builtin", Name: "Antigravity (built-in)", Command: "./agy.sh", Type: "custom", Enabled: true},
-				{ID: "custom-agy-hex", Name: "Antigravity (built-in d4e5f6)", Command: "./agy2.sh", Type: "custom", Enabled: true},
-				{ID: "custom-puppy", Name: "My Code Puppy", Command: "code-puppy --custom", Type: "custom", Enabled: true},
+			"tools": []map[string]any{
+				{"id": "codex", "name": "codex", "command": "codex --no-alt-screen", "type": "codex", "builtin": true, "enabled": true, "model": "", "effort": "", "permission": "", "path": ""},
+				{"id": "claude", "name": "Claude Code (built-in a1b2c3)", "command": "claude", "type": "claude", "builtin": true, "enabled": true, "model": "", "effort": "", "permission": "", "path": ""},
+				{"id": "agy", "name": "Antigravity (built-in d4e5f6)", "command": "agy", "type": "agy", "builtin": true, "enabled": true, "model": "", "effort": "", "permission": "", "path": ""},
+				{"id": "puppy", "name": "code-puppy", "command": "code-puppy", "type": "code-puppy", "builtin": true, "enabled": true, "model": "", "effort": "", "permission": "", "path": ""},
+				{"id": "custom-codex", "name": "Codex", "command": "codex --search", "type": "custom", "builtin": false, "enabled": true, "model": "", "effort": "", "permission": "", "path": ""},
+				{"id": "custom-codex-builtin", "name": "Codex (built-in)", "command": "./codex.sh", "type": "custom", "builtin": false, "enabled": true, "model": "", "effort": "", "permission": "", "path": ""},
+				{"id": "custom-codex-2", "name": "Codex (built-in 2)", "command": "./codex2.sh", "type": "custom", "builtin": false, "enabled": true, "model": "", "effort": "", "permission": "", "path": ""},
+				{"id": "custom-claude", "name": "Claude Code", "command": "claude --model opus", "type": "custom", "builtin": false, "enabled": true, "model": "", "effort": "", "permission": "", "path": ""},
+				{"id": "custom-claude-builtin", "name": "Claude Code (built-in)", "command": "./claude.sh", "type": "custom", "builtin": false, "enabled": true, "model": "", "effort": "", "permission": "", "path": ""},
+				{"id": "custom-agy", "name": "Antigravity", "command": "agy --fast", "type": "custom", "builtin": false, "enabled": true, "model": "", "effort": "", "permission": "", "path": ""},
+				{"id": "custom-agy-builtin", "name": "Antigravity (built-in)", "command": "./agy.sh", "type": "custom", "builtin": false, "enabled": true, "model": "", "effort": "", "permission": "", "path": ""},
+				{"id": "custom-agy-hex", "name": "Antigravity (built-in d4e5f6)", "command": "./agy2.sh", "type": "custom", "builtin": false, "enabled": true, "model": "", "effort": "", "permission": "", "path": ""},
+				{"id": "custom-puppy", "name": "My Code Puppy", "command": "code-puppy --custom", "type": "custom", "builtin": false, "enabled": true, "model": "", "effort": "", "permission": "", "path": ""},
 			},
 		})
 		if err != nil {
@@ -1198,11 +1227,11 @@ func TestBuiltinToolNamesUpgrade(t *testing.T) {
 					"updateCheck": true, "port": 0, "remoteHost": "", "remoteLogin": "", "remoteOn": false,
 					"defaultTool": "builtin-code-puppy", "worktree": false, "base": "HEAD", "checkTools": false, "shellOff": test.shellOff,
 					"prompts": []any{}, "promptGroups": []any{},
-					"tools": []Tool{
-						{ID: "builtin-codex", Name: "Codex", Command: "codex --no-alt-screen", Type: "codex", Builtin: true, Enabled: false},
-						{ID: "builtin-claude", Name: "claude", Command: "claude", Type: "claude", Builtin: true, Enabled: test.claudeOn},
-						{ID: "builtin-agy", Name: "Antigravity", Command: "agy", Type: "agy", Builtin: true, Enabled: false},
-						{ID: "builtin-code-puppy", Name: "code-puppy", Command: "code-puppy", Type: "code-puppy", Builtin: true, Enabled: true},
+					"tools": []map[string]any{
+						{"id": "builtin-codex", "name": "Codex", "command": "codex --no-alt-screen", "type": "codex", "builtin": true, "enabled": false, "model": "", "effort": "", "permission": "", "path": ""},
+						{"id": "builtin-claude", "name": "claude", "command": "claude", "type": "claude", "builtin": true, "enabled": test.claudeOn, "model": "", "effort": "", "permission": "", "path": ""},
+						{"id": "builtin-agy", "name": "Antigravity", "command": "agy", "type": "agy", "builtin": true, "enabled": false, "model": "", "effort": "", "permission": "", "path": ""},
+						{"id": "builtin-code-puppy", "name": "code-puppy", "command": "code-puppy", "type": "code-puppy", "builtin": true, "enabled": true, "model": "", "effort": "", "permission": "", "path": ""},
 					},
 				})
 				if err != nil {
@@ -1283,7 +1312,7 @@ INSERT INTO preparations VALUES('draft-16',2,'draft','{"toolId":"my-puppy","tool
 		if err != nil || len(settings.Tools) != 3 {
 			t.Fatal("wrong settings after upgrading from format 16", settings, err)
 		}
-		if settings.Tools[0].ID != "my-claude" || settings.Tools[0].Name != "Claude Code" || !settings.Tools[0].Builtin {
+		if settings.Tools[0].ID != "my-claude" || settings.Tools[0].Name != "Claude Code" || settings.Tools[0].Origin != plugin.OriginBuiltin {
 			t.Fatalf("wrong Claude tool: %+v", settings.Tools[0])
 		}
 		draft, err := store.Session("draft-16")
@@ -1356,7 +1385,7 @@ func TestUnsupportedDatabasesRemainUnchanged(t *testing.T) {
 }
 
 func TestConcurrentUpgrade(t *testing.T) {
-	for _, version := range []int{3, 6, 7, 8, 9, 11, 12, 17, 18, 19, 20, 21, 23, 24, 26, 27, 28} {
+	for _, version := range []int{3, 6, 7, 8, 9, 11, 12, 17, 18, 19, 20, 21, 23, 24, 26, 27, 28, 29} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) { concurrentUpgrade(t, version) })
 	}
 }
@@ -1486,7 +1515,7 @@ func TestUpgradeGivesNewBuiltinToolsFreeIDsAndNames(t *testing.T) {
 		ids[tool.ID], names[tool.Name] = true, true
 		// A relative path or a path over 500 bytes is no CLI path. Such a tool stays a
 		// custom tool, and its command stays.
-		if (tool.ID == "relative" || tool.ID == "long") && (tool.Builtin || tool.Type != "custom") {
+		if (tool.ID == "relative" || tool.ID == "long") && (tool.Origin != plugin.OriginCustom || tool.Type != "custom") {
 			t.Fatalf("adopted %q as a built-in tool: %+v", tool.ID, tool)
 		}
 		if tool.ID == "long" && tool.Command != long {
@@ -1494,12 +1523,75 @@ func TestUpgradeGivesNewBuiltinToolsFreeIDsAndNames(t *testing.T) {
 		}
 	}
 	codex := settings.Tools[0]
-	if !codex.Builtin || codex.Type != "codex" || codex.ID == "builtin-codex" || !strings.HasPrefix(codex.Name, "Codex (built-in ") {
+	if codex.Origin != plugin.OriginBuiltin || codex.Type != "codex" || codex.ID == "builtin-codex" || !strings.HasPrefix(codex.Name, "Codex (built-in ") {
 		t.Fatalf("the new Codex tool did not get a free ID and name: %+v", codex)
 	}
 	// The upgraded settings save again.
 	settings.Appearance = "dark"
 	if _, err = store.SaveSettings(settings); err != nil {
 		t.Fatal("the upgraded settings do not save:", err)
+	}
+}
+
+// A blocked settings update rolls back migration 30 and keeps format 29.
+func TestPluginsUpgradeRollsBack(t *testing.T) {
+	path, db := oldDatabase(t, 29)
+	execSQL(t, db, "CREATE TRIGGER reject_settings_update BEFORE UPDATE ON settings BEGIN SELECT RAISE(ABORT, 'fixture'); END")
+	before := snapshotDatabase(t, db)
+	db.Close()
+	if store, err := Open(path); err == nil {
+		store.Close()
+		t.Fatal("accepted a blocked migration 30 update")
+	} else if !strings.Contains(err.Error(), "apply history migration 30") {
+		t.Fatal(err)
+	}
+	assertSnapshot(t, rawDatabase(t, path), before, true)
+}
+
+// Migration 30 adds settings.plugins and converts builtin to origin while preserving
+// existing tool IDs, paths, and order. FinishToolCheck then turns on the installed
+// built-in rows without a change of their IDs or paths, and it adds no row for the
+// title-only apple.
+func TestPluginsUpgradePreservesExistingBuiltins(t *testing.T) {
+	path, db := oldDatabase(t, 29)
+	// Simulate an upgraded pre-17 database that still has checkTools=true, a non-standard
+	// Codex ID, a custom Codex CLI path, and Claude before Codex.
+	execSQL(t, db, `UPDATE settings SET data=json_set(data,
+		'$.checkTools', json('true'),
+		'$.tools', json('[
+			{"id":"custom-claude-id","name":"Claude Code","command":"/opt/a/claude","type":"claude","model":"opus","effort":"","permission":"auto","builtin":true,"enabled":true,"path":"/opt/a/claude","firstMessage":"argument"},
+			{"id":"custom-codex-id","name":"Codex","command":"/opt/b/codex --no-alt-screen","type":"codex","model":"gpt-6-luna","effort":"high","permission":"read-only","builtin":true,"enabled":false,"path":"/opt/b/codex","firstMessage":"argument"},
+			{"id":"builtin-agy","name":"Antigravity","command":"agy","type":"agy","model":"","effort":"","permission":"","builtin":true,"enabled":false,"path":"","firstMessage":"argument"},
+			{"id":"example","name":"Example","command":"example --interactive","type":"custom","model":"","effort":"","permission":"","builtin":false,"enabled":true,"path":"","firstMessage":"manual"}
+		]')) WHERE id=1`)
+	db.Close()
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	settings, err := store.FinishToolCheck(func(kind string) bool {
+		return kind == string(builtin.CodexID) || kind == string(builtin.AppleID)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.CheckTools || settings.Revision != 9 || len(settings.Tools) != 4 {
+		t.Fatalf("unexpected settings after the upgrade: %+v", settings)
+	}
+	// Existing built-in order (claude, codex, agy) stays intact, and title-only apple is not added to Tools.
+	gotOrder := []string{settings.Tools[0].ID, settings.Tools[1].ID, settings.Tools[2].ID, settings.Tools[3].ID}
+	wantOrder := []string{"custom-claude-id", "custom-codex-id", "builtin-agy", "example"}
+	if !slices.Equal(gotOrder, wantOrder) {
+		t.Fatalf("the upgrade changed tool IDs or order: got %v, want %v", gotOrder, wantOrder)
+	}
+	// Existing Codex row kept its custom ID, custom path, and saved defaults while turning on.
+	codex := settings.Tools[1]
+	if !codex.Enabled || codex.Path != "/opt/b/codex" || codex.Model != "gpt-6-luna" || codex.Permission != "read-only" {
+		t.Fatalf("the upgrade changed the codex row: %+v", codex)
+	}
+	// Claude stayed enabled even though installed returned false for it.
+	if !settings.Tools[0].Enabled || settings.Tools[0].Path != "/opt/a/claude" {
+		t.Fatalf("the upgrade turned off or changed the claude row: %+v", settings.Tools[0])
 	}
 }

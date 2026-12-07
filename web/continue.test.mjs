@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { continueAction, continueDialogError, continueDialogProblem, defaultContinueTool } from './dist/continue.js';
+import { continueAction, continueDialogError, continueDialogProblem, defaultContinueTool, previewDialogError } from './dist/continue.js';
 import { restartedMessage } from './dist/restart.js';
 import { insertProblem } from './dist/composer.js';
 
@@ -101,4 +101,17 @@ test('a prompt goes into a loaded editor without a pending send, also next to a 
   assert.equal(insertProblem(ready), undefined);
   assert.match(insertProblem({ ...ready, loaded: false }), /not ready/);
   assert.match(insertProblem({ ...ready, pending: true }), /unlock the draft/);
+});
+
+test('a passed preview hides only the error of the earlier preview', () => {
+  // The error of a preview shows. A passed preview hides it.
+  let error = previewDialogError({ text: '', hidden: true }, '', 'Acme has no model "x"');
+  assert.deepEqual(error, { text: 'Acme has no model "x"', hidden: false });
+  assert.deepEqual(previewDialogError(error, 'Acme has no model "x"', ''), { text: 'Acme has no model "x"', hidden: true });
+  // Another error, such as the reason of a failed start, stays after a passed preview.
+  error = { text: 'The start failed.', hidden: false };
+  assert.deepEqual(previewDialogError(error, '', ''), error);
+  assert.deepEqual(previewDialogError(error, 'Acme has no model "x"', ''), error);
+  // A new problem replaces any error.
+  assert.deepEqual(previewDialogError(error, '', 'Acme has no effort "y"'), { text: 'Acme has no effort "y"', hidden: false });
 });

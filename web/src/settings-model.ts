@@ -325,6 +325,19 @@ export interface SettingsService {
   conflict(error: unknown): boolean;
 }
 
+// NewestSettings accepts settings that are not older than the settings that it accepted
+// last. The server runs the calls of a tab at the same time, so a reply can come after a
+// newer one.
+export class NewestSettings {
+  private revision = -1;
+
+  accept(settings: { revision: number }): boolean {
+    if (settings.revision < this.revision) return false;
+    this.revision = settings.revision;
+    return true;
+  }
+}
+
 // SettingsSaves runs the saves of one Settings view one at a time. Each save applies its
 // change to the latest saved settings. After a conflict, it applies the change again to
 // the latest settings. Pending defaults save together. The port and remote access each
@@ -460,7 +473,7 @@ export function failedTitleChange(tool: string, before: TitleChoice, after: Titl
   let detail = '';
   if (changed) detail = 'Another change of the title tool saved during the test.';
   else if (tool === 'custom') detail = 'Fix the command, then click Save and test again.';
-  else if (tool !== 'none') detail = 'Fix the problem, then select the tool again.';
+  else if (tool !== 'none') detail = 'Fix the problem, then click Save and test again.';
   return { customOpen: tool === 'custom' && saved.titleTool !== 'custom', detail };
 }
 
@@ -558,8 +571,8 @@ export function sameTools(a: Tool[], b: Tool[]): boolean {
   return a.length === b.length && a.every((tool, index) => {
     const other = b[index]!;
     return tool.id === other.id && tool.name === other.name && tool.command === other.command &&
-      tool.type === other.type && tool.model === other.model && tool.effort === other.effort && tool.permission === other.permission &&
-      tool.builtin === other.builtin && tool.enabled === other.enabled && tool.path === other.path && tool.firstMessage === other.firstMessage;
+      tool.type === other.type && tool.origin === other.origin && tool.model === other.model && tool.effort === other.effort && tool.permission === other.permission &&
+      tool.enabled === other.enabled && tool.path === other.path && tool.firstMessage === other.firstMessage;
   });
 }
 

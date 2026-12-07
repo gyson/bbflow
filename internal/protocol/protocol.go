@@ -3,8 +3,8 @@ package protocol
 
 import (
 	"bbflow/internal/history"
-	"bbflow/internal/models"
-	"bbflow/internal/usage"
+	"bbflow/internal/plugin"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"sync"
@@ -13,7 +13,7 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-const Version = "bbflow/56"
+const Version = "bbflow/57"
 const Path = "/ws"
 const maxMessage = 16 << 20
 
@@ -92,20 +92,33 @@ type Request struct {
 	Run       history.RunID       `json:"run,omitempty"`       // An earlier run to show. Empty shows the latest run.
 	Shell     string              `json:"shell,omitempty"`     // A side terminal shell. Empty selects the live shell.
 	Tool      string              `json:"tool,omitempty"`      // A tool ID from Settings. Empty selects Shell.
-	// Model, Effort, and Permission are the choices of session-continue for the new
-	// terminal. An empty value selects the default of the CLI, as in a draft.
-	Model      string   `json:"model,omitempty"`
-	Effort     string   `json:"effort,omitempty"`
-	Permission string   `json:"permission,omitempty"`
-	ToolType   string   `json:"toolType,omitempty"` // The tool type of tool-models and tool-usage.
-	Refresh    bool     `json:"refresh,omitempty"`  // tool-models and tool-usage run their command again.
-	Limit      int      `json:"limit,omitempty"`
-	Groups     []string `json:"groups,omitempty"` // Session list group keys. "" is Standalone, and "pinned" is Pinned.
-	Offset     int      `json:"offset,omitempty"` // The sessions of the group to skip.
-	Size       Size     `json:"size,omitempty"`
-	Draft      *Draft   `json:"draft,omitempty"`
-	Upload     *Upload  `json:"upload,omitempty"`
-	Version    string   `json:"version,omitempty"` // The release of the offer that update-start confirms.
+	// Model, Effort, and Permission are the choices of session-continue and tool-preview.
+	// An empty value selects the default of the CLI, as in a draft.
+	Model      string `json:"model,omitempty"`
+	Effort     string `json:"effort,omitempty"`
+	Permission string `json:"permission,omitempty"`
+	// Base, Path, and TitleTool select what tool-preview builds. Base previews a draft's
+	// snapshot command, Path previews a plugin tool with a CLI path override, and
+	// TitleTool previews a built-in title tool command.
+	Base      string `json:"base,omitempty"`
+	Path      string `json:"path,omitempty"`
+	TitleTool string `json:"titleTool,omitempty"`
+	ToolType  string `json:"toolType,omitempty"` // The plugin ID of tool-models, tool-usage, and tool-preview.
+	Refresh   bool   `json:"refresh,omitempty"`  // tool-models and tool-usage run their command again.
+	// Plugin is the manifest of plugin-check and plugin-add. The server parses it with
+	// plugin.ParseManifest, so an unknown field is an error. PluginID is for
+	// plugin-remove. Enable and ResetInvalidDefaults are for plugin-add.
+	Plugin               json.RawMessage `json:"plugin,omitempty"`
+	PluginID             plugin.ID       `json:"pluginId,omitempty"`
+	Enable               bool            `json:"enable,omitempty"`
+	ResetInvalidDefaults bool            `json:"resetInvalidDefaults,omitempty"`
+	Limit                int             `json:"limit,omitempty"`
+	Groups               []string        `json:"groups,omitempty"` // Session list group keys. "" is Standalone, and "pinned" is Pinned.
+	Offset               int             `json:"offset,omitempty"` // The sessions of the group to skip.
+	Size                 Size            `json:"size,omitempty"`
+	Draft                *Draft          `json:"draft,omitempty"`
+	Upload               *Upload         `json:"upload,omitempty"`
+	Version              string          `json:"version,omitempty"` // The release of the offer that update-start confirms.
 
 	Search  *history.SearchFilter   `json:"search,omitempty"`
 	Context *history.ContextRequest `json:"context,omitempty"`
@@ -351,36 +364,80 @@ type SessionInfo struct {
 	Viewers     int                  `json:"viewers"`
 }
 
-// ToolModels is the model list of a tool type. Loaded is the time of the list command
-// in RFC 3339 format. It is empty for a built-in list.
+// ToolModels is the model list of a plugin. Loaded is the time of the list command in
+// RFC 3339 format. It is empty for a static list.
 type ToolModels struct {
-	models.Catalog
+	plugin.Catalog
 	Loaded string `json:"loaded"`
 }
 
-// ToolUsage is the reply of tool-usage: the last usage report of a tool type. Checked is
+// ToolUsage is the reply of tool-usage: the last usage report of a plugin. Checked is
 // the time of the report in RFC 3339 format, and it is empty without a report. Error is
 // the error of the last check. With a report, the report is then from an earlier check.
 type ToolUsage struct {
 	Type string `json:"type"`
-	usage.Report
+	plugin.UsageReport
 	Checked string `json:"checked,omitempty"`
 	Error   string `json:"error,omitempty"`
 }
 
-// TitleTool is an agent CLI that can make automatic session titles. The server owns its
-// command. Command is the command with the default model and effort. For a tool with a
-// Type, the command with another model is Prefix, then the options of models.Command for
-// the model and the effort, then Suffix. Model and Effort are the defaults.
-type TitleTool struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
+// PluginList is the reply of plugin-list: the active built-in and external plugins and
+// the current plugin revision of the server.
+type PluginList struct {
+	Revision int64               `json:"revision"`
+	Plugins  []plugin.Descriptor `json:"plugins"`
+}
+
+// ToolPreview is the reply of tool-preview: the exact startup or title command built by
+// the server, or a validation error for the supplied path or options.
+type ToolPreview struct {
 	Command string `json:"command"`
-	Type    string `json:"type,omitempty"`
-	Prefix  string `json:"prefix,omitempty"`
-	Suffix  string `json:"suffix,omitempty"`
-	Model   string `json:"model,omitempty"`
-	Effort  string `json:"effort,omitempty"`
+	Error   string `json:"error,omitempty"`
+}
+
+// PluginCheck is the reply of plugin-check for a manifest that plugin-add accepts.
+// Plugin describes its capabilities. Update tells that a plugin with its ID is
+// installed. Session is its startup command without options, and Title is its title
+// command with the default model and effort. Models and Usage are its models.command
+// and usage.command. Reset is set when the update makes saved defaults invalid. It
+// tells which ones, and plugin-add then needs resetInvalidDefaults.
+type PluginCheck struct {
+	Plugin  plugin.Descriptor `json:"plugin"`
+	Update  bool              `json:"update,omitempty"`
+	Session string            `json:"session,omitempty"`
+	Title   string            `json:"title,omitempty"`
+	Models  string            `json:"models,omitempty"`
+	Usage   string            `json:"usage,omitempty"`
+	Reset   string            `json:"reset,omitempty"`
+}
+
+// PluginAddResult is the reply of plugin-add.
+type PluginAddResult struct {
+	Settings        history.Settings `json:"settings"`
+	Added           bool             `json:"added"`
+	PluginsRevision int64            `json:"pluginsRevision"`
+}
+
+// PluginRemoveResult is the reply of plugin-remove. TitleReset is true when removing the
+// plugin reset automatic titles back to none.
+type PluginRemoveResult struct {
+	Settings        history.Settings `json:"settings"`
+	Name            string           `json:"name"`
+	TitleReset      bool             `json:"titleReset,omitempty"`
+	PluginsRevision int64            `json:"pluginsRevision"`
+}
+
+// TitleTool is a built-in or external plugin that can make automatic session titles.
+// Command is the command with the default model and effort. Type is the plugin ID when
+// the title tool accepts model and effort options. Model and Effort are the defaults.
+type TitleTool struct {
+	ID      string        `json:"id"`
+	Name    string        `json:"name"`
+	Origin  plugin.Origin `json:"origin,omitempty"`
+	Command string        `json:"command"`
+	Type    string        `json:"type,omitempty"`
+	Model   string        `json:"model,omitempty"`
+	Effort  string        `json:"effort,omitempty"`
 }
 
 // TitleTools lists the built-in title tools. Sample is the message that a title test
@@ -451,34 +508,36 @@ type ServerInfo struct {
 // Message carries one request, reply, or terminal event. Set only the fields that its
 // Type needs. Input bytes and rendered frames use base64 in JSON. Statuses holds running
 // or idle for each session that has a live terminal. In a statuses message, Revision
-// counts session title changes, and Release has the release check state. Run
-// identifies the run that an exit message is about. ID identifies the input of an
-// input-ack, or a call on a shared connection. Status is a SessionStatus in a status
-// message and a history.RunStatus in an exit message. In a session message of an ended
-// terminal it is the status of the run, or ended without a run.
+// counts session title changes, PluginsRevision counts plugin changes, and Release has
+// the release check state. Run identifies the run that an exit message is about. ID
+// identifies the input of an input-ack, or a call on a shared connection. Status is a
+// SessionStatus in a status message and a history.RunStatus in an exit message. In a
+// session message of an ended terminal it is the status of the run, or ended without a
+// run.
 type Message struct {
-	Type     string                              `json:"type"`
-	Revision int64                               `json:"revision,omitempty"`
-	Full     bool                                `json:"full,omitempty"`
-	ID       string                              `json:"id,omitempty"`
-	Request  *Request                            `json:"request,omitempty"`
-	Server   *ServerInfo                         `json:"server,omitempty"`
-	Session  history.SessionID                   `json:"session,omitempty"`
-	Active   bool                                `json:"active,omitempty"`
-	Status   string                              `json:"status,omitempty"`
-	Statuses map[history.SessionID]SessionStatus `json:"statuses,omitempty"`
-	Data     []byte                              `json:"data,omitempty"`
-	Report   bool                                `json:"report,omitempty"` // The input is a focus report or a mouse report of the view.
-	Size     Size                                `json:"size,omitempty"`
-	Signal   int                                 `json:"signal,omitempty"`
-	Code     int                                 `json:"code,omitempty"`
-	Run      history.RunID                       `json:"run,omitempty"`
-	Shell    string                              `json:"shell,omitempty"` // Identifies a side terminal shell.
-	Error    string                              `json:"error,omitempty"`
-	Notice   string                              `json:"notice,omitempty"` // A warning for the view that started a session.
-	Composer *Composer                           `json:"composer,omitempty"`
-	Release  *Release                            `json:"release,omitempty"`
-	Result   json.RawMessage                     `json:"result,omitempty"`
+	Type            string                              `json:"type"`
+	Revision        int64                               `json:"revision,omitempty"`
+	PluginsRevision int64                               `json:"pluginsRevision,omitempty"`
+	Full            bool                                `json:"full,omitempty"`
+	ID              string                              `json:"id,omitempty"`
+	Request         *Request                            `json:"request,omitempty"`
+	Server          *ServerInfo                         `json:"server,omitempty"`
+	Session         history.SessionID                   `json:"session,omitempty"`
+	Active          bool                                `json:"active,omitempty"`
+	Status          string                              `json:"status,omitempty"`
+	Statuses        map[history.SessionID]SessionStatus `json:"statuses,omitempty"`
+	Data            []byte                              `json:"data,omitempty"`
+	Report          bool                                `json:"report,omitempty"` // The input is a focus report or a mouse report of the view.
+	Size            Size                                `json:"size,omitempty"`
+	Signal          int                                 `json:"signal,omitempty"`
+	Code            int                                 `json:"code,omitempty"`
+	Run             history.RunID                       `json:"run,omitempty"`
+	Shell           string                              `json:"shell,omitempty"` // Identifies a side terminal shell.
+	Error           string                              `json:"error,omitempty"`
+	Notice          string                              `json:"notice,omitempty"` // A warning for the view that started a session.
+	Composer        *Composer                           `json:"composer,omitempty"`
+	Release         *Release                            `json:"release,omitempty"`
+	Result          json.RawMessage                     `json:"result,omitempty"`
 }
 
 type Conn struct {
@@ -507,7 +566,7 @@ func (c *Conn) SetReadDeadline(deadline time.Time) error {
 // Send permits output and terminal control to share a connection. A stalled
 // peer cannot block process cleanup indefinitely.
 func (c *Conn) Send(message Message) error {
-	data, err := json.Marshal(message)
+	data, err := encode(message)
 	if err != nil {
 		return err
 	}
@@ -518,6 +577,19 @@ func (c *Conn) Send(message Message) error {
 	defer c.mu.Unlock()
 	c.socket.SetWriteDeadline(time.Now().Add(5 * time.Second))
 	return c.socket.WriteMessage(websocket.TextMessage, data)
+}
+
+// encode is json.Marshal without HTML escapes. No client puts a message in HTML, and an
+// escape such as \u0026 for & makes a field larger than its text, for example a plugin
+// manifest near its size limit.
+func encode(message Message) ([]byte, error) {
+	var buffer bytes.Buffer
+	encoder := json.NewEncoder(&buffer)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(message); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buffer.Bytes(), []byte("\n")), nil
 }
 
 func (c *Conn) Receive() (Message, error) {

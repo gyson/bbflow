@@ -109,97 +109,110 @@
     </section>
     <section id="settings-view" aria-label="Settings" hidden>
       <div class="settings-actions"><span id="settings-status" role="status"></span><button id="settings-close">Done</button></div>
-      <div class="settings-content">
-        <p id="settings-error" class="form-error" role="alert" hidden></p>
-        <section class="settings-card"><h3>Appearance</h3>
-          <select id="settings-appearance" aria-label="Appearance"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select>
-        </section>
-        <section class="settings-card">
-          <div class="settings-heading"><h3>Tools</h3></div>
-          <h4 class="tool-table-title">Built-in tools</h4>
-          <div class="tool-table-box">
-            <table class="tool-table" aria-label="Built-in tools">
-              <thead><tr><th scope="col">On</th><th scope="col">Name</th><th scope="col">Command</th><th scope="col">Default model</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
-              <tbody id="settings-builtin-tools"></tbody>
-            </table>
+      <div class="settings-shell">
+        <nav class="settings-rail" aria-label="Settings categories">
+          <button id="settings-cat-general" type="button" aria-current="page">General</button>
+          <button id="settings-cat-sessions" type="button">Sessions</button>
+          <button id="settings-cat-prompts" type="button">Prompts</button>
+          <button id="settings-cat-server" type="button">Server</button>
+        </nav>
+        <div id="settings-scroll" class="settings-scroll">
+          <div class="settings-content">
+            <p id="settings-error" class="form-error" role="alert" hidden></p>
+            <div id="settings-pane-general">
+              <section class="settings-card"><h3>Appearance</h3>
+                <select id="settings-appearance" aria-label="Appearance"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select>
+              </section>
+              <section id="settings-updates" class="settings-card" aria-labelledby="settings-updates-title">
+                <h3 id="settings-updates-title" tabindex="-1">Updates</h3>
+                <p id="release-version" class="release-version"></p>
+                <p id="release-status" class="release-status" role="status"></p>
+                <p id="release-problem" class="form-warning" hidden></p>
+                <div class="release-actions"><button id="update-open" type="button" class="primary" aria-haspopup="dialog" hidden></button><button id="release-check" type="button">Check now</button><a id="release-notes" target="_blank" rel="noreferrer" hidden>Release notes ↗</a></div>
+                <label class="checkbox"><input id="settings-update-check" type="checkbox">Check for a new version every day</label>
+                <p class="form-help">While this setting is on, the server asks GitHub for the latest release at start and once a day. <strong>Check now</strong> asks at once. A request sends no history or settings. bbflow updates only after you confirm.</p>
+              </section>
+            </div>
+            <div id="settings-pane-sessions" hidden>
+              <section id="session-defaults" class="settings-card" aria-labelledby="session-defaults-title">
+                <h3 id="session-defaults-title" tabindex="-1">Session defaults</h3>
+                <div class="defaults-grid">
+                  <label>Default tool<select id="settings-tool"></select></label>
+                  <label>Automatic titles<select id="title-tool"></select></label>
+                </div>
+                <div id="title-panel" class="title-panel" hidden>
+                  <div id="title-models" class="model-fields" hidden>
+                    <div class="model-field"><label for="title-model">Model</label><select id="title-model"></select>
+                      <input id="title-model-other" maxlength="200" spellcheck="false" autocomplete="off" placeholder="Type the full model name" aria-label="Title model name" hidden>
+                      <p class="model-help"><span id="title-model-help"></span> <button type="button" id="title-model-refresh" class="link-button">Refresh list</button></p></div>
+                    <div class="model-field"><label for="title-effort">Thinking effort</label><select id="title-effort"></select><p id="title-effort-help" class="model-help"></p></div>
+                  </div>
+                  <form id="title-custom" hidden>
+                    <label>Custom title command<input id="title-custom-command" maxlength="1000" placeholder="my-llm --fast" spellcheck="false" autocomplete="off"></label>
+                    <p class="form-help">The command gets the request on standard input. It must print one line that starts with bbflow-title: and then the title. Prefer standard input to "$(cat)", because other programs on this Mac can read the arguments of a command.</p>
+                  </form>
+                  <p id="title-builtin" class="title-command" hidden>Command <code id="title-tool-command"></code></p>
+                  <p id="title-preview-error" class="form-error" role="alert" hidden></p>
+                  <div id="title-notes" class="title-notes">
+                    <p id="title-note-claude" class="form-help" hidden><strong>Claude</strong> must be installed on the PATH of the server and signed in. It sends your first message to its provider, with paths masked and the tools of the CLI turned off. It can save each call in its own history.</p>
+                    <p id="title-note-codex" class="form-help" hidden><strong>Codex</strong> must be installed on the PATH of the server and signed in. It sends your first message to its provider, with paths masked and the tools of the CLI turned off.</p>
+                    <p id="title-note-apple" class="form-help" hidden><strong>Apple</strong> uses the on-device model of macOS 27 and keeps your message on this Mac. Before you use Apple, run <code>sudo /usr/bin/fm license</code> and accept the terms.</p>
+                    <p id="title-note-external" class="form-warning" hidden>bbflow cannot check that the title command of a plugin turns off the tools of its CLI or its access to files.</p>
+                    <p id="title-note-custom" class="form-warning" hidden>bbflow does not limit what a custom command can do.</p>
+                  </div>
+                  <div class="title-actions"><button id="title-custom-save" type="submit" form="title-custom" class="primary" hidden>Save and test</button><button id="title-model-save" type="button" class="primary" hidden>Save and test</button><button id="title-test" type="button" hidden disabled>Test</button><button id="title-cancel" type="button" hidden>Cancel</button><span id="title-spinner" class="spinner" role="img" aria-label="Testing" hidden></span></div>
+                  <div id="title-test-result" role="status" hidden><p id="title-test-sample" class="form-help"></p><p id="title-test-outcome"></p><p id="title-test-detail" class="form-help"></p></div>
+                </div>
+                <form id="settings-form" class="worktree-defaults">
+                  <label class="checkbox"><input id="settings-worktree" type="checkbox">Start new Git sessions in a new worktree</label>
+                  <label>Starting branch or commit<input id="settings-base" placeholder="HEAD" maxlength="250"></label>
+                  <p class="form-help">HEAD is the current commit of the project. Uncommitted changes are not included.</p>
+                </form>
+              </section>
+              <section class="settings-card" aria-labelledby="settings-tools-title">
+                <div class="settings-heading"><h3 id="settings-tools-title">Tools</h3><button id="tool-add" type="button">＋ Add tool</button></div>
+                <div class="tool-table-box">
+                  <table class="tool-table" aria-labelledby="settings-tools-title">
+                    <thead><tr><th scope="col">On</th><th scope="col">Name</th><th scope="col">Command</th><th scope="col">Default model</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+                    <tbody id="settings-tools"></tbody>
+                  </table>
+                </div>
+                <p id="tool-error" class="form-error" role="alert" hidden></p>
+              </section>
+            </div>
+            <div id="settings-pane-prompts" hidden>
+              <section id="settings-prompts" class="settings-card" aria-labelledby="settings-prompts-title">
+                <h3 id="settings-prompts-title" class="sr-only" tabindex="-1">Prompts</h3>
+                <p class="form-help">Saved prompts are in the ＋ menu of the message editor, in every session and in this order. A prompt goes in at the cursor. You still send the message.</p>
+                <div id="settings-prompt-groups" class="prompt-groups"></div>
+                <p id="prompt-error" class="form-error" role="alert" hidden></p>
+                <button id="prompt-group-add" type="button" class="tool-add">＋ Add group</button>
+              </section>
+            </div>
+            <div id="settings-pane-server" hidden>
+              <form id="settings-port-form">
+                <section class="settings-card" aria-labelledby="settings-port-title">
+                  <h3 id="settings-port-title" class="sr-only">Server port</h3>
+                  <label>Port<input id="settings-port" inputmode="numeric" placeholder="Automatic" spellcheck="false" autocomplete="off"></label>
+                  <p id="settings-port-error" class="form-error" role="alert" hidden></p>
+                  <p id="settings-port-status" class="form-help" role="status"></p>
+                  <p class="form-help">Enter a port from 1024 to 65535, or leave the field empty for an automatic port. A new port applies after a server restart, which stops all sessions.</p>
+                </section>
+              </form>
+              <section class="settings-card">
+                <div class="settings-heading"><h3>Remote access</h3><button id="settings-remote-switch" type="button" class="switch" role="switch" aria-checked="false" aria-label="Remote access"></button></div>
+                <p class="form-help">Remote access lets you open bbflow on another device, such as a phone, through Tailscale Serve on this Mac. It works only while the switch is on and both fields are saved. A person who can use remote access can run commands on this Mac as you.</p>
+                <p id="settings-remote-error" class="form-error" role="alert" hidden></p>
+                <label>Tailscale host name<input id="settings-remote-host" maxlength="259" placeholder="my-mac.example.ts.net" spellcheck="false" autocomplete="off" autocapitalize="off"></label>
+                <p id="settings-remote-host-error" class="form-error" role="alert" hidden></p>
+                <label>Tailscale login<input id="settings-remote-login" maxlength="254" placeholder="you@example.com" spellcheck="false" autocomplete="off" autocapitalize="off"></label>
+                <p id="settings-remote-login-error" class="form-error" role="alert" hidden></p>
+                <p id="settings-remote-status" class="form-help" role="status"></p>
+                <p class="form-help">A change closes the open remote connections. Thus a remote view that turns the switch off cannot turn it on again.</p>
+              </section>
+            </div>
           </div>
-          <h4 class="tool-table-title">Custom tools</h4>
-          <div class="tool-table-box">
-            <table class="tool-table" aria-label="Custom tools">
-              <thead><tr><th scope="col">On</th><th scope="col">Name</th><th scope="col">Command</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
-              <tbody id="settings-tools"></tbody>
-            </table>
-          </div>
-          <p id="tool-error" class="form-error" role="alert" hidden></p>
-          <button id="tool-add" type="button" class="tool-add">＋ Add custom tool</button>
-        </section>
-        <form id="settings-form">
-          <section class="settings-card"><h3>Session defaults</h3>
-            <label>Default tool<select id="settings-tool"></select></label>
-            <label class="checkbox"><input id="settings-worktree" type="checkbox">Start new Git sessions in a new worktree</label>
-            <label>Starting branch or commit for new worktrees<input id="settings-base" placeholder="HEAD" maxlength="250"></label>
-            <p class="form-help">HEAD is the current commit of the project. Uncommitted changes are not included.</p>
-          </section>
-        </form>
-        <section id="settings-prompts" class="settings-card" aria-labelledby="settings-prompts-title">
-          <div class="settings-heading"><h3 id="settings-prompts-title" tabindex="-1">Prompts</h3></div>
-          <p class="form-help">Saved prompts are in the ＋ menu of the message editor, in every session and in this order. A prompt goes in at the cursor. You still send the message.</p>
-          <div id="settings-prompt-groups" class="prompt-groups"></div>
-          <p id="prompt-error" class="form-error" role="alert" hidden></p>
-          <button id="prompt-group-add" type="button" class="tool-add">＋ Add group</button>
-        </section>
-        <section id="title-settings" class="settings-card">
-          <h3>Automatic titles</h3>
-          <p class="form-help">bbflow asks the title tool once for a title, after your first sent message. A title that you set has priority. bbflow tests a title tool before it saves it. The test can take up to 90 seconds. A title tool is separate from the tools that start sessions.</p>
-          <label>Title tool<select id="title-tool"></select></label>
-          <div id="title-models" class="model-fields title-models" hidden>
-            <div class="model-field"><label for="title-model">Model</label><select id="title-model"></select>
-              <input id="title-model-other" maxlength="200" spellcheck="false" autocomplete="off" placeholder="Type the full model name" aria-label="Title model name" hidden>
-              <p class="model-help"><span id="title-model-help"></span> <button type="button" id="title-model-refresh" class="link-button">Refresh list</button></p></div>
-            <div class="model-field"><label for="title-effort">Thinking effort</label><select id="title-effort"></select><p id="title-effort-help" class="model-help"></p></div>
-          </div>
-          <p id="title-builtin" class="form-help" hidden>Command: <code id="title-tool-command"></code></p>
-          <form id="title-custom" hidden>
-            <label>Custom command<input id="title-custom-command" maxlength="1000" placeholder="my-llm --fast" spellcheck="false" autocomplete="off"></label>
-            <p class="form-help">The command gets the request on standard input. It must print one line that starts with bbflow-title: and then the title. bbflow does not limit what a custom command can do. Prefer standard input to "$(cat)", because other programs on this Mac can read the arguments of a command.</p>
-          </form>
-          <div class="title-actions"><button id="title-custom-save" type="submit" form="title-custom" hidden>Save and test</button><button id="title-model-save" type="button" hidden>Save and test</button><button id="title-test" type="button" hidden disabled>Test</button><span id="title-spinner" class="spinner" role="img" aria-label="Testing" hidden></span></div>
-          <div id="title-test-result" role="status" hidden><p id="title-test-sample" class="form-help"></p><p id="title-test-outcome"></p><p id="title-test-detail" class="form-help"></p></div>
-          <ul class="form-help title-notes">
-            <li><strong>Claude</strong> and <strong>Codex</strong> must be installed on the PATH of the server and signed in. They send your first message to their provider, with paths masked and the tools of the CLI turned off.</li>
-            <li><strong>Claude</strong> can save each call in its own history.</li>
-            <li><strong>Apple</strong> uses the on-device model of macOS 27 and keeps your message on this Mac. Before you use Apple, run <code>sudo /usr/bin/fm license</code> and accept the terms.</li>
-          </ul>
-        </section>
-        <section id="settings-updates" class="settings-card" aria-labelledby="settings-updates-title">
-          <h3 id="settings-updates-title" tabindex="-1">Updates</h3>
-          <p id="release-version" class="release-version"></p>
-          <p id="release-status" class="release-status" role="status"></p>
-          <p id="release-problem" class="form-warning" hidden></p>
-          <div class="release-actions"><button id="update-open" type="button" class="primary" aria-haspopup="dialog" hidden></button><button id="release-check" type="button">Check now</button><a id="release-notes" target="_blank" rel="noreferrer" hidden>Release notes ↗</a></div>
-          <label class="checkbox"><input id="settings-update-check" type="checkbox">Check for a new version every day</label>
-          <p class="form-help">While this setting is on, the server asks GitHub for the latest release at start and once a day. <strong>Check now</strong> asks at once. A request sends no history or settings. bbflow updates only after you confirm.</p>
-        </section>
-        <form id="settings-port-form">
-          <section class="settings-card">
-            <h3>Server</h3>
-            <label>Port<input id="settings-port" inputmode="numeric" placeholder="Automatic" spellcheck="false" autocomplete="off"></label>
-            <p id="settings-port-error" class="form-error" role="alert" hidden></p>
-            <p id="settings-port-status" class="form-help" role="status"></p>
-            <p class="form-help">Enter a port from 1024 to 65535, or leave the field empty for an automatic port. A new port applies after a server restart, which stops all sessions.</p>
-          </section>
-        </form>
-        <section class="settings-card">
-          <div class="settings-heading"><h3>Remote access</h3><button id="settings-remote-switch" type="button" class="switch" role="switch" aria-checked="false" aria-label="Remote access"></button></div>
-          <p class="form-help">Remote access lets you open bbflow on another device, such as a phone, through Tailscale Serve on this Mac. It works only while the switch is on and both fields are saved. A person who can use remote access can run commands on this Mac as you.</p>
-          <p id="settings-remote-error" class="form-error" role="alert" hidden></p>
-          <label>Tailscale host name<input id="settings-remote-host" maxlength="259" placeholder="my-mac.example.ts.net" spellcheck="false" autocomplete="off" autocapitalize="off"></label>
-          <p id="settings-remote-host-error" class="form-error" role="alert" hidden></p>
-          <label>Tailscale login<input id="settings-remote-login" maxlength="254" placeholder="you@example.com" spellcheck="false" autocomplete="off" autocapitalize="off"></label>
-          <p id="settings-remote-login-error" class="form-error" role="alert" hidden></p>
-          <p id="settings-remote-status" class="form-help" role="status"></p>
-          <p class="form-help">A change closes the open remote connections. Thus a remote view that turns the switch off cannot turn it on again.</p>
-        </section>
+        </div>
       </div>
     </section>
     <div id="workspace-divider" role="separator" tabindex="0" aria-label="Workspace pane width" aria-orientation="vertical" aria-controls="workspace-pane" title="Drag to resize. Use Left and Right arrow keys when focused." hidden></div>
@@ -306,8 +319,12 @@
     </form>
   </dialog>
   <dialog id="tool-editor-dialog" class="tool-editor-dialog" aria-labelledby="tool-editor-title">
+    <div class="dialog-heading"><h2 id="tool-editor-title">Add tool</h2><button type="button" id="tool-close" class="text-button" aria-label="Close the tool editor">✕</button></div>
+    <div id="tool-tabs" class="dialog-tabs" role="tablist" aria-label="Kind of tool" hidden>
+      <button id="tool-tab-custom" type="button" role="tab" aria-selected="true" aria-controls="tool-editor">Custom tool</button>
+      <button id="tool-tab-plugin" type="button" role="tab" aria-selected="false" aria-controls="plugin-editor">CLI plugin</button>
+    </div>
     <form id="tool-editor" class="tool-editor">
-      <div class="dialog-heading"><h2 id="tool-editor-title">New tool</h2><button type="button" id="tool-close" class="text-button" aria-label="Close the tool editor">✕</button></div>
       <p id="tool-builtin-note" class="model-help" hidden></p>
       <div id="tool-identity" class="model-field"><label for="tool-name">Name</label><input id="tool-name" maxlength="200" placeholder="Name" required></div>
       <div id="tool-command-field" class="model-field tool-command-field">
@@ -333,7 +350,23 @@
       </div>
       <p class="tool-preview">New sessions submit <code id="tool-preview"></code></p>
       <p id="tool-editor-error" class="form-error" role="alert" hidden></p>
-      <div class="tool-editor-actions"><button id="tool-cancel" type="button">Cancel</button><button id="tool-submit" type="submit" class="primary">Add tool</button></div>
+      <div class="tool-editor-actions">
+        <div id="tool-plugin-actions" class="tool-plugin-actions" hidden><button id="tool-manifest" type="button">Update manifest…</button><button id="tool-plugin-remove" type="button">Remove plugin</button></div>
+        <button id="tool-cancel" type="button">Cancel</button><button id="tool-submit" type="submit" class="primary">Add tool</button>
+      </div>
+    </form>
+    <form id="plugin-editor" class="tool-editor" hidden novalidate>
+      <div class="model-field">
+        <label for="plugin-json">Manifest</label>
+        <textarea id="plugin-json" class="tool-command plugin-json" rows="12" spellcheck="false" autocomplete="off" placeholder='{"apiVersion": 1, "id": "namespace/name", "name": "My Agent", "program": "my-agent", "session": {}}'></textarea>
+        <p class="model-help"><button type="button" id="plugin-open" class="link-button">Open a file…</button><input id="plugin-file" type="file" accept=".json,application/json" hidden></p>
+      </div>
+      <dl id="plugin-preview" class="plugin-preview" hidden></dl>
+      <p id="plugin-reset-reason" class="form-warning" hidden></p>
+      <label id="plugin-reset-field" class="checkbox" hidden><input id="plugin-reset" type="checkbox">Reset invalid defaults</label>
+      <label id="plugin-enable-field" class="checkbox" hidden><input id="plugin-enable" type="checkbox" checked>Turn on for new sessions</label>
+      <p id="plugin-editor-error" class="form-error" role="alert" hidden></p>
+      <div class="tool-editor-actions"><button id="plugin-cancel" type="button">Cancel</button><button id="plugin-submit" type="submit" class="primary" disabled>Install plugin</button></div>
     </form>
   </dialog>
   <dialog id="tool-remove-dialog" aria-labelledby="tool-remove-title">
@@ -341,6 +374,7 @@
       <div class="dialog-heading"><h2 id="tool-remove-title">Remove this tool?</h2><button type="button" id="cancel-tool-remove" class="text-button" aria-label="Close remove tool">✕</button></div>
       <p id="tool-remove-summary" class="form-help"></p>
       <p id="tool-remove-default" class="form-help" hidden></p>
+      <p id="tool-remove-titles" class="form-help" hidden></p>
       <button id="tool-remove-submit" type="submit" class="primary">Remove tool</button>
     </form>
   </dialog>

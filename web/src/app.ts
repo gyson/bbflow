@@ -9,7 +9,7 @@ import { SideTerminal } from './side-terminal.js';
 import { WorkspacePane } from './workspace-pane.js';
 import { fillToolMenu, toolGroups } from './tool-menu.js';
 import { UsageDialog, usageTools } from './usage.js';
-import { continueAction, continueDialogError, continueDialogProblem, defaultContinueTool } from './continue.js';
+import { continueAction, continueDialogError, continueDialogProblem, defaultContinueTool, previewDialogError } from './continue.js';
 import { endReasonText, exitReason, forkShows, hasTerminal, listStatus, listStatusLabel, listStatusText, live, statusIcon, statusText, stopAsks, stopMembers, stopShows, stopText, terminalsChanged } from './session-status.js';
 import type { EndReason } from './session-status.js';
 import { Watch } from './watch.js';
@@ -36,8 +36,10 @@ import { HomeView, serverReads } from './home.js';
 import type { Family } from './projects.js';
 import { SessionConnection } from './session-connection.js';
 import { PreparationEditor } from './preparation.js';
-import { launchCommand, ModelPicker, typed } from './model-choice.js';
+import { ModelPicker } from './model-choice.js';
+import { applyPluginsRevision, loadPlugins, PreviewRequester } from './plugins.js';
 import { SettingsView } from './settings.js';
+import { NewestSettings } from './settings-model.js';
 import { UpdatePanel } from './update.js';
 import { ErrorToasts } from './toasts.js';
 import { pageBar } from './page-bar.js';
@@ -453,16 +455,16 @@ const mobileLayout = matchMedia(mobileQuery);
 new FileListWidth();
 
 let showingSettings = false;
-// Usage shows only when a tool with a usage check is on. The page load, Settings, and the
-// Usage dialog read the settings, and each read updates it. The server runs the calls of
-// a tab at the same time, so a reply can come after a newer one. An older revision
-// changes nothing.
+// Usage shows only when a tool with a usage check is on. The page load, Settings, the
+// Usage dialog, and each plugin change read the settings, and each read updates it. An
+// older revision changes nothing, and the function then returns false.
 // The server does not tell this tab about a change in another tab.
-let usageRevision = -1;
-function showUsageButton(settings: Settings): void {
-  if (settings.revision < usageRevision) return;
-  usageRevision = settings.revision;
+const usageSettings = new NewestSettings();
+const continuePreviewReq = new PreviewRequester();
+function showUsageButton(settings: Settings): boolean {
+  if (!usageSettings.accept(settings)) return false;
   $('usage-open').hidden = !usageTools(settings.tools).length;
+  return true;
 }
 const settingsView = new SettingsView(() => server, updateTerminalTheme, (title, detail) => toasts.show(title, detail), showUsageButton);
 const preparation = new PreparationEditor({
@@ -674,7 +676,8 @@ function controls() {
   const continuable = !showingSettings && continuation.visible;
   continueControl.hidden = !continuable || mobile;
   $('menu-continue').hidden = !continuable || !mobile;
-  $('continue-session').disabled = $('menu-continue').disabled = $('continue-submit').disabled = busy || !!continuation.problem;
+  $('continue-session').disabled = $('menu-continue').disabled = busy || !!continuation.problem;
+  $('continue-submit').disabled = busy || !!continuation.problem || !!continuePreviewProblem;
   $('continue-unavailable').textContent = $('menu-continue-problem').textContent = continuation.problem;
   $('menu-continue-problem').hidden = $('menu-continue').hidden || !continuation.problem;
   if (continuation.problem) {
@@ -1122,6 +1125,18 @@ function watchStatuses(info: ServerInfo) {
       const titles = message.revision ?? 0;
       if ((changed || titles !== titleRevision) && !busy) void refreshSessions();
       titleRevision = titles;
+      // An external plugin was added, updated, or removed. Read the descriptors, and
+      // update the open views.
+      void applyPluginsRevision(info, message.pluginsRevision ?? 0).then(newer => {
+        if (!newer) return;
+        void call(info, { operation: 'settings-get' }).then(settings => {
+          // A reply can come after the reply of a newer change.
+          if (!showUsageButton(settings)) return;
+          usageDialog.update(settings);
+          if ($('continue-dialog').open) refreshContinueTools(settings);
+        }, () => {});
+        void settingsView.refreshPlugins();
+      });
     },
     // Without the watch, the list refresh supplies each status.
     failed() {
@@ -1712,12 +1727,53 @@ function selectContinueTool(): void {
   previewContinue();
 }
 
+// After a plugin change, the Continue dialog reads the tools again. It keeps the
+// selected tool and its pending model, effort, and permission mode, and it shows the
+// current command of the tool. A tool that is no longer a choice gives way to the default
+// tool.
+function refreshContinueTools(settings: Settings): void {
+  const menu = $('continue-tool') as HTMLSelectElement;
+  const chosen = menu.value;
+  fillToolMenu(menu, settings.tools, !settings.shellOff);
+  continueTools = settings.tools.filter(tool => tool.enabled);
+  const groups = toolGroups(settings.tools, !settings.shellOff);
+  const choices = [...groups.builtin, ...groups.custom].filter(choice => choice.id);
+  const kept = defaultContinueTool(choices, [chosen, settings.defaultTool], !settings.shellOff);
+  menu.value = kept;
+  if (kept === chosen) previewContinue();
+  else selectContinueTool();
+}
+
 // Show the command that the new terminal submits.
 function previewContinue(): void {
   const tool = continueTool(), type = tool?.type ?? '';
-  const agent = typed(type);
-  $('continue-command').textContent = launchCommand(type, tool?.command ?? '', agent ? continueModels.model : '',
-    agent ? continueModels.effort : '', agent ? continueModels.permission : '') || '(no startup command)';
+  const base = tool?.command ?? '';
+  $('continue-command').textContent = base || '(no startup command)';
+  if (!type || type === 'custom') {
+    continuePreviewReq.cancel();
+    setContinuePreviewProblem('');
+    return;
+  }
+  continuePreviewReq.request(
+    server,
+    { toolType: type, base, ...continueModels.options },
+    preview => {
+      $('continue-command').textContent = preview.command || '(no startup command)';
+      setContinuePreviewProblem(preview.error ?? '');
+    },
+  );
+}
+
+// continuePreviewProblem is the error of the latest command preview of the Continue in new
+// terminal dialog, such as a model that the plugin no longer accepts. It blocks the start.
+let continuePreviewProblem = '';
+
+function setContinuePreviewProblem(problem: string): void {
+  const next = previewDialogError({ text: $('continue-error').textContent ?? '', hidden: $('continue-error').hidden === true }, continuePreviewProblem, problem);
+  $('continue-error').textContent = next.text;
+  $('continue-error').hidden = next.hidden;
+  continuePreviewProblem = problem;
+  controls();
 }
 
 async function showContinue(): Promise<void> {
@@ -1729,6 +1785,7 @@ async function showContinue(): Promise<void> {
     call(server, { operation: 'settings-get' }),
     call(server, { operation: 'session-handoff', session: id }),
     call(server, { operation: 'session-terminals', session: id }),
+    loadPlugins(server),
   ]);
   if (selected?.id !== id) return;
   selected = withDetail(selected, detail);
@@ -1753,7 +1810,7 @@ async function showContinue(): Promise<void> {
   $('continue-workspace').textContent = selected.worktree ? `⑂ ${selected.worktree.branch} · ${selected.workspace}` : selected.workspace;
   $('continue-warning').hidden = selected.run?.status !== 'interrupted';
   $('continue-error').hidden = true;
-  continueProblem = '';
+  continueProblem = continuePreviewProblem = '';
   $('continue-copy').textContent = 'Copy prompt';
   continueRun = selected.run?.id;
   showDialog($('continue-dialog'));
@@ -2175,7 +2232,10 @@ async function initialize() {
   $('settings-open').onclick = () => action(async () => {
     const updates = updatePanel.attention;
     await showSettings();
-    if (updates) updatePanel.reveal();
+    if (updates) {
+      settingsView.showCategory('general');
+      updatePanel.reveal();
+    }
   }, 'Could not open Settings.');
   $('usage-open').onclick = () => action(() => usageDialog.open(), 'Could not open Usage.');
   $('settings-close').onclick = () => action(async () => {
@@ -2315,10 +2375,7 @@ async function initialize() {
       const continuation = continueAction(selected, !!connection?.peer?.active, terminalPicker.shownRun);
       if (restarted || continueDialogProblem(continuation, selected.run?.id, continueRun)) return;
       const tool = $('continue-tool').value;
-      const type = continueTool()?.type ?? '';
-      const agent = typed(type);
-      const model = agent ? continueModels.model : '', effort = agent ? continueModels.effort : '';
-      const permission = agent ? continueModels.permission : '';
+      const { model, effort, permission } = continueModels.options;
       $('continue-dialog').close();
       await openSession(selected, { kind: 'continue', tool, model, effort, permission });
     }, failed('start a new terminal in', selected));
@@ -2347,6 +2404,7 @@ async function initialize() {
     server = info;
     $('instance-dir').textContent = server.dataDir;
     $('instance-dir').title = server.dataDir;
+    await loadPlugins(info).catch(() => {});
     await refreshSessions();
     void call(info, { operation: 'settings-get' }).then(showUsageButton, () => {});
     watchStatuses(info);

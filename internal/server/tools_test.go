@@ -3,11 +3,13 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"bbflow/internal/history"
 
@@ -154,8 +156,8 @@ func TestBuiltinToolPathIsTheProgram(t *testing.T) {
 		_, err := s.store.SaveSettings(settings)
 		return err
 	}
-	// Without a path, each type has its plain CLI name.
-	if want := map[string]string{"codex": "codex", "claude": "claude", "agy": "agy"}; !maps.Equal(s.programs(), want) {
+	// Without a path, each built-in plugin has its default program.
+	if want := map[string]string{"codex": "codex", "claude": "claude", "agy": "agy", "apple": "/usr/bin/fm"}; !maps.Equal(s.programs(), want) {
 		t.Fatalf("programs %v", s.programs())
 	}
 	for _, invalid := range []string{"/a b/codex", "$HOME/codex", "codex; id"} {
@@ -163,10 +165,10 @@ func TestBuiltinToolPathIsTheProgram(t *testing.T) {
 			t.Fatalf("accepted the path %q", invalid)
 		}
 	}
-	// Only a built-in tool has a path.
+	// Only a plugin tool has a path.
 	settings, _ := s.store.Settings()
 	settings.Tools = append(settings.Tools, history.Tool{ID: "mine", Name: "Mine", Command: "codex", Path: codex})
-	if _, err := s.store.SaveSettings(settings); err == nil || !strings.Contains(err.Error(), "only a built-in tool") {
+	if _, err := s.store.SaveSettings(settings); err == nil || !strings.Contains(err.Error(), "only a plugin tool") {
 		t.Fatal("a tool of the user got a path", err)
 	}
 	if err := setPath(codex); err != nil {
@@ -178,14 +180,14 @@ func TestBuiltinToolPathIsTheProgram(t *testing.T) {
 	}
 	// The check finds a path of an executable file. The other names are not programs of
 	// this test.
-	programs["claude"], programs["agy"] = "bbflow-absent-claude", dir+"/absent"
+	programs["claude"], programs["agy"], programs["apple"] = "bbflow-absent-claude", dir+"/absent", dir+"/absent-fm"
 	installed, err := InstalledTools(context.Background(), programs)
 	if err != nil || !maps.Equal(installed, map[string]bool{"codex": true}) {
 		t.Fatalf("installed %v %v", installed, err)
 	}
 	// The model list and the title tool run the path.
 	list, err := s.toolModels(context.Background(), "codex", false)
-	if err != nil || list.Source != codex+" debug models" || list.Models[0].ID != "gpt-test" {
+	if err != nil || list.Models[0].ID != "gpt-test" {
 		t.Fatalf("model list %+v %v", list, err)
 	}
 	title, err := findTitleToolWith(history.TitleChoice{Tool: "codex", Model: "gpt-test"}, s.programs())
@@ -200,14 +202,39 @@ func TestBuiltinToolPathIsTheProgram(t *testing.T) {
 	if err = setPath(other); err != nil {
 		t.Fatal(err)
 	}
-	if list, err = s.toolModels(context.Background(), "codex", false); err != nil || list.Source != other+" debug models" || list.Models[0].ID != "gpt-other" {
+	if list, err = s.toolModels(context.Background(), "codex", false); err != nil || list.Models[0].ID != "gpt-other" {
 		t.Fatalf("model list after the change %+v %v", list, err)
 	}
 	// Sessions run the path too, with the fixed arguments of the type.
 	settings, _ = s.store.Settings()
 	for _, tool := range settings.Tools {
-		if tool.Builtin && tool.Type == "codex" && tool.Command != other+" --no-alt-screen" {
+		if tool.IsPlugin() && tool.Type == "codex" && tool.Command != other+" --no-alt-screen" {
 			t.Fatalf("the command did not take the path: %q", tool.Command)
 		}
+	}
+}
+
+// runCLI keeps only the first limit bytes of the output, also when io.Copy writes it.
+func TestRunCLIKeepsItsOutputLimit(t *testing.T) {
+	output, err := runCLI(context.Background(), posixShell, "head -c 50000 /dev/zero | tr '\\0' 'a'", "", nil, 5*time.Second, 100)
+	if err != nil || len(output) != 100 {
+		t.Fatalf("got %d bytes, %v", len(output), err)
+	}
+}
+
+// InstalledTools finds many plugins with long IDs, and it does not take a program that
+// starts with - as an option of command -v.
+func TestInstalledToolsFindsManyPluginsAndNoOptions(t *testing.T) {
+	program := filepath.Join(t.TempDir(), "agent")
+	if err := os.WriteFile(program, []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	programs := map[string]string{"acme/v": "-v"}
+	for i := range 60 {
+		programs[fmt.Sprintf("ns%02d-%s/%s", i, strings.Repeat("n", 27), strings.Repeat("p", 60))] = program
+	}
+	installed, err := InstalledTools(context.Background(), programs)
+	if err != nil || len(installed) != 60 || installed["acme/v"] {
+		t.Fatalf("installed %d of 60, -v %v, %v", len(installed), installed["acme/v"], err)
 	}
 }

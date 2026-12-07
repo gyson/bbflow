@@ -15,9 +15,8 @@ import (
 	"time"
 
 	"bbflow/internal/history"
-	"bbflow/internal/models"
+	"bbflow/internal/plugin/builtin"
 	"bbflow/internal/protocol"
-	"bbflow/internal/usage"
 
 	"github.com/gorilla/websocket"
 )
@@ -80,7 +79,7 @@ func slowUsage(t *testing.T) (s *Server, pid string) {
 	t.Helper()
 	pid = filepath.Join(t.TempDir(), "pid")
 	agy := usageScript(t, "agy", "echo $$ > '"+pid+"'\nexec sleep 30\n")
-	return usageServer(t, map[string]usage.Check{models.Agy: {Command: agy}}, models.Agy), pid
+	return usageServer(t, map[string]string{string(builtin.AgyID): agy}, string(builtin.AgyID)), pid
 }
 
 // waitProcess waits until the process of the file starts, or until it ends.
@@ -99,7 +98,7 @@ func waitProcess(t *testing.T, pid string, running bool) {
 	t.Fatalf("the usage check did not reach running=%v", running)
 }
 
-var slowCall = protocol.Request{Operation: "tool-usage", ToolType: models.Agy, Refresh: true}
+var slowCall = protocol.Request{Operation: "tool-usage", ToolType: string(builtin.AgyID), Refresh: true}
 
 func TestSharedConnectionAnswersEachCallWithItsID(t *testing.T) {
 	s, sid := composerServer(t)

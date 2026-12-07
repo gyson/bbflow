@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -12,6 +13,8 @@ import (
 	"time"
 
 	"bbflow/internal/history"
+	"bbflow/internal/plugin"
+	"bbflow/internal/plugin/builtin"
 	"bbflow/internal/protocol"
 )
 
@@ -166,12 +169,30 @@ func TestRunTitleCommandReportsFailures(t *testing.T) {
 // titleChoice is the choice of a title tool with its default model and effort.
 func titleChoice(tool, command string) history.TitleChoice {
 	choice := history.TitleChoice{Tool: tool, Command: command}
-	for _, candidate := range titleTools {
-		if candidate.ID == tool {
-			choice.Model, choice.Effort = candidate.Model, candidate.Effort
-		}
+	if p := history.TitlePlugin(builtinRegistry(), tool); p != nil {
+		choice.Model, choice.Effort = p.Manifest().Title.DefaultModel, p.Manifest().Title.DefaultEffort
 	}
 	return choice
+}
+
+// builtinRegistry is the registry of the built-in plugins.
+func builtinRegistry() *plugin.Registry {
+	reg, err := builtin.Registry(nil)
+	if err != nil {
+		panic(err)
+	}
+	return reg
+}
+
+// findTitleTool finds a title tool among the built-in plugins, with their default
+// programs.
+func findTitleTool(choice history.TitleChoice) (protocol.TitleTool, error) {
+	return findTitleToolWith(choice, nil)
+}
+
+// findTitleToolWith is findTitleTool with the CLI paths of programs.
+func findTitleToolWith(choice history.TitleChoice, programs map[string]string) (protocol.TitleTool, error) {
+	return findTitleToolFor(builtinRegistry(), choice, programs)
 }
 
 func TestTitleToolsMatchSettings(t *testing.T) {
@@ -183,15 +204,16 @@ func TestTitleToolsMatchSettings(t *testing.T) {
 		"apple":  "/usr/bin/fm respond --model system ",
 	}
 	var ids []string
-	for _, tool := range titleTools {
+	for _, tool := range titleToolsFor(builtinRegistry(), nil) {
 		if found, err := findTitleTool(titleChoice(tool.ID, "")); err != nil || found != tool || tool.Name == "" || starts[tool.ID] == "" || !strings.HasPrefix(tool.Command, starts[tool.ID]) {
 			t.Errorf("title tool %+v: %v", tool, err)
 		}
 		ids = append(ids, tool.ID)
 	}
 	// The settings allow none, the built-in tools, and custom, in this order.
-	if want := history.TitleTools[1 : len(history.TitleTools)-1]; !slices.Equal(ids, want) || history.TitleTools[0] != "none" || history.TitleTools[len(history.TitleTools)-1] != "custom" {
-		t.Fatalf("title tools %v, settings allow %v", ids, history.TitleTools)
+	valid := history.TitleToolsFor(builtinRegistry())
+	if want := valid[1 : len(valid)-1]; !slices.Equal(ids, want) || valid[0] != "none" || valid[len(valid)-1] != "custom" {
+		t.Fatalf("title tools %v, settings allow %v", ids, valid)
 	}
 	for _, tool := range []string{"none", "", "claude -p", "custom"} {
 		if _, err := findTitleTool(titleChoice(tool, "")); err == nil {
@@ -217,6 +239,24 @@ func TestRunTitleCommandStopsAtCancel(t *testing.T) {
 	}
 }
 
+// writeTitleWrapper writes a script that runs command, for the CLI path of a title tool.
+func writeTitleWrapper(t *testing.T, script, command string) {
+	t.Helper()
+	if err := os.WriteFile(script, []byte("#!/bin/sh\n"+command+"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// setClaudeTitle makes command the title command of the Claude tool of a titleServer.
+func setClaudeTitle(t *testing.T, s *Server, command string) {
+	t.Helper()
+	settings, err := s.store.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTitleWrapper(t, settings.PluginPath("claude"), command)
+}
+
 // pickTitleTool saves a title tool without a test.
 func pickTitleTool(t *testing.T, store *history.Store, tool, command string) history.Settings {
 	t.Helper()
@@ -224,7 +264,9 @@ func pickTitleTool(t *testing.T, store *history.Store, tool, command string) his
 	if err != nil {
 		t.Fatal(err)
 	}
-	saved, err := store.SetTitleTool(history.TitleChoice{Tool: tool, Command: command}, current.Choice())
+	choice := titleChoice(tool, command)
+	choice.Path = current.PluginPath(plugin.ID(tool))
+	saved, err := store.SetTitleTool(choice, current.Choice())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,9 +283,21 @@ func titleServer(t *testing.T, command string) (*Server, history.Session) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Server{ctx: ctx, store: store, info: protocol.ServerInfo{DataDir: dir}}
 	t.Cleanup(func() { cancel(); s.jobs.Wait(); store.Close() })
-	saved := titleTools
-	titleTools = []protocol.TitleTool{{ID: "claude", Name: "Claude", Command: command}}
-	t.Cleanup(func() { titleTools = saved })
+	// The Claude title tool runs command: the CLI path of Claude is a script that runs it.
+	settings, err := store.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(t.TempDir(), "claude")
+	writeTitleWrapper(t, script, command)
+	for i := range settings.Tools {
+		if settings.Tools[i].Type == "claude" {
+			settings.Tools[i].Path = script
+		}
+	}
+	if _, err = store.SaveSettings(settings); err != nil {
+		t.Fatal(err)
+	}
 	pickTitleTool(t, store, "claude", "")
 	session, err := store.CreateSession("", t.TempDir(), "")
 	if err != nil {
@@ -567,7 +621,7 @@ func TestTitleToolSavesOnlyAfterItsTest(t *testing.T) {
 		t.Fatalf("failed test: %v", err)
 	}
 	unchanged()
-	if _, err = s.setTitleTool(context.Background(), titleChoice("claude -p", "")); err == nil || !strings.Contains(err.Error(), "title tool must be one of none, claude") {
+	if _, err = s.setTitleTool(context.Background(), titleChoice("claude -p", "")); err == nil || !strings.Contains(err.Error(), "title tool must be one of none, codex") {
 		t.Fatalf("unknown tool: %v", err)
 	}
 	// Only the ID none turns automatic titles off. An empty ID is an error.
@@ -582,7 +636,7 @@ func TestTitleToolSavesOnlyAfterItsTest(t *testing.T) {
 	}
 	unchanged()
 	slow, _ := writeTitleScript(t, "sleep 30 & wait")
-	titleTools[0].Command = slow
+	setClaudeTitle(t, s, slow)
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	if _, err = s.setTitleTool(ctx, titleChoice("claude", "")); err == nil {
@@ -591,7 +645,7 @@ func TestTitleToolSavesOnlyAfterItsTest(t *testing.T) {
 	unchanged()
 
 	passing, dir := writeTitleScript(t, "echo bbflow-title: Fix login redirect")
-	titleTools[0].Command = passing
+	setClaudeTitle(t, s, passing)
 	// A test alone saves nothing.
 	if test, err := s.testTitleTool(context.Background(), titleChoice("claude", "")); err != nil || test.Title != "Fix login redirect" {
 		t.Fatalf("test: %+v %v", test, err)
@@ -756,7 +810,7 @@ func TestLateTitleTestKeepsALaterChange(t *testing.T) {
 	}
 
 	// A failed test of the saved tool tells that the tool stays selected.
-	titleTools[0].Command = "exit 3"
+	setClaudeTitle(t, s, "exit 3")
 	pickTitleTool(t, s.store, "claude", "")
 	if _, err = s.setTitleTool(context.Background(), titleChoice("claude", "")); err == nil || !strings.Contains(err.Error(), "Claude is still the title tool, but its test failed: ") {
 		t.Fatalf("failed test of the saved tool: %v", err)
@@ -826,10 +880,12 @@ func TestTitleSaveStopsWhenTheCLIPathChangesDuringTheTest(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+	other := filepath.Join(t.TempDir(), "claude")
+	writeTitleWrapper(t, other, slow)
 	settings, _ := s.store.Settings()
 	for i := range settings.Tools {
 		if settings.Tools[i].Type == "claude" {
-			settings.Tools[i].Path = "/opt/other/claude"
+			settings.Tools[i].Path = other
 		}
 	}
 	if _, err := s.store.SaveSettings(settings); err != nil {
@@ -844,5 +900,32 @@ func TestTitleSaveStopsWhenTheCLIPathChangesDuringTheTest(t *testing.T) {
 	// A test of the current path saves.
 	if _, err := s.setTitleTool(context.Background(), history.TitleChoice{Tool: "claude"}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The model of a title tool can make its command longer than a startup command can be.
+// The preview, the test, and a change of the title tool then fail.
+func TestTitleCommandKeepsItsLimitWithAModel(t *testing.T) {
+	s, _ := composerServer(t)
+	long := strings.Repeat("m", 150)
+	manifest := json.RawMessage(fmt.Sprintf(`{"apiVersion":1,"id":"acme/titler","name":"Titler","program":"titler",
+		"title":{"argsPrefix":[%q],"defaultModel":"fast"},
+		"models":{"source":"static","flag":["--model","{model}"],"items":[{"id":"fast","name":"Fast"},{"id":%q,"name":"Long"}]}}`,
+		strings.Repeat("p", 900), long))
+	if _, err := s.addPlugin(&protocol.Request{Plugin: manifest}); err != nil {
+		t.Fatal(err)
+	}
+	if preview, err := s.previewTool(&protocol.Request{TitleTool: "acme/titler", Model: "fast"}); err != nil || preview.Error != "" {
+		t.Fatalf("the default model: %+v %v", preview, err)
+	}
+	if preview, err := s.previewTool(&protocol.Request{TitleTool: "acme/titler", Model: long}); err != nil || !strings.Contains(preview.Error, "1000 bytes") {
+		t.Fatalf("the long model: %+v %v", preview, err)
+	}
+	choice := history.TitleChoice{Tool: "acme/titler", Model: long}
+	if _, err := s.testTitleTool(context.Background(), choice); err == nil || !strings.Contains(err.Error(), "1000 bytes") {
+		t.Fatalf("test: %v", err)
+	}
+	if _, err := s.setTitleTool(context.Background(), choice); err == nil || !strings.Contains(err.Error(), "1000 bytes") {
+		t.Fatalf("set: %v", err)
 	}
 }

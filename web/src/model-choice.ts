@@ -1,120 +1,36 @@
 import { element } from './dom.js';
+import { currentPluginsRevision, getPlugin, hasDynamicModels, hasModels, hasPermissions, onPluginsChanged } from './plugins.js';
 import { call, errorMessage } from './protocol.js';
-import type { ServerInfo, ToolModels } from './protocol.js';
-
-// These rules match internal/models. The server builds the launch command. The view
-// builds the same command only to show it.
-
-// typed tells if bbflow adds model options for the type.
-export function typed(type: string): boolean {
-  return type === 'codex' || type === 'claude' || type === 'agy';
-}
+import type { PluginDescriptor, ServerInfo, ToolModels } from './protocol.js';
 
 export function effortName(effort: string): string {
   if (effort === 'xhigh') return 'XHigh';
   return effort ? effort[0]!.toUpperCase() + effort.slice(1) : effort;
 }
 
-// builtinCommand is the command of a built-in tool: its CLI path, or the plain CLI name,
-// then the fixed arguments of its type. It matches models.BuiltinCommand.
-export function builtinCommand(type: string, path: string): string {
-  const program = path || type;
-  return type === 'codex' ? `${program} --no-alt-screen` : program;
-}
+export interface Choice { value: string; label: string }
 
-interface PermissionMode { value: string; label: string; options: string }
-
-// The permission modes of each type, in the order of the menu. The values and the options
-// match internal/models. The labels are the names that each CLI shows.
-const permissionModes: Record<string, readonly PermissionMode[]> = {
-  codex: [
-    { value: 'ask', label: 'Ask for approval', options: '--sandbox workspace-write --ask-for-approval on-request -c approvals_reviewer=user' },
-    { value: 'approve-for-me', label: 'Approve for me', options: '--approve-for-me' },
-    { value: 'read-only', label: 'Read Only', options: '--sandbox read-only --ask-for-approval on-request -c approvals_reviewer=user' },
-    { value: 'full-access', label: 'Full Access', options: '--sandbox danger-full-access --ask-for-approval never' },
-  ],
-  claude: [
-    { value: 'manual', label: 'Manual', options: '--permission-mode manual' },
-    { value: 'accept-edits', label: 'Accept edits', options: '--permission-mode acceptEdits' },
-    { value: 'plan', label: 'Plan', options: '--permission-mode plan' },
-    { value: 'auto', label: 'Auto', options: '--permission-mode auto' },
-    { value: 'dont-ask', label: "Don't Ask", options: '--permission-mode dontAsk' },
-    { value: 'bypass-permissions', label: 'Bypass Permissions', options: '--permission-mode bypassPermissions' },
-  ],
-  agy: [
-    { value: 'accept-edits', label: 'Accept edits', options: '--mode accept-edits' },
-    { value: 'auto', label: 'Auto', options: '--mode auto' },
-    { value: 'plan', label: 'Plan', options: '--mode plan' },
-    { value: 'skip-permissions', label: 'Skip permissions', options: '--dangerously-skip-permissions' },
-  ],
-};
-
-// permissionChoices lists the permission modes of a type. The first choice, the CLI
-// default, adds no option. A saved mode that the list does not have stays a choice, so
-// that the view shows it.
-export function permissionChoices(type: string, permission = ''): Choice[] {
+// permissionChoices lists the permission modes of a plugin. The first choice, the CLI
+// default, adds no option. A saved mode that the list does not have stays a choice so
+// the view shows it.
+export function permissionChoices(plugin: PluginDescriptor | undefined, permission = ''): Choice[] {
   const choices: Choice[] = [{ value: '', label: 'CLI default' }];
-  for (const mode of permissionModes[type] ?? []) choices.push({ value: mode.value, label: mode.label });
+  for (const mode of plugin?.permissions ?? []) choices.push({ value: mode.value, label: mode.label });
   if (permission && !choices.some(choice => choice.value === permission)) choices.push({ value: permission, label: permission });
   return choices;
 }
 
-// permissionOptions returns the options of a permission mode, or an empty string.
-export function permissionOptions(type: string, permission: string): string {
-  return permissionModes[type]?.find(mode => mode.value === permission)?.options ?? '';
-}
-
-// launchCommand adds the model, effort, and permission options of the type to the end of
-// the command.
-export function launchCommand(type: string, command: string, model: string, effort: string, permission = ''): string {
-  const options: string[] = [];
-  if (type === 'codex') {
-    if (model) options.push(`--model ${model}`);
-    if (effort) options.push(`-c model_reasoning_effort=${effort}`);
-  } else if (type === 'claude') {
-    if (model) options.push(`--model ${model}`);
-    if (effort) options.push(`--effort ${effort}`);
-  } else if (type === 'agy') {
-    // Antigravity names the effort in the model ID.
-    if (model) options.push(`--model ${effort ? `${model}-${effort}` : model}`);
-  }
-  const mode = permissionOptions(type, permission);
-  if (mode) options.push(mode);
-  return options.length ? `${command.replace(/ +$/, '')} ${options.join(' ')}` : command;
-}
-
-// draftCommand returns the command that a draft submits. A draft keeps the snapshot of
-// its saved tool. A newly selected tool, which is not saved yet, brings its own type and
-// command. Shell, with the empty ID, has no command.
-export function draftCommand(saved: { toolId: string; toolType: string; command: string }, selected: string,
-  tools: readonly { id: string; type: string; command: string }[], model: string, effort: string, permission: string): string {
-  let type = saved.toolType, command = saved.command;
-  if (selected !== saved.toolId) {
-    const tool = tools.find(candidate => candidate.id === selected);
-    type = tool?.type ?? '';
-    command = tool?.command ?? '';
-  }
-  const agent = typed(type);
-  return launchCommand(type, command, agent ? model : '', agent ? effort : '', agent ? permission : '');
-}
-
 // modelSummary is the short text of a model and an effort, such as "gpt-6-luna · Medium".
-export function modelSummary(type: string, model: string, effort: string): string {
-  if (!typed(type)) return '';
+export function modelSummary(model: string, effort: string): string {
   const name = model || 'CLI default';
   return effort ? `${name} · ${effortName(effort)}` : name;
 }
 
-export interface Choice { value: string; label: string }
-
 // The value of the Other choice. A model name starts with a letter or a digit.
 export const otherModel = '*other';
 
-// The efforts of Codex and Claude Code for the CLI default model, before the list loads.
-const defaultEfforts = ['low', 'medium', 'high', 'xhigh', 'max'];
-
-// modelChoices lists the models of a type. A saved model that is not in the list stays a
-// choice, so that the view shows it.
+// modelChoices lists the models of a plugin. A saved model that is not in the list stays
+// a choice so the view shows it.
 export function modelChoices(list: ToolModels | null, model: string): Choice[] {
   const choices: Choice[] = [{ value: '', label: 'CLI default' }];
   for (const m of list?.models ?? []) choices.push({ value: m.id, label: m.name });
@@ -125,58 +41,81 @@ export function modelChoices(list: ToolModels | null, model: string): Choice[] {
 
 export interface EffortChoices { show: boolean; choices: Choice[]; note: string }
 
-// effortChoices lists the efforts of a model. other tells that the user types the model.
-export function effortChoices(type: string, list: ToolModels | null, model: string, effort: string, other: boolean): EffortChoices {
+// effortChoices lists the thinking efforts of a model from the plugin descriptor and
+// loaded model catalog. other tells that the user types the model name directly. A saved
+// effort that the plugin or the model does not allow stays a choice after the CLI
+// default, so that the view shows it and the user can clear it.
+export function effortChoices(plugin: PluginDescriptor | undefined, list: ToolModels | null, model: string, effort: string, other: boolean): EffortChoices {
+  const saved = (note: string): EffortChoices => effort
+    ? { show: true, choices: [{ value: '', label: 'CLI default' }, { value: effort, label: effortName(effort) }], note }
+    : { show: false, choices: [], note };
+  const spec = plugin?.models?.effort;
+  if (!plugin?.models || !spec) return saved('');
   const known = other ? undefined : list?.models.find(m => m.id === model);
+  // A model without the efforts key has no efforts.
+  const modelEfforts = known?.efforts ?? [];
   const choices = (values: string[], first?: string): Choice[] => {
     const result = first === undefined ? [] : [{ value: '', label: first }];
     for (const value of values) result.push({ value, label: effortName(value) });
     if (effort && !values.includes(effort)) result.push({ value: effort, label: effortName(effort) });
     return result;
   };
-  switch (type) {
-    case 'codex':
-      if (known) return { show: true, choices: choices(known.efforts, known.default ? `Model default (${effortName(known.default)})` : 'Model default'), note: '' };
-      return { show: true, choices: choices(list?.efforts.length ? list.efforts : defaultEfforts, 'CLI default'), note: '' };
-    case 'claude':
-      return { show: true, choices: choices(list?.efforts.length ? list.efforts : defaultEfforts, 'CLI default'), note: '' };
-    case 'agy':
-      if (other) return { show: false, choices: [], note: 'Type the whole model ID, with its effort.' };
-      if (!model) return { show: false, choices: [], note: 'Choose a model to choose its effort.' };
-      if (known && !known.efforts.length) return { show: false, choices: [], note: 'This model has no effort levels.' };
-      if (!known && !effort) return { show: false, choices: [], note: '' };
-      return { show: true, choices: choices(known?.efforts ?? []), note: 'Antigravity names the effort in the model ID.' };
+  if (spec.style === 'model-suffix') {
+    if (other) return { show: false, choices: [], note: 'Type the whole model ID, with its effort.' };
+    if (!model) return saved('Choose a model to choose its effort.');
+    if (known && !modelEfforts.length) return saved('This model has no effort levels.');
+    if (!known && !effort) return { show: false, choices: [], note: '' };
+    return { show: true, choices: choices(modelEfforts), note: `${plugin.name} names the effort in the model ID.` };
   }
-  return { show: false, choices: [], note: '' };
+  const fallback = list?.efforts.length ? list.efforts : (spec.defaultChoices ?? []);
+  // A model of a list command, or a model with its own efforts, offers its efforts.
+  if (known && (known.default || plugin.models.source === 'command' || modelEfforts.length)) {
+    return {
+      show: true,
+      choices: choices(modelEfforts, known.default ? `Model default (${effortName(known.default)})` : 'Model default'),
+      note: '',
+    };
+  }
+  return { show: true, choices: choices(fallback, 'CLI default'), note: '' };
 }
 
 // fitEffort keeps the effort after a change of the model when the new model has it. For
-// Antigravity, a model with efforts needs one, because the effort is part of its ID.
-export function fitEffort(type: string, list: ToolModels | null, model: string, effort: string): string {
+// model-suffix plugins (Antigravity), a model with efforts needs one because the effort
+// is part of its model ID.
+export function fitEffort(plugin: PluginDescriptor | undefined, list: ToolModels | null, model: string, effort: string): string {
+  const spec = plugin?.models?.effort;
+  if (!spec) return '';
   const known = list?.models.find(m => m.id === model);
-  if (type === 'codex') return known && effort && !known.efforts.includes(effort) ? '' : effort;
-  if (type === 'agy') {
-    if (!known || !known.efforts.length) return '';
-    if (known.efforts.includes(effort)) return effort;
-    return known.efforts.includes('medium') ? 'medium' : known.efforts[0]!;
+  const efforts = known?.efforts ?? [];
+  if (spec.style === 'model-suffix') {
+    if (!efforts.length) return '';
+    if (efforts.includes(effort)) return effort;
+    return efforts.includes('medium') ? 'medium' : efforts[0]!;
   }
+  if (effort && efforts.length && !efforts.includes(effort)) return '';
   return effort;
 }
 
-// The model lists of this page, by server instance and tool type. The server keeps them
-// too. A refresh runs the list command again.
+// The model lists of this page, keyed by (server instance, plugins revision, plugin ID).
+// The server keeps them too. A refresh or plugin update runs the list command again.
 const lists = new Map<string, Promise<ToolModels>>();
 
-// forgetModelLists drops the lists of this page. A change of the CLI path of a built-in
-// tool changes the program that prints its list.
+// forgetModelLists drops the cached model lists of this page (after a CLI path change or
+// a plugin mutation).
 export function forgetModelLists(): void {
   lists.clear();
 }
 
-const listKey = (server: ServerInfo, type: string) => `${server.instance} ${type}`;
+const listKey = (server: ServerInfo, type: string) => `${server.instance} ${currentPluginsRevision()} ${type}`;
 
-// The pickers of this page. A refresh in one picker updates the others of its type.
+// The pickers of this page. A refresh in one picker updates the others of its type, and
+// a plugin revision update invalidates and reloads open pickers.
 const pickers = new Set<ModelPicker>();
+
+onPluginsChanged(() => {
+  forgetModelLists();
+  for (const picker of pickers) picker.pluginsChanged();
+});
 
 function loadList(server: ServerInfo, type: string, refresh: boolean, send: typeof call): Promise<ToolModels> {
   const key = listKey(server, type);
@@ -189,11 +128,9 @@ function loadList(server: ServerInfo, type: string, refresh: boolean, send: type
   return list;
 }
 
-// ModelPicker shows the model and effort controls with one prefix. A launch picker also
-// shows the Permissions menu. The fields element holds all controls. It is hidden for
-// Shell and for a Custom tool. changed runs after each change by the user. A quiet
-// picker shows no notes about the list and the options. It shows only a failure of the
-// list, with Refresh list.
+// ModelPicker shows model, thinking effort, and (for launch pickers) permission controls
+// driven strictly by the active plugin descriptor. Each control group is hidden unless
+// the plugin declares that capability. changed runs after each change by the user.
 export class ModelPicker {
   private readonly fields: HTMLElement;
   private readonly modelSelect: HTMLSelectElement;
@@ -227,13 +164,14 @@ export class ModelPicker {
     this.effortHelp = element(`${prefix}-effort-help`, HTMLElement);
     this.modelSelect.onchange = () => {
       const value = this.modelSelect.value;
+      const plugin = getPlugin(this.type);
       this.other = value === otherModel;
       if (this.other) {
         this.chosen = this.otherInput.value.trim();
-        if (this.type === 'agy') this.chosenEffort = '';
+        if (plugin?.models?.effort?.style === 'model-suffix') this.chosenEffort = '';
       } else {
         this.chosen = value;
-        this.chosenEffort = fitEffort(this.type, this.list, value, this.chosenEffort);
+        this.chosenEffort = fitEffort(plugin, this.list, value, this.chosenEffort);
       }
       this.render();
       if (this.other) this.otherInput.focus();
@@ -250,18 +188,24 @@ export class ModelPicker {
   }
 
   get model(): string { return this.chosen; }
+  // options are the model, the effort, and the permission mode of the picker. A choice
+  // that the plugin no longer supports stays, so that a save keeps it and the preview
+  // tells why it cannot start.
+  get options(): { model: string; effort: string; permission: string } {
+    return { model: this.chosen, effort: this.chosenEffort, permission: this.chosenPermission };
+  }
   get effort(): string { return this.chosenEffort; }
   get permission(): string { return this.chosenPermission; }
 
-  // set shows the type with a model, an effort, and a permission mode, and loads the
-  // model list of the type.
+  // set shows the plugin type with a model, an effort, and a permission mode, and loads
+  // the model list only if the plugin declares models.
   set(type: string, model: string, effort: string, permission = ''): void {
     const sameType = type === this.type;
     this.type = type; this.chosen = model; this.chosenEffort = effort; this.chosenPermission = permission; this.other = false;
     this.otherInput.value = '';
     const server = this.host.server();
-    const shared = server && typed(type) ? lists.get(listKey(server, type)) : undefined;
-    if (!sameType || !shared || shared !== this.from) { this.list = null; this.error = ''; }
+    const shared = server ? lists.get(listKey(server, type)) : undefined;
+    if (!sameType || !shared || shared !== this.from) { this.token++; this.list = null; this.error = ''; this.loading = false; }
     this.render();
     if (!this.list) void this.load(false);
   }
@@ -271,17 +215,30 @@ export class ModelPicker {
     this.render();
   }
 
+  // pluginsChanged drops the list and a reply that is still on its way, and it loads the
+  // list of the new plugin revision.
+  pluginsChanged(): void {
+    this.token++;
+    this.list = null;
+    this.error = '';
+    this.loading = false;
+    this.render();
+    void this.load(false);
+  }
+
   private async load(refresh: boolean): Promise<void> {
     const server = this.host.server(), type = this.type;
-    if (!server || !typed(type)) return;
+    const plugin = getPlugin(type);
+    if (!server || !hasModels(plugin)) return;
     const token = ++this.token;
+    const revision = currentPluginsRevision();
     this.loading = true; this.error = '';
     this.render();
     try {
       const from = loadList(server, type, refresh, this.host.send ?? call);
       this.from = from;
       const list = await from;
-      if (token !== this.token) return;
+      if (token !== this.token || revision !== currentPluginsRevision()) return;
       this.list = list;
       // Only the current shared list goes to the other pickers. An earlier refresh that
       // ends after a later one started is no longer current.
@@ -289,7 +246,7 @@ export class ModelPicker {
         for (const other of pickers) if (other !== this) other.adopt(server, type, from, list);
       }
     } catch (error) {
-      if (token !== this.token) return;
+      if (token !== this.token || revision !== currentPluginsRevision()) return;
       this.error = errorMessage(error);
     }
     this.loading = false;
@@ -311,39 +268,58 @@ export class ModelPicker {
   }
 
   private render(): void {
-    const type = this.type;
-    this.fields.hidden = !typed(type);
-    if (!typed(type)) return;
-    const value = this.other ? otherModel : this.chosen;
-    const choices = modelChoices(this.list, this.other ? '' : this.chosen);
-    this.modelSelect.replaceChildren(...choices.map(choice => new Option(choice.label, choice.value)));
-    this.modelSelect.value = value;
-    this.otherInput.hidden = !this.other;
-    if (this.other) this.otherInput.value = this.otherInput.value || this.chosen;
-    const builtin = type === 'claude';
-    this.refresh.hidden = builtin || this.loading;
+    const plugin = getPlugin(this.type);
+    // A control shows when the plugin supports it. It also shows a saved choice that the
+    // plugin no longer supports, so that the user can see it and choose CLI default.
+    const showModels = hasModels(plugin) || (!!plugin && !!this.chosen);
+    const showEfforts = (showModels && !!plugin?.models?.effort) || (!!plugin && !!this.chosenEffort);
+    const showPermissions = !!this.permissionSelect && (hasPermissions(plugin) || (!!plugin && !!this.chosenPermission));
+    this.fields.hidden = !showModels && !showEfforts && !showPermissions;
+    if (this.fields.hidden) return;
     const quiet = !!this.host.quiet;
-    if (quiet) {
-      this.help.textContent = this.error ? `${this.error} Choose Other to type a model name.` : '';
-      this.refresh.hidden = !this.error;
-    } else if (this.loading) this.help.textContent = 'Loading the model list…';
-    else if (this.error) this.help.textContent = `${this.error} Choose Other to type a model name.`;
-    else this.help.textContent = '';
-    const efforts = effortChoices(type, this.list, this.chosen, this.chosenEffort, this.other);
-    this.effortSelect.hidden = !efforts.show;
-    this.effortSelect.replaceChildren(...efforts.choices.map(choice => new Option(choice.label, choice.value)));
-    this.effortSelect.value = this.chosenEffort;
-    this.effortHelp.textContent = quiet ? '' : efforts.note;
-    // An empty note takes no space.
-    const note = this.help.parentElement;
-    if (note) note.hidden = !this.help.textContent && this.refresh.hidden;
-    this.effortHelp.hidden = !this.effortHelp.textContent;
+
+    const modelField = this.modelSelect.parentElement;
+    if (modelField) modelField.hidden = !showModels;
+    if (showModels) {
+      const value = this.other ? otherModel : this.chosen;
+      const choices = modelChoices(this.list, this.other ? '' : this.chosen);
+      this.modelSelect.replaceChildren(...choices.map(choice => new Option(choice.label, choice.value)));
+      this.modelSelect.value = value;
+      this.otherInput.hidden = !this.other;
+      if (this.other) this.otherInput.value = this.otherInput.value || this.chosen;
+      this.refresh.hidden = !hasDynamicModels(plugin) || this.loading;
+      if (quiet) {
+        this.help.textContent = this.error ? `${this.error} Choose Other to type a model name.` : '';
+        this.refresh.hidden = !this.error;
+      } else if (this.loading) this.help.textContent = 'Loading the model list…';
+      else if (this.error) this.help.textContent = `${this.error} Choose Other to type a model name.`;
+      else this.help.textContent = '';
+      const note = this.help.parentElement;
+      if (note) note.hidden = !this.help.textContent && this.refresh.hidden;
+    }
+
+    const effortField = this.effortSelect.parentElement;
+    if (effortField) effortField.hidden = !showEfforts;
+    if (showEfforts) {
+      const efforts = effortChoices(plugin, this.list, this.chosen, this.chosenEffort, this.other);
+      this.effortSelect.hidden = !efforts.show;
+      this.effortSelect.replaceChildren(...efforts.choices.map(choice => new Option(choice.label, choice.value)));
+      this.effortSelect.value = this.chosenEffort;
+      this.effortHelp.textContent = quiet ? '' : efforts.note;
+      this.effortHelp.hidden = !this.effortHelp.textContent;
+      if (effortField && !efforts.show && !this.effortHelp.textContent) effortField.hidden = true;
+    }
+
     this.modelSelect.disabled = this.otherInput.disabled = this.effortSelect.disabled = this.refresh.disabled = this.locked;
     const select = this.permissionSelect;
     if (select) {
-      select.replaceChildren(...permissionChoices(type, this.chosenPermission).map(choice => new Option(choice.label, choice.value)));
-      select.value = this.chosenPermission;
-      select.disabled = this.locked;
+      const permField = select.parentElement;
+      if (permField) permField.hidden = !showPermissions;
+      if (showPermissions) {
+        select.replaceChildren(...permissionChoices(plugin, this.chosenPermission).map(choice => new Option(choice.label, choice.value)));
+        select.value = this.chosenPermission;
+        select.disabled = this.locked;
+      }
     }
   }
 }

@@ -88,7 +88,7 @@ func TestTitleToolCommandTestsBeforeItSaves(t *testing.T) {
 	if before.TitleTool != "claude" || before.TitleModel != "sonnet" || before.TitleEffort != "" {
 		t.Fatalf("saved: %+v", before)
 	}
-	fails("only the title tools of Claude and Codex take a model and an effort", "set", "apple", "--effort", "high")
+	fails("only title tools with model support take a model and an effort", "set", "apple", "--effort", "high")
 	fails("after TOOL, give --model MODEL", "set", "claude", "--model")
 	fails("after TOOL, give --model MODEL", "set", "claude", "--model", "a", "--model", "b")
 
@@ -99,7 +99,7 @@ func TestTitleToolCommandTestsBeforeItSaves(t *testing.T) {
 	fails("enter a command for the custom title tool", "set", "custom", " ")
 	// An empty tool is an error. Only none turns automatic titles off.
 	fails("provide one title tool", "set", " ")
-	fails("title tool must be one of none, claude, codex, apple, custom", "set", "claude -p")
+	fails("title tool must be one of none, codex, claude, apple, custom", "set", "claude -p")
 	fails("provide one title tool", "set")
 	fails("title-tool list takes no arguments", "list", "all")
 	fails("unknown title-tool command", "use", "codex")

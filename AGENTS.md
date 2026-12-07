@@ -103,7 +103,9 @@ remain usable after every upgrade.
   tied to current behavior.
 - Implement a planned feature only when the current work needs it. Do not keep unused
   code for it.
-- Do not add a framework or a broad plugin system for a possible future need.
+- Keep the CLI plugin system scoped to agent CLI launch options, automatic titles, model
+  lists, and usage checks. Do not add a general framework or a broad plugin system for a
+  possible future need.
 - When the design changes, remove the obsolete code, fields, tests, dependencies, and
   documentation. Also remove each reference to a removed feature in comments, examples,
   fixtures, and UI text.

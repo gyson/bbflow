@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -14,7 +13,8 @@ import (
 	"time"
 
 	"bbflow/internal/history"
-	"bbflow/internal/models"
+	"bbflow/internal/plugin"
+	"bbflow/internal/plugin/builtin"
 	agent "bbflow/internal/runtime"
 )
 
@@ -91,17 +91,11 @@ func within(parent, path string) bool {
 	return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
 }
 
-// trustWorktree adds the Antigravity option that trusts the workspace for one session,
-// when the workspace is in a managed worktree. Antigravity asks about each folder that
-// its settings do not list, and each worktree is a new folder. Antigravity trusts only
-// the exact folder where it starts, so the option names the workspace, not the worktree
-// root. Antigravity does not save the option. The command stays unchanged for another
-// tool type, for a workspace outside the managed worktrees, and when the option would
-// make the command too long.
-func (s *Server) trustWorktree(kind, command, workspace string) string {
-	if kind != models.Agy {
-		return command
-	}
+// trustWorktree adds the option of the built-in Antigravity plugin that trusts a managed
+// worktree folder for one session. See builtin.TrustWorktreeArgs. The command stays
+// unchanged for other plugins, for a workspace outside the managed worktrees, and when
+// the option would make the command too long.
+func (s *Server) trustWorktree(plug *plugin.Plugin, command, workspace string) string {
 	dataDir, err := agent.Canonical(s.info.DataDir)
 	if err != nil {
 		return command
@@ -111,14 +105,12 @@ func (s *Server) trustWorktree(kind, command, workspace string) string {
 	if err != nil || workspace == root || !within(root, workspace) {
 		return command
 	}
-	settings, _ := json.Marshal(struct {
-		TrustedWorkspaces []string `json:"trustedWorkspaces"`
-	}{[]string{workspace}})
-	// Inside single quotes, fish reads \\ and \' as escapes. Other JSON escapes for these
-	// characters remove both sequences, so sh, bash, zsh, and fish pass the same text.
-	option := strings.NewReplacer(`\\`, `\u005c`, `'`, `\u0027`).Replace(string(settings))
-	trusted := strings.TrimRight(command, " ") + " --settings '" + option + "'"
-	if history.ValidateCommand(trusted) != nil {
+	option, ok := builtin.TrustWorktreeArgs(plug, workspace)
+	if !ok {
+		return command
+	}
+	trusted := strings.TrimRight(command, " ") + " " + option
+	if plugin.ValidateCommand(trusted) != nil {
 		return command
 	}
 	return trusted

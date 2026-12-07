@@ -46,6 +46,9 @@ type Server struct {
 	compaction chan struct{}
 	// titles counts title changes. A status watch sends it, so that views read titles again.
 	titles atomic.Int64
+	// plugins counts external plugin additions, updates, and removals. A status watch
+	// sends it so open browser tabs refresh descriptors and invalidate model caches.
+	plugins atomic.Int64
 	// version is the bbflow version of the running server.
 	version string
 	// releases is nil for a build that cannot update, such as a development build.
@@ -342,6 +345,21 @@ func (s *Server) answer(ctx context.Context, c call, request *protocol.Request) 
 			s.titles.Add(1)
 		}
 		c.reply(map[string]bool{"renamed": err == nil}, err)
+	case "plugin-list":
+		result, err := s.listPlugins()
+		c.reply(result, err)
+	case "tool-preview":
+		result, err := s.previewTool(request)
+		c.reply(result, err)
+	case "plugin-check":
+		result, err := s.checkPlugin(request)
+		c.reply(result, err)
+	case "plugin-add":
+		result, err := s.addPlugin(request)
+		c.reply(result, err)
+	case "plugin-remove":
+		result, err := s.removePlugin(request.PluginID)
+		c.reply(result, err)
 	case "tool-check":
 		c.read(func(ctx context.Context) (any, error) {
 			installed, err := InstalledTools(ctx, s.programs())
@@ -358,7 +376,7 @@ func (s *Server) answer(ctx context.Context, c call, request *protocol.Request) 
 			return s.toolUsage(ctx, request.ToolType, request.Refresh)
 		})
 	case "title-tools":
-		c.reply(protocol.TitleTools{Tools: titleToolsWith(s.programs()), Sample: titleSample}, nil)
+		c.reply(s.listTitleTools())
 	case "title-test", "title-tool-set":
 		if request.Settings == nil {
 			c.reply(nil, errors.New("missing title tool"))

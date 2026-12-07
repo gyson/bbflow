@@ -32,7 +32,7 @@ func TestToolAndSettingsCommandsEditSavedSettings(t *testing.T) {
 	own := func(settings history.Settings) []history.Tool {
 		var tools []history.Tool
 		for _, tool := range settings.Tools {
-			if !tool.Builtin {
+			if !tool.IsPlugin() {
 				tools = append(tools, tool)
 			}
 		}

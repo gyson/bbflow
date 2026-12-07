@@ -5,27 +5,32 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
 	"bbflow/internal/history"
-	"bbflow/internal/models"
+	"bbflow/internal/plugin"
+	"bbflow/internal/plugin/builtin"
 )
 
-// agentTypes are the tool types with a CLI, in the order of the built-in tools.
-var agentTypes = []string{models.Codex, models.Claude, models.Agy}
-
-// toolPrograms returns the program of each agent type: the CLI path of its built-in
-// tool, or the plain CLI name when the path is empty. The model lists, the check for
-// installed CLIs, and the title tools run this program. A session runs the startup
-// command of its tool.
+// toolPrograms returns the program of each active plugin: the CLI path of its plugin
+// tool, or the manifest's default program when the path is empty. Model lists, usage
+// checks, CLI installation checks, and agent title tools run this program. A session
+// runs the startup command of its tool.
 func toolPrograms(settings history.Settings) map[string]string {
 	programs := map[string]string{}
-	for _, kind := range agentTypes {
-		programs[kind] = kind
+	for _, m := range builtin.Manifests() {
+		programs[string(m.ID)] = m.Program
+	}
+	if reg, err := settings.Registry(); err == nil {
+		for _, p := range reg.All() {
+			m := p.Manifest()
+			programs[string(m.ID)] = m.Program
+		}
 	}
 	for _, tool := range settings.Tools {
-		if tool.Builtin && tool.Path != "" {
+		if tool.IsPlugin() && tool.Path != "" {
 			programs[tool.Type] = tool.Path
 		}
 	}
@@ -33,7 +38,7 @@ func toolPrograms(settings history.Settings) map[string]string {
 }
 
 // programs returns toolPrograms of the saved settings. Without readable settings, each
-// type has its plain CLI name.
+// built-in plugin has its default program.
 func (s *Server) programs() map[string]string {
 	var settings history.Settings
 	if s.store != nil {
@@ -42,24 +47,42 @@ func (s *Server) programs() map[string]string {
 	return toolPrograms(settings)
 }
 
-// InstalledTools returns the agent types whose program the server shell finds: a name on
+// InstalledTools returns the plugin IDs whose program the server shell finds: a name on
 // PATH, or a path of an executable file. It finds only the CLI. It does not tell if the
 // user is signed in. Tests replace it, so that the result does not depend on the
 // computer.
 var InstalledTools = func(ctx context.Context, programs map[string]string) (map[string]bool, error) {
-	// The shell prints the type of each program that it finds. A program has no
-	// character that the shell interprets, except a ~ at its start.
-	var lines []string
-	for _, kind := range agentTypes {
-		lines = append(lines, fmt.Sprintf("command -v %s >/dev/null 2>&1 && echo %s", programs[kind], kind))
+	keys := make([]string, 0, len(programs))
+	for kind := range programs {
+		keys = append(keys, kind)
 	}
-	output, err := runCLI(ctx, strings.Join(lines, "\n")+"\nexit 0", "", 10*time.Second, 4<<10)
+	slices.Sort(keys)
+	var lines []string
+	valid := map[string]bool{}
+	for _, kind := range keys {
+		program := programs[kind]
+		id := plugin.ID(kind)
+		idOK := plugin.ValidateID(id, plugin.OriginBuiltin) == nil || plugin.ValidateID(id, plugin.OriginExternal) == nil
+		if !idOK || program == "" || plugin.ValidPath(program) != nil {
+			continue
+		}
+		valid[kind] = true
+		// Every program passes ValidPath (no whitespace or shell metacharacters, only
+		// an optional leading ~/), and every kind passes ValidateID (lowercase ASCII,
+		// digits, hyphens, and at most one slash).
+		lines = append(lines, fmt.Sprintf("command -v -- %s >/dev/null 2>&1 && printf '%%s\\n' '%s'", program, kind))
+	}
+	if len(lines) == 0 {
+		return map[string]bool{}, nil
+	}
+	// Each found program prints its ID, of at most 93 bytes, on one line.
+	output, err := runCLI(ctx, posixShell, strings.Join(lines, "\n")+"\nexit 0", "", nil, 10*time.Second, max(4<<10, len(lines)*128))
 	if err != nil {
 		return nil, err
 	}
 	installed := map[string]bool{}
 	for _, line := range strings.Fields(output) {
-		if models.Typed(line) {
+		if valid[line] {
 			installed[line] = true
 		}
 	}

@@ -236,6 +236,15 @@ Scripts run inside the transaction of the migration runner. Do not include trans
 control, `VACUUM`, or version PRAGMAs. Fresh databases run the same chain from the
 format 3 baseline.
 
+The saved settings hold durable data of the CLI plugins. Follow these rules for them:
+
+- When you make a manifest rule stricter, or add a manifest `apiVersion`, migrate the
+  manifests in `settings.plugins`. One saved manifest that fails the rules stops the
+  plugin features of the instance.
+- When you add a built-in plugin with sessions, add a migration that adds its tool to
+  `settings.tools`. The server adds no tool at a start.
+- When you change the stored JSON of the settings, also update `cmd/bbflow/skill.md`.
+
 ## Pull requests
 
 Write the title and description of a pull request (PR) for reviewers and future

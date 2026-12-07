@@ -1,15 +1,14 @@
 import { element } from './dom.js';
+import { getPlugin, loadPlugins } from './plugins.js';
+import { compareNames } from './tool-menu.js';
 import { call, errorMessage } from './protocol.js';
 import type { ServerInfo, Settings, Tool, ToolUsage, UsageWindow } from './protocol.js';
 
-// The tool types that have a usage check.
-const checkedTypes = ['codex', 'claude', 'agy'];
-
-// usageTools returns the built-in tools that have a usage check and are on, sorted by
-// name, like the tool menus.
+// usageTools returns the enabled plugin tools whose plugin declares a usage check,
+// sorted by name like the tool menus.
 export function usageTools(tools: readonly Tool[]): Tool[] {
-  return tools.filter(tool => tool.builtin && tool.enabled && checkedTypes.includes(tool.type))
-    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  return tools.filter(tool => tool.enabled && getPlugin(tool.type)?.hasUsage)
+    .sort((a, b) => compareNames(a.name, b.name));
 }
 
 // The part of a limit that is left, in whole percent.
@@ -85,8 +84,8 @@ export class UsageDialog {
   // A close ends the requests of the dialog. Their answers then change nothing.
   private generation = 0;
 
-  // settings runs with the settings that the dialog reads.
-  constructor(private readonly host: { server(): ServerInfo | null, settings(settings: Settings): void }) {
+  // settings runs with the settings that the dialog reads. send replaces call in tests.
+  constructor(private readonly host: { server(): ServerInfo | null, settings(settings: Settings): void, send?: typeof call }) {
     element('usage-close', HTMLButtonElement).onclick = element('usage-done', HTMLButtonElement).onclick = () => this.dialog.close();
     this.check.onclick = () => this.load(true);
     this.dialog.addEventListener('close', () => { this.generation++; });
@@ -96,16 +95,31 @@ export class UsageDialog {
   async open(): Promise<void> {
     const server = this.host.server();
     if (!server) return;
-    const settings = await call(server, { operation: 'settings-get' });
-    this.generation++;
-    this.tools = usageTools(settings.tools);
+    const [settings] = await Promise.all([
+      (this.host.send ?? call)(server, { operation: 'settings-get' }),
+      loadPlugins(server),
+    ]);
+    this.show(settings);
     this.host.settings(settings);
-    this.reports.clear();
-    this.failures.clear();
-    this.pending.clear();
     this.render();
     this.dialog.showModal();
     this.load(false);
+  }
+
+  // After a plugin change, an open dialog shows the tools of the new settings and checks
+  // each tool again. The answers of the earlier requests then change nothing.
+  update(settings: Settings): void {
+    if (!this.dialog.open) return;
+    this.show(settings);
+    this.load(false);
+  }
+
+  private show(settings: Settings): void {
+    this.generation++;
+    this.tools = usageTools(settings.tools);
+    this.reports.clear();
+    this.failures.clear();
+    this.pending.clear();
   }
 
   private load(refresh: boolean): void {
@@ -115,7 +129,7 @@ export class UsageDialog {
     for (const tool of this.tools) {
       if (this.pending.has(tool.type)) continue;
       this.pending.add(tool.type);
-      call(server, { operation: 'tool-usage', toolType: tool.type, refresh }).then(report => {
+      (this.host.send ?? call)(server, { operation: 'tool-usage', toolType: tool.type, refresh }).then(report => {
         if (generation !== this.generation) return;
         this.reports.set(tool.type, report);
         this.failures.delete(tool.type);
@@ -134,7 +148,7 @@ export class UsageDialog {
   private render(): void {
     const now = new Date();
     if (!this.tools.length) {
-      this.list.replaceChildren(node('p', 'form-help', 'No agent tool with a usage check is on. Turn on Codex, Claude Code, or Antigravity in Settings.'));
+      this.list.replaceChildren(node('p', 'form-help', 'No tool with a usage check is on. Turn on a tool with a usage check in Settings.'));
     } else {
       this.list.replaceChildren(...this.tools.map(tool => this.section(tool, now)));
     }

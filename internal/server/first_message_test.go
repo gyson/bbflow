@@ -10,7 +10,8 @@ import (
 	"time"
 
 	"bbflow/internal/history"
-	"bbflow/internal/models"
+	"bbflow/internal/plugin"
+	"bbflow/internal/plugin/builtin"
 	"bbflow/internal/protocol"
 	agent "bbflow/internal/runtime"
 )
@@ -128,11 +129,11 @@ func TestStartWithMessageFollowsTheToolSetting(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := range settings.Tools {
-		if tool := &settings.Tools[i]; tool.Type == models.Claude {
-			if tool.FirstMessage != models.FirstArgument {
+		if tool := &settings.Tools[i]; tool.Type == string(builtin.ClaudeID) {
+			if tool.FirstMessage != plugin.FirstArgument {
 				t.Fatalf("the default of a built-in tool: %q", tool.FirstMessage)
 			}
-			tool.Enabled, tool.FirstMessage = true, models.FirstManual
+			tool.Enabled, tool.FirstMessage = true, plugin.FirstManual
 			settings.DefaultTool = tool.ID
 		}
 	}
@@ -143,7 +144,7 @@ func TestStartWithMessageFollowsTheToolSetting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if draft.Preparation.ToolType != models.Claude {
+	if draft.Preparation.ToolType != string(builtin.ClaudeID) {
 		t.Fatalf("the tool of the draft: %+v", draft.Preparation)
 	}
 	state, err := s.composer(draft.ID, &protocol.Draft{Text: "Hello", Attachments: []int64{}})
@@ -174,7 +175,7 @@ func standInClaude(t *testing.T, s *Server) (program, arguments string) {
 		t.Fatal(err)
 	}
 	for i := range settings.Tools {
-		if tool := &settings.Tools[i]; tool.Type == models.Claude {
+		if tool := &settings.Tools[i]; tool.Type == string(builtin.ClaudeID) {
 			tool.Enabled, tool.Path = true, program
 			settings.DefaultTool = tool.ID
 		}

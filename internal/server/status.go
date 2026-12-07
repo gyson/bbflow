@@ -152,14 +152,15 @@ func (s *Server) watchStatus(ctx context.Context, conn *protocol.Conn) {
 	defer ticker.Stop()
 	var sent map[history.SessionID]protocol.SessionStatus
 	var titles int64
+	var pluginsRev int64
 	var shown protocol.Release
 	for {
-		next, revision, release := s.liveStatuses(time.Now()), s.titles.Load(), s.release()
-		if sent == nil || !maps.Equal(sent, next) || revision != titles || !sameRelease(shown, release) {
-			if conn.Send(protocol.Message{Type: "statuses", Statuses: next, Revision: revision, Release: &release}) != nil {
+		next, revision, pRev, release := s.liveStatuses(time.Now()), s.titles.Load(), s.plugins.Load(), s.release()
+		if sent == nil || !maps.Equal(sent, next) || revision != titles || pRev != pluginsRev || !sameRelease(shown, release) {
+			if conn.Send(protocol.Message{Type: "statuses", Statuses: next, Revision: revision, PluginsRevision: pRev, Release: &release}) != nil {
 				return
 			}
-			sent, titles, shown = next, revision, release
+			sent, titles, pluginsRev, shown = next, revision, pRev, release
 		}
 		select {
 		case <-ctx.Done():

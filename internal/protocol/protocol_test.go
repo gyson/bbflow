@@ -136,3 +136,11 @@ func TestConcurrentSendsRemainSeparateMessages(t *testing.T) {
 		t.Fatal("lost concurrent messages", seen)
 	}
 }
+
+// A message keeps &, <, and >, so a plugin manifest is as large as its text.
+func TestSendKeepsHTMLCharacters(t *testing.T) {
+	data, err := encode(Message{Type: "call", Request: &Request{Operation: "plugin-add", Plugin: []byte(`{"name": "R&D <x>"}`)}})
+	if err != nil || !bytes.Contains(data, []byte(`{"name":"R&D <x>"}`)) || bytes.HasSuffix(data, []byte("\n")) {
+		t.Fatalf("got %s %v", data, err)
+	}
+}
