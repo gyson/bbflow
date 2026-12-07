@@ -347,7 +347,9 @@ func TestAntigravityTrustsTheWorkspaceOfAManagedWorktree(t *testing.T) {
 		tool := &settings.Tools[i]
 		switch tool.ID {
 		case "builtin-agy":
-			tool.Enabled, tool.Model, tool.Effort = true, "gemini-4-neon", "high"
+			tool.Enabled = true
+			tool.Profiles = []history.Profile{{ID: "neon", Name: "Neon", Model: "gemini-4-neon", Effort: "high"}}
+			tool.DefaultProfile = "neon"
 		case "builtin-codex":
 			tool.Enabled = true
 		}

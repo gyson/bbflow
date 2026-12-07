@@ -1,11 +1,12 @@
 import { element, revealCard } from './dom.js';
+import { ProfileSettings } from './profile-settings.js';
 import { PromptSettings } from './prompt-settings.js';
 import { compareNames, fillToolMenu, sortedBuiltins } from './tool-menu.js';
-import { forgetModelLists, modelSummary, ModelPicker } from './model-choice.js';
-import { allPlugins, applyPluginsRevision, getPlugin, hasModels, loadPlugins, pathUsesDescription, PreviewRequester } from './plugins.js';
+import { forgetModelLists, ModelPicker } from './model-choice.js';
+import { allPlugins, applyPluginsRevision, getPlugin, loadPlugins, pathUsesDescription, PreviewRequester } from './plugins.js';
 import { call, ConnectionError, errorMessage, isPluginTool } from './protocol.js';
 import type { PluginCheck, PluginDescriptor, ServerInfo, Settings, TitleTool, Tool } from './protocol.js';
-import { defaultLabels, duplicateName, duplicateNameError, failedTitleChange, FieldEdit, parsePort, portStatus, portText, remoteStatus, remoteValue, fallbackTool, sameTools, SettingsSaves, statusText, titleControls, toolEdit, toolRemoval, toolSwitch } from './settings-model.js';
+import { defaultLabels, defaultProfileChoices, duplicateName, duplicateNameError, failedTitleChange, FieldEdit, parsePort, portStatus, portText, remoteStatus, remoteValue, fallbackTool, sameTools, SettingsSaves, statusText, titleControls, toolEdit, toolRemoval, toolSwitch } from './settings-model.js';
 import type { Defaults, RemoteKey, RemoteValues, SettingsChange } from './settings-model.js';
 
 // The categories of Settings. Each category shows its own cards.
@@ -40,7 +41,7 @@ function cell(row: HTMLTableRowElement, className: string, text = ''): HTMLTable
 function groupRow(name: string): HTMLTableRowElement {
   const row = document.createElement('tr');
   row.className = 'tool-group';
-  cell(row, '', name).colSpan = 5;
+  cell(row, '', name).colSpan = 4;
   return row;
 }
 
@@ -184,7 +185,6 @@ export class SettingsView {
   private readonly toolSubmit = element('tool-submit', HTMLButtonElement);
   private readonly toolCancel = element('tool-cancel', HTMLButtonElement);
   private readonly editorError = element('tool-editor-error', HTMLElement);
-  private readonly toolModels: ModelPicker;
   private readonly toolPreviewReq: PreviewRequester;
   private readonly titlePreviewReq: PreviewRequester;
   // adding reports that the editor holds a new custom tool.
@@ -229,6 +229,7 @@ export class SettingsView {
   private readonly saves: SettingsSaves;
   // The Prompts card. It saves through saves, as the tools do.
   private readonly prompts: PromptSettings;
+  private readonly profiles: ProfileSettings;
   private renderedBase = '';
   private readonly portField = new FieldEdit(portText);
   private readonly remoteFields: RemoteField[] = [
@@ -278,7 +279,6 @@ export class SettingsView {
     private readonly send: typeof call = call) {
     this.toolPreviewReq = new PreviewRequester(this.send);
     this.titlePreviewReq = new PreviewRequester(this.send);
-    this.toolModels = new ModelPicker('tool', { server: () => this.server(), changed: () => this.editorChanged(), send: this.send, launch: true });
     this.toolName.oninput = this.toolCommand.oninput = () => this.editorChanged();
     this.toolPath.oninput = () => this.editorChanged(150);
     this.toolFirst.onchange = () => this.editorChanged();
@@ -324,6 +324,15 @@ export class SettingsView {
     }, () => this.showStatus());
     this.prompts = new PromptSettings({
       saves: this.saves,
+      visits: () => this.visits,
+      hidden: () => !!this.panel.hidden,
+      report: (title, detail) => this.report(title, detail),
+      status: () => this.showStatus(),
+    });
+    this.profiles = new ProfileSettings({
+      saves: this.saves,
+      server: () => this.server(),
+      send: this.send,
       visits: () => this.visits,
       hidden: () => !!this.panel.hidden,
       report: (title, detail) => this.report(title, detail),
@@ -433,7 +442,7 @@ export class SettingsView {
 
   // idle tells that the view has no entry that a reload of the settings would replace.
   private idle(): boolean {
-    return !this.pending() && !this.editorOpen() && !this.prompts.editorOpen();
+    return !this.pending() && !this.editorOpen() && !this.prompts.editorOpen() && !this.profiles.editorOpen();
   }
 
   // reload reads the settings again while the view is idle. A title tool change can save
@@ -538,6 +547,7 @@ export class SettingsView {
     }
     if (this.editorOpen()) this.discardEditor();
     this.prompts.close();
+    this.profiles.close();
     this.render();
   }
 
@@ -545,6 +555,12 @@ export class SettingsView {
   revealPrompts(): void {
     this.showCategory('prompts');
     this.prompts.reveal();
+  }
+
+  // Show the profiles of a tool in the Profiles card. Settings must be open.
+  revealProfiles(toolId: string): void {
+    this.showCategory('sessions');
+    this.profiles.reveal(toolId);
   }
 
   // The entries that are not saved, by the names that the status shows.
@@ -562,13 +578,12 @@ export class SettingsView {
       names.add(this.manifestOf ? `Manifest of ${this.manifestOf.name}` : 'New plugin');
     }
     if (this.editing && (this.toolName.value !== this.editing.name || this.toolCommand.value !== this.editing.command ||
-      this.toolModels.model !== this.editing.model || this.toolModels.effort !== this.editing.effort ||
-      this.toolModels.permission !== this.editing.permission ||
       this.editorFirst() !== this.editing.firstMessage ||
       this.toolPath.value.trim() !== this.editing.path)) {
       names.add(`Edit of ${this.editing.name}`);
     }
     for (const name of this.prompts.unsaved()) names.add(name);
+    for (const name of this.profiles.unsaved()) names.add(name);
     return [...names];
   }
 
@@ -664,6 +679,7 @@ export class SettingsView {
     const defaultTool = defaults.defaultTool ?? saved.defaultTool;
     this.tool.value = !defaultTool || saved.tools.some(tool => tool.id === defaultTool) ? defaultTool : saved.defaultTool;
     this.prompts.render();
+    this.profiles.render();
     this.showStatus();
   }
 
@@ -681,7 +697,7 @@ export class SettingsView {
     const focusedRowButton = focused instanceof HTMLButtonElement && this.tools.contains(focused) ? focused : null;
     const own = tools.filter(tool => !isPluginTool(tool));
     // Shell is a built-in tool without a command.
-    const shell: Tool = { id: '', name: 'Shell', command: '', type: 'shell', origin: 'builtin', model: '', effort: '', permission: '', enabled: !saved?.shellOff, path: '', firstMessage: 'manual' };
+    const shell: Tool = { id: '', name: 'Shell', command: '', type: 'shell', origin: 'builtin', profiles: [], defaultProfile: '', enabled: !saved?.shellOff, path: '', firstMessage: 'manual' };
     const rows = sortedBuiltins([shell, ...tools.filter(tool => isPluginTool(tool))]).map(tool => this.toolRow(tool, own, locked));
     if (own.length) rows.push(groupRow('Custom tools'), ...own.map(tool => this.toolRow(tool, own, locked)));
     const titleOnly = allPlugins().filter(plugin => plugin.hasTitle && !plugin.hasSession)
@@ -720,9 +736,6 @@ export class SettingsView {
     if (tool.origin === 'external') pluginID(name, tool.type);
     if (tool.id) cell(row, 'tool-command-cell').append(code(tool.command));
     else cell(row, 'tool-command-cell muted-cell', '—');
-    // Only a plugin tool with models has a default model.
-    if (hasModels(plugin)) cell(row, 'tool-default', modelSummary(tool.model, tool.effort));
-    else cell(row, 'tool-default muted-cell', '—');
     const actions = cell(row, 'tool-actions');
     if (tool.id) actionButton(actions, `tool-edit-${key}`, 'Edit', `Edit ${tool.name}`, () => this.openEditor(tool), locked);
     if (!pluginTool) {
@@ -753,7 +766,6 @@ export class SettingsView {
     if (this.installed && !this.installed[plugin.id]) chip(name, 'NOT FOUND', 'tool-chip missing');
     if (plugin.origin === 'external') pluginID(name, plugin.id);
     cell(row, 'tool-command-cell').append(code(plugin.program));
-    cell(row, 'tool-default muted-cell', '—');
     const actions = cell(row, 'tool-actions');
     if (plugin.origin === 'external') {
       actionButton(actions, `tool-edit-${key}`, 'Edit', `Edit ${plugin.name}`, () => this.openManifest(plugin.id), locked);
@@ -884,7 +896,6 @@ export class SettingsView {
     this.toolPath.value = original?.path ?? '';
     this.toolPath.placeholder = plugin?.program ?? type;
     this.toolPathHelp.textContent = plugin ? pathUsesDescription(plugin) : '';
-    this.toolModels.set(type, original?.model ?? '', original?.effort ?? '', original?.permission ?? '');
     this.toolFirstField.hidden = !plugin?.firstMessage;
     this.toolFirst.value = original?.firstMessage ?? 'manual';
     this.toolPreview.textContent = original?.command || '(no startup command)';
@@ -907,7 +918,8 @@ export class SettingsView {
   }
 
   // editorChanged shows the command that new sessions submit, and the status. Plugin
-  // tools ask the server's tool-preview RPC so Go builds every command.
+  // tools ask the server's tool-preview RPC so Go builds every command. The command has
+  // the choices of the default profile of the tool, as a new draft does.
   private editorChanged(debounceMs = 0): void {
     const type = this.editorType();
     const pluginTool = !!this.editing && isPluginTool(this.editing);
@@ -918,9 +930,10 @@ export class SettingsView {
       this.showStatus();
       return;
     }
+    const latest = this.saved?.tools.find(tool => tool.id === this.editing?.id) ?? this.editing ?? undefined;
     this.toolPreviewReq.request(
       this.server(),
-      { toolType: type, path: this.toolPath.value.trim(), ...this.toolModels.options },
+      { toolType: type, path: this.toolPath.value.trim(), ...defaultProfileChoices(latest) },
       preview => {
         if (preview.command) this.toolPreview.textContent = preview.command;
         if (preview.error) {
@@ -1187,10 +1200,10 @@ export class SettingsView {
     }
     const failure = original ? `The edit of “${original.name}” did not save.` : `The new tool “${name}” did not save.`;
     const type = this.editorType();
-    const { model, effort, permission } = this.toolModels.options;
     const path = pluginTool ? this.toolPath.value.trim() : '';
     const origin = original?.origin ?? 'custom';
-    void this.changeTool(toolEdit({ id, name, command, type, origin, model, effort, permission, enabled: original?.enabled ?? true, path, firstMessage: this.editorFirst() }, original ?? undefined), failure, this.editorError, () => {
+    const profiles = original?.profiles ?? [], defaultProfile = original?.defaultProfile ?? '';
+    void this.changeTool(toolEdit({ id, name, command, type, origin, profiles, defaultProfile, enabled: original?.enabled ?? true, path, firstMessage: this.editorFirst() }, original ?? undefined), failure, this.editorError, () => {
       this.closeEditor(id);
       // The CLI path of a plugin tool is the program of its model list, the check for its
       // CLI, and (where enabled) its title tool.
@@ -1230,7 +1243,7 @@ export class SettingsView {
   private setToolBusy(busy: boolean): void {
     this.toolBusy = busy;
     this.toolName.disabled = this.toolCommand.disabled = this.toolPath.disabled = this.toolSubmit.disabled = this.toolCancel.disabled = this.toolClose.disabled = busy;
-    this.toolModels.disabled = this.toolFirst.disabled = busy;
+    this.toolFirst.disabled = busy;
     this.tabCustom.disabled = this.tabPlugin.disabled = this.toolManifest.disabled = this.toolPluginRemove.disabled = busy;
     this.pluginJSON.disabled = this.pluginOpen.disabled = this.pluginReset.disabled = this.pluginEnable.disabled = this.pluginCancel.disabled = busy;
     this.showPluginCheck();

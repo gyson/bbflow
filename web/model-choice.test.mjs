@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { effortChoices, fitEffort, forgetModelLists, modelChoices, modelSummary, ModelPicker, otherModel, permissionChoices } from './dist/model-choice.js';
+import { effortChoices, fitEffort, forgetModelLists, modelChoices, ModelPicker, otherModel, permissionChoices, profileSummary } from './dist/model-choice.js';
 import { applyPluginsRevision, pathUsesDescription, setPlugins } from './dist/plugins.js';
 
 const codexPlugin = {
@@ -136,9 +136,9 @@ test('a static list offers the efforts of the chosen model when it has them', ()
   assert.deepEqual(effortChoices(plugin, list, 'any', '', false).choices.map(choice => choice.value), ['', 'low', 'medium', 'high']);
 });
 
-test('a summary names the model and the effort', () => {
-  assert.equal(modelSummary('gpt-6-luna', 'xhigh'), 'gpt-6-luna · XHigh');
-  assert.equal(modelSummary('', ''), 'CLI default');
+test('a profile summary names the model, the effort, and the permission mode', () => {
+  assert.equal(profileSummary(codexPlugin, { model: 'gpt-6-luna', effort: 'xhigh', permission: codexPlugin.permissions[0].value }), `gpt-6-luna · XHigh · ${codexPlugin.permissions[0].label}`);
+  assert.equal(profileSummary(codexPlugin, { model: '', effort: '', permission: '' }), 'CLI defaults');
 });
 
 test('pathUsesDescription reflects plugin capabilities', () => {

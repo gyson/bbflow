@@ -157,6 +157,21 @@ var demoPrompts = []history.Prompt{
 	{Name: "Update SPEC.md", Text: "Update docs/SPEC.md for this change. Give each fact one owner document.", Group: "Docs"},
 }
 
+// demoProfiles are the profiles of the built-in tools, by plugin ID. The seed never
+// starts these tools, so a profile only names its choices.
+var demoProfiles = map[string][]history.Profile{
+	"claude": {
+		{ID: "daily", Name: "Daily", Model: "opus", Effort: "high", Permission: "auto"},
+		{ID: "deep", Name: "Deep work", Model: "opus", Effort: "max", Permission: "auto"},
+		{ID: "plan", Name: "Plan first", Model: "opus", Effort: "high", Permission: "plan"},
+		{ID: "quick", Name: "Quick fix", Model: "sonnet", Effort: "low", Permission: "accept-edits"},
+	},
+	"codex": {
+		{ID: "review", Name: "Review", Effort: "high", Permission: "read-only"},
+		{ID: "full", Name: "Full access", Permission: "full-access"},
+	},
+}
+
 // demoPromptGroups are the groups of the saved prompts, in the order of the ＋ menu.
 var demoPromptGroups = []string{"Reviews", "Checks", "Docs"}
 
@@ -173,10 +188,15 @@ func (d *demo) addTools() (demoAgent, detailAgent, busyAgent string) {
 	busy := history.Tool{ID: history.ID(), Name: "Busy agent", Command: command + " --busy"}
 	settings := call[history.Settings](d.target, protocol.Request{Operation: "settings-get"})
 	// The built-in Claude Code and Codex tools are on, and Antigravity is off, whatever
-	// CLIs this computer has. The simulated tools follow the built-in tools.
+	// CLIs this computer has. Claude Code and Codex have profiles, and Daily is the default
+	// profile of Claude Code. The simulated tools follow the built-in tools.
 	for i := range settings.Tools {
 		tool := &settings.Tools[i]
 		tool.Enabled = tool.Type == "claude" || tool.Type == "codex"
+		tool.Profiles = demoProfiles[tool.Type]
+		if tool.Type == "claude" {
+			tool.DefaultProfile = "daily"
+		}
 	}
 	settings.Tools = append(settings.Tools, agent, detail, busy)
 	settings.DefaultTool = agent.ID

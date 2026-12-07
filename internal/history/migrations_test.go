@@ -252,6 +252,17 @@ func assertSnapshot(t *testing.T, db *sql.DB, snapshot map[string][][]any, inclu
 					delete(tool, "builtin")
 				}
 			}
+			// Migration 32 replaces the default model, effort, and permission mode of each
+			// tool with an empty list of profiles and no default profile.
+			for _, item := range kept {
+				tool := item.(map[string]any)
+				if _, exists := tool["profiles"]; !exists {
+					delete(tool, "model")
+					delete(tool, "effort")
+					delete(tool, "permission")
+					tool["profiles"], tool["defaultProfile"] = []any{}, ""
+				}
+			}
 			if !reflect.DeepEqual(saved, original) {
 				t.Fatal("migration changed existing settings", saved, original)
 			}
@@ -300,10 +311,11 @@ func presetTools() []Tool {
 }
 
 // firstMessages gives each tool the first message choice of its type, as migration 28
-// does.
+// does, and the empty list of profiles of migration 32.
 func firstMessages(tools []Tool) []Tool {
 	reg, _ := builtin.Registry(nil)
 	for i := range tools {
+		tools[i].Profiles = []Profile{}
 		if plug := reg.Get(plugin.ID(tools[i].Type)); plug != nil {
 			tools[i].FirstMessage, _ = plugin.ValidateFirstMessage(plug.Manifest(), "")
 		} else {
@@ -376,7 +388,7 @@ func inferredType(command string) string {
 }
 
 func TestMigrationsPreserveReleasedArchives(t *testing.T) {
-	for _, version := range []int{3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30} {
+	for _, version := range []int{3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) {
 			path, db := oldDatabase(t, version)
 			before := snapshotDatabase(t, db)
@@ -739,9 +751,11 @@ func TestPermissionUpgradeRollsBack(t *testing.T) {
 	}
 }
 
-// Migration 22 gives each tool and each preparation the empty permission mode, the CLI
-// default. It keeps the order of the tools, the other values, and the revisions. A tool
-// can then save a permission mode.
+// Migration 22 gave each tool and each preparation the empty permission mode, the CLI
+// default. Migration 32 removes the model, the effort, and the permission mode of each
+// tool again. The preparation keeps its permission mode. The upgrade keeps the order of
+// the tools, the other values, and the revisions. A profile can then save a permission
+// mode.
 func TestPermissionUpgrade(t *testing.T) {
 	path, db := oldDatabase(t, 21)
 	db.Close()
@@ -751,23 +765,23 @@ func TestPermissionUpgrade(t *testing.T) {
 	}
 	defer store.Close()
 	settings, err := store.Settings()
-	if err != nil || settings.Revision != 9 || len(settings.Tools) != 4 || settings.Tools[0].Model != "gpt-6-luna" || settings.Tools[3].ID != "example" {
+	if err != nil || settings.Revision != 9 || len(settings.Tools) != 4 || settings.Tools[0].ID != "builtin-codex" || settings.Tools[3].ID != "example" {
 		t.Fatal("wrong tools after the upgrade", settings, err)
 	}
 	if got := sqlRows(t, store.db, "SELECT json_extract(t.value, '$.id'), json_type(t.value, '$.permission') FROM settings, json_each(settings.data, '$.tools') AS t ORDER BY t.key"); len(got) != 4 || got[0][0] != "builtin-codex" || got[3][0] != "example" {
 		t.Fatal("the upgrade changed the tool list", got)
 	} else {
 		for _, row := range got {
-			if row[1] != "text" {
-				t.Fatal("a tool has no permission mode", got)
+			if row[1] != nil {
+				t.Fatal("a tool has a permission mode", got)
 			}
 		}
 	}
 	if got := sqlRows(t, store.db, "SELECT revision, json_extract(data, '$.permission') FROM preparations"); len(got) != 1 || got[0][0] != int64(7) || got[0][1] != "" {
 		t.Fatal("wrong preparation after the upgrade", got)
 	}
-	settings.Tools[0].Permission = "approve-for-me"
-	if saved, err := store.SaveSettings(settings); err != nil || saved.Revision != 10 || saved.Tools[0].Permission != "approve-for-me" {
+	settings.Tools[0].Profiles = []Profile{{ID: "review", Name: "Review", Permission: "approve-for-me"}}
+	if saved, err := store.SaveSettings(settings); err != nil || saved.Revision != 10 || saved.Tools[0].Profiles[0].Permission != "approve-for-me" {
 		t.Fatal("cannot save a permission mode after the upgrade", saved, err)
 	}
 }
@@ -800,7 +814,7 @@ func TestPromptGroupsUpgrade(t *testing.T) {
 	defer store.Close()
 	settings, err := store.Settings()
 	want := []Prompt{{ID: "review", Name: "Review PR", Text: "Review PR #"}, {ID: "checks", Name: "Run checks", Text: "Run make check."}}
-	if err != nil || !slices.Equal(settings.Prompts, want) || settings.PromptGroups == nil || len(settings.PromptGroups) != 0 || settings.Revision != 9 || settings.Tools[0].Permission != "approve-for-me" {
+	if err != nil || !slices.Equal(settings.Prompts, want) || settings.PromptGroups == nil || len(settings.PromptGroups) != 0 || settings.Revision != 9 {
 		t.Fatal("wrong prompts after the upgrade", settings, err)
 	}
 	if got := sqlRows(t, store.db, "SELECT json_type(data, '$.promptGroups'), json_type(data, '$.prompts[0].group'), json_type(data, '$.prompts[1].group') FROM settings"); got[0][0] != "array" || got[0][1] != "text" || got[0][2] != "text" {
@@ -844,7 +858,7 @@ func TestCodeModeUpgrade(t *testing.T) {
 	}
 	defer store.Close()
 	settings, err := store.Settings()
-	if err != nil || settings.Revision != 9 || len(settings.Tools) != 4 || settings.Tools[1].Permission != "auto" || settings.Tools[1].Model != "opus" || settings.Tools[3].ID != "example" || len(settings.PromptGroups) != 1 || settings.Prompts[1].Group != "git" {
+	if err != nil || settings.Revision != 9 || len(settings.Tools) != 4 || settings.Tools[1].Path != "/opt/tools/bin/claude" || settings.Tools[3].ID != "example" || len(settings.PromptGroups) != 1 || settings.Prompts[1].Group != "git" {
 		t.Fatal("wrong settings after the upgrade", settings, err)
 	}
 	if got := sqlRows(t, store.db, "SELECT json_extract(t.value, '$.id'), json_type(t.value, '$.codeMode') FROM settings, json_each(settings.data, '$.tools') AS t ORDER BY t.key"); len(got) != 4 || got[0][0] != "builtin-codex" || got[3][0] != "example" {
@@ -901,8 +915,8 @@ func TestFirstMessageUpgrade(t *testing.T) {
 		t.Fatal("wrong settings after the upgrade", settings, err)
 	}
 	want := firstMessages([]Tool{
-		{ID: "builtin-codex", Name: "Codex", Command: "codex --no-alt-screen", Type: "codex", Origin: plugin.OriginBuiltin, Model: "gpt-6-luna", Effort: "high", Permission: "approve-for-me", Enabled: true},
-		{ID: "claude", Name: "Claude Code", Command: "/opt/tools/bin/claude", Type: "claude", Origin: plugin.OriginBuiltin, Model: "opus", Permission: "auto", Enabled: true, Path: "/opt/tools/bin/claude"},
+		{ID: "builtin-codex", Name: "Codex", Command: "codex --no-alt-screen", Type: "codex", Origin: plugin.OriginBuiltin, Enabled: true},
+		{ID: "claude", Name: "Claude Code", Command: "/opt/tools/bin/claude", Type: "claude", Origin: plugin.OriginBuiltin, Enabled: true, Path: "/opt/tools/bin/claude"},
 		{ID: "builtin-agy", Name: "Antigravity", Command: "agy", Type: "agy", Origin: plugin.OriginBuiltin},
 		{ID: "example", Name: "Example", Command: "example --interactive", Type: "custom", Origin: plugin.OriginCustom, Enabled: true},
 	})
@@ -1153,8 +1167,8 @@ func TestBuiltinToolNamesUpgrade(t *testing.T) {
 			t.Fatal("wrong settings after the upgrade", settings, err)
 		}
 		want := []Tool{
-			{ID: "builtin-codex", Name: "Codex", Command: "codex --no-alt-screen", Type: "codex", Origin: plugin.OriginBuiltin, Model: "gpt-6-luna", Effort: "high", Permission: "approve-for-me", Enabled: true},
-			{ID: "claude", Name: "Claude Code", Command: "/opt/tools/bin/claude", Type: "claude", Origin: plugin.OriginBuiltin, Model: "opus", Permission: "auto", Enabled: true, Path: "/opt/tools/bin/claude"},
+			{ID: "builtin-codex", Name: "Codex", Command: "codex --no-alt-screen", Type: "codex", Origin: plugin.OriginBuiltin, Enabled: true},
+			{ID: "claude", Name: "Claude Code", Command: "/opt/tools/bin/claude", Type: "claude", Origin: plugin.OriginBuiltin, Enabled: true, Path: "/opt/tools/bin/claude"},
 			{ID: "builtin-agy", Name: "Antigravity", Command: "agy", Type: "agy", Origin: plugin.OriginBuiltin},
 			{ID: "example", Name: "Example", Command: "example --interactive", Type: "custom", Origin: plugin.OriginCustom, Enabled: true},
 		}
@@ -1426,7 +1440,7 @@ func TestUnsupportedDatabasesRemainUnchanged(t *testing.T) {
 }
 
 func TestConcurrentUpgrade(t *testing.T) {
-	for _, version := range []int{3, 6, 7, 8, 9, 11, 12, 17, 18, 19, 20, 21, 23, 24, 26, 27, 28, 29, 30} {
+	for _, version := range []int{3, 6, 7, 8, 9, 11, 12, 17, 18, 19, 20, 21, 23, 24, 26, 27, 28, 29, 30, 31} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) { concurrentUpgrade(t, version) })
 	}
 }
@@ -1626,13 +1640,71 @@ func TestPluginsUpgradePreservesExistingBuiltins(t *testing.T) {
 	if !slices.Equal(gotOrder, wantOrder) {
 		t.Fatalf("the upgrade changed tool IDs or order: got %v, want %v", gotOrder, wantOrder)
 	}
-	// Existing Codex row kept its custom ID, custom path, and saved defaults while turning on.
+	// Existing Codex row kept its custom ID and custom path while turning on. Migration 32
+	// removes its saved defaults.
 	codex := settings.Tools[1]
-	if !codex.Enabled || codex.Path != "/opt/b/codex" || codex.Model != "gpt-6-luna" || codex.Permission != "read-only" {
+	if !codex.Enabled || codex.Path != "/opt/b/codex" || len(codex.Profiles) != 0 {
 		t.Fatalf("the upgrade changed the codex row: %+v", codex)
 	}
 	// Claude stayed enabled even though installed returned false for it.
 	if !settings.Tools[0].Enabled || settings.Tools[0].Path != "/opt/a/claude" {
 		t.Fatalf("the upgrade turned off or changed the claude row: %+v", settings.Tools[0])
+	}
+}
+
+// A blocked settings update rolls back migration 32 and keeps format 31 with the saved
+// defaults of the tools.
+func TestProfilesUpgradeRollsBack(t *testing.T) {
+	path, db := oldDatabase(t, 31)
+	execSQL(t, db, "CREATE TRIGGER reject_settings_update BEFORE UPDATE ON settings BEGIN SELECT RAISE(ABORT, 'fixture'); END")
+	before := snapshotDatabase(t, db)
+	db.Close()
+	if store, err := Open(path); err == nil {
+		store.Close()
+		t.Fatal("accepted a blocked migration 32 update")
+	} else if !strings.Contains(err.Error(), "apply history migration 32") {
+		t.Fatal(err)
+	}
+	assertSnapshot(t, rawDatabase(t, path), before, true)
+}
+
+// Migration 32 removes the default model, effort, and permission mode of each tool, and
+// it gives each tool an empty list of profiles and no default profile. It makes no
+// profile from the saved defaults. It keeps the order of the tools, their other values,
+// the other settings, the preparations, and the revisions. A tool can then save
+// profiles, and a new draft of a tool without a default profile adds no option.
+func TestProfilesUpgrade(t *testing.T) {
+	path, db := oldDatabase(t, 31)
+	execSQL(t, db, `UPDATE preparations SET data=json_set(data,'$.toolType','claude','$.model','opus','$.permission','auto')`)
+	db.Close()
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	settings, err := store.Settings()
+	if err != nil || settings.Revision != 9 || settings.DefaultTool != "example" || settings.TitleModel != "gpt-6-luna" || len(settings.Prompts) != 2 || len(settings.Plugins) != 0 {
+		t.Fatal("wrong settings after the upgrade", settings, err)
+	}
+	want := firstMessages([]Tool{
+		{ID: "builtin-codex", Name: "Codex", Command: "codex --no-alt-screen", Type: "codex", Origin: plugin.OriginBuiltin, Enabled: true},
+		{ID: "claude", Name: "Claude Code", Command: "/opt/tools/bin/claude", Type: "claude", Origin: plugin.OriginBuiltin, Enabled: true, Path: "/opt/tools/bin/claude"},
+		{ID: "builtin-agy", Name: "Antigravity", Command: "agy", Type: "agy", Origin: plugin.OriginBuiltin},
+		{ID: "example", Name: "Example", Command: "example --interactive", Type: "custom", Origin: plugin.OriginCustom, Enabled: true},
+	})
+	if !reflect.DeepEqual(settings.Tools, want) {
+		t.Fatalf("wrong tools after the upgrade:\ngot  %+v\nwant %+v", settings.Tools, want)
+	}
+	got := sqlRows(t, store.db, "SELECT json_extract(t.value, '$.id'), json_type(t.value, '$.model'), json_type(t.value, '$.effort'), json_type(t.value, '$.permission'), json_type(t.value, '$.profiles'), json_extract(t.value, '$.defaultProfile') FROM settings, json_each(settings.data, '$.tools') AS t ORDER BY t.key")
+	if !reflect.DeepEqual(got, [][]any{{"builtin-codex", nil, nil, nil, "array", ""}, {"claude", nil, nil, nil, "array", ""}, {"builtin-agy", nil, nil, nil, "array", ""}, {"example", nil, nil, nil, "array", ""}}) {
+		t.Fatal("wrong tool data after the upgrade", got)
+	}
+	if got := sqlRows(t, store.db, "SELECT revision, json_extract(data, '$.model'), json_extract(data, '$.permission') FROM preparations"); !reflect.DeepEqual(got, [][]any{{int64(7), "opus", "auto"}}) {
+		t.Fatal("wrong preparation after the upgrade", got)
+	}
+	settings.Tools[1].Profiles = []Profile{{ID: "daily", Name: "Daily", Model: "opus", Permission: "auto"}}
+	settings.Tools[1].DefaultProfile = "daily"
+	if saved, err := store.SaveSettings(settings); err != nil || saved.Revision != 10 || saved.Tools[1].Default() == nil || saved.Tools[0].Default() != nil {
+		t.Fatal("cannot save a profile after the upgrade", saved, err)
 	}
 }

@@ -199,6 +199,9 @@ func TestDemo(t *testing.T) {
 	// Claude Code and Codex are on, whatever CLIs this computer has.
 	expect("SELECT group_concat(value->>'name', ',') FROM settings, json_each(data, '$.tools') WHERE value->>'enabled'",
 		"[[Codex,Claude Code,Demo agent,Detail agent,Busy agent]]")
+	// Claude Code and Codex have profiles. Daily is the default profile of Claude Code.
+	expect(`SELECT t.value->>'name', group_concat(p.value->>'name', ','), t.value->>'defaultProfile' FROM settings, json_each(data, '$.tools') AS t, json_each(t.value, '$.profiles') AS p
+		GROUP BY t.key ORDER BY t.key`, "[[Codex Review,Full access ] [Claude Code Daily,Deep work,Plan first,Quick fix daily]]")
 	expect("SELECT group_concat(value->>'name', ',') FROM settings, json_each(data, '$.prompts')",
 		"[[Summarize the branch,Review PR,Review for security,Run all checks,Run the race detector,Update SPEC.md]]")
 	// Each prompt names its group by ID. The first prompt is at the top level.

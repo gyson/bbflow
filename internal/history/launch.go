@@ -19,26 +19,91 @@ import (
 // plugin, plugin.OriginExternal for an installed external CLI plugin, or
 // plugin.OriginCustom for a user-authored command preset.
 //
-// For plugin tools (OriginBuiltin or OriginExternal), Type is the plugin.ID, and Model,
-// Effort, and Permission are the defaults of new drafts and new terminals. An empty value
-// selects the default of the CLI. The server owns Origin, Name, Type, and builds Command
-// from Path via plugin.BaseCommand. Enabled turns a tool on or off; a tool that is off is
-// not a choice for new drafts and new terminals.
+// For plugin tools (OriginBuiltin or OriginExternal), Type is the plugin.ID. Profiles
+// are the named choices of the tool, in the order of the Profile row of a draft.
+// DefaultProfile is the ID of the profile that new drafts and new terminals of the tool
+// start with, or empty for the defaults of the CLI. The server owns Origin, Name, Type,
+// and builds Command from Path via plugin.BaseCommand. Enabled turns a tool on or off; a
+// tool that is off is not a choice for new drafts and new terminals.
 //
 // FirstMessage tells what a session start does with the message of the message editor:
 // pass it in the startup command ("argument") or keep it in the editor ("manual").
 type Tool struct {
-	ID           string        `json:"id"`
-	Name         string        `json:"name"`
-	Command      string        `json:"command"`
-	Type         string        `json:"type"`
-	Origin       plugin.Origin `json:"origin"`
-	Model        string        `json:"model"`
-	Effort       string        `json:"effort"`
-	Permission   string        `json:"permission"`
-	Enabled      bool          `json:"enabled"`
-	Path         string        `json:"path"`
-	FirstMessage string        `json:"firstMessage"`
+	ID             string        `json:"id"`
+	Name           string        `json:"name"`
+	Command        string        `json:"command"`
+	Type           string        `json:"type"`
+	Origin         plugin.Origin `json:"origin"`
+	Profiles       []Profile     `json:"profiles"`
+	DefaultProfile ProfileID     `json:"defaultProfile"`
+	Enabled        bool          `json:"enabled"`
+	Path           string        `json:"path"`
+	FirstMessage   string        `json:"firstMessage"`
+}
+
+// ProfileID identifies a profile of a tool. The client gives each new profile its ID.
+type ProfileID string
+
+// Profile is a named choice of the model, the thinking effort, and the permission mode
+// of one plugin tool. A draft or a new terminal applies these choices. An empty value
+// adds no option, so the CLI uses its own default. Names are unique in the tool without
+// regard to case.
+type Profile struct {
+	ID         ProfileID `json:"id"`
+	Name       string    `json:"name"`
+	Model      string    `json:"model"`
+	Effort     string    `json:"effort"`
+	Permission string    `json:"permission"`
+}
+
+// maxProfiles is the most profiles of one tool.
+const maxProfiles = 50
+
+// Default returns the default profile of the tool, or nil when the tool starts with the
+// defaults of the CLI.
+func (t Tool) Default() *Profile {
+	if t.DefaultProfile == "" {
+		return nil
+	}
+	for i := range t.Profiles {
+		if t.Profiles[i].ID == t.DefaultProfile {
+			return &t.Profiles[i]
+		}
+	}
+	return nil
+}
+
+// validProfiles checks the profiles of the plugin tool tool with the manifest m, and
+// returns them with trimmed names.
+func validProfiles(tool Tool, m plugin.Manifest) ([]Profile, error) {
+	if len(tool.Profiles) > maxProfiles {
+		return nil, fmt.Errorf("%q has more than %d profiles", tool.Name, maxProfiles)
+	}
+	result := make([]Profile, 0, len(tool.Profiles))
+	ids, names := map[ProfileID]bool{}, map[string]bool{}
+	for _, profile := range tool.Profiles {
+		if profile.ID == "" || len(profile.ID) > 100 || ids[profile.ID] {
+			return nil, fmt.Errorf("the profiles of %q need unique IDs", tool.Name)
+		}
+		ids[profile.ID] = true
+		name, err := validName(profile.Name)
+		if err != nil {
+			return nil, err
+		}
+		if names[strings.ToLower(name)] {
+			return nil, fmt.Errorf("%q has another profile with the name %q; enter a different name", tool.Name, name)
+		}
+		names[strings.ToLower(name)] = true
+		if err := plugin.ValidateChoices(m, profile.Model, profile.Effort, profile.Permission); err != nil {
+			return nil, fmt.Errorf("the profile %q of %q: %w", name, tool.Name, err)
+		}
+		profile.Name = name
+		result = append(result, profile)
+	}
+	if tool.DefaultProfile != "" && !ids[tool.DefaultProfile] {
+		return nil, fmt.Errorf("the default profile of %q does not exist", tool.Name)
+	}
+	return result, nil
 }
 
 // IsPlugin reports whether the tool is backed by a built-in or external CLI plugin.
@@ -332,6 +397,11 @@ func scanSettings(row *sql.Row) (Settings, error) {
 	if settings.Tools == nil {
 		settings.Tools = []Tool{}
 	}
+	for i := range settings.Tools {
+		if settings.Tools[i].Profiles == nil {
+			settings.Tools[i].Profiles = []Profile{}
+		}
+	}
 	if settings.Plugins == nil {
 		settings.Plugins = []plugin.Manifest{}
 	}
@@ -426,7 +496,7 @@ func (s *Store) SaveSettings(settings Settings) (Settings, error) {
 			tool.Origin = original.Origin
 			tool.Name, tool.Type = original.Name, original.Type
 			tool.Command = plugin.BaseCommand(m, tool.Path)
-			if err = plugin.ValidateChoices(m, tool.Model, tool.Effort, tool.Permission); err != nil {
+			if tool.Profiles, err = validProfiles(*tool, m); err != nil {
 				return settings, err
 			}
 			if tool.FirstMessage, err = plugin.ValidateFirstMessage(m, tool.FirstMessage); err != nil {
@@ -438,8 +508,8 @@ func (s *Store) SaveSettings(settings Settings) (Settings, error) {
 				return settings, errors.New("only a plugin tool has a CLI path; put the path in the startup command")
 			case tool.Type != "" && tool.Type != plugin.Custom:
 				return settings, errors.New("only a plugin tool has a plugin type; a tool that you add is a Custom tool")
-			case tool.Model != "" || tool.Effort != "" || tool.Permission != "":
-				return settings, errors.New("a custom tool has no model, effort, or permissions; put them in its command")
+			case len(tool.Profiles) > 0 || tool.DefaultProfile != "":
+				return settings, errors.New("a custom tool has no profiles; put the model, the effort, and the permissions in its command")
 			case tool.FirstMessage != "" && tool.FirstMessage != plugin.FirstManual:
 				if tool.FirstMessage == plugin.FirstArgument {
 					return settings, errors.New("only a plugin tool takes the first message in its startup command")
@@ -449,6 +519,7 @@ func (s *Store) SaveSettings(settings Settings) (Settings, error) {
 			tool.Origin = plugin.OriginCustom
 			tool.Type = plugin.Custom
 			tool.FirstMessage = plugin.FirstManual
+			tool.Profiles = []Profile{}
 		}
 		if strings.TrimSpace(tool.Command) == "" {
 			return settings, errors.New("tool command is required; use Shell for an empty command")
@@ -678,6 +749,7 @@ func applyPlugin(settings *Settings, m plugin.Manifest, enable, resetInvalidDefa
 				Command:      plugin.BaseCommand(m, ""),
 				Type:         string(m.ID),
 				Origin:       plugin.OriginExternal,
+				Profiles:     []Profile{},
 				Enabled:      enable,
 				FirstMessage: first,
 			})
@@ -691,22 +763,12 @@ func applyPlugin(settings *Settings, m plugin.Manifest, enable, resetInvalidDefa
 			if m.Session.FirstMessage == nil {
 				row.FirstMessage = plugin.FirstManual
 			}
-			if err := plugin.ValidateChoices(m, row.Model, row.Effort, row.Permission); err != nil && !resetInvalidDefaults {
-				invalid.add(fmt.Sprintf("updated manifest invalidates saved defaults of %q (%v)", row.Name, err), "clear them")
-			} else if err != nil {
-				if m.Models == nil {
-					row.Model, row.Effort = "", ""
-				} else if m.Models.Effort == nil {
-					row.Effort = ""
-				} else if m.Models.Effort.Style == plugin.EffortModelSuffix && row.Model == "" {
-					row.Effort = ""
-				}
-				if row.Permission != "" && plugin.ValidateChoices(m, "", "", row.Permission) != nil {
-					row.Permission = ""
-				}
-				if err := plugin.ValidateChoices(m, row.Model, row.Effort, row.Permission); err != nil {
-					return false, err
-				}
+			names, err := fitProfiles(row, m, resetInvalidDefaults)
+			if err != nil {
+				return false, err
+			}
+			if len(names) > 0 {
+				invalid.add(fmt.Sprintf("updated manifest invalidates the saved profiles %s of %q", strings.Join(names, ", "), row.Name), "clear their invalid choices")
 			}
 			if enable {
 				row.Enabled = true
@@ -714,13 +776,13 @@ func applyPlugin(settings *Settings, m plugin.Manifest, enable, resetInvalidDefa
 		}
 	} else if toolIdx >= 0 {
 		row := settings.Tools[toolIdx]
-		used := row.Enabled || settings.DefaultTool == row.ID || row.Model != "" || row.Effort != "" || row.Permission != "" || row.Path != ""
+		used := row.Enabled || settings.DefaultTool == row.ID || len(row.Profiles) > 0 || row.Path != ""
 		// When the tool cannot go, no reset helps, so the update fails at once.
 		if err := toolRemovable(*settings, toolIdx); err != nil {
 			return false, err
 		}
 		if used && !resetInvalidDefaults {
-			invalid.add(fmt.Sprintf("updated manifest removes session support from %q, which is on, is the default tool, or has saved defaults", row.Name), "remove its session tool")
+			invalid.add(fmt.Sprintf("updated manifest removes session support from %q, which is on, is the default tool, or has profiles", row.Name), "remove its session tool")
 		} else if err := removeTool(settings, toolIdx); err != nil {
 			return false, err
 		}
@@ -753,6 +815,37 @@ func applyPlugin(settings *Settings, m plugin.Manifest, enable, resetInvalidDefa
 
 	sortToolsByOrigin(settings.Tools)
 	return added, nil
+}
+
+// fitProfiles checks the profiles of the plugin tool row with the updated manifest m.
+// Without reset, it returns the quoted names of the invalid profiles. With reset, it
+// clears each choice that m does not accept, and it keeps the profile.
+func fitProfiles(row *Tool, m plugin.Manifest, reset bool) ([]string, error) {
+	var names []string
+	for i := range row.Profiles {
+		profile := &row.Profiles[i]
+		if plugin.ValidateChoices(m, profile.Model, profile.Effort, profile.Permission) == nil {
+			continue
+		}
+		if !reset {
+			names = append(names, strconv.Quote(profile.Name))
+			continue
+		}
+		if m.Models == nil {
+			profile.Model, profile.Effort = "", ""
+		} else if m.Models.Effort == nil {
+			profile.Effort = ""
+		} else if m.Models.Effort.Style == plugin.EffortModelSuffix && profile.Model == "" {
+			profile.Effort = ""
+		}
+		if profile.Permission != "" && plugin.ValidateChoices(m, "", "", profile.Permission) != nil {
+			profile.Permission = ""
+		}
+		if err := plugin.ValidateChoices(m, profile.Model, profile.Effort, profile.Permission); err != nil {
+			return nil, fmt.Errorf("the profile %q of %q: %w", profile.Name, row.Name, err)
+		}
+	}
+	return names, nil
 }
 
 // titleChoiceFits checks a title model and effort of the title plugin m: the manifest

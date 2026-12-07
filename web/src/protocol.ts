@@ -2,7 +2,7 @@ import { replaces, restartedMessage, serverReplaced } from './restart.js';
 
 // The browser and Go CLI use the same protocol. A stream uses a connection of its own.
 // The other calls of a page share one connection. See SharedCalls.
-export const VERSION = 'bbflow/59';
+export const VERSION = 'bbflow/60';
 
 // After a lost connection, a view tries again with increasing delays up to this limit.
 // A short limit lets open tabs find a restarted server soon.
@@ -72,9 +72,8 @@ export function isPluginTool(tool: Pick<Tool, 'origin'>): boolean {
   return tool.origin === 'builtin' || tool.origin === 'external';
 }
 
-// type is a plugin ID (built-in or namespace/name) or custom. model, effort, and
-// permission are the defaults of new drafts and new terminals. An empty value selects the
-// default of the CLI. origin marks built-in plugins, external plugins, or custom tools.
+// type is a plugin ID (built-in or namespace/name) or custom. origin marks built-in
+// plugins, external plugins, or custom tools.
 // enabled is false for a tool that is off. A tool that is off is not a choice for new
 // sessions. path is the optional CLI path of a plugin tool. An empty path selects the
 // default program of the plugin.
@@ -83,10 +82,18 @@ export function isPluginTool(tool: Pick<Tool, 'origin'>): boolean {
 export interface Prompt { id: string; name: string; text: string; group: string }
 // A named group of saved prompts. The ＋ menu shows its prompts in a submenu.
 export interface PromptGroup { id: string; name: string }
+// A profile is a named choice of the model, the thinking effort, and the permission mode
+// of one plugin tool. An empty value adds no option. The client gives each new profile its
+// ID.
+export interface Profile { id: string; name: string; model: string; effort: string; permission: string }
+// profiles are the profiles of a plugin tool, in the order of the Profile row of a draft.
+// defaultProfile is the ID of the profile that new drafts and new terminals of the tool
+// start with, or empty for the defaults of the CLI. A custom tool and Shell have no
+// profiles.
 // firstMessage tells what a session start does with the message of the message editor.
 // argument passes it in the startup command of the tool. manual keeps it in the editor,
 // and the user sends it.
-export interface Tool { id: string; name: string; command: string; type: string; origin: PluginOrigin; model: string; effort: string; permission: string; enabled: boolean; path: string; firstMessage: 'argument' | 'manual' }
+export interface Tool { id: string; name: string; command: string; type: string; origin: PluginOrigin; profiles: Profile[]; defaultProfile: string; enabled: boolean; path: string; firstMessage: 'argument' | 'manual' }
 // One choice of a model list. efforts lists its thinking efforts. default is the effort of
 // the CLI when bbflow adds no effort option.
 export interface ToolModel { id: string; name: string; efforts: string[]; default?: string }

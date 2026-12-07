@@ -20,10 +20,11 @@ export function permissionChoices(plugin: PluginDescriptor | undefined, permissi
   return choices;
 }
 
-// modelSummary is the short text of a model and an effort, such as "gpt-6-luna · Medium".
-export function modelSummary(model: string, effort: string): string {
-  const name = model || 'CLI default';
-  return effort ? `${name} · ${effortName(effort)}` : name;
+// profileSummary is the short text of the choices of a profile, such as
+// "opus · High · Auto". A profile without choices uses the defaults of the CLI.
+export function profileSummary(plugin: PluginDescriptor | undefined, choices: { model: string; effort: string; permission: string }): string {
+  const permission = choices.permission ? plugin?.permissions?.find(mode => mode.value === choices.permission)?.label ?? choices.permission : '';
+  return [choices.model, effortName(choices.effort), permission].filter(Boolean).join(' · ') || 'CLI defaults';
 }
 
 // The value of the Other choice. A model name starts with a letter or a digit.

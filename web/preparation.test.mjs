@@ -28,9 +28,14 @@ function fixture(t) {
   class Node {
     hidden = false; disabled = false; textContent = ''; value = ''; checked = false;
     children = [];
+    attributes = {};
     replaceChildren(...nodes) { this.children = nodes; }
     add(node) { this.children.push(node); }
     querySelectorAll() { return []; }
+    setAttribute(key, value) { this.attributes[key] = value; }
+    getAttribute(key) { return this.attributes[key] ?? null; }
+    contains(node) { return node === this || this.children.includes(node); }
+    focus() { globalThis.document.activeElement = this; }
   }
   const nodes = {};
   const reads = [], parents = [], inspections = [], checks = [], saves = [], previews = [], prepared = [];
@@ -49,6 +54,7 @@ function fixture(t) {
       if (!request || request.operation === 'calls') return;
       if (request.operation === 'plugin-list') this.reply(id, { revision: 1, plugins: hold.plugins });
       if (request.operation === 'tool-preview') { previews.push(request); this.reply(id, hold.preview(request)); }
+      if (request.operation === 'tool-models') this.reply(id, { type: request.toolType, source: '', loaded: '', efforts: [], models: [] });
       if (request.operation === 'settings-get') reads.push(() => this.reply(id, { revision: 1, tools: hold.tools, shellOff: false }));
       if (request.operation === 'session-config' && request.preparation) {
         saves.push(request.name);
@@ -76,9 +82,10 @@ function fixture(t) {
       else delete globalThis[name];
     });
   }
-  const editor = new PreparationEditor({ server: () => server, changed() {}, start() {}, controls() {} });
+  const managed = [];
+  const editor = new PreparationEditor({ server: () => server, changed() {}, start() {}, controls() {}, manage: id => managed.push(id) });
   nodes.preparation.hidden = true;
-  return { editor, reads, parents, inspections, checks, saves, previews, prepared, hold, name: nodes['launch-name'], error: nodes['launch-error'], command: nodes['launch-command'],
+  return { editor, reads, parents, inspections, checks, saves, previews, prepared, hold, managed, name: nodes['launch-name'], error: nodes['launch-error'], command: nodes['launch-command'],
     placeTitle: nodes['launch-place-title'], parentPath: nodes['launch-parent-path'], placeLabel: nodes['launch-place-parent-label'],
     placeHelp: nodes['launch-place-help'], worktreeOption: nodes['launch-worktree-option'], form: nodes['launch-form'], nodes };
 }
@@ -251,7 +258,7 @@ test('the form hides when the view selects another session, and stays for its ow
 
 test('the start follows the first message choice of the tool, also for a tool that is off', async t => {
   const { editor, reads, hold } = fixture(t);
-  const tool = (id, type, firstMessage, enabled = true) => ({ id, name: id, command: id, type, origin: type === 'custom' ? 'custom' : type.includes('/') ? 'external' : 'builtin', model: '', effort: '', permission: '', enabled, path: '', firstMessage });
+  const tool = (id, type, firstMessage, enabled = true) => ({ id, name: id, command: id, type, origin: type === 'custom' ? 'custom' : type.includes('/') ? 'external' : 'builtin', profiles: [], defaultProfile: '', enabled, path: '', firstMessage });
   hold.tools = [tool('builtin-codex', 'codex', 'argument'), tool('builtin-claude', 'claude', 'manual', false), tool('plugin-acme/local', 'acme/local', 'manual'), tool('script', 'custom', 'manual')];
   const open = async (toolId, toolType) => {
     const session = draft('a', 'First draft');
@@ -361,4 +368,84 @@ test('a draft with a missing plugin cannot start, and the preview keeps the reas
   await settle();
   assert.equal(editor.canStart, false);
   assert.match(error.textContent, /does not support interactive sessions/);
+});
+
+// The chips of the Profile row, with the selected chip marked by *, then Manage….
+const profileRow = nodes => nodes['launch-profiles'].hidden ? null
+  : nodes['launch-profile-chips'].children.map(chip => (chip.getAttribute('aria-pressed') === 'true' ? '*' : '') + chip.textContent);
+
+test('the Profile row shows the profiles of the tool, applies one, and follows the menus', async t => {
+  const { editor, reads, hold, prepared, managed, nodes } = fixture(t);
+  const daily = { id: 'daily', name: 'Daily', model: 'opus', effort: 'high', permission: 'plan' };
+  const quick = { id: 'quick', name: 'Quick fix', model: 'sonnet', effort: 'low', permission: '' };
+  const tool = (id, type, profiles = [], defaultProfile = '') => ({ id, name: id, command: id, type, origin: type === 'custom' ? 'custom' : type.includes('/') ? 'external' : 'builtin', profiles, defaultProfile, enabled: true, path: '', firstMessage: 'manual' });
+  hold.tools = [tool('builtin-claude', 'claude', [daily, quick], 'daily'), tool('builtin-codex', 'codex'), tool('plugin-acme/local', 'acme/local'), tool('script', 'custom')];
+  const session = draft('a', 'First draft');
+  Object.assign(session.preparation, { toolId: 'builtin-claude', toolType: 'claude', toolName: 'Claude Code', command: 'claude', model: 'opus', effort: 'high', permission: 'plan' });
+  const opened = editor.open(session);
+  await settle();
+  reads.shift()();
+  await opened;
+  // The draft has the choices of Daily, so Daily is selected.
+  assert.deepEqual(profileRow(nodes), ['*Daily', 'Quick fix', 'Manage…']);
+  // A profile applies its choices to the menus, and the draft saves them.
+  nodes['launch-profile-chips'].children[1].onclick();
+  assert.deepEqual(profileRow(nodes), ['Daily', '*Quick fix', 'Manage…']);
+  await editor.flush();
+  assert.deepEqual([prepared.at(-1).model, prepared.at(-1).effort, prepared.at(-1).permission], ['sonnet', 'low', '']);
+  // A refresh with the same content keeps the chips. A new render keeps the focus on the
+  // chip of the same profile.
+  const chips = nodes['launch-profile-chips'].children;
+  editor.controls(false);
+  assert.equal(nodes['launch-profile-chips'].children, chips);
+  chips[1].focus();
+  // A change in a menu that matches no profile selects no chip.
+  nodes['launch-effort'].value = 'medium';
+  nodes['launch-effort'].onchange();
+  assert.deepEqual(profileRow(nodes), ['Daily', 'Quick fix', 'Manage…']);
+  assert.notEqual(nodes['launch-profile-chips'].children, chips);
+  assert.equal(document.activeElement, nodes['launch-profile-chips'].children[1]);
+  // Manage… opens the profiles of the tool in Settings.
+  nodes['launch-profile-chips'].children.at(-1).onclick();
+  assert.deepEqual(managed, ['builtin-claude']);
+  // A tool without profiles still has the row, with Manage… only. A tool change brings
+  // the choices of its default profile, or no choices without a default profile.
+  nodes['launch-tool'].value = 'builtin-codex';
+  nodes['launch-tool'].onchange();
+  assert.deepEqual(profileRow(nodes), ['Manage…']);
+  await editor.flush();
+  assert.deepEqual([prepared.at(-1).toolId, prepared.at(-1).model, prepared.at(-1).effort, prepared.at(-1).permission], ['builtin-codex', '', '', '']);
+  nodes['launch-tool'].value = 'builtin-claude';
+  nodes['launch-tool'].onchange();
+  assert.deepEqual(profileRow(nodes), ['*Daily', 'Quick fix', 'Manage…']);
+  await editor.flush();
+  assert.deepEqual([prepared.at(-1).model, prepared.at(-1).effort, prepared.at(-1).permission], ['opus', 'high', 'plan']);
+  // A plugin without models and permission modes, a custom tool, and Shell have no row.
+  for (const id of ['plugin-acme/local', 'script', '']) {
+    nodes['launch-tool'].value = id;
+    nodes['launch-tool'].onchange();
+    assert.equal(profileRow(nodes), null, id);
+  }
+  // The chips wait while the draft cannot change, as the other fields do.
+  nodes['launch-tool'].value = 'builtin-claude';
+  nodes['launch-tool'].onchange();
+  editor.controls(true);
+  assert.ok(nodes['launch-profile-chips'].children.every(chip => chip.disabled));
+});
+
+test('a draft keeps the Profile row of its tool after the tool turned off', async t => {
+  const { editor, reads, hold, prepared, nodes } = fixture(t);
+  const daily = { id: 'daily', name: 'Daily', model: 'opus', effort: 'high', permission: 'plan' };
+  const quick = { id: 'quick', name: 'Quick fix', model: 'sonnet', effort: 'low', permission: '' };
+  hold.tools = [{ id: 'builtin-claude', name: 'Claude Code', command: 'claude', type: 'claude', origin: 'builtin', profiles: [daily, quick], defaultProfile: 'daily', enabled: false, path: '', firstMessage: 'manual' }];
+  const session = draft('a', 'First draft');
+  Object.assign(session.preparation, { toolId: 'builtin-claude', toolType: 'claude', toolName: 'Claude Code', command: 'claude', model: 'opus', effort: 'high', permission: 'plan' });
+  const opened = editor.open(session);
+  await settle();
+  reads.shift()();
+  await opened;
+  assert.deepEqual(profileRow(nodes), ['*Daily', 'Quick fix', 'Manage…']);
+  nodes['launch-profile-chips'].children[1].onclick();
+  await editor.flush();
+  assert.deepEqual([prepared.at(-1).toolId, prepared.at(-1).model, prepared.at(-1).effort, prepared.at(-1).permission], ['builtin-claude', 'sonnet', 'low', '']);
 });

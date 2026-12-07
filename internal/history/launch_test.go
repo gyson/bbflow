@@ -3,8 +3,10 @@ package history
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -400,7 +402,7 @@ func TestRunStartsAndSessionRunStayInOneSession(t *testing.T) {
 	}
 }
 
-func TestToolTypesModelsAndEfforts(t *testing.T) {
+func TestToolTypesAndProfiles(t *testing.T) {
 	store, err := Open(filepath.Join(t.TempDir(), "history.sqlite"))
 	if err != nil {
 		t.Fatal(err)
@@ -412,36 +414,69 @@ func TestToolTypesModelsAndEfforts(t *testing.T) {
 	}
 	// A tool that the user adds is a Custom tool, also when its command starts an agent.
 	settings.Tools = append(settings.Tools, Tool{ID: "search", Name: "Codex search", Command: "codex --search"}, Tool{ID: "script", Name: "Script", Command: "./run.sh"})
-	settings.Tools[1].Model, settings.Tools[1].Effort = "opus", "high"
-	settings.Tools[0].Permission, settings.Tools[1].Permission = "approve-for-me", "accept-edits"
+	settings.Tools[0].Profiles = []Profile{{ID: "review", Name: "Review", Permission: "approve-for-me"}}
+	settings.Tools[1].Profiles = []Profile{
+		{ID: "deep", Name: " Deep work ", Model: "opus", Effort: "high", Permission: "accept-edits"},
+		{ID: "quick", Name: "Quick fix", Model: "sonnet", Effort: "low"},
+	}
+	settings.Tools[1].DefaultProfile = "deep"
 	if settings, err = store.SaveSettings(settings); err != nil {
 		t.Fatal(err)
 	}
 	if got := []string{settings.Tools[0].Type, settings.Tools[1].Type, settings.Tools[3].Type, settings.Tools[4].Type}; !slices.Equal(got, []string{"codex", "claude", "custom", "custom"}) {
 		t.Fatal("wrong types", got)
 	}
-	if settings.Tools[1].Model != "opus" || settings.Tools[1].Effort != "high" {
-		t.Fatal("the built-in tool lost its model", settings.Tools[1])
+	saved, err := store.Settings()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if saved, err := store.Settings(); err != nil || saved.Tools[0].Permission != "approve-for-me" || saved.Tools[1].Permission != "accept-edits" || saved.Tools[2].Permission != "" {
-		t.Fatal("the built-in tools lost their permission modes", saved.Tools, err)
+	want := []Profile{{ID: "deep", Name: "Deep work", Model: "opus", Effort: "high", Permission: "accept-edits"}, {ID: "quick", Name: "Quick fix", Model: "sonnet", Effort: "low"}}
+	if !reflect.DeepEqual(saved.Tools[1].Profiles, want) || saved.Tools[1].DefaultProfile != "deep" || saved.Tools[1].Default().Name != "Deep work" {
+		t.Fatal("the built-in tool lost its profiles", saved.Tools[1])
+	}
+	if saved.Tools[0].Profiles[0].Permission != "approve-for-me" || saved.Tools[0].Default() != nil || len(saved.Tools[2].Profiles) != 0 || saved.Tools[3].Profiles == nil {
+		t.Fatal("wrong profiles of the other tools", saved.Tools)
 	}
 	for _, change := range []func(*Settings){
 		func(s *Settings) { s.Tools[3].Type = "codex" },
-		func(s *Settings) { s.Tools[3].Model = "gpt-6-luna" },
-		func(s *Settings) { s.Tools[0].Model = "gpt 6" },
-		func(s *Settings) { s.Tools[2].Effort = "high" },
-		// A permission mode belongs to the type of the tool. A Custom tool has none.
-		func(s *Settings) { s.Tools[0].Permission = "accept-edits" },
-		func(s *Settings) { s.Tools[3].Permission = "approve-for-me" },
-		func(s *Settings) { s.Tools[1].Permission = "bypassPermissions" },
+		// A Custom tool has no profiles. Its command has the options.
+		func(s *Settings) { s.Tools[3].Profiles = []Profile{{ID: "p", Name: "Profile", Model: "gpt-6-luna"}} },
+		func(s *Settings) { s.Tools[3].DefaultProfile = "p" },
+		func(s *Settings) { s.Tools[0].Profiles[0].Model = "gpt 6" },
+		// Antigravity names the effort in the model ID, so an effort needs a model.
+		func(s *Settings) { s.Tools[2].Profiles = []Profile{{ID: "p", Name: "Profile", Effort: "high"}} },
+		// A permission mode belongs to the type of the tool.
+		func(s *Settings) { s.Tools[0].Profiles[0].Permission = "accept-edits" },
+		func(s *Settings) { s.Tools[1].Profiles[1].Permission = "bypassPermissions" },
+		// The names are unique in the tool without regard to case, and each profile has
+		// a name and an ID of its own.
+		func(s *Settings) { s.Tools[1].Profiles[1].Name = "deep WORK" },
+		func(s *Settings) { s.Tools[1].Profiles[1].Name = " " },
+		func(s *Settings) { s.Tools[1].Profiles[1].ID = "deep" },
+		func(s *Settings) { s.Tools[1].Profiles[1].ID = "" },
+		// The default profile is a profile of the tool.
+		func(s *Settings) { s.Tools[0].DefaultProfile = "deep" },
+		func(s *Settings) {
+			s.Tools[0].Profiles = nil
+			for i := range maxProfiles + 1 {
+				s.Tools[0].Profiles = append(s.Tools[0].Profiles, Profile{ID: ProfileID(fmt.Sprint(i)), Name: fmt.Sprint("Profile ", i)})
+			}
+		},
 	} {
-		changed := settings
-		changed.Tools = slices.Clone(settings.Tools)
+		changed := saved
+		changed.Tools = slices.Clone(saved.Tools)
+		for i := range changed.Tools {
+			changed.Tools[i].Profiles = slices.Clone(saved.Tools[i].Profiles)
+		}
 		change(&changed)
 		if _, err := store.SaveSettings(changed); err == nil {
 			t.Fatal("accepted", changed.Tools)
 		}
+	}
+	// The same name can be a profile of two tools.
+	saved.Tools[0].Profiles = []Profile{{ID: "deep", Name: "Deep work", Model: "gpt-6-luna", Effort: "high"}}
+	if _, err := store.SaveSettings(saved); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -701,15 +736,19 @@ func TestExternalPluginsAddUpdateRemoveAndSaveIsolation(t *testing.T) {
 	if extTool.ID != "plugin-acme/demo" || extTool.Origin != plugin.OriginExternal || extTool.Enabled || extTool.FirstMessage != plugin.FirstArgument {
 		t.Fatalf("unexpected external tool row: %+v", extTool)
 	}
+	// The reply of the install goes to the client, which reads the profiles as a list.
+	if data, err := json.Marshal(extTool); err != nil || !strings.Contains(string(data), `"profiles":[]`) {
+		t.Fatalf("the new external tool has no empty profile list: %s %v", data, err)
+	}
 
-	// Enable the plugin, set defaults, and verify SaveSettings preserves settings.Plugins
+	// Enable the plugin, add a profile, and verify SaveSettings preserves settings.Plugins
 	// even when the caller passes nil/empty Plugins.
 	for i := range settings.Tools {
 		if settings.Tools[i].ID == extTool.ID {
 			settings.Tools[i].Enabled = true
 			settings.Tools[i].Path = "/opt/acme/demo"
-			settings.Tools[i].Model = "m1"
-			settings.Tools[i].Permission = "read-only"
+			settings.Tools[i].Profiles = []Profile{{ID: "p1", Name: "Careful", Model: "m1", Permission: "read-only"}, {ID: "p2", Name: "Plain", Model: "m1"}}
+			settings.Tools[i].DefaultProfile = "p1"
 		}
 	}
 	settings.Appearance = "dark"
@@ -730,15 +769,18 @@ func TestExternalPluginsAddUpdateRemoveAndSaveIsolation(t *testing.T) {
 	sessionCopy := *manifest.Session
 	sessionCopy.Permissions = []plugin.Permission{{Value: "auto", Label: "Auto", Args: []string{"--auto"}}}
 	updatedManifest.Session = &sessionCopy
-	if _, _, err := store.AddPlugin(updatedManifest, false, false); err == nil || !strings.Contains(err.Error(), "reset-invalid-defaults") {
-		t.Fatalf("expected error on invalidated default permission, got %v", err)
+	if _, _, err := store.AddPlugin(updatedManifest, false, false); err == nil || !strings.Contains(err.Error(), "reset-invalid-defaults") || !strings.Contains(err.Error(), `saved profiles "Careful" of`) {
+		t.Fatalf("expected error on an invalidated profile, got %v", err)
 	}
 	updated, added, err := store.AddPlugin(updatedManifest, false, true)
 	if err != nil || added {
 		t.Fatalf("AddPlugin update with reset: added=%v err=%v", added, err)
 	}
 	for _, tool := range updated.Tools {
-		if tool.Type == "acme/demo" && (tool.Permission != "" || tool.Model != "m1" || tool.Path != "/opt/acme/demo" || !tool.Enabled) {
+		// The reset clears the permission mode and keeps the profiles, their model, and the
+		// default profile.
+		want := []Profile{{ID: "p1", Name: "Careful", Model: "m1"}, {ID: "p2", Name: "Plain", Model: "m1"}}
+		if tool.Type == "acme/demo" && (!reflect.DeepEqual(tool.Profiles, want) || tool.DefaultProfile != "p1" || tool.Path != "/opt/acme/demo" || !tool.Enabled) {
 			t.Fatalf("unexpected tool after reset update: %+v", tool)
 		}
 	}
@@ -909,7 +951,7 @@ func TestPluginUpdateReportsEachSettingThatItMakesInvalid(t *testing.T) {
 	settings.DefaultTool = "plugin-acme/agent"
 	for i := range settings.Tools {
 		if settings.Tools[i].ID == "plugin-acme/agent" {
-			settings.Tools[i].Permission = "ask"
+			settings.Tools[i].Profiles = []Profile{{ID: "ask", Name: "Ask", Permission: "ask"}}
 		}
 	}
 	if settings, err = store.SaveSettings(settings); err != nil {
@@ -924,8 +966,8 @@ func TestPluginUpdateReportsEachSettingThatItMakesInvalid(t *testing.T) {
 		"session": {}, "title": {}}`)
 	_, err = store.CheckPlugin(changed)
 	var invalid *InvalidDefaultsError
-	if !errors.As(err, &invalid) || !strings.Contains(invalid.Reason, "saved defaults") || !strings.Contains(invalid.Reason, "title model or effort") ||
-		invalid.Reset != "clear them and reset them" {
+	if !errors.As(err, &invalid) || !strings.Contains(invalid.Reason, `saved profiles "Ask" of "Acme Agent"`) || !strings.Contains(invalid.Reason, "title model or effort") ||
+		invalid.Reset != "clear their invalid choices and reset them" {
 		t.Fatalf("check of the update: %v", err)
 	}
 

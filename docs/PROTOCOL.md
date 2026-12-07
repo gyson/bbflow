@@ -60,7 +60,7 @@ codes.
 ### Protocol version
 
 This is an early development protocol. The server greeting and first request verify
-version `bbflow/59`. The protocol needs no WebSocket subprotocol header. Session
+version `bbflow/60`. The protocol needs no WebSocket subprotocol header. Session
 operations and health checks reject unsupported versions. Shutdown uses the verified
 server's advertised version, so `server restart` can replace a server after a session
 protocol change. This requires the same greeting and shutdown envelope.
@@ -87,7 +87,7 @@ The server immediately sends a greeting:
 {
   "type": "server",
   "server": {
-    "protocol": "bbflow/59",
+    "protocol": "bbflow/60",
     "instance": "random-instance-id",
     "pid": 12345,
     "dataDir": "/Users/example/.bbflow",
@@ -126,7 +126,7 @@ seconds:
 {
   "type": "request",
   "request": {
-    "protocol": "bbflow/59",
+    "protocol": "bbflow/60",
     "operation": "session-list",
     "groups": [""],
     "limit": 10
@@ -853,8 +853,8 @@ current revision.
 
 - Settings contain revision, defaultTool (empty means Shell), worktree, base (default
   HEAD), an ordered tools array, and `plugins` (the manifests of installed external plugins).
-  Each tool has a stable ID, name, command, type, model, effort, permission, `origin`,
-  enabled, path, and firstMessage.
+  Each tool has a stable ID, name, command, type, `profiles`, `defaultProfile`,
+  `origin`, enabled, path, and firstMessage.
 - `origin` is `builtin` for a built-in plugin tool, `external` for an installed
   external plugin tool, or `custom` for a custom tool of the user. The server owns
   `origin` and `plugins`. `settings-save` preserves `plugins`, keeps all built-in and
@@ -875,12 +875,17 @@ current revision.
   of an installed external plugin with sessions (`namespace/name`), or `custom` for each
   other tool.
   Title-only plugins (such as `apple` or title-only external plugins) have no row in
-  `tools`. A save with an empty type for another tool saves `custom`. model, effort, and
-  permission of a plugin tool are the defaults of new drafts and new terminals. An empty
-  value selects the default of the CLI. See [CLI plugins](SPEC.md#cli-plugins) and
+  `tools`. A save with an empty type for another tool saves `custom`.
+- `profiles` is the ordered list of the [profiles](SPEC.md#profiles) of a plugin tool.
+  Each profile has a stable `id` that the client makes, a `name`, and `model`, `effort`,
+  and `permission`. An empty value adds no option, so the CLI uses its own default.
+  `defaultProfile` is the `id` of the profile that new drafts and new terminals of the
+  tool start with, or empty for the defaults of the CLI. See
+  [CLI plugins](SPEC.md#cli-plugins) and
   [Tool types and models](SPEC.md#tool-types-and-models) for the options that each plugin
-  adds and for the accepted names. A save with a model, effort, or permission mode that
-  the plugin does not support, or with any option for a Custom tool, fails.
+  adds and for the accepted names. A save fails with a profile that breaks the
+  [profile rules](SPEC.md#profiles), with a `defaultProfile` that is not a profile of
+  the tool, or with any profile for a Custom tool.
 - firstMessage tells what a session start does with the message of the message editor.
   `argument` passes it in the startup command, and `manual` keeps it in the editor. See
   [Message at the start](SPEC.md#message-at-the-start). A save without a value saves
@@ -1063,8 +1068,8 @@ toolName, toolType, command, and state are not writable configuration fields.
 - A change to toolId copies the name, type, and command of the selected tool from
   Settings.
 - The save takes model, effort, and permission from the request, also for a new toolId,
-  so the client sends the defaults of a newly selected tool. An omitted model, effort, or
-  permission is empty.
+  so the client sends the choices of the default profile of a newly selected tool. An
+  omitted model, effort, or permission is empty.
 - The server rejects a model, an effort, or a permission mode that the plugin does not
   accept. A save that keeps the tool and its choices passes, also when the plugin is no
   longer installed or no longer accepts a choice.
@@ -1602,13 +1607,13 @@ const socket = new WebSocket(`ws://${location.host}/ws`);
 socket.onmessage = event => {
   const message = JSON.parse(event.data);
   if (message.type === "server") {
-    if (message.server.protocol !== "bbflow/59") {
+    if (message.server.protocol !== "bbflow/60") {
       socket.close();
       throw new Error("Unsupported bbflow protocol");
     }
     socket.send(JSON.stringify({
       type: "request",
-      request: { protocol: "bbflow/59", operation: "session-list", groups: [""], limit: 10 }
+      request: { protocol: "bbflow/60", operation: "session-list", groups: [""], limit: 10 }
     }));
   } else {
     console.log(message);
@@ -1816,6 +1821,10 @@ versions.
   lines on the server. The client compares text only inside these lines. See
   [workspace-files and workspace-file](#workspace-files-and-workspace-file). The SQLite
   format does not change.
+- Protocol 60 replaces `model`, `effort`, and `permission` of each tool in Settings with
+  `profiles` and `defaultProfile`. A new draft of `project-draft` and `session-fork` gets
+  the choices of the default profile of the default tool. SQLite format 32 removes the
+  three values from each saved tool, and it gives each tool an empty list of profiles.
 
 ## Source files
 

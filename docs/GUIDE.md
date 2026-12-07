@@ -36,11 +36,10 @@ Claude Code.
 5. To use an agent, turn its switch on. To hide an agent that you do not have, turn
    its switch off. A tool that is off is not a choice for new sessions. **NOT
    FOUND** tells that bbflow cannot find the CLI.
-6. Optional: click **Edit** to set the **Default model**, the **Default thinking
-   effort**, or the **Default permissions**. **CLI default** uses the configuration of
-   the CLI. Then click **Save**.
-7. Optional: to start new sessions with the agent, point to its row and click **Set
+6. Optional: to start new sessions with the agent, point to its row and click **Set
    default**. **Default tool** in **Session defaults** shows the same choice.
+7. Optional: to choose a model, a thinking effort, or permissions for the agent, [make
+   a profile](#make-a-profile).
 
 bbflow keeps the name and the command of a built-in or plugin tool. If **NOT FOUND**
 shows for a CLI that you have, click **Edit** and enter its full path in **CLI path**,
@@ -58,21 +57,22 @@ its switch off.
 For plugin tools that declare models, thinking effort, or permission modes, bbflow adds
 those options at the end of the command. bbflow gets dynamic model lists from the CLI,
 for example with `agy models`. If the list does not have a model, select **Other…** and
-type its name. After you install a new CLI version, click **Refresh list** in the tool
-editor of Settings.
+type its name. After you install a new CLI version, click **Refresh list** in the
+profile editor of Settings.
 
 **Permissions** chooses how the agent asks before it acts. The choices are the modes of
 each CLI, for example **Approve for me** of Codex or **Accept edits** of Claude Code.
-**New sessions submit** in the tool editor shows the options that bbflow adds. bbflow
-adds only these options. The CLI decides what each mode does. The help of each CLI says that
-**Full Access**, **Bypass Permissions**, and **Skip permissions** skip its
+**New sessions submit** in the profile editor shows the options that bbflow adds.
+bbflow adds only these options. The CLI decides what each mode does. The help of each
+CLI says that **Full Access**, **Bypass Permissions**, and **Skip permissions** skip its
 approval or confirmation prompts.
 
-To start each new Codex session in **Approve for me**, set **Default permissions** of
-Codex to **Approve for me**. The help of Codex says that this mode routes approval
-requests through an automatic review. The `/permissions` menu of Codex describes it as
-"Only ask for actions detected as potentially unsafe." See
-[Permission modes](SPEC.md#permission-modes) for the options of each mode.
+To start each new Codex session in **Approve for me**, make a Codex profile with
+**Approve for me** in **Permissions**, and select it in **Default profile**. The help of
+Codex says that this mode routes approval requests through an automatic review. The
+`/permissions` menu of Codex describes it as "Only ask for actions detected as
+potentially unsafe." See [Permission modes](SPEC.md#permission-modes) for the options
+of each mode.
 
 **First message of a session** chooses what **Start session** does with the message
 that you wrote in the editor. **Pass in the startup command** gives the message to the
@@ -90,6 +90,27 @@ only for a repository whose files you trust. See
 
 **Shell** is a built-in tool too. It starts the shell without a command. Turn it off if
 you do not want it in the menus of new sessions.
+
+### Make a profile
+
+A profile is a named choice of a model, a thinking effort, and permissions for one tool,
+for example **Daily** for Claude Code with opus, **High**, and **Auto**. A draft shows
+the profiles of its tool, so one click selects all three choices.
+
+1. Click **Settings**, then **Sessions**. Find the tool in **Profiles**.
+2. Click **＋ Add profile**.
+3. Enter a name. Select the **Model**, the **Thinking effort**, and the **Permissions**.
+   **CLI default** adds no option, so the CLI uses its own configuration. **New
+   sessions submit** shows the command.
+4. Click **Add profile**.
+5. Optional: to start new sessions of the tool with this profile, select it in
+   **Default profile**.
+
+To change a profile, click **Edit**. To change the order in the draft, click **↑** or
+**↓**. To remove a profile, click **Remove**, then **Remove profile**. Drafts and
+sessions keep their own choices. A tool without a default profile starts with
+**CLI defaults**, the configuration of its CLI. See [Profiles](SPEC.md#profiles) for
+the rules and limits.
 
 ### Add a CLI plugin
 
@@ -169,15 +190,17 @@ See [Project menu](SPEC.md#project-menu) for the rules.
 
 ## Start a session
 
-<img src="images/draft.png" alt="A draft. The name of the draft is in the toolbar. The message editor is at the bottom, with a message and the Start session button. Above the editor are two boxes. The first box has the tool Claude Code in its border, and its model, its thinking effort, its permissions, and the command that bbflow submits inside. The second box has Use worktree in its border, and the starting branch and the new branch inside.">
+<img src="images/draft.png" alt="A draft. The name of the draft is in the toolbar. The message editor is at the bottom, with a message and the Start session button. Above the editor are two boxes. The first box has the tool Claude Code in its border. Inside are the profiles of Claude Code with Daily selected and Manage…, then its model, its thinking effort, its permissions, and the command that bbflow submits. The second box has Use worktree in its border, and the starting branch and the new branch inside.">
 
 1. Click **＋** beside a project to create a draft. As an alternative, click
    **＋ New session** on Home, then select the project.
 2. Write the first message in the message editor. bbflow saves it as a draft.
-3. Select a tool in the first box above the editor. The draft selects the default
-   model, effort, and permissions of the tool.
-4. Optional: select another **Model**, **Thinking effort**, or **Permissions** for this
-   session. **bbflow submits** shows the command that starts the agent.
+3. Select a tool in the first box above the editor. The draft selects the choices of
+   the default profile of the tool.
+4. Optional: click another profile in **Profile**, or select another **Model**,
+   **Thinking effort**, or **Permissions** for this session. **bbflow submits** shows
+   the command that starts the agent. To add or change the profiles of the tool, click
+   **Manage…**. **Done** in Settings returns to the draft.
 5. To give the session independent files, select **Use worktree** in the second box.
 6. Optional: click the name in the toolbar and type a name for the session.
 7. Click **Start session** in the message editor, or press Command+Enter.
@@ -346,10 +369,10 @@ limit. To find an agent with usage left, first [check your usage
 limits](#check-your-usage-limits).
 
 1. Click **Continue in new terminal**. The dialog selects the tool of the latest
-   terminal, with the default model, thinking effort, and permissions of that tool.
+   terminal, with the choices of the default profile of that tool.
 2. If that agent reached its usage limit, select another **Tool**.
-3. Optional: change **Model**, **Thinking effort**, and **Permissions**, as in a new
-   session.
+3. Optional: click another profile, or change **Model**, **Thinking effort**, and
+   **Permissions**, as in a new session.
 4. Click **Start new terminal**. bbflow writes a read-only handoff folder with the
    earlier terminals and messages. Then it starts the tool.
 5. Wait until the new agent is ready.

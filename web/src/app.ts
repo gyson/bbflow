@@ -39,8 +39,9 @@ import { SessionConnection } from './session-connection.js';
 import { PreparationEditor } from './preparation.js';
 import { ModelPicker } from './model-choice.js';
 import { applyPluginsRevision, loadPlugins, PreviewRequester } from './plugins.js';
+import { ProfileRow } from './profile-row.js';
 import { SettingsView } from './settings.js';
-import { NewestSettings } from './settings-model.js';
+import { defaultProfileChoices, NewestSettings } from './settings-model.js';
 import { UpdatePanel } from './update.js';
 import { ErrorToasts } from './toasts.js';
 import { pageBar } from './page-bar.js';
@@ -483,6 +484,12 @@ const preparation = new PreparationEditor({
   },
   start: () => composer.startDraft(),
   controls: () => composer.controls(),
+  // Manage… of the Profile row opens the profiles of the tool in Settings. Done opens
+  // the draft again.
+  manage: toolId => void action(async () => {
+    await showSettings();
+    settingsView.revealProfiles(toolId);
+  }, 'Could not open Settings.'),
 });
 
 // The status watch sends the release check state of the server. The Updates card of
@@ -1534,7 +1541,7 @@ async function showSession(session: SessionView, open: number, launch?: Launch, 
   const start = !!launch;
   sidebar.setDrawer(false);
   await leaveView(() => current(open));
-  settingsView.close(); showingSettings = false;
+  settingsView.close(); showingSettings = false; continueReturn = null;
   if (!start && session.id) {
     const detail = await call(server, { operation: 'session-config', session: session.id });
     current(open);
@@ -1751,20 +1758,38 @@ async function loadTerminals(id: string, opening = false): Promise<void> {
   controls();
 }
 
-// The Continue dialog has the model, effort, and permission fields of a draft.
-// The dialog shows no notes about the model list, as a draft does.
+// The Continue dialog has the Profile row and the model, effort, and permission fields
+// of a draft. The dialog shows no notes about the model list, as a draft does.
 const continueModels = new ModelPicker('continue', { server: () => server, changed: previewContinue, quiet: true, launch: true });
+// The tool and the choices of the Continue dialog when its Manage… opened Settings. Done
+// opens the dialog of the session again with them. Another way out of Settings forgets
+// them.
+let continueReturn: { session: string; tool: string; model: string; effort: string; permission: string } | null = null;
+const continueProfiles = new ProfileRow('continue', {
+  apply: profile => {
+    continueModels.set(continueTool()?.type ?? '', profile.model, profile.effort, profile.permission);
+    previewContinue();
+  },
+  manage: tool => void action(async () => {
+    if (!selected?.id) return;
+    const back = { session: selected.id, tool: $('continue-tool').value, ...continueModels.options };
+    $('continue-dialog').close();
+    await showSettings();
+    continueReturn = back;
+    settingsView.revealProfiles(tool.id);
+  }, 'Could not open Settings.'),
+});
 
 // The tool that the Continue dialog selects. Shell has no tool.
 function continueTool(): Tool | undefined {
   return continueTools.find(tool => tool.id === $('continue-tool').value);
 }
 
-// A newly selected tool brings its default model, effort, and permission mode, as in a
-// draft.
+// A newly selected tool brings the choices of its default profile, as in a draft.
 function selectContinueTool(): void {
   const tool = continueTool();
-  continueModels.set(tool?.type ?? '', tool?.model ?? '', tool?.effort ?? '', tool?.permission ?? '');
+  const choices = defaultProfileChoices(tool);
+  continueModels.set(tool?.type ?? '', choices.model, choices.effort, choices.permission);
   previewContinue();
 }
 
@@ -1785,9 +1810,10 @@ function refreshContinueTools(settings: Settings): void {
   else selectContinueTool();
 }
 
-// Show the command that the new terminal submits.
+// Show the command that the new terminal submits, and the profile of the choices.
 function previewContinue(): void {
   const tool = continueTool(), type = tool?.type ?? '';
+  continueProfiles.show(tool, continueModels.options);
   const base = tool?.command ?? '';
   $('continue-command').textContent = base || '(no startup command)';
   if (!type || type === 'custom') {
@@ -1817,7 +1843,9 @@ function setContinuePreviewProblem(problem: string): void {
   controls();
 }
 
-async function showContinue(): Promise<void> {
+// showContinue opens the Continue dialog. restore gives the tool and the choices that the
+// dialog had before its Manage… opened Settings.
+async function showContinue(restore?: { tool: string; model: string; effort: string; permission: string }): Promise<void> {
   if (!server || !selected?.id) return;
   await composer.flush();
   const id = selected.id;
@@ -1842,11 +1870,17 @@ async function showContinue(): Promise<void> {
   const groups = toolGroups(settings.tools, !settings.shellOff);
   const choices = [...groups.builtin, ...groups.custom].filter(choice => choice.id);
   // The dialog selects the tool of the latest terminal, the last choice of the user. Its
-  // model, effort, and permission mode are the defaults of the tool, as for a
-  // new choice in a draft.
+  // model, effort, and permission mode are the choices of the default profile of the
+  // tool, as for a new choice in a draft.
   continueTools = settings.tools.filter(tool => tool.enabled);
   $('continue-tool').value = defaultContinueTool(choices, [terminals[terminals.length - 1]?.toolId, selected.preparation?.toolId, settings.defaultTool], !settings.shellOff);
   selectContinueTool();
+  // The tool of restore can be off now. The dialog then keeps its first choice.
+  if (restore && defaultContinueTool(choices, [restore.tool], !settings.shellOff) === restore.tool) {
+    $('continue-tool').value = restore.tool;
+    continueModels.set(continueTool()?.type ?? '', restore.model, restore.effort, restore.permission);
+    previewContinue();
+  }
   $('continue-prompt').value = handoff.prompt;
   $('continue-workspace').textContent = selected.worktree ? `⑂ ${selected.worktree.branch} · ${selected.workspace}` : selected.workspace;
   $('continue-warning').hidden = selected.run?.status !== 'interrupted';
@@ -1893,7 +1927,7 @@ async function showFork(source: string): Promise<void> {
 
 async function showHome(): Promise<void> {
   await leaveView();
-  settingsView.close(); showingSettings = false;
+  settingsView.close(); showingSettings = false; continueReturn = null;
   await preparation.close();
   await composer.select('');
   selected = null;
@@ -2284,8 +2318,11 @@ async function initialize() {
   $('usage-open').onclick = () => action(() => usageDialog.open(), 'Could not open Usage.');
   $('settings-close').onclick = () => action(async () => {
     settingsView.close(); showingSettings = false;
+    const back = continueReturn;
+    continueReturn = null;
     if (selected) await openSession(selected);
     else await showHome();
+    if (back && selected?.id === back.session) await showContinue(back);
   }, 'Could not leave Settings.');
   $('remove-worktree').onclick = () => action(async () => {
     if (!server || !selected?.id) return;

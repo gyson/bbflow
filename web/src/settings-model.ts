@@ -1,26 +1,21 @@
-import type { Prompt, PromptGroup, Settings, TitleTool, Tool } from './protocol.js';
+import type { Profile, Prompt, PromptGroup, Settings, TitleTool, Tool } from './protocol.js';
 
-// A tool edit applies only the fields that the user changed.
+// A tool edit applies only the fields that the user changed. The profiles of the tool
+// have their own changes, so a tool edit keeps the profiles of the settings.
 export function mergeToolEdit(tools: Tool[], edited: Tool, original?: Tool): Tool[] {
   const index = tools.findIndex(tool => tool.id === edited.id);
   if (!original) return index < 0 ? [...tools, edited] : tools;
   const current = tools[index];
   if (!current) throw new Error('This tool was removed in another view.');
   const updated = [...tools];
-  const field = <K extends 'name' | 'command' | 'type' | 'path' | 'permission' | 'firstMessage'>(key: K) => edited[key] === original[key] ? current[key] : edited[key];
-  // The model and the effort belong to the type. An edit of one of the three saves all
-  // three from the edit.
-  const modelEdited = edited.type !== original.type || edited.model !== original.model || edited.effort !== original.effort;
+  const field = <K extends 'name' | 'command' | 'type' | 'path' | 'firstMessage'>(key: K) => edited[key] === original[key] ? current[key] : edited[key];
   updated[index] = {
     ...current,
     name: field('name'),
     command: field('command'),
     type: field('type'),
     path: field('path'),
-    permission: field('permission'),
     firstMessage: field('firstMessage'),
-    model: modelEdited ? edited.model : current.model,
-    effort: modelEdited ? edited.effort : current.effort,
   };
   return updated;
 }
@@ -294,6 +289,130 @@ export function samePrompts(a: Prompt[], b: Prompt[]): boolean {
 
 export function samePromptGroups(a: PromptGroup[], b: PromptGroup[]): boolean {
   return a.length === b.length && a.every((group, index) => group.id === b[index]!.id && group.name === b[index]!.name);
+}
+
+// The most profiles of one tool. It matches history.maxProfiles.
+export const maxProfiles = 50;
+export const duplicateProfileError = 'This tool has another profile with this name. Enter a different name.';
+const removedProfileError = 'This profile was removed in another view.';
+
+// The choices of a profile, of a draft, or of a new terminal.
+export type ProfileChoices = Pick<Profile, 'model' | 'effort' | 'permission'>;
+export const noChoices: ProfileChoices = { model: '', effort: '', permission: '' };
+
+const sameChoices = (a: ProfileChoices, b: ProfileChoices) => a.model === b.model && a.effort === b.effort && a.permission === b.permission;
+
+// matchingProfile is the first profile with the choices, or undefined. The Profile row of
+// a draft selects it. After a change in a menu, no profile can match.
+export function matchingProfile(profiles: readonly Profile[], choices: ProfileChoices): Profile | undefined {
+  return profiles.find(profile => sameChoices(profile, choices));
+}
+
+// defaultProfileChoices are the choices of the default profile of a tool. A tool without a
+// default profile, a custom tool, and Shell get no choices, so the CLI uses its own
+// defaults.
+export function defaultProfileChoices(tool: Pick<Tool, 'profiles' | 'defaultProfile'> | undefined): ProfileChoices {
+  const profile = tool?.defaultProfile ? tool.profiles.find(candidate => candidate.id === tool.defaultProfile) : undefined;
+  return profile ? { model: profile.model, effort: profile.effort, permission: profile.permission } : { ...noChoices };
+}
+
+// duplicateProfileName tells if a profile other than id has the name, without regard to
+// case. The names are unique in one tool. Two tools can have the same name.
+function duplicateProfileName(profiles: readonly Profile[], name: string, id: string): boolean {
+  const key = name.toLowerCase();
+  return profiles.some(profile => profile.id !== id && profile.name.toLowerCase() === key);
+}
+
+// profileProblem checks the name of a new or edited profile of a tool before a request,
+// or null.
+export function profileProblem(profiles: readonly Profile[], name: string, id: string): string | null {
+  const named = nameProblem(name);
+  if (named) return named;
+  if (duplicateProfileName(profiles, name, id)) return duplicateProfileError;
+  if (!profiles.some(profile => profile.id === id) && profiles.length >= maxProfiles) return `A tool has at most ${maxProfiles} profiles. Remove a profile first.`;
+  return null;
+}
+
+// withTool applies change to the profiles of the tool id. It fails when another view
+// removed the tool.
+function withTool(settings: Settings, id: string, change: (tool: Tool) => Tool): Settings {
+  const index = settings.tools.findIndex(tool => tool.id === id);
+  const tool = settings.tools[index];
+  if (!tool) throw new Error('This tool was removed in another view.');
+  const tools = [...settings.tools];
+  tools[index] = change(tool);
+  return { ...settings, tools };
+}
+
+// profileEdit is the change that adds a profile to a tool, or that saves an edit of
+// original. An edit applies only the fields that the user changed, as a tool edit does.
+// The model and the effort count as one field, because the effort belongs to the model.
+// The name and the permission mode are separate fields. The change checks the name
+// against the settings of each attempt, because another view can save the name first.
+// An add can find its own ID when an earlier attempt saved but its reply did not come.
+// The entry of the new attempt then replaces that profile.
+export function profileEdit(toolId: string, edited: Profile, original?: Profile): SettingsChange {
+  return settings => withTool(settings, toolId, tool => {
+    const profiles = [...tool.profiles];
+    const index = profiles.findIndex(profile => profile.id === edited.id);
+    let next = edited;
+    if (original) {
+      const current = profiles[index];
+      if (!current) throw new Error(removedProfileError);
+      const model = edited.model !== original.model || edited.effort !== original.effort ? edited : current;
+      next = {
+        id: current.id,
+        name: edited.name === original.name ? current.name : edited.name,
+        model: model.model,
+        effort: model.effort,
+        permission: edited.permission === original.permission ? current.permission : edited.permission,
+      };
+    }
+    if (next.name !== original?.name && duplicateProfileName(profiles, next.name, next.id)) throw new Error(duplicateProfileError);
+    if (index >= 0) profiles[index] = next;
+    else profiles.push(next);
+    return { ...tool, profiles };
+  });
+}
+
+// profileRemoval is the change that removes a profile. A tool whose default profile goes
+// starts with the defaults of the CLI.
+export function profileRemoval(toolId: string, id: string): SettingsChange {
+  return settings => withTool(settings, toolId, tool => ({
+    ...tool,
+    profiles: tool.profiles.filter(profile => profile.id !== id),
+    defaultProfile: tool.defaultProfile === id ? '' : tool.defaultProfile,
+  }));
+}
+
+// profileMove is the change that moves a profile up, with a negative offset, or down.
+export function profileMove(toolId: string, id: string, offset: number): SettingsChange {
+  return settings => withTool(settings, toolId, tool => {
+    const profiles = [...tool.profiles];
+    const index = profiles.findIndex(profile => profile.id === id);
+    if (index < 0) throw new Error(removedProfileError);
+    const destination = index + offset;
+    if (destination < 0 || destination >= profiles.length) return tool;
+    const [profile] = profiles.splice(index, 1);
+    profiles.splice(destination, 0, profile!);
+    return { ...tool, profiles };
+  });
+}
+
+// defaultProfileChange is the change that makes a profile the default of its tool, or
+// that clears the default with the empty ID.
+export function defaultProfileChange(toolId: string, id: string): SettingsChange {
+  return settings => withTool(settings, toolId, tool => {
+    if (id && !tool.profiles.some(profile => profile.id === id)) throw new Error(removedProfileError);
+    return { ...tool, defaultProfile: id };
+  });
+}
+
+function sameProfiles(a: readonly Profile[], b: readonly Profile[]): boolean {
+  return a.length === b.length && a.every((profile, index) => {
+    const other = b[index]!;
+    return profile.id === other.id && profile.name === other.name && sameChoices(profile, other);
+  });
 }
 
 // The two values of remote access. Each has its own field in Settings.
@@ -571,7 +690,7 @@ export function sameTools(a: Tool[], b: Tool[]): boolean {
   return a.length === b.length && a.every((tool, index) => {
     const other = b[index]!;
     return tool.id === other.id && tool.name === other.name && tool.command === other.command &&
-      tool.type === other.type && tool.origin === other.origin && tool.model === other.model && tool.effort === other.effort && tool.permission === other.permission &&
+      tool.type === other.type && tool.origin === other.origin && tool.defaultProfile === other.defaultProfile && sameProfiles(tool.profiles, other.profiles) &&
       tool.enabled === other.enabled && tool.path === other.path && tool.firstMessage === other.firstMessage;
   });
 }
