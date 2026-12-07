@@ -2,7 +2,7 @@ import { call, errorMessage } from './protocol.js';
 import type { ChangedFile, DiffRequest, ServerInfo, WorkspaceChanges, WorkspaceFile, WorkspaceFiles } from './protocol.js';
 import { ActionMenu } from './action-menu.js';
 import { element } from './dom.js';
-import { baselineMoved, baselineRequest, baseText, countText, effectiveLayout, fileEntries, FolderTree, Generation, hasSVG, imageSides, openable, scopeId, scopeLabel, scopeOf, scopeRange, scopeRequest, shortId, sideNote, statusTitle, stepScope, timelineHeading } from './diff-model.js';
+import { baselineMoved, baselineRequest, baseText, countText, effectiveLayout, fileEntries, FolderTree, Generation, hasSVG, imageSides, lineCount, lineTotal, openable, scopeId, scopeLabel, scopeOf, scopeRange, scopeRequest, shortId, sideNote, statusTitle, stepScope, timelineHeading } from './diff-model.js';
 import type { DiffLayout, FileEntry, FileScope, Scope, TreeRow } from './diff-model.js';
 import { showDiff, showFile } from './diff-editor.js';
 import type { CodeView } from './diff-editor.js';
@@ -37,6 +37,7 @@ export class DiffPane {
   private readonly scopeMenu = element('diff-scope-menu', HTMLElement);
   private readonly splitButton = element('diff-split', HTMLButtonElement);
   private readonly unifiedButton = element('diff-unified', HTMLButtonElement);
+  private readonly total = element('diff-total', HTMLElement);
   private readonly status = element('diff-status', HTMLElement);
   private readonly filter = element('diff-filter', HTMLInputElement);
   private readonly list = element('diff-list', HTMLElement);
@@ -196,6 +197,7 @@ export class DiffPane {
     this.setReading(false);
     this.clearFile();
     this.list.replaceChildren();
+    this.renderTotal();
     this.setStatus('');
     this.show();
   }
@@ -518,6 +520,23 @@ export class DiffPane {
     this.scopeButton.disabled = !changes?.repository || (commits.length === 0 && !changes.base && !changes.moreCommits);
     if (this.scopeButton.disabled) this.menuOpen = false;
     this.renderMenu();
+    this.renderTotal();
+  }
+
+  // The line total of the selected changes. The filter does not change it. A new choice
+  // hides the numbers until its reply arrives, because the list still has the earlier
+  // changes. The hidden numbers keep their space, so the header keeps its height.
+  private renderTotal(): void {
+    const changes = this.changes?.repository ? this.changes : null;
+    const waiting = !!changes && !!this.choice && baselineMoved(this.choice, changes.baseline);
+    this.total.hidden = !changes;
+    this.total.classList.toggle('waiting', waiting);
+    if (!changes || waiting) return;
+    const total = lineTotal(changes.files, changes.truncated);
+    const added = textSpan('added', `+${lineCount(total.added)}`);
+    const removed = textSpan('removed', `−${lineCount(total.removed)}`);
+    this.total.replaceChildren(...total.minimum ? [textSpan('minimum', '≥')] : [], added, removed);
+    this.total.title = total.minimum ? 'The total is a minimum. Some files have no line count, or the list is incomplete.' : '';
   }
 
   // The menu has All changes, then a timeline with the uncommitted changes and the
