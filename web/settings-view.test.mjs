@@ -1726,7 +1726,7 @@ test('the Profiles card has a group for each tool with options, and it adds, edi
   const claude = tool('builtin-claude', 'Claude Code', 'claude', 'builtin', [daily], 'daily');
   const tools = [codex, claude, tool('builtin-agy', 'Antigravity', 'agy', 'builtin'), tool('plugin-acme/demo', 'Acme Demo', 'acme/demo', 'external'),
     tool('plugin-acme/local', 'Acme Local', 'acme/local', 'external'), agent];
-  const { nodes, view, reply, type } = await setup();
+  const { nodes, view, reply, type, reopen } = await setup();
   view.saves.update({ ...view.saves.saved, revision: 9, tools });
   // A plugin without models and permission modes and a custom tool have no group. The
   // groups have the order of the names.
@@ -1809,6 +1809,10 @@ test('the Profiles card has a group for each tool with options, and it adds, edi
   view.revealProfiles('builtin-codex');
   assert.equal(nodes['settings-cat-sessions'].getAttribute('aria-current'), 'page');
   assert.match(document.getElementById('profile-group-builtin-codex').className, /focus/);
+  // A later visit that does not come from Manage… has no highlight.
+  view.close();
+  await reopen();
+  assert.doesNotMatch(document.getElementById('profile-group-builtin-codex').className, /focus/);
 });
 
 test('an open profile editor shows the command again after a plugin update', async () => {

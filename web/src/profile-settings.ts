@@ -48,8 +48,10 @@ export class ProfileSettings {
   private readonly models: ModelPicker;
   private readonly previewReq: PreviewRequester;
   private rendered: Tool[] | null = null;
-  // The plugins revision of the last render. The groups depend on the descriptors.
+  // The plugins revision and the highlighted group of the last render. The groups depend
+  // on the descriptors.
   private renderedPlugins = -1;
+  private renderedFocus = '';
   // The editor holds a new profile of tool, or an edit of profile.
   private editing: { tool: Tool; profile: Profile | null } | null = null;
   // The ID of the new profile of the editor. It stays for each attempt of the same entry.
@@ -126,13 +128,14 @@ export class ProfileSettings {
     this.error.hidden = true;
   }
 
-  // render shows the saved profiles. Without force, it changes nothing when the tools and
-  // the plugins are the same as at the last render.
+  // render shows the saved profiles. Without force, it changes nothing when the tools, the
+  // plugins, and the highlighted group are the same as at the last render.
   render(force = false): void {
     const saved = this.host.saves.saved?.tools ?? [];
-    if (!force && this.rendered && sameTools(saved, this.rendered) && this.renderedPlugins === currentPluginsRevision()) return;
+    if (!force && this.rendered && sameTools(saved, this.rendered) && this.renderedPlugins === currentPluginsRevision() && this.renderedFocus === this.focused) return;
     this.rendered = saved;
     this.renderedPlugins = currentPluginsRevision();
+    this.renderedFocus = this.focused;
     // The buttons wait while a dialog is open or a change saves.
     const locked = this.busy || this.editorOpen();
     const active = document.activeElement;

@@ -1823,7 +1823,8 @@ versions.
   format does not change.
 - Protocol 60 replaces `model`, `effort`, and `permission` of each tool in Settings with
   `profiles` and `defaultProfile`. A new draft of `project-draft` and `session-fork` gets
-  the choices of the default profile of the default tool.
+  the choices of the default profile of the default tool. SQLite format 32 removes the
+  three values from each saved tool, and it gives each tool an empty list of profiles.
 
 ## Source files
 
