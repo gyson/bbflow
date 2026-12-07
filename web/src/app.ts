@@ -22,7 +22,7 @@ import { ActionMenu } from './action-menu.js';
 import { RowMenus } from './row-menu.js';
 import type { RowAction } from './row-menu.js';
 import { followKeyboard, hideKeyboard, keyboardShown } from './keyboard.js';
-import { followCursor, showCursor, showRow } from './terminal-clip.js';
+import { followCursor, showCursor, showRow, wheelScroll } from './terminal-clip.js';
 import { fitEndedRows } from './ended-fit.js';
 import { touchScroll } from './terminal-touch.js';
 import { hiddenSize, smallestSize, terminalSize } from './terminal-size.js';
@@ -115,6 +115,7 @@ const elements = {
   'page-bar-reload': element('page-bar-reload', HTMLButtonElement),
   'list-problem': element('list-problem', HTMLElement),
   'stop-session': element('stop-session', HTMLButtonElement),
+  'fit-terminal': element('fit-terminal', HTMLButtonElement),
   'menu-continue': element('menu-continue', HTMLButtonElement),
   'menu-continue-problem': element('menu-continue-problem', HTMLElement),
   'reconnect': element('reconnect', HTMLButtonElement),
@@ -178,7 +179,7 @@ interface SessionView {
 
 // start claims a prepared draft. continue starts a new terminal in an ended session.
 // message names the draft revision that the startup command passes to the agent, or zero.
-type Launch = { kind: 'start'; message: number } | { kind: 'continue'; tool: string; model: string; effort: string; permission: string };
+type Launch = { kind: 'start'; message: number } | { kind: 'continue'; tool: string; name: string; model: string; effort: string; permission: string };
 
 let server: ServerInfo | null = null;
 let connection: SessionConnection | null = null;
@@ -1226,7 +1227,7 @@ async function refreshSessions() {
 function size(view: Terminal) { return terminalSize(view); }
 
 // A hidden terminal has no size. A narrow main area hides the session while it shows the
-// workspace pane. See hiddenSize in terminal-size.ts for the size that it joins with.
+// workspace pane. See hiddenSize in terminal-size.ts for the size that it uses.
 const shownSizes = new Map<string, Size>();
 
 function terminalShown(): boolean {
@@ -1240,10 +1241,11 @@ function rememberSize(value: Size): void {
 }
 
 
-// A view sends no resize while it opens. The terminal selector, the draft, and Handoff
-// prompt load after the request, and they can change the height of the terminal area.
-// At the end of the open, one fit corrects the size of the request.
+// True while a view opens. The terminal list of the open reads the session message.
 let opening = false;
+// The size of the terminal area of a live session terminal, from the latest fit. The
+// terminal keeps its PTY size. Fit to this view asks the server for this size.
+let fitted: Size | undefined;
 // The number of opens of a session view. Each open adds one, so a jump from the Messages
 // view can tell that another open came after its click. A replaced open also adds one.
 let opens = 0;
@@ -1255,76 +1257,74 @@ function current(open: number): void {
   if (open !== opens) throw new Error('A later open replaced this open.');
 }
 
-// The session terminal keeps the rows that it has with the lowest message editor. See
-// extraHeight in composer.ts. Thus the text, the files, and the status of the editor do
-// not make the terminal application draw its screen again, and the recording does not
-// keep that output. A higher editor makes the terminal area lower. --editor-growth then makes the terminal host higher than the
-// area by the extra height, so that the fit keeps the rows. The area shows the part with
-// the cursor row. editorGrowth is the extra height of the last fit.
-let editorGrowth = 0;
-
-function holdRows(): void {
-  const growth = composer.growth;
-  if (growth === editorGrowth) return;
-  editorGrowth = growth;
-  $('terminal').style.setProperty('--editor-growth', `${growth}px`);
-}
-
-// True when the view of the session terminal is lower than the terminal and shows a
-// part of its rows.
-function clipped(): boolean {
-  return keyboardShown() || editorGrowth > 0;
-}
-
 // A jump moved the session terminal to a row of the buffer, or to the latest output
 // without a row. A view that shows a part of the rows then shows that row, or the cursor
 // row.
 function showScrolled(row?: number): void {
-  if (!terminal || !clipped()) return;
+  if (!terminal) return;
   if (row === undefined) showCursor($('terminal'), terminal);
   else showRow($('terminal'), terminal, row);
 }
 
 // resized tells that the size of the terminal view changed. Each frame also calls this
 // function.
+//
+// A live session terminal keeps its PTY size. A view of another size shows the terminal
+// at its PTY size, and its area scrolls. A lower area shows the part with the cursor row.
+// A frame keeps the part that a drag shows. Only Fit to this view resizes the PTY.
 function requestFit(resized = false) {
-  // A live view gets each frame at its own size. After a size change, the terminal is
-  // larger than its area until the frame of the new size arrives. A scroll bar in that
-  // time must not take space from the area, or the fit asks for a smaller size.
-  $('terminal').classList.toggle('live', !!connection?.ready && !!connection.peer?.active);
-  if (!terminal || !connection?.ready || connection.resizing) return;
-  if (!terminalShown()) return;
+  if (!terminal || !connection?.ready || connection.resizing) return showFit();
+  if (!terminalShown()) {
+    fitted = undefined;
+    return showFit();
+  }
   const peer = connection.peer;
-  // The terminal keeps its PTY size while the on-screen keyboard shows. The lower view
-  // shows the part with the cursor row. A frame keeps the part that a drag shows.
-  if (keyboardShown()) {
-    if (!peer?.active) return;
-    return resized ? showCursor($('terminal'), terminal) : followCursor($('terminal'), terminal);
+  // The on-screen keyboard makes the area lower for a short time. The fit ignores it.
+  if (!keyboardShown()) {
+    const proposed = fitSize(terminal, $('terminal'), composer.growth);
+    const dimensions = proposed ? terminalSize(proposed) : undefined;
+    if (!dimensions) return showFit();
+    // An ended terminal has no PTY and gets no more frames. The view sets its rows itself.
+    if (!peer?.active) {
+      fitted = undefined;
+      showFit();
+      const view = terminal;
+      void fitEndedRows(view, dimensions.rows, () => terminal === view).then(() => {
+        if (terminal === view) showCursor($('terminal'), view);
+      });
+      return;
+    }
+    rememberSize(dimensions);
+    fitted = dimensions;
   }
-  const held = editorGrowth;
-  holdRows();
-  const proposed = fitSize(terminal);
-  const dimensions = proposed ? terminalSize(proposed) : undefined;
-  if (!dimensions) return;
-  // A view that becomes lower shows the cursor row. Then it keeps the part that a drag
-  // or a jump shows, also after a change of its height. A jump can come just before the
-  // view gets its height again, when it takes the place of the workspace pane.
-  if (editorGrowth) {
-    if (!held) showCursor($('terminal'), terminal);
-    else followCursor($('terminal'), terminal);
-  }
-  // An ended terminal has no PTY and gets no more frames. The view sets its rows itself.
-  if (!peer?.active) {
-    const view = terminal;
-    void fitEndedRows(view, dimensions.rows, () => terminal === view);
-    return;
-  }
-  rememberSize(dimensions);
-  if (opening) return;
-  // The frames keep the old size until the server applies the resize in stream order,
-  // after output at the old size. The connection sends each size once, after the size
-  // stayed the same for a short time.
-  connection.resize(dimensions);
+  showFit();
+  if (!peer?.active) return;
+  if (resized) showCursor($('terminal'), terminal);
+  else followCursor($('terminal'), terminal);
+}
+
+// The size that Fit to this view gives, or undefined when the live terminal has the size
+// of its area.
+function fitTarget(): Size | undefined {
+  if (!terminal || !fitted || !connection?.ready || !connection.peer?.active || terminalPicker.shownRun) return undefined;
+  return fitted.cols === terminal.cols && fitted.rows === terminal.rows ? undefined : fitted;
+}
+
+// Show Fit to this view in the More menu only when it changes the size.
+function showFit(): void {
+  const hidden = showingSettings || !fitTarget();
+  if ($('fit-terminal').hidden === hidden) return;
+  $('fit-terminal').hidden = hidden;
+  sessionMenu.controls();
+}
+
+// Resize the PTY to the terminal area of this view. The application draws its screen
+// again at the new size.
+async function fitToView(): Promise<void> {
+  await hideKeyboard();
+  requestFit();
+  const size = fitTarget();
+  if (size) connection?.fit(size);
 }
 
 function darkScheme(): boolean {
@@ -1392,12 +1392,11 @@ function makeTerminal(): Terminal {
   // The hint of the earlier view goes before the fit. Its row would make the fit lower.
   hint();
   if (terminalShown()) {
-    holdRows();
-    const fitted = fitSize(view);
+    const fitted = fitSize(view, $('terminal'), composer.growth);
     if (fitted) view.resize(fitted.cols, fitted.rows);
     rememberSize(size(view));
     // The part with the cursor row replaces the part of the earlier terminal.
-    if (clipped()) showCursor($('terminal'), view);
+    showCursor($('terminal'), view);
   } else {
     const hidden = hiddenSize(shownSizes, selected?.id ?? '');
     view.resize(hidden.cols, hidden.rows);
@@ -1407,14 +1406,14 @@ function makeTerminal(): Terminal {
     // shows the last rows for typed input. A glide must not move the view after that.
     if (!input.report) {
       stopGlide();
-      if (clipped()) showCursor($('terminal'), view);
+      showCursor($('terminal'), view);
     }
     return !!connection?.ready && !!connection.peer?.active && connection.peer.send(input);
   }, data => terminalKeys.typed(data));
   messageNav.attach(view);
-  view.onCursorMove(() => { if (clipped()) followCursor($('terminal'), view); });
+  view.onCursorMove(() => followCursor($('terminal'), view));
   // Another view can change the PTY size. Then the rows of this view change.
-  view.onResize(() => { if (clipped()) showCursor($('terminal'), view); });
+  view.onResize(() => { showCursor($('terminal'), view); showFit(); });
   return view;
 }
 
@@ -1484,8 +1483,9 @@ function settleOpen(open: number): void {
   })();
 }
 
-// End an open, unless a later open came. The view sends resizes again, and one fit
-// corrects the size of the request.
+// End an open, unless a later open came. The terminal selector, the draft, and Handoff
+// prompt load after the request, and they can change the height of the terminal area.
+// The fit then tells whether Fit to this view applies.
 function endOpen(open: number): void {
   if (open !== opens) return;
   opening = false;
@@ -1513,7 +1513,11 @@ async function showSession(session: SessionView, open: number, launch?: Launch, 
   messageNav.select('');
   // A start or a continue adds a terminal, so the list of the session is stale. Until the
   // new list arrives, the view shows no terminal selector and no tool.
+  // The selector of a new terminal from a continue shows before the first fit, with the
+  // label that the terminal gets.
+  const number = launch?.kind === 'continue' ? Math.max(2, (selected?.id === session.id ? terminalPicker.all.length : 0) + 1) : 0;
   if (start || selected?.id !== session.id) terminalPicker.update([]);
+  if (launch?.kind === 'continue') terminalPicker.reserve({ number, run: '', tool: launch.name, status: 'running', started: '', ended: '' });
   selected = session;
   // The form of another draft does not stay with this session. Its Start session button
   // would start that draft.
@@ -2375,11 +2379,13 @@ async function initialize() {
       const continuation = continueAction(selected, !!connection?.peer?.active, terminalPicker.shownRun);
       if (restarted || continueDialogProblem(continuation, selected.run?.id, continueRun)) return;
       const tool = $('continue-tool').value;
+      const name = continueTool()?.name ?? 'Shell';
       const { model, effort, permission } = continueModels.options;
       $('continue-dialog').close();
-      await openSession(selected, { kind: 'continue', tool, model, effort, permission });
+      await openSession(selected, { kind: 'continue', tool, name, model, effort, permission });
     }, failed('start a new terminal in', selected));
   };
+  $('fit-terminal').onclick = () => { void fitToView(); };
   $('stop-session').onclick = () => action(async () => {
     if (!server || !selected?.id || terminalPicker.shownRun) return;
     const { stopped } = await call(server, { operation: 'session-stop', session: selected.id });
@@ -2394,6 +2400,7 @@ async function initialize() {
   }, failed('stop', selected));
   new ResizeObserver(() => requestFit(true)).observe($('terminal'));
   stopGlide = touchScroll($('terminal'), () => terminal);
+  wheelScroll($('terminal'));
   followKeyboard();
   window.addEventListener('pagehide', () => connection?.close());
   try {

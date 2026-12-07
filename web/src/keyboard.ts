@@ -28,8 +28,8 @@ export function keyboardShown(): boolean {
 
 // hideKeyboard takes the focus from the control that has it, so that the on-screen
 // keyboard goes away. It resolves when the page has its full height again, or after
-// limit milliseconds. While the keyboard shows, a fit cannot measure the terminal area,
-// because the terminal keeps its rows.
+// limit milliseconds. While the keyboard shows, the terminal area is lower. A new
+// terminal keeps the size of its start, so its first fit waits for the full area.
 export function hideKeyboard(limit = 1000): Promise<void> {
   if (!shown) return Promise.resolve();
   const active = document.activeElement;

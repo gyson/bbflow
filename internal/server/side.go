@@ -14,7 +14,8 @@ import (
 )
 
 // A side terminal is an interactive shell for ad hoc work in the session workspace. It
-// uses the same server emulator, frames, and size owner rules as the session terminal.
+// uses the same server emulator and frames as the session terminal. Unlike a session
+// terminal, it takes the size of each view that joins it or sends a resize.
 // It keeps no events in SQLite. It has no run, no session status, and no handoff. Each
 // session has at most one live side terminal.
 

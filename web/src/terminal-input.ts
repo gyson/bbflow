@@ -52,9 +52,8 @@ function isReport(data: string, modes: Terminal['modes']): boolean {
 // onTerminalInput calls send with the `input` messages for the data that xterm.js
 // emits. It stops when send returns false.
 //
-// It marks a focus report and a mouse report with `report`. The server does not make a
-// view the size owner for a report, and it gives a mouse report the terminal cell that
-// the view shows.
+// It marks a focus report and a mouse report with `report`. The server records a report
+// as a quiet event, and it does not write a mouse report outside the terminal.
 //
 // It drops one kind of focus report. xterm.js reports the focus state each time it
 // parses the sequence that turns focus reporting on (`CSI ? 1004 h`). Each frame from

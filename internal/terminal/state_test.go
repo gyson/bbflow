@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -156,11 +155,6 @@ func TestHistoryLimitFollowsWidth(t *testing.T) {
 	if view := limit("full at 40 columns", 40); len(view.History) != ScrollbackRows(40) {
 		t.Fatalf("full history has %d rows, want %d", len(view.History), ScrollbackRows(40))
 	}
-	// A wider view keeps the newest rows of its own limit.
-	wide := state.ViewFor(protocol.Size{Cols: 120, Rows: 10}, nil)
-	if all := state.View(); len(wide.History) != ScrollbackRows(120) || wide.History[len(wide.History)-1] != all.History[len(all.History)-1] {
-		t.Fatalf("wider view has %d history rows, want the newest %d", len(wide.History), ScrollbackRows(120))
-	}
 	apply("resize", `{"cols":80,"rows":10}`)
 	if view := limit("wider", 80); !strings.Contains(view.PlainText(), "L19990 ") {
 		t.Fatal("wider terminal lost the newest output")
@@ -168,6 +162,90 @@ func TestHistoryLimitFollowsWidth(t *testing.T) {
 	// A terminal reset makes a new buffer. The limit applies to it too.
 	apply("output", "\x1bcreset\r\n")
 	limit("reset", 80)
+}
+
+// A resize keeps the bottom row of the screen in place, also with rows below the cursor,
+// as native terminals do. Claude Code keeps status rows below its cursor and draws the
+// rows that it expects again after a resize. More rows move history rows back to the
+// screen, and fewer rows move the top rows into the history.
+func TestResizeKeepsTheBottomRowWithRowsBelowTheCursor(t *testing.T) {
+	state := New(protocol.Size{Cols: 20, Rows: 4})
+	apply := func(kind history.EventKind, data string) {
+		t.Helper()
+		if _, err := state.Apply(history.Event{Kind: kind, Data: []byte(data)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(step string, scrollback, screen []string, cursorY int) {
+		t.Helper()
+		view := state.View()
+		text := func(rows []string) []string {
+			var out []string
+			for _, row := range rows {
+				var parser history.Text
+				out = append(out, strings.TrimRight(parser.Push([]byte(row)), " "))
+			}
+			return out
+		}
+		if got := text(view.History); !slices.Equal(got, scrollback) {
+			t.Fatalf("%s: history %q, want %q", step, got, scrollback)
+		}
+		if got := text(view.Lines); !slices.Equal(got, screen) {
+			t.Fatalf("%s: screen %q, want %q", step, got, screen)
+		}
+		if view.CursorY != cursorY {
+			t.Fatalf("%s: cursor row %d, want %d", step, view.CursorY, cursorY)
+		}
+	}
+	// The status row is below the cursor, which is on the row of a6.
+	apply("output", "a1\r\na2\r\na3\r\na4\r\na5\r\na6\r\nstatus\x1b[3;1H")
+	check("start", []string{"a1", "a2", "a3"}, []string{"a4", "a5", "a6", "status"}, 2)
+	apply("resize", `{"cols":20,"rows":6}`)
+	check("more rows", []string{"a1"}, []string{"a2", "a3", "a4", "a5", "a6", "status"}, 4)
+	apply("resize", `{"cols":20,"rows":4}`)
+	check("fewer rows", []string{"a1", "a2", "a3"}, []string{"a4", "a5", "a6", "status"}, 2)
+}
+
+// A saved cursor names a row of the buffer, not of the screen. A resize that moves rows
+// between the screen and the history must keep the row of the saved cursor. The
+// alternate screen saves the cursor, so the cursor returns to its text when the
+// application leaves the alternate screen.
+func TestResizeKeepsTheSavedCursorOnItsRow(t *testing.T) {
+	state := New(protocol.Size{Cols: 20, Rows: 4})
+	apply := func(kind history.EventKind, data string) {
+		t.Helper()
+		if _, err := state.Apply(history.Event{Kind: kind, Data: []byte(data)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The cursor is on the row of a6, after its second character.
+	apply("output", "a1\r\na2\r\na3\r\na4\r\na5\r\na6\r\nstatus\x1b[3;3H\x1b[?1049h")
+	apply("resize", `{"cols":20,"rows":6}`)
+	apply("output", "\x1b[?1049lX")
+	if view := state.View(); view.PlainText() != "a1\na2\na3\na4\na5\na6X\nstatus\n" || view.CursorY != 4 {
+		t.Fatalf("more rows: text %q, cursor row %d", view.PlainText(), view.CursorY)
+	}
+	apply("output", "\x1b[?1049h")
+	apply("resize", `{"cols":20,"rows":3}`)
+	apply("output", "\x1b[?1049lY")
+	if view := state.View(); view.PlainText() != "a1\na2\na3\na4\na5\na6XY\nstatus\n" || view.CursorY != 1 {
+		t.Fatalf("fewer rows: text %q, cursor row %d", view.PlainText(), view.CursorY)
+	}
+}
+
+// The empty rows at the end of a screen that never scrolled go first, so that the first
+// rows of a shell stay on the screen.
+func TestFewerRowsKeepTheTopOfAScreenThatNeverScrolled(t *testing.T) {
+	state := New(protocol.Size{Cols: 20, Rows: 6})
+	if _, err := state.Apply(history.Event{Kind: "output", Data: []byte("first\r\nprompt")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := state.Apply(history.Event{Kind: "resize", Data: []byte(`{"cols":20,"rows":3}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if view := state.View(); len(view.History) != 0 || view.PlainText() != "first\nprompt\n" || view.CursorY != 1 {
+		t.Fatalf("history %d rows, text %q, cursor row %d", len(view.History), view.PlainText(), view.CursorY)
+	}
 }
 
 // xterm-go widens all rows before it joins wrapped rows. A resize from the narrowest to
@@ -356,18 +434,6 @@ func TestFramesWriteOnlyChangedModes(t *testing.T) {
 	}
 	tracking("ANY")
 
-	// A view that crops the cursor hides it with a second sequence for the same mode.
-	wide := New(protocol.Size{Cols: 20, Rows: 4})
-	if _, err := wide.Apply(history.Event{Kind: "output", Data: []byte("0123456789abcdef")}); err != nil {
-		t.Fatal(err)
-	}
-	cropped := wide.ViewFor(protocol.Size{Cols: 10, Rows: 4}, nil)
-	if _, err := wide.Apply(history.Event{Kind: "output", Data: []byte("\r")}); err != nil {
-		t.Fatal(err)
-	}
-	if data, _ := wide.ViewFor(protocol.Size{Cols: 10, Rows: 4}, nil).Render(cropped); !strings.Contains(string(data), "\x1b[?25h") {
-		t.Fatalf("the frame does not show the cursor again: %q", data)
-	}
 }
 
 // A view must end each frame with the mouse tracking mode and the mouse encoding of the
@@ -420,36 +486,6 @@ func TestFramesKeepTheMouseModesOfTheApplication(t *testing.T) {
 				t.Errorf("%q: %s has %+v, the application has %+v", modes, name, got, want)
 			}
 		}
-	}
-}
-
-func TestViewerProjectionDoesNotResizeSharedTerminal(t *testing.T) {
-	state := New(protocol.Size{Cols: 8, Rows: 5})
-	state.Apply(history.Event{Kind: "output", Data: []byte("one\r\ntwo\r\nabcdef\r\nx你好\r\nlast")})
-	original := state.term.String()
-	display := xterm.New(xterm.WithCols(4), xterm.WithRows(3), xterm.WithScrollback(MaxScrollbackRows))
-	view := state.ViewFor(protocol.Size{Cols: 4, Rows: 3}, nil)
-	data, _ := view.Render(nil)
-	display.Write(data)
-	if got := visibleText(display.String()); got != "abcd\nx你\nlast" {
-		t.Fatalf("cropped display: %q", got)
-	}
-	if len(view.History) != 2 || !strings.Contains(view.History[0], "one") || !strings.Contains(view.History[1], "two") {
-		t.Fatalf("clipped top rows: %q", view.History)
-	}
-	if state.term.String() != original || state.term.Cols() != 8 || state.term.Rows() != 5 {
-		t.Fatal("viewer changed the shared terminal")
-	}
-	state.Apply(history.Event{Kind: "output", Data: []byte("\rnew\x1b[K")})
-	next := state.ViewFor(view.Size, nil)
-	data, _ = next.Render(view)
-	display.Write(data)
-	if got := visibleText(display.String()); got != "abcd\nx你\nnew" {
-		t.Fatalf("viewer delta: %q", got)
-	}
-	large := state.ViewFor(protocol.Size{Cols: 12, Rows: 8}, nil)
-	if len(large.Lines) != 8 || !strings.Contains(large.Lines[2], "abcdef") || !strings.Contains(large.Lines[4], "new") {
-		t.Fatalf("larger viewer: %+v", large)
 	}
 }
 
@@ -537,42 +573,6 @@ func TestFramesFitTheMessageLimit(t *testing.T) {
 	}
 }
 
-func TestNarrowViewCacheMatchesFreshRender(t *testing.T) {
-	state := New(protocol.Size{Cols: 40, Rows: 6})
-	size := protocol.Size{Cols: 16, Rows: 4}
-	var cache Cache
-	check := func(step string) *View {
-		t.Helper()
-		cached := state.ViewFor(size, &cache)
-		if fresh := state.ViewFor(size, nil); !reflect.DeepEqual(cached, fresh) {
-			t.Fatalf("%s: cached view differs from a fresh view", step)
-		}
-		return cached
-	}
-	apply := func(kind history.EventKind, data string) {
-		t.Helper()
-		if _, err := state.Apply(history.Event{Kind: kind, Data: []byte(data)}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	apply("output", strings.Repeat("a long line that the narrow view crops\r\n", 50))
-	first := check("initial rows")
-	// Without new output, the next frame reuses the rendered rows.
-	if again := check("no output"); unsafe.StringData(again.History[0]) != unsafe.StringData(first.History[0]) {
-		t.Fatal("narrow view rendered cached rows again")
-	}
-	apply("output", "one more row\r\n")
-	check("one new row")
-	apply("resize", `{"cols":30,"rows":6}`)
-	check("resize")
-	apply("output", strings.Repeat("scroll past the limit\r\n", ScrollbackRows(30)+50))
-	check("trimmed rows")
-	apply("output", "\x1b[3J\x1b[2J\x1b[Hcleared\r\n")
-	if view := check("history clear"); len(view.History) != 2 {
-		t.Fatalf("history after clear: %q", view.History)
-	}
-}
-
 func TestViewHistorySharingPreservesOlderSnapshots(t *testing.T) {
 	state := New(protocol.Size{Cols: 40, Rows: 4})
 	write := func(from, to int) {
@@ -639,48 +639,6 @@ func TestViewHistorySharingPreservesOlderSnapshots(t *testing.T) {
 	}
 	if _, full := resized.Render(cleared); !full {
 		t.Fatal("resize must produce a full frame")
-	}
-}
-
-func TestViewForClippedTopRowsDetectsChanges(t *testing.T) {
-	state := New(protocol.Size{Cols: 40, Rows: 6})
-	apply := func(data string) {
-		t.Helper()
-		if _, err := state.Apply(history.Event{Kind: "output", Data: []byte(data)}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	apply("row0\r\nrow1\r\nrow2\r\nrow3\r\nrow4\r\nrow5")
-
-	// Shorter viewer puts rows 0 and 1 into History as clipped top rows.
-	short := protocol.Size{Cols: 40, Rows: 4}
-	prev := state.ViewFor(short, nil)
-	if prev.histGen != 0 {
-		t.Fatalf("clipped ViewFor must clear histGen, got %d", prev.histGen)
-	}
-	// Mutate row 0 in place without scrolling.
-	apply("\x1b[1;1HEDIT")
-	next := state.ViewFor(short, nil)
-	data, full := next.Render(prev)
-	if !full || !strings.Contains(string(data), "EDIT") {
-		t.Fatalf("mutated clipped top row: full=%v, data=%q", full, data)
-	}
-
-	// Narrow viewer with the same height keeps histGen and renders incrementally.
-	narrow := protocol.Size{Cols: 20, Rows: 6}
-	var cache Cache
-	apply("\r\nhist-a\r\nhist-b\r\n")
-	n1 := state.ViewFor(narrow, &cache)
-	if n1.histGen == 0 {
-		t.Fatal("narrow same-height ViewFor has zero histGen")
-	}
-	apply("hist-c\r\n")
-	n2 := state.ViewFor(narrow, &cache)
-	if n2.histGen != n1.histGen {
-		t.Fatalf("narrow cache histGen changed: %d -> %d", n1.histGen, n2.histGen)
-	}
-	if _, full := n2.Render(n1); full {
-		t.Fatal("narrow same-height update should be incremental")
 	}
 }
 

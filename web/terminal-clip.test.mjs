@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { clipTop, followCursor, showCursor, showRow } from './dist/terminal-clip.js';
+import { clipTop, followCursor, showCursor, showRow, wheelTop } from './dist/terminal-clip.js';
 
 // A terminal of 30 rows with cells of 20 pixels, in a container of 200 pixels.
 const view = { contentHeight: 600, height: 200 };
@@ -111,4 +111,14 @@ test('a higher container that moved the shown part to its end follows the cursor
   view.buffer.active.cursorY = 12;
   followCursor(container, view);
   assert.equal(container.scrollTop, 0);
+});
+
+test('a wheel first moves the shown part of a lower container, then leaves the history to xterm.js', () => {
+  assert.equal(wheelTop(400, 400, -50), 350);
+  assert.equal(wheelTop(10, 400, -50), 0);
+  assert.equal(wheelTop(0, 400, -50), undefined);
+  assert.equal(wheelTop(380, 400, 50), 400);
+  assert.equal(wheelTop(400, 400, 50), undefined);
+  // A container that shows all rows does not move.
+  assert.equal(wheelTop(0, 0, 50), undefined);
 });

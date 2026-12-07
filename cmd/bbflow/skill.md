@@ -91,7 +91,7 @@ One row for each terminal of a session. Sort by `started` to get the terminal or
 | `ended` | End time, or empty text while the terminal is live. |
 | `pid` | Process ID of the shell. Do not send signals to it. |
 | `detail` | Failure or interruption detail. It can be empty. |
-| `row_log` | `1` when `terminal_rows` has the complete rows of the terminal. `0` for a live terminal, and for an ended terminal that the server did not read yet. |
+| `row_log` | The format of the complete rows of the terminal in `terminal_rows`, now `2`. `0` for a live terminal, and for an ended terminal that the server did not read yet. An earlier format means that the server builds the rows again. |
 | `blocks` | `1` when the server compacted the recording of the ended terminal into `terminal_blocks`. `0` for a live terminal, and for an ended terminal that waits. |
 
 ### `events`

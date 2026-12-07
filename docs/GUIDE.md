@@ -203,6 +203,10 @@ editor. Click **Send** after the agent is ready.
 - Click **Show terminal** in the toolbar, or **Terminal** in a narrow window, to open a
   shell in the session workspace. bbflow does not record this shell. Search history and
   the handoff folder cannot read it.
+- The terminal keeps the size that it started with. A change of the window, a pane, or
+  the device does not resize it, and the terminal area scrolls instead. To give the
+  terminal the size of the area that you see, click **Fit to this view** in the
+  **More actions** (⋯) menu. The agent then draws its screen again.
 - Close the tab when you want. The session and its recording continue in the server.
 - To end the session, click **Stop session** in the **More actions** (⋯) menu.
 - To end a session or a sub-session from the sidebar, point to it and click its ⋯

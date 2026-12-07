@@ -26,9 +26,11 @@ export function fitCount(available: number, cell: number, dpr: number): number {
 
 // fitSize returns the number of columns and rows that fit the parent element of the
 // terminal. It measures the same area as FitAddon.proposeDimensions of
-// @xterm/addon-fit 0.11.0. It returns undefined when the terminal or its parent has no
-// size yet.
-export function fitSize(view: Terminal): Size | undefined {
+// @xterm/addon-fit 0.11.0. A terminal that can be larger than its area, and thus makes
+// its parent larger, gives the area instead. Its padding and a scroll bar do not count.
+// extraHeight adds CSS pixels to the height of the area. It returns undefined when the
+// terminal or its parent has no size yet.
+export function fitSize(view: Terminal, area?: HTMLElement, extraHeight = 0): Size | undefined {
   const element = view.element;
   const parent = element?.parentElement;
   if (!element || !parent) return undefined;
@@ -36,9 +38,10 @@ export function fitSize(view: Terminal): Size | undefined {
   const cell = core?._renderService?.dimensions?.device.cell;
   const dpr = window.devicePixelRatio;
   if (!cell?.width || !cell.height) return undefined;
-  const parentStyle = getComputedStyle(parent);
-  const parentWidth = parseInt(parentStyle.getPropertyValue('width'), 10);
-  const parentHeight = parseInt(parentStyle.getPropertyValue('height'), 10);
+  const parentStyle = getComputedStyle(area ?? parent);
+  const areaPadding = (name: string) => area ? (parseFloat(parentStyle.getPropertyValue(`padding-${name}`)) || 0) : 0;
+  const parentWidth = area ? Math.floor(area.offsetWidth - areaPadding('left') - areaPadding('right')) : parseInt(parentStyle.getPropertyValue('width'), 10);
+  const parentHeight = area ? Math.floor(area.offsetHeight - areaPadding('top') - areaPadding('bottom') + extraHeight) : parseInt(parentStyle.getPropertyValue('height'), 10);
   if (!Number.isFinite(parentWidth) || !Number.isFinite(parentHeight)) return undefined;
   const style = getComputedStyle(element);
   const padding = (name: string) => parseInt(style.getPropertyValue(`padding-${name}`), 10) || 0;

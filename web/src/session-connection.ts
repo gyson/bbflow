@@ -118,6 +118,13 @@ export class SessionConnection {
     return true;
   }
 
+  // Ask the server for this size now. A session view calls it for Fit to this view.
+  fit(size: Size): void {
+    this.forget();
+    this.wanted = size;
+    this.flush();
+  }
+
   // Send the size that waits now. The peer calls it before each input of the user, so
   // that the PTY has the size of the view before it gets the input.
   private flush(): void {

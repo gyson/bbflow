@@ -123,8 +123,10 @@ func (f *rowsFixture) script() {
 		f.publish("output", fmt.Sprintf("answer %d\r\n", i))
 	}
 	f.publish("output", "a long answer that the terminal wraps at its width\r\n")
+	// The resize moves a history row back to the screen, and the screen keeps its bottom
+	// row. The newline moves that row back to the history, so the last row is free.
 	f.publish("resize", `{"cols":20,"rows":5}`)
-	f.publish("output", "\x1b[r\x1b[5;1Hafter the resize\r\n")
+	f.publish("output", "\x1b[r\x1b[5;1H\r\nafter the resize\r\n")
 }
 
 func TestLiveRowLogMatchesReplay(t *testing.T) {

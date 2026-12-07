@@ -8,13 +8,12 @@ import (
 )
 
 // Reports describes how a view makes focus reports and mouse reports from one frame. It
-// holds the modes of the application in that frame and the place of the view in the
-// terminal. A view makes a report without a typed key, a paste, or a message.
+// holds the modes of the application in that frame and the size of the terminal. A view
+// makes a report without a typed key, a paste, or a message.
 type Reports struct {
 	Focus    bool   // Focus reporting is on.
 	Tracking string // The mouse tracking mode. It is empty while mouse tracking is off.
 	Pixels   bool   // A mouse report gives a position in pixels, not in cells.
-	Top      int    // The first terminal row that the view shows. Rows count from 0.
 	Rows     int    // The rows of the terminal.
 	Cols     int    // The columns of the terminal.
 }
@@ -36,14 +35,12 @@ type Buttons uint8
 // reports while focus reporting is on, and mouse reports while mouse tracking is on.
 // The same bytes are not a report when the mode is off.
 //
-// For reports, Translate returns the bytes for the PTY. A view can show other rows than
-// the first rows of the terminal, and it can be larger than the terminal. A mouse report
-// gets the terminal row of the cell that the view shows. A mouse report outside the
-// terminal is absent from the result, with one exception. While a button from a press
-// on a terminal cell is down, a motion or a release outside the terminal gets the
-// nearest terminal cell, so that the application sees the end of the gesture. held
-// keeps these buttons between calls. A pixel report from a view that does not show the
-// first terminal row is also absent, because the height of a cell is unknown.
+// For reports, Translate returns the bytes for the PTY. A view can report a cell outside
+// the terminal, for example after a resize that it did not show yet. A mouse report
+// outside the terminal is absent from the result, with one exception. While a button
+// from a press on a terminal cell is down, a motion or a release outside the terminal
+// gets the nearest terminal cell, so that the application sees the end of the gesture.
+// held keeps these buttons between calls.
 func (r Reports) Translate(data []byte, held *Buttons) (out []byte, ok bool) {
 	if len(data) == 0 {
 		return nil, false
@@ -127,9 +124,6 @@ func (r Reports) mouseReport(data []byte, held *Buttons) (report []byte, n int) 
 	}
 	n = i + 1
 	if r.Pixels {
-		if r.Top > 0 {
-			return nil, n
-		}
 		return data[:n], n
 	}
 	col, row, ok := r.cell(fields[0], data[i] == 'm', fields[1], fields[2], held, false)
@@ -155,7 +149,6 @@ const (
 // count from 1. It is not ok when the PTY must not get the report. code is the button
 // code of the report. anyButton is true when a release does not name its button.
 func (r Reports) cell(code int, release bool, col, row int, held *Buttons, anyButton bool) (int, int, bool) {
-	row += r.Top
 	inside := col >= 1 && col <= r.Cols && row >= 1 && row <= r.Rows
 	button := Buttons(1) << (code & 3)
 	gesture := false

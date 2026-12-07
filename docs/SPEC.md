@@ -18,7 +18,7 @@ rules. A "Limits" sub-section gives the limits of one feature.
 | [Server lifecycle](#server-lifecycle) | Start, stop, and restart, the loopback address and port, remote access, and the macOS menu bar. |
 | [Web client](#web-client) | Each feature of the web UI. See the second table. |
 | [Terminal runtime](#terminal-runtime) | Launch, recording, signals, exit, and scrollback of a terminal. |
-| [Session views](#session-views) | Shared views, the size owner, frames, and the order of the session list. |
+| [Session views](#session-views) | Shared views, the terminal size, frames, and the order of the session list. |
 | [Concurrency and recovery](#concurrency-and-recovery) | Shared workspaces, SQLite access, panics, and recovery after a crash. |
 | [History and storage](#history-and-storage) | The archive, the row log, compacted terminals, database upgrades, read-only SQL, the storage report, and data handling. |
 | [Limitations](#limitations) | The limits that apply to bbflow as a whole. |
@@ -671,8 +671,6 @@ procedure, the Tailscale commands, and the solutions to problems.
 - A login with characters outside printable ASCII cannot be saved.
 - **Open in browser** and **Show in Finder** act on the computer of the server, not on
   the remote device.
-- A remote view can become the [size owner](#size-owner), as each view can. A typed key
-  or a message from a phone gives the PTY the size of the phone view.
 - `bbflow ui`, the menu bar, and the server start message use the `localhost` URL only.
 - The web UI loads its files and its WebSocket connection from the root of the host.
   Thus it does not work below a path of the proxy.
@@ -770,8 +768,8 @@ session. A window of 700 pixels or less uses the [mobile layout](#mobile-layout)
 
 The UI renders titles, errors, and recorded output as text. It never treats them as
 HTML. Each tab has its own selected session. Tabs can share a session. Every tab can
-type and send messages. The PTY uses the size of the tab that most recently did so. See
-[Size owner](#size-owner).
+type and send messages. A session terminal keeps its size. See
+[Terminal size](#terminal-size).
 
 The browser favicon uses the same `b>` prompt monogram as the macOS menu bar. The
 letter uses dark slate in light appearance and off-white in dark appearance, beside a
@@ -981,9 +979,10 @@ layout.
 
 A terminal keeps its PTY size while the keyboard shows. The view sends no resize
 request. A new size at each change of the keyboard would make the terminal application
-draw its screen again, and the recording keeps that output. The session terminal and
-the [side terminal](#side-terminal) both use these rules. The session terminal also uses
-them while the [message editor](#layout-and-size) is higher than its lowest height.
+draw its screen again, and the recording keeps that output. The session terminal always
+keeps its size, see [Terminal size](#terminal-size). The rules below apply to the
+session terminal whenever its area is smaller than the terminal, and to the
+[side terminal](#side-terminal) while the keyboard shows.
 
 - The view is lower than the terminal and shows a part of its rows.
 - The view shows the last rows of the terminal. When the cursor is above them, the
@@ -1000,8 +999,8 @@ them while the [message editor](#layout-and-size) is higher than its lowest heig
 - A jump to a sent message or to a result of Search history shows the row of the jump
   first. When that row is in the last rows, the view shows the last rows. Then the
   shown part stays, as after a drag. **Latest output** shows the cursor row again.
-- When the keyboard goes away, the view shows all rows. Then it asks for the size that
-  fits, as before.
+- When the keyboard goes away, the side terminal shows all rows. Then it asks for the
+  size that fits, as before.
 
 An open of a session terminal makes the keyboard go away before its first fit. See
 [Size of a session view](#size-of-a-session-view).
@@ -1025,8 +1024,7 @@ computer with a mouse or a trackpad does not show it.
 
 - A key sends the same bytes as that key of a keyboard. The arrow keys follow the
   cursor key mode of the terminal application.
-- The keys of a row go to the terminal above the row. They are user input, so the view
-  becomes the [size owner](#size-owner).
+- The keys of a row go to the terminal above the row. They are user input.
 - A tap sends its key when the finger goes up. A tap does not move the focus. Thus the
   on-screen keyboard stays shown or hidden, and the focus can stay in the message
   editor. With the keyboard hidden, the terminal keeps its full height while the user
@@ -1735,8 +1733,7 @@ a finger drag. Thus the page handles a finger drag in the session terminal and i
   alternate screen below the history rows.
 - When the terminal application asked for mouse reports, a drag has the effect of a
   mouse wheel in xterm.js. xterm.js sends one wheel report for each row to the
-  application. Such a drag does not continue after the release. A report does not
-  change the [size owner](#size-owner).
+  application. Such a drag does not continue after the release.
 
 #### Reconnection after a server restart
 
@@ -1772,12 +1769,10 @@ server's emulator. Clients receive complete render operations.
 
 A view keeps at most 8 MiB of rendered scrollback rows, so rows with many styles lower
 the row count. A frame carries at most 11 MiB of rendered data. A full frame always
-includes the visible screen and omits the oldest rows that do not fit. A view narrower
-than the terminal keeps its own cache of cropped rows. Each of its frames renders only
-new rows.
+includes the visible screen and omits the oldest rows that do not fit.
 
 Each `View` shares a capped sub-slice of the rendered history cache instead of copying
-every row on each frame. Appends to a `View` allocate a new slice, and `Cache.dropTo`
+every row on each frame. Appends to a `View` allocate a new slice, and `historyCache.dropTo`
 never clears elements in place, so earlier snapshots stay unchanged. When a full drop
 empties the cache, it releases the backing array immediately. On a partial drop, the
 cache compacts into a new slice when the discarded prefix reaches 1 MiB or
@@ -1817,8 +1812,8 @@ sequence sets the mode again. Thus a redraw during a drag keeps the gesture of t
 
 xterm.js reports the focus state each time it parses the sequence that turns focus
 reporting on. A view does not send that report as input. A view sends a focus report
-only when the focus of its terminal changes. Thus a frame never causes input, and it
-cannot change the [size owner](#size-owner). An application gets no focus report at the
+only when the focus of its terminal changes. Thus a frame never causes input. An
+application gets no focus report at the
 time that it turns focus reporting on. The same rule applies to the side terminal.
 
 #### Display of an ended session
@@ -1843,9 +1838,7 @@ Blank rows fill the bottom when the history has too few rows. A lower view moves
 rows into the scrollback and keeps all history rows.
 
 The cursor returns to its recorded row when that row is on the screen again. A live view
-applies these rules when its process ends. A live view of another size than the terminal
-shows a crop or a padding of the screen. Thus its last frame is the saved screen, as a
-reload shows it.
+applies these rules when its process ends.
 
 Large interrupted recordings can take longer to reconstruct. This restores a display,
 not a process or native agent context. Terminal dimensions are limited to 2–512 columns
@@ -3138,6 +3131,9 @@ also shows the reason, and **Reconnect** shows next to the hint.
 
 **More actions** (⋯) opens a menu that lists only the actions that apply:
 
+- **Fit to this view** shows at the top of the menu when you view the live terminal and
+  its size differs from the size that fits the terminal area. See
+  [Terminal size](#terminal-size).
 - **Rename** shows for started sessions. The field shows the user title, or the derived
   title as a placeholder. An empty field removes the user title.
 - **Copy session ID** copies the ID of a started session to the clipboard. The menu
@@ -3563,18 +3559,17 @@ the height of its lines, from one line to ten lines. The editor takes at most 40
 height of the session, but the text keeps at least one line. Longer text scrolls in the
 editor.
 
-The session terminal keeps the rows that it has with the lowest editor: one line of
-text, no attached files, and an action row with the height of **＋** and **Send**. Thus
-the view sends no `resize` for more lines of text, an attached file, a status of two
-lines, or **I checked the terminal · edit draft**. The terminal application then does
-not draw its screen again. A higher editor makes the terminal area lower:
+The session terminal keeps its size, see [Terminal size](#terminal-size). A higher
+editor makes the terminal area lower:
 
 - The area shows a part of the rows, with the rules of the
   [on-screen keyboard](#on-screen-keyboard). It shows the cursor row first. A later
   change of the editor height keeps the part that a drag or a jump shows.
 - When the editor has its lowest height again, the area shows all rows.
-- A change of the window size still resizes the terminal. The new size is the size that
-  fits with the lowest editor.
+- **Fit to this view** gives the size that fits with the lowest editor: one line of
+  text, no attached files, and an action row with the height of **＋** and **Send**.
+  Thus more lines of text, an attached file, a status of two lines, or
+  **I checked the terminal · edit draft** do not show the item.
 
 When the text of the editor has the focus, the border of the editor uses the accent
 color. It has no focus outline. In forced colors mode, it shows its focus with the
@@ -3583,8 +3578,7 @@ system highlight color.
 The [mobile layout](#mobile-layout) uses the same rules. On a phone, the editor is a
 pop-up. See [message editor in the mobile layout](#message-editor-in-the-mobile-layout).
 
-A viewport change resizes the PTY only from the size owner view. Direct terminal
-interaction remains available.
+Direct terminal interaction remains available.
 
 #### Action row
 
@@ -4415,8 +4409,8 @@ the results. A search does not send input, resize the PTY, or change the selecte
 session.
 
 The open view takes width from the session terminal, as the other views of the pane do.
-The terminal then fits its new width, and the PTY follows the [size owner](#size-owner)
-rules. A close of the view gives the width back in the same way.
+The session terminal keeps its size, and its area scrolls. See
+[Terminal size](#terminal-size). A close of the view gives the width back.
 
 The view keeps its text, its scope, **Match case**, and its results in the browser tab
 while the page changes. A hidden view keeps them too, and its running search continues.
@@ -4677,10 +4671,10 @@ width.
 - **Session** shows the terminal and the message editor of the session.
 - The other buttons show a view of the pane in the full main area. A hidden session
   terminal stays connected and keeps its PTY size.
-- A session can open while a view of its pane shows. Its hidden terminal then joins with
-  its last shown size in the browser tab. Without that size, it uses the last shown size
-  of another session terminal. Without any such size, it joins with 80 columns and 24
-  rows.
+- A session can open while a view of its pane shows. Its hidden terminal then uses its
+  last shown size in the browser tab. Without that size, it uses the last shown size of
+  another session terminal. Without any such size, it uses 80 columns and 24 rows. A
+  terminal that starts hidden starts with that size. A join keeps the PTY size.
 - The switch replaces the other four pane icons of the toolbar and **×** in the header
   of each view. The search icon stays, because Search has no button in the switch. No
   button is pressed while Search shows. **Session** or the search icon closes Search.
@@ -5285,19 +5279,43 @@ more columns, the server thus keeps at most 5,120,000 history cells: 10,000 rows
 columns. A resize from a very narrow to a very wide terminal can thus drop wrapped rows
 that the new limit could keep.
 
+A resize keeps the bottom row of the normal screen in place, as native terminals do.
+This also applies when rows are below the cursor, such as the status rows of Claude
+Code. The emulator alone moves rows only while no row is below the cursor.
+
+- A resize to more rows moves history rows back to the top of the screen.
+- A resize to fewer rows moves the top rows of the screen into the history, up to the
+  row of the cursor. The rows below the cursor stay on the screen when the screen has
+  enough rows above the cursor.
+- A screen that never scrolled first drops its empty rows at the end. Thus its first
+  rows stay, for example the first prompt of a shell.
+
+Claude Code erases its screen after a resize and draws again the rows that it expects
+there. When the screen has other rows, its text shows twice or a part of it is lost.
+
+A resize keeps the row of a saved cursor in the buffer, so the cursor returns to its
+text after a restore. The alternate screen saves the cursor of the normal screen.
+
+#### Limits of a resize
+
+- When a resize to fewer rows removes more rows than the screen has above the cursor,
+  the emulator removes the other rows from the end of the screen. These rows go to
+  neither the history nor the [row log](#row-log).
+- A change of the width makes the application wrap its text again. The rows in the
+  history keep the earlier wrap, so the application can show some text twice.
+
 #### Views and saved screens
 
-Each view keeps the limit of its own width. A view wider than the terminal gets only the
-newest rows of its smaller limit. The 8 MiB budget of rendered rows can keep fewer rows.
-Before the browser parses a full frame, it sets the xterm.js scrollback to the limit of
-the frame width. A saved final screen keeps the rows of its terminal. When the server
+Each view keeps the limit of the terminal width. The 8 MiB budget of rendered rows can
+keep fewer rows. Before the browser parses a full frame, it sets the xterm.js scrollback
+to the limit of the frame width. A saved final screen keeps the rows of its terminal. When the server
 reads a saved screen, it keeps the newest rows within the limit of the saved width.
 
 ## Session views
 
 Several views can show one session at the same time. All views are equal: each view can
-send input, and no view is a controller. The PTY uses the size of the view that most
-recently sent input. A closed view never stops the session.
+send input, and no view is a controller. A session terminal keeps the size of its start
+until a user chooses **Fit to this view**. A closed view never stops the session.
 
 ### Shared views
 
@@ -5306,87 +5324,89 @@ controls, and durable capture independently of clients. Multiple views share the
 Every view can send input and signals. There is no controller role or Take control
 button.
 
-### Size owner
+### Terminal size
 
-The PTY uses the viewport size of one view, the size owner. A view becomes the size
-owner when it joins and no view owns the size. A view that sends user input becomes the
-size owner before the server writes that input. User input is typed keys, a key of the
-[terminal keys](#terminal-keys), a paste, or a message from the message editor. Signals
-do not change the size owner.
+A session terminal keeps the size of its start. A change of the window, of a pane, of
+the message editor, or of the on-screen keyboard does not resize it. A join from
+another view, typed input, a message, a report, and a signal do not resize it either.
+Each resize of the PTY makes the application draw its screen again, and the recording
+keeps that output. Claude Code also leaves a copy of its screen in the scrollback after
+each resize.
 
-A report does not change the size owner. A report is a focus report or a mouse report
-that the application turned on. The server writes the report to the PTY, as it writes
-other input. Thus a click, a tap, a pointer move, or a focus change in a view does not
-resize the PTY. A frame causes no input, see [Frames](#frames). The page marks its
-reports. See [Reports of a view](#reports-of-a-view) for the exact rules.
+- The start request has the size of the terminal area. See
+  [Size of a session view](#size-of-a-session-view).
+- **Fit to this view** in the **More actions** (⋯) menu resizes the PTY to the terminal
+  area of this view. It sends one `resize`. The item shows only while the PTY size
+  differs from the size that fits the area.
+- A socket closing only removes that view. The PTY keeps its size. Stop ends work for
+  all views. There is no Detach button.
+- A [side terminal](#side-terminal) does not keep its size. It takes the size of each
+  view that joins it, and of each size change of its pane.
 
-A socket closing only removes that view. When the size owner leaves, the PTY keeps its
-size. The next view that sends user input or a new viewport size becomes the size owner.
-Stop ends work for all views. There is no Detach button.
+A report is a focus report or a mouse report that the application turned on. The server
+writes the report to the PTY, as it writes other input. A frame causes no input, see
+[Frames](#frames). The page marks its reports. See
+[Reports of a view](#reports-of-a-view) for the exact rules.
 
 ### Viewport of each view
 
-Each view has its own viewport size. Smaller views crop columns and show the bottom
-screen rows, putting clipped top rows in scrollback. Larger views pad unused space.
+Each view shows the terminal at the PTY size. Each frame has that size. A smaller
+terminal area scrolls in both directions. A larger area shows blank space at the right
+and below the terminal. The blank space is outside xterm.js, so a click there makes no
+mouse report. The overview ruler of the terminal is at its right edge, beside the last
+column.
+
+- The area shows the part with the cursor row, with the rules of the
+  [on-screen keyboard](#on-screen-keyboard).
+- A finger drag or a trackpad moves the shown part in both directions.
+- A vertical mouse wheel first moves the shown part. At the end of the part in that
+  direction, the wheel scrolls the history of the terminal.
 
 A web view asks for at least 20 columns and 5 rows, for the session terminal and the
 side terminal. When the terminal area of the view is smaller, the terminal scrolls in
 the view. Thus a narrow view does not make an agent redraw and hard-wrap its output at
 a few columns.
 
-A session view fits its terminal to the terminal area. The request that opens the
-session has the size of that fit. In a window that does not change, the view sends at
-most one `resize` after the request.
-
 #### Size of a session view
 
 - Before the first fit, the row above the terminal shows the
   [message bar](#message-bar), and the hint of the earlier view goes. The size in the
   request thus includes these rows.
+- **Continue in new terminal** gives the session two or more terminals. Thus its view
+  shows the [terminal selector](#terminal-selector) before the first fit, with the
+  label of the new terminal, such as `Terminal 2 of 2 · Shell · running`, until the
+  list of terminals arrives. In a narrow window, the width of the label decides whether
+  the selector takes a row of its own, so the request counts that row.
 - A new terminal starts at 20 columns and 5 rows, so that it does not overflow the
   terminal area. Then one fit sets its size. A hidden terminal does not fit. It joins
   with the size that the [view switch](#view-switch) gives.
-- A fit cannot measure the terminal area while the on-screen keyboard shows. The view
-  is then lower than the terminal, and a fit gives the rows that the terminal has, 5
-  for a new terminal. Thus an open of a session terminal first takes the focus from the
-  control that has it, so that the keyboard goes away. The first fit waits until the
-  page has its full height again, for at most 1 second. This applies to a start, a new
-  terminal, and a join.
-- A fit gives the largest number of columns and rows that xterm.js draws in the
-  terminal area. xterm.js draws n cells in Math.round(n × cell / ratio) CSS pixels.
-  The cell is the unrounded cell size in device pixels, and the ratio is the device
-  pixel ratio. The fit compares whole pixels, so its result does not depend on the
-  current size of the terminal. The side terminal uses the same fit.
-- While the view opens, it sends no `resize`. The terminal selector, the draft, and
-  **Handoff prompt** load after the request. They can change the height of the terminal
-  area. After they loaded, one fit sends a `resize` if the size changed. See
-  [Open of a session](#open-of-a-session).
-- The view sends a new size after the size stayed the same for 500 milliseconds. A drag
-  of a window edge or of a pane divider gives many sizes. Each size that reaches the PTY
-  makes the application draw its screen again, so the view sends only the last one. A
-  drag that returns to the size of the PTY sends nothing. Each frame fits the view
-  again, and a fit with the size that waits does not start the wait again.
-- Input of the user sends a size that still waits at once, before the input: typed
-  keys, a paste, or a message of the message editor. Thus the PTY has the size of the
-  view when it gets the input. A report does not do this.
-- The view sends each size once on a connection. The frames keep the old size until the
+- The on-screen keyboard makes the terminal area lower for a short time. A terminal
+  keeps the size of its start, so the start must not get that lower size. Thus an open
+  of a session terminal first takes the focus from the control that has it, so that the
+  keyboard goes away. The first fit waits until the page has its full height again, for
+  at most 1 second. This applies to a start, a new terminal, and a join.
+- A fit measures the terminal area without its padding. It counts the
+  [message editor](#layout-and-size) at its lowest height. It gives the largest number
+  of columns and rows that xterm.js draws in that area. xterm.js draws n cells in
+  Math.round(n × cell / ratio) CSS pixels. The cell is the unrounded cell size in
+  device pixels, and the ratio is the device pixel ratio. The fit compares whole pixels,
+  so its result does not depend on the current size of the terminal. The side terminal
+  uses the same count of cells.
+- A fit of a live session terminal sends no `resize`. It only tells whether
+  **Fit to this view** shows. Each frame and each size change of the area fits again.
+- **Fit to this view** first makes the on-screen keyboard go away, for at most
+  1 second. Then it fits and sends the size at once, with no wait.
+- The side terminal sends its sizes after the size stayed the same for 500
+  milliseconds. A drag of a window edge or of a pane divider gives many sizes. Each size
+  that reaches the PTY makes the application draw its screen again, so the view sends
+  only the last one. Typed keys and a paste send a size that still waits at once, before
+  the input. A report does not do this.
+- A view sends each size once on a connection. The frames keep the old size until the
   server applies the `resize`. A fit with the same size in that time sends nothing. The
   size of the request counts as sent.
-- The side terminal sends its sizes by the same rules.
-- A live view gets each frame at its own size. After a size change, the terminal is
-  larger or smaller than its area until the frame of the new size arrives, for at least
-  the 500 milliseconds of the wait. Thus the terminal area
-  of a live view shows no scroll bar, but it still scrolls. A scroll bar would take
-  space from the area and make the next fit smaller.
-- The terminal area shows scroll bars for an ended terminal, for an earlier terminal,
-  and while the on-screen keyboard shows.
 
 #### Limits
 
-- In a narrow window, the terminal selector can move the message bar to a second row
-  after the request. This occurs in the mobile layout and in narrow desktop windows,
-  for example 768 pixels wide. A session with more than one terminal then gets one
-  `resize` when the open completes.
 - The fit reads the unrounded cell size from private renderer state of xterm.js 6.0.0.
   The fit addon of xterm.js reads the same state. A new version of xterm.js can change
   the state or the size that the renderer draws. Then the fit can overflow the area or
@@ -5395,13 +5415,16 @@ most one `resize` after the request.
   xterm.js 6.0.0 allows this. In xterm.js master, a resize first parses the waiting
   writes, which includes the write in progress. Check the [frames](#frames) of a view
   again before an xterm.js upgrade.
-- When the terminal area of a live view is smaller than 20 columns or 5 rows, the
-  terminal scrolls with no scroll bar.
-- When the on-screen keyboard still shows after 1 second, the first fit gives 5 rows.
-  The view sends the size that fits after the keyboard goes away.
-- These rules apply only to the session terminal. The side terminal fits once from the
-  default size of xterm.js, and its scroll bars take space from its area. Its first fit
-  does not wait for the on-screen keyboard.
+- When the on-screen keyboard still shows after 1 second, the start request has the
+  rows that fit above the keyboard. **Fit to this view** then gives the terminal the
+  size of the full area.
+- A session that starts on a wide desktop window keeps that width on a phone. The phone
+  view scrolls sideways until a user chooses **Fit to this view** there.
+- The terminal area has no visible horizontal scroll bar while the terminal is wider
+  than the area. A finger drag and a horizontal movement of a trackpad or a wheel move
+  the shown part sideways.
+- The side terminal fits once from the default size of xterm.js, and its scroll bars
+  take space from its area. Its first fit does not wait for the on-screen keyboard.
 
 ### Reports of a view
 
@@ -5430,18 +5453,14 @@ All other input is user input. The server writes and records its bytes with no c
 This includes input without the mark, marked input with other bytes, and marked input
 while the mode is off. The `id` of an input does not change these rules.
 
-A view can show other cells than the PTY has, because only the size owner has the size
-of the PTY. See [Viewport of each view](#viewport-of-each-view). The server changes each
-mouse report of a view, so that the application gets the terminal cell under the
-pointer:
+Each view shows the terminal at the PTY size. A view can still report a cell outside
+the terminal, for example from a frame that it showed before a resize. The server checks
+the position of each mouse report against the terminal size of the frame:
 
-- A view with fewer rows shows the last rows of the terminal. The server adds the number
-  of the rows above the view to the row of the report.
-- A larger view shows padding at the right of the terminal and below it. The server
-  does not write a report for the padding to the PTY.
+- The server does not write a report outside the terminal to the PTY.
 - A press on a terminal cell starts a gesture. While that button is down, the server
-  writes a motion or a release in the padding with the nearest terminal cell. Thus the
-  application gets the end of the gesture.
+  writes a motion or a release outside the terminal with the nearest terminal cell.
+  Thus the application gets the end of the gesture.
 - A motion with no button down ends each gesture of the view. So does a frame that
   makes xterm.js stop the reports of a gesture, after the view acknowledged it. See
   the limits.
@@ -5451,26 +5470,23 @@ pointer:
 #### Limits
 
 - In the SGR pixel encoding (mode 1016), a report gives pixels, and the server does not
-  know the height of a cell. The server does not write a pixel report to the PTY when
-  the view does not show the first terminal row. It does not change other pixel
-  reports, also for the padding of a larger view.
+  know the size of a cell. The server writes each pixel report with no change.
 - The default mouse encoding has no byte for a row or a column after 223. The server
   does not write such a report to the PTY.
 - A release in the default encoding does not name its button. It ends the gestures of
   all buttons of the view.
 - A full frame and a frame with another mouse tracking mode make xterm.js stop the
   reports of a gesture. The application then gets no release for that gesture. A resize
-  of the view or the PTY gives a full frame. A view with fewer rows than the PTY also
-  gets a full frame when a row above the view changes.
+  of the PTY gives a full frame.
 - A client that does not mark its reports gets the earlier behavior: each input is user
-  input and makes its view the size owner.
+  input.
 
 ### Input and output order
 
-Only a size owner resize reaches the shared emulator and PTY. The server orders accepted
-input with size owner changes. A size change reaches the PTY before the input that
-caused it. The server sends receipts to their original view. Input that two views send
-at the same time can interleave.
+Each resize from a view reaches the shared emulator and PTY. The server orders the
+accepted controls of all views. A resize reaches the PTY before input that a view sends
+after it. The server sends receipts to their original view. Input that two views send at
+the same time can interleave.
 
 Committed output and size events update the emulator in order. Terminal query responses
 are recorded as `terminal-response` before PTY delivery. One notification combines
@@ -5491,25 +5507,13 @@ After its acknowledgment, the server computes changes from the latest state, at 
 times per second. Final output is acknowledged before exit. Input receipts use a
 separate bounded queue.
 
-A new attachment always starts with a full frame. Reconnecting does not change the PTY
-size while another view owns it. The server updates PTY size when the size owner's
-dimensions change.
+A new attachment always starts with a full frame at the PTY size. A join or a reconnect
+does not change the PTY size of a session terminal. A side terminal takes the size of
+the view that joins it.
 
-The size owner gets no frame while its size differs from the emulator size. When the
-emulator applies the resize, the view gets one full frame of its new size, with the
-output of the wait. Thus the view never shows a crop of the screen at another size
-first. This rule also applies to:
-
-- the first frame of a view that joins as the size owner with another size.
-- a view that takes the size after the size owner leaves. It keeps its own picture, not
-  the size of the view that left.
-
-A view without the size gets a crop or a padding of the screen at its new size at once.
-A resize of the size owner to the emulator size also gets its frame at once, because the
-runtime ignores it. Each wait ends. The runtime records each resize that it accepts, and
-the emulator applies the record. The runtime ignores only a resize to its PTY size, which
-is the emulator size after each control. A failed record stops the run, and the end of
-the run wakes each view.
+The runtime records each resize that it accepts, and the emulator applies the record.
+Then each view gets one full frame of the new size, with the output before the resize.
+The runtime ignores a resize to its PTY size.
 
 Reattaching at the same size uses the saved screen without requesting an application
 redraw. An ended view never starts another process or invokes native provider resume.
@@ -5772,10 +5776,12 @@ the scrollback.
   gets no more rows, and search does not read it. The end of the terminal builds the
   log from the recorded events.
 - `runs.row_log` is the format of the complete row log of a run. It is 0 for a live
-  terminal and for an ended terminal without a complete log. The current format is 1.
+  terminal and for an ended terminal without a complete log. The current format is 2.
+  Format 2 has the rules of a [resize](#resize) that keep the bottom row of the screen.
 - After its start, the server builds the log of each ended terminal without a complete
-  log, from the oldest. These are the terminals from before format 25, and the terminals
-  that a server stop interrupted. The server serves requests during this work. Search
+  log of the current format, from the oldest. These are the terminals from before
+  format 25, the terminals that a server stop interrupted, and the terminals with a log
+  of an earlier format. The server serves requests during this work. Search
   does not read a log that is not complete.
 - The replay applies the recorded start, resize, and output events in order to a new
   emulator. It gives the rows and the row numbers of a live terminal. It skips an event
@@ -7505,8 +7511,7 @@ archive:
   terminal kept its rows, and the page sent no `resize`, at 1100 × 902 pixels with
   device scale factors of 1, 1.25, and 2, and at 1440 × 900 pixels.
 - A session that opened with four lines in its draft had 30 rows, as with an empty
-  editor. A lower window then sent one `resize`, to 25 rows. The terminal host stayed
-  higher than its area by the height of three lines.
+  editor.
 - In a session area of 456 pixels, 14 typed lines gave an editor of 182 pixels. That is
   40% of the area. The text showed six lines and scrolled.
 - In the session of the Busy agent, four lines kept 30 rows during continuous output,
@@ -8204,6 +8209,8 @@ repository, and a folder outside Git, each with a shell session.
   shell continues after its views close and after Stop session. It also checks
   `side-terminal-stop`, a shell that exits, archive, and refusal for drafts, archived
   sessions, and unknown sessions.
+- A fixture joins a side terminal of 24 × 80 with a view of 30 × 100. `stty size` in
+  the shell then reports 30 rows and 100 columns.
 - It checks that a resume or stop with the ID of an ended shell does not join or stop a
   later shell. It checks that SQLite has no side terminal events and that the session
   gets no status messages or view count from them.
@@ -8416,12 +8423,11 @@ repository, and a folder outside Git, each with a shell session.
 
 ### Checks of terminal views
 
-- Frame fixtures cover independent viewport sizes, size owner changes, input from every
-  view, receipt routing, slow views, final-frame ordering, and ended-screen
-  reconstruction.
+- Frame fixtures cover views of other sizes than the PTY, input from every view,
+  receipt routing, slow views, final-frame ordering, and ended-screen reconstruction.
 - A fixture checks that a new terminal starts at the smallest size that a view asks
-  for. Another fixture checks that a hidden terminal joins with the size of its session,
-  else the latest size of another session terminal, else 80 × 24.
+  for. Another fixture checks that a hidden terminal uses the size of its session, else
+  the latest size of another session terminal, else 80 × 24.
 - Web fixtures check the wait for the on-screen keyboard before the first fit. Without
   a keyboard, the wait ends at once and takes no focus. With a keyboard, it takes the
   focus from the focused control. It ends when the visual viewport has its full height
@@ -8438,9 +8444,8 @@ repository, and a folder outside Git, each with a shell session.
     keyboard. Each request had 22 rows and 42 columns, and the archive recorded no
     `resize`.
   - The search field of the sidebar had the keyboard, and a tap opened the live session
-    of the Busy agent. Before the wait, the join had 5 rows. The view joined as the size
-    owner. Thus the PTY went from 30 rows and 100 columns to 5 rows and 42 columns, and
-    the keyboard stayed. With the wait, the keyboard went away first, and the join had
+    of the Busy agent. Before the wait, the join request had 5 rows, and the keyboard
+    stayed. With the wait, the keyboard went away first, and the join request had
     22 rows and 42 columns.
 - A connection fixture checks that a view sends each size once. A second fit with the
   same size before the frame of that size arrives sends nothing. A return to the size of
@@ -8451,10 +8456,29 @@ repository, and a folder outside Git, each with a shell session.
   waits does not start the wait again. A return to the sent size sends nothing. A typed
   key and a message of the message editor each send a size that waits before their
   input, and a report does not. A closed view sends no size.
-- A browser check with a demo instance and headless Chrome changed the window width 20
-  times in 2 seconds. The archive recorded one resize, after the last change. A change
-  away from a size and back recorded none. A typed key 150 milliseconds after a new size
-  recorded that size at once.
+- A clip fixture checks the wheel. A vertical wheel moves the shown part of a lower
+  area until its end in that direction. Then the area does not move, and xterm.js gets
+  the wheel. An area that shows all rows does not move.
+- A browser check used a demo instance and headless Chrome with the Demo agent:
+  - Changes between a 1400 × 900 window and a 400 × 800 phone viewport recorded no
+    `resize`. A horizontal wheel moved the area sideways.
+  - **Fit to this view** at the phone width recorded one `resize`, to 28 rows and 42
+    columns. Back at 1400 × 900, the item showed, and the area had blank space at the
+    right of the 42 columns.
+  - A 42-column shell with SGR mouse reports showed in a 1400 × 900 window. A click 80
+    pixels at the right of the grid and a click below the grid sent no input. A click
+    on the last column sent a press and a release. A drag from the grid to the blank
+    space sent the press and the release on the nearest column. The overview ruler
+    showed beside the last column, also in a phone viewport where the terminal was
+    wider than its area. Before the change, the ruler covered the last two columns
+    there.
+  - **Continue in new terminal** in an ended Shell session started terminals of 27 × 42
+    at 400 × 800, 24 × 57 at 768 × 812, and 30 × 130 at 1400 × 900. Each terminal fitted
+    its area after the list of terminals arrived. **Fit to this view** stayed hidden, and
+    no `resize` was recorded. Before the selector showed at the first fit, the starts at
+    400 × 800 and 768 × 812 had more rows than the area.
+- A connection fixture checks **Fit to this view**. A fit sends its size at once, and a
+  size that waited before it is not sent after it. The fit size counts as sent.
 - Fixtures with the xterm.js engine check a full frame. At the end of the task that
   receives the frame, the view shows the earlier frame at the earlier size. With a
   resize that takes 15 ms, xterm.js still resizes the view and parses the frame data
@@ -8471,13 +8495,14 @@ repository, and a folder outside Git, each with a shell session.
   the area. In an area 2,278 pixels wide at a ratio of 1, the fit addon of xterm.js asks
   for 290 columns at 147 columns, then for 291 columns. In an area 130 pixels high at a
   ratio of 2, it asks for 6 and 7 rows in turn. The fit gives 291 columns and 7 rows.
-- Go tests check that a resize of the size owner wakes its view only when the emulator
-  applies the resize. A view without the size gets its frame at once. A resize of the
-  size owner to the emulator size also gets its frame at once. Output before the
-  emulator resize gives the size owner no frame. Then the resize gives one full frame
-  of the new size, with that output. The same tests cover a view that joins as the size
-  owner with another size, and a view that takes the size after the size owner leaves.
-  A return to an earlier width waits again, also after a pause of more than a second.
+- Go tests check that a session terminal keeps its size. A view of another size joins
+  and gets a full frame at the PTY size. Input, a receipt, and a signal from each view do
+  not resize the PTY. A resize from any view resizes it. Each view then gets one full
+  frame of the new size, with the output before the resize. Later output gives delta
+  frames.
+- An end-to-end test with a PTY opens a second view of another size. The new view,
+  and input from both views, do not resize the PTY, and the process gets the input in
+  order. A `resize` from the second view then resizes the PTY.
 - A browser check pushed full frames through `TerminalStream` with 10,000 history rows,
   and a resize that took 15 ms, so that xterm.js yielded where it could. It read the
   rows just before each paint, for four screens:
@@ -8503,33 +8528,37 @@ repository, and a folder outside Git, each with a shell session.
   the rows of the main terminal just before each paint. Before the change, 75 resizes
   gave 85 full frames. Each full frame painted an empty terminal for 164 to 383 ms, 19
   seconds in total. A narrower window sent 196 columns, then 197 columns. With the
-  change, 72 resizes gave 67 full frames, and no paint showed an empty terminal. Each
-  window change sent one `resize`.
+  change, 72 resizes gave 67 full frames, and no paint showed an empty terminal.
 - In the same check, a window 1,186 pixels high gave a terminal area 722 pixels high.
   Before the change, the view then sent `resize` messages without end, for 38 and 39
   rows in turn. With the change, it sent none.
-- A browser check with the demo instance at 1400 × 900 pixels loaded the page, then
-  opened live sessions six times in turn. Before the change, each open sent the request
-  at 23 × 130 and then one to three `resize` messages, such as 21 × 128 and then
-  21 × 130. The archive recorded 20 `resize` events. With the change, each open sent
-  only the request at 21 × 130. The archive recorded 4 `resize` events: one for the
-  first view of each session, because the seed starts each PTY at 30 × 100.
-- The same check opened an ended session, a Shell session, an earlier terminal, and
-  **Back to live terminal**. Each sent only its request. Changes of the window width
-  and height each sent one `resize`. The other dimension stayed the same.
-- At 375 × 812 pixels, each open sent only the request at 26 × 39. The demo session
-  with two terminals also sent one `resize`, to 22 × 39, when the open completed. At
-  400 × 812 and at 768 × 812 pixels, the results were the same: that session sent one
-  `resize`, and the other sessions sent none.
 - In a new tab at 375 × 812 pixels, **Messages** was selected before the first fit. The
   hidden terminal joined at 24 rows and 80 columns.
 - Terminal tests cover the row limit of each width, the allocation of a resize to more
-  columns, the scrollback size budget, frames at the message limit, and the
-  narrower-view row cache.
+  columns, the scrollback size budget, and frames at the message limit.
+- A terminal test resizes a screen with a status row below the cursor to more rows and
+  back. History rows move back to the top of the screen, the status row stays the last
+  row, and the cursor stays on its text. Another test checks that fewer rows keep the
+  first rows of a screen that never scrolled. A third test resizes the terminal while
+  the alternate screen shows, and the saved cursor returns to its text.
+- A row log test fills the history of a 20-column terminal to its limit, then resizes a
+  screen with a status row below the cursor to fewer rows. The resize also drops the
+  oldest rows. The rows that left the screen are in the log, and each line of the screen
+  is in the log or on the screen once.
+- A history test sets the format of a complete row log to an earlier format. Search
+  then does not read the log, and the server lists the terminal to build its log again.
+- An offline replay used three recorded runs of Claude Code 2.1.336 with height-only
+  resizes: 23 to 19 to 23 rows, 35 to 33 rows, and 41 to 33 rows. It fed the recorded
+  output and resizes to the emulator with and without the rule above, and compared the
+  row logs and the final screens. Without the rule, one run had a second copy of the
+  Claude Code header, and another run lost two lines of a reply after the resize. With
+  the rule, both were correct. The third run had the same result both ways. The output
+  of Claude Code depends only on the sizes that it gets, so a replay gives the output of
+  the live run. A live run with the installed Claude Code 2.1.337 was not checked.
 - Terminal tests verify shared history snapshots across full and partial cache drops,
   including garbage collection of dropped rows once no view references them.
-- Terminal tests also verify clipped top-row mutation detection in `ViewFor`, and
-  rendered SGR styles, combined runes, and cropped wide characters in `renderLine`.
+- Terminal tests also verify rendered SGR styles, combined runes, and cropped wide
+  characters in `renderLine`.
 - Fixtures with the xterm.js engine check the rows of an ended terminal. A taller view
   shows history rows above the last row with text. Blank rows fill the bottom when the
   history has too few rows. Blank rows below the last row with text do not hide the
@@ -8542,19 +8571,12 @@ repository, and a folder outside Git, each with a shell session.
   the rows of the last request.
 - A terminal test checks that the server renders a row with only a background color as
   styled spaces, and a blank row with no cells.
-- A Go test ends a process with two views. The narrower view gets the saved screen at
-  the terminal size as its last full frame before `exit`. The view of the terminal size
-  gets no extra frame.
 - A browser check used a demo instance. A session stopped while its view had 6 rows,
   so its saved screen had 90 columns and 6 rows. After the stop, the view had 20 rows in
   a window 900 pixels high. After a reload, it had 25, 6, and 34 rows in windows 1000,
   650, and 1150 pixels high. Each count was the number of rows that fit. The terminal
   area did not scroll, and the last recorded rows stayed the last rows. The view of an
   earlier terminal had the same results in windows 700, 1000, and 1150 pixels high.
-- A browser check showed one demo session in two tabs, 92 and 61 columns wide. The
-  wider tab owned the PTY size. After Stop in that tab, the narrower tab showed the full
-  rows of 92 columns, as after a reload, and it had as many rows as fit. No event
-  followed the saved screen in the recording.
 - Cross-engine fixtures compare the input modes of a view with xterm.js after each
   frame: cursor keys, keypad, bracketed paste, focus reporting, each mouse tracking
   mode, and each mouse encoding. A Go test checks nine mode sets in two views. One
@@ -8577,46 +8599,27 @@ repository, and a folder outside Git, each with a shell session.
   has it.
 - A terminal test checks the modes of frames. A full frame sets each mode. A redraw
   writes no mode. A changed mode writes only that mode, and a mouse tracking mode
-  turns off before another one turns on. A view that crops the cursor shows it again.
-- A server test checks the size owner with reports. A focus report and a mouse report
-  from another view reach the process, and the PTY keeps its size. A typed key from
-  that view resizes the PTY first. Marked input resizes the PTY when the frames of the
-  view have the mode off. A report also keeps the PTY size when the application changed
-  the mode but the view did not acknowledge that frame.
-- The server test checks input without the mark that has the bytes of a report, as a
-  paste has. It resizes the PTY, and the process gets the same bytes, also for a
-  position that a report would change or that is outside the terminal. A report with an
-  `id` keeps the PTY size, gets its terminal row, and gets its receipt.
-- The server test and a terminal test check the position of a mouse report. A click on
-  row 2 of a view with 10 rows reaches a PTY with 24 rows as row 16. A click in the
-  padding of a larger view does not reach the PTY. A press on a terminal cell with a
-  release in the padding reaches the PTY with the release on the nearest cell, also
-  with a frame between the press and the release. After a full frame, a motion in the
-  padding does not reach the PTY. The terminal test also checks drags in each encoding,
-  two buttons, a motion with no button after a press, the report formats for each mode,
-  the pixel encoding, and the limit of the default encoding.
-- A browser check used a PTY of 39 columns and 21 rows, and a second view of 82 columns
-  and 16 rows. A click on row 5 of the second view reached a program in the terminal as
-  row 10. A click on column 74 of that view did not reach the program. The PTY kept its
-  size.
-- A browser check dragged from a terminal cell to the padding of a view of 82 columns
-  and 16 rows, with a PTY of 39 columns and 7 rows and mouse tracking on. A frame came
-  between the press and the release. It was not a full frame, and it had no mode
-  sequence. The view sent the release, and a program in the terminal got the motion and
-  the release on column 39. A pointer move in the padding after the release did not
-  reach the program. With a PTY of 21 rows, the frame was a full frame, and the view
-  sent no release.
+  turns off before another one turns on.
+- A server test checks reports from two views of other sizes. A focus report and a
+  mouse report reach the process with the same bytes, and the PTY keeps its size. A
+  report with an `id` gets its receipt. A view makes a report from the frame that it
+  shows, also when the application changed the mode in a frame that the view did not
+  acknowledge yet. Marked input is user input when the frames of the view have the mode
+  off. A paste and a message with the bytes of a report reach the process as user
+  input.
+- A terminal test checks the position of a mouse report. A report outside the terminal
+  does not reach the PTY. A press on a terminal cell with a release outside the terminal
+  reaches the PTY with the release on the nearest cell. The test also checks drags in
+  each encoding, two buttons, a motion with no button after a press, the report formats
+  for each mode, and the pixel encoding.
 - A browser check read the input messages of a view with focus reporting and mouse
   tracking on. A focus change, a click, and a pointer move sent input with the report
   mark. A typed key and a paste of `ESC [ I` sent input without the mark. The paste
-  reached a program in the terminal with the same bytes, and the PTY changed to the size
-  of that view.
+  reached a program in the terminal with the same bytes.
 - A browser check showed one session with focus reporting and mouse tracking on in two
   views, of 82 and 39 columns. No view sent input in 4 seconds without a user action,
   and the PTY kept its size. A program in the terminal got one report for each focus
-  change. A click and a pointer move in the view without the size sent a focus report
-  and mouse reports, and the PTY kept its size. A typed key in that view then changed
-  the PTY to the size of that view one time.
+  change.
 
 - TypeScript fixtures cover reconnect delays, canceled retries, uncertain session
   starts, identity checks, binary input, and input guards for inactive views. They also
@@ -8636,11 +8639,9 @@ for equal timestamps. Server tests cover start/stop/restart, instance isolation,
 or tampered metadata, protocol checks, idle peers, and shutdown with stalled views.
 
 A browser check without the controller role used a temporary instance and a synthetic
-zsh shell. Two tabs with 82 × 15 and 156 × 38 terminals shared one session. Each tab
-typed `stty size` with no control step. The shell reported the size of the tab that
-typed. Send from the larger tab reached the shell. The recorded PTY size changed only
-when the other tab sent input. No browser errors were reported. No real agent CLI was
-used.
+zsh shell. Two tabs with 82 × 15 and 156 × 38 terminal areas shared one session. Each
+tab typed `stty size` with no control step. Send from the larger tab reached the shell.
+No browser errors were reported. No real agent CLI was used.
 
 A browser check with a synthetic terminal confirmed live reattachment, switching
 sessions, stop followed by history reload, and page reload at a different window width.

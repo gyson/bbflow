@@ -320,18 +320,18 @@ h1 { margin: 0; font-size: 18px; font-weight: 600; overflow: hidden; text-overfl
 @media (prefers-reduced-motion: reduce) { .message-flash { animation: none; opacity: .25; } }
 #reconnect, #terminal-latest { flex: none; padding: 4px 10px; font-size: 11px; }
 #terminal { flex: 1; min-height: 0; background: var(--terminal-background); border-radius: 9px; padding: 16px; overflow: auto; }
-/* A live terminal fits its area, except for a moment after a size change. Its area still
-   scrolls, but a scroll bar takes no space, so the fit gets the same size. See
-   requestFit in app.ts. The on-screen keyboard keeps the scroll bar. */
-:root:not(.keyboard) #terminal.live { scrollbar-width: none; }
 /* A vertical finger drag scrolls the terminal. See terminal-touch.ts. Thus the browser
    does not pan the page for it. */
 #terminal .xterm, #side-screen .xterm { touch-action: pan-x pinch-zoom; }
-/* The session terminal keeps the rows that it has with the lowest message editor. A
-   higher editor makes the terminal area lower, so the host is higher than the area by
-   the extra height, and the area shows the part with the cursor row. See requestFit in
-   app.ts. */
-.terminal-host { height: calc(100% + var(--editor-growth, 0px)); }
+.terminal-host { height: 100%; }
+/* A session terminal keeps its PTY size, which can be larger or smaller than its area.
+   Its host has the size of the terminal, so that the area scrolls to the padding after
+   the last row and the last column. Blank space beside a smaller terminal is outside
+   xterm.js, so a click there makes no mouse report. The margin is the width of the
+   overview ruler in makeTerminal, which xterm.js draws at the right edge of the host.
+   See requestFit in app.ts. */
+#terminal .terminal-host { height: auto; width: max-content; }
+#terminal .xterm-screen { margin-right: 14px; }
 /* The footer shows only while it has a hint, Reconnect, or Back to live terminal. */
 /* The key bar of a terminal. See key-bar.ts. It shows on a device whose main pointer is
    a finger. The keys share the width, so the bar has one row on a phone. */
@@ -1123,4 +1123,4 @@ body.resizing-file-list, body.resizing-file-list * { cursor: col-resize !importa
 @media (pointer: coarse) { :root.keyboard #session-view:not(.editor-open):has(#terminal:focus-within) #composer { display: none; } }
 /* A terminal keeps its rows and is higher than its view. Its host has the height of the
    rows, so that the view scrolls to the padding below the last row. */
-:root.keyboard .terminal-host { height: auto; }
+:root.keyboard #side-screen .terminal-host { height: auto; }

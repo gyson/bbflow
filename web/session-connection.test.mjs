@@ -101,6 +101,24 @@ test('a view asks for each size once, also before the frame of that size arrives
   assert.deepEqual(resizes(), [lower]);
 });
 
+test('a fit asks for its size at once, and a size that waits does not follow it', async t => {
+  const { connection, sockets, attach, parse } = fixture(t);
+  const resizes = () => sockets.at(-1).sent.filter(message => message.type === 'resize').map(message => message.size);
+  const opened = connection.connect();
+  attach(sockets[0]);
+  await opened;
+  parse();
+  const lower = { cols: 80, rows: 20 };
+  const fitted = { cols: 60, rows: 18 };
+  assert.equal(connection.resize(lower), true);
+  connection.fit(fitted);
+  assert.deepEqual(resizes(), [fitted]);
+  t.mock.timers.tick(500);
+  assert.deepEqual(resizes(), [fitted]);
+  // The fit counts as asked, so the same size is not sent again.
+  assert.equal(connection.resize(fitted), false);
+});
+
 test('a view asks for a size only after the size stayed the same for the settle time', async t => {
   const { connection, sockets, attach, parse } = fixture(t);
   const resizes = () => sockets.at(-1).sent.filter(message => message.type === 'resize').map(message => message.size);

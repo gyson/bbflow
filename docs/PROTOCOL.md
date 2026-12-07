@@ -60,7 +60,7 @@ codes.
 ### Protocol version
 
 This is an early development protocol. The server greeting and first request verify
-version `bbflow/57`. The protocol needs no WebSocket subprotocol header. Session
+version `bbflow/58`. The protocol needs no WebSocket subprotocol header. Session
 operations and health checks reject unsupported versions. Shutdown uses the verified
 server's advertised version, so `server restart` can replace a server after a session
 protocol change. This requires the same greeting and shutdown envelope.
@@ -87,7 +87,7 @@ The server immediately sends a greeting:
 {
   "type": "server",
   "server": {
-    "protocol": "bbflow/57",
+    "protocol": "bbflow/58",
     "instance": "random-instance-id",
     "pid": 12345,
     "dataDir": "/Users/example/.bbflow",
@@ -126,7 +126,7 @@ seconds:
 {
   "type": "request",
   "request": {
-    "protocol": "bbflow/57",
+    "protocol": "bbflow/58",
     "operation": "session-list",
     "groups": [""],
     "limit": 10
@@ -1187,8 +1187,9 @@ at most one live side terminal. It is separate from the terminal of the session.
 - A side terminal has no session `status`, `status` messages, view count, handoff, or
   history search. It does not change the session order.
 - The stream uses the same `frame`, `frame-ack`, `input`, `input-ack`, `resize`,
-  `signal`, and `ping` messages as a session terminal. The size owner rules are also
-  the same. The PTY size of the side terminal is independent of the session terminal.
+  `signal`, and `ping` messages as a session terminal. Unlike a session terminal, a side
+  terminal takes the size of each view that joins it. See [terminal size](#terminal-size).
+  The PTY size of the side terminal is independent of the session terminal.
 - `exit` has the exit `code` and an optional `error`. It has no `status` or `run`.
 - The `session` message of a live side terminal has a `shell` ID. Each new shell gets a
   new ID.
@@ -1317,35 +1318,35 @@ After `session`, a live view gets a `status` message with the
 [session status](#session-status), `running` or `idle`. The server sends the message
 again after each change. An ended session sends `exit` and no `status` message.
 
-### Size owner
+### Terminal size
 
-The PTY uses the viewport size of one view, the size owner. A view becomes the size
-owner when it joins and no view owns the size. A view also becomes the size owner when
-it sends `input` that is not a report, or when it sends `resize` and no view owns the
-size. Before the server writes input from a new size owner, it resizes the PTY to the
-size of that view. `signal` does not change the size owner.
+A session terminal starts with the `size` of the request that starts it. Each `resize`
+from any view resizes the PTY. A join, `input`, and `signal` do not resize it. A web
+client sends `resize` for a session terminal only when the user chooses
+[Fit to this view](SPEC.md#terminal-size). A side terminal also takes the `size` of each
+view that joins it.
+
+Each view gets its frames at the PTY size. A view with another size shows the terminal
+at that size, and its terminal area scrolls.
 
 A report is `input` with `report: true` that holds only focus reports or mouse reports,
 while a frame of the view has that mode on. A client sets `report` only for a report
 that its terminal made, not for a paste or a message with the same bytes. The server
-writes a report to the PTY, but the size owner does not change. The server can change
-the position of a mouse report to the terminal cell that the view shows, and it does
-not write each mouse report outside the terminal. The record of a report has the bytes
-that the PTY gets. Input without `report`, and marked input that is not a report, is
-written and recorded with no change. See
+does not write a mouse report outside the terminal, except for the end of a gesture.
+The record of a report has the bytes that the PTY gets. Input without `report`, and
+marked input that is not a report, is written and recorded with no change. See
 [reports of a view](SPEC.md#reports-of-a-view) for the rules.
 
 An input receipt always goes to the view that sent the input. Closing the socket removes
-that view. The PTY keeps its size until another view becomes the size owner. No process
-is stopped. Any view may use the separate `session-stop` operation to end work for
-everyone.
+that view. The PTY keeps its size. No process is stopped. Any view may use the separate
+`session-stop` operation to end work for everyone.
 
 ### Stream messages
 
 | Direction | Type | Contents and effect |
 | --- | --- | --- |
 | Client → server | `input` | Base64 `data`, recorded before PTY delivery. An optional `id` requests a receipt. An optional `report: true` marks a focus report or a mouse report of the view. |
-| Client → server | `resize` | This view's `size`. Only the size owner also resizes the PTY. |
+| Client → server | `resize` | A new PTY `size`. The server resizes the PTY. |
 | Client → server | `signal` | Numeric `signal`. The server accepts only SIGINT. |
 | Client → server | `frame-ack` | `revision` of the frame that finished rendering |
 | Client → server | `ping` | Keep the attachment alive |
@@ -1353,7 +1354,7 @@ everyone.
 | Server → client | `frame` | Base64 rendered ANSI in `data`, `size`, `revision`, and optional `full` |
 | Server → client | `status` | The session `status` of a live process: `running` or `idle` |
 | Server → client | `input-ack` | Matching `id`. An optional `error` indicates uncertain delivery. A message editor send uses the `id` `draft-REVISION`, with its pending draft revision. A receipt without `error` for such an `id` can start the [automatic title](SPEC.md#session-titles), when the accepted bytes are exactly the editor input for that revision. |
-| Server → client | `exit` | Exit `code`, the recorded run `status` (`exited`, `stopped`, or `failed`), the `run` ID, and optional `error`. `status` and `run` are absent when the terminal failed before its run started. Each view gets the same message. Follows the final frame acknowledgment. A session view whose last frame had another size than the terminal first gets the saved screen as one full `frame`. |
+| Server → client | `exit` | Exit `code`, the recorded run `status` (`exited`, `stopped`, or `failed`), the `run` ID, and optional `error`. `status` and `run` are absent when the terminal failed before its run started. Each view gets the same message. Follows the final frame acknowledgment. |
 | Server → client | `history-end` | End of a read-only ended-session view |
 | Server → client | `error` | Error description in `error` |
 
@@ -1365,9 +1366,8 @@ terminal query replies and records them as `terminal-response` events before PTY
 delivery. This continues without attached views. Historical reconstruction discards
 replies.
 
-Frame dimensions match that view's viewport. Smaller views crop columns and keep the
-bottom screen rows visible, placing clipped top rows in scrollback. Larger views pad
-unused space. This projection never changes the shared emulator's size or wrapping.
+Frame dimensions match the PTY size. A frame never changes the size or the wrapping of
+the shared emulator.
 
 A view keeps the newest scrollback rows that fit in 8 MiB of rendered data. A frame
 contains at most 11 MiB of rendered data, so it stays below the 16 MiB message limit
@@ -1440,7 +1440,7 @@ process and capture continue.
 An input `id` is an opaque correlation value up to 80 bytes. A receipt without an error
 means the input was recorded and written to the PTY. It does not mean the application
 accepted or completed a message. The server does not write each mouse
-[report](#size-owner) to the PTY. For such a report, a receipt without an error means
+[report](#terminal-size) to the PTY. For such a report, a receipt without an error means
 that the server completed the input.
 
 A failure, missing receipt, or closed connection leaves delivery uncertain. IDs do not
@@ -1589,13 +1589,13 @@ const socket = new WebSocket(`ws://${location.host}/ws`);
 socket.onmessage = event => {
   const message = JSON.parse(event.data);
   if (message.type === "server") {
-    if (message.server.protocol !== "bbflow/57") {
+    if (message.server.protocol !== "bbflow/58") {
       socket.close();
       throw new Error("Unsupported bbflow protocol");
     }
     socket.send(JSON.stringify({
       type: "request",
-      request: { protocol: "bbflow/57", operation: "session-list", groups: [""], limit: 10 }
+      request: { protocol: "bbflow/58", operation: "session-list", groups: [""], limit: 10 }
     }));
   } else {
     console.log(message);
@@ -1703,8 +1703,8 @@ versions.
   [remote host](#remote-host) checks of browser access. No operation is new. SQLite
   format 16 adds `remoteHost: ""` and `remoteLogin: ""`.
 - Protocol 39 adds the optional `report` field of `input`. A view marks its focus
-  reports and mouse reports with it. See [size owner](#size-owner). The SQLite format
-  does not change.
+  reports and mouse reports with it. See [terminal size](#terminal-size). The SQLite
+  format does not change.
 - Protocol 40 adds `type`, `model`, `effort`, `builtin`, `enabled`, and `path` to each
   tool of the settings, `checkTools` and `shellOff` to the settings, and `toolType`,
   `model`, and `effort` to the preparation. `session-config` reads `model` and `effort`,
@@ -1795,6 +1795,10 @@ versions.
   `apple` and of external plugins. `title-tools` has each plugin with titles, and a
   `TitleTool` adds `origin` and removes `prefix` and `suffix`. SQLite format 30 converts
   `builtin` to `origin` and adds `plugins: []` to Settings.
+- Protocol 58 removes the size owner. A session terminal keeps the size of its start.
+  A join and `input` no longer resize the PTY, and each `resize` from any view resizes
+  it. Each frame has the PTY size. See [terminal size](#terminal-size). No message is
+  new. The SQLite format does not change.
 
 ## Source files
 
