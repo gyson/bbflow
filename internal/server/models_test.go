@@ -13,14 +13,15 @@ import (
 	"bbflow/internal/protocol"
 )
 
-func TestDraftsTakeToolDefaultsAndLaunchWithTheChosenModelAndPermissions(t *testing.T) {
+func TestDraftsTakeTheDefaultProfileAndLaunchWithTheChosenModelAndPermissions(t *testing.T) {
 	s, _ := composerServer(t)
 	project, err := s.addProject("Model project", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The built-in Codex and Antigravity tools have default models. Codex also has a default
-	// permission mode. Script is a tool of the user.
+	// The built-in Codex tool has a default profile with a model, an effort, and a
+	// permission mode. Antigravity has a profile that is not its default. Script is a tool
+	// of the user.
 	settings, err := s.store.Settings()
 	if err != nil {
 		t.Fatal(err)
@@ -30,14 +31,18 @@ func TestDraftsTakeToolDefaultsAndLaunchWithTheChosenModelAndPermissions(t *test
 		tool.Enabled = true
 		switch tool.Type {
 		case string(builtin.CodexID):
-			tool.Model, tool.Effort, tool.Permission = "gpt-6-luna", "medium", "approve-for-me"
+			tool.Profiles = []history.Profile{
+				{ID: "plain", Name: "Plain"},
+				{ID: "daily", Name: "Daily", Model: "gpt-6-luna", Effort: "medium", Permission: "approve-for-me"},
+			}
+			tool.DefaultProfile = "daily"
 		case string(builtin.AgyID):
-			tool.Model = "gemini-4-neon"
+			tool.Profiles = []history.Profile{{ID: "neon", Name: "Neon", Model: "gemini-4-neon"}}
 		}
 	}
 	settings.Tools = append(settings.Tools, history.Tool{ID: "script", Name: "Script", Command: "echo script"})
 	settings.DefaultTool = "builtin-codex"
-	if _, err = s.store.SaveSettings(settings); err != nil {
+	if settings, err = s.store.SaveSettings(settings); err != nil {
 		t.Fatal(err)
 	}
 	draft, err := s.prepareProject(context.Background(), project.ID, "")
@@ -46,7 +51,19 @@ func TestDraftsTakeToolDefaultsAndLaunchWithTheChosenModelAndPermissions(t *test
 	}
 	p := draft.Preparation
 	if p.ToolType != string(builtin.CodexID) || p.Model != "gpt-6-luna" || p.Effort != "medium" || p.Permission != "approve-for-me" || p.Command != "codex --no-alt-screen" {
-		t.Fatalf("the draft did not copy the tool defaults: %+v", p)
+		t.Fatalf("the draft did not copy the default profile: %+v", p)
+	}
+	// A default tool without a default profile adds no option.
+	settings.DefaultTool = "builtin-agy"
+	if settings, err = s.store.SaveSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	other, err := s.prepareProject(context.Background(), project.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := other.Preparation; p.ToolType != string(builtin.AgyID) || p.Model != "" || p.Effort != "" || p.Permission != "" {
+		t.Fatalf("the draft of a tool without a default profile has options: %+v", p)
 	}
 	save := func(tool, model, effort, permission string) (history.Session, error) {
 		current, err := s.store.Session(draft.ID)
@@ -56,7 +73,7 @@ func TestDraftsTakeToolDefaultsAndLaunchWithTheChosenModelAndPermissions(t *test
 		return s.savePreparation(&protocol.Request{Session: draft.ID, Preparation: &protocol.PreparationConfig{
 			Revision: current.Preparation.Revision, ToolID: tool, Model: model, Effort: effort, Permission: permission}})
 	}
-	// The draft keeps its choice. Settings keep the defaults.
+	// The draft keeps its choice. Settings keep the profiles.
 	saved, err := save("builtin-codex", "gpt-6-sol", "high", "read-only")
 	if err != nil || saved.Preparation.Model != "gpt-6-sol" || saved.Preparation.Effort != "high" || saved.Preparation.Permission != "read-only" {
 		t.Fatalf("the draft did not save its model: %+v %v", saved.Preparation, err)
@@ -84,8 +101,8 @@ func TestDraftsTakeToolDefaultsAndLaunchWithTheChosenModelAndPermissions(t *test
 		t.Fatalf("launch command %q, tool %q; want %q", run.Command, run.Tool, want)
 	}
 	// A new terminal of an ended session launches with the model, the effort, and the
-	// permission mode of the view, as a draft does. The view sends the defaults of the
-	// tool, unless the user changes them. An empty value selects the default of the CLI.
+	// permission mode of the view, as a draft does. The view sends the default profile of
+	// the tool, unless the user changes it. An empty value selects the default of the CLI.
 	for _, c := range []struct{ tool, model, effort, permission, name, command string }{
 		{"builtin-agy", "gemini-4-neon", "high", "", "Antigravity", "agy --model gemini-4-neon-high"},
 		{"builtin-codex", "gpt-6-sol", "high", "", "Codex", "codex --no-alt-screen --model gpt-6-sol -c model_reasoning_effort=high"},

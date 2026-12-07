@@ -53,7 +53,8 @@ func (s *Server) prepareProject(ctx context.Context, projectID history.ProjectID
 }
 
 // draftDefaults returns the preparation of a new draft in a project, with the defaults of
-// Settings, and the project folder.
+// Settings, and the project folder. The draft gets the choices of the default profile of
+// the default tool. Without a default profile, it adds no options.
 func (s *Server) draftDefaults(ctx context.Context, projectID history.ProjectID) (history.Preparation, string, error) {
 	project, err := s.store.Project(projectID)
 	if err != nil {
@@ -67,7 +68,9 @@ func (s *Server) draftDefaults(ctx context.Context, projectID history.ProjectID)
 	for _, tool := range settings.Tools {
 		if tool.ID == p.ToolID {
 			p.ToolName, p.ToolType, p.Command = tool.Name, tool.Type, tool.Command
-			p.Model, p.Effort, p.Permission = tool.Model, tool.Effort, tool.Permission
+			if profile := tool.Default(); profile != nil {
+				p.Model, p.Effort, p.Permission = profile.Model, profile.Effort, profile.Permission
+			}
 		}
 	}
 	workspace, err := agent.Canonical(project.Workspace)

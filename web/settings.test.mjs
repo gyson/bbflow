@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { defaultProfileChoices, defaultProfileChange, duplicateProfileError, matchingProfile, maxProfiles, profileEdit, profileMove, profileProblem, profileRemoval } from './dist/settings-model.js';
 import { fallbackTool, toolSwitch, defaultLabels, duplicateGroupError, duplicateName, duplicateNameError, duplicatePromptError, groupEdit, groupMove, groupProblem, groupRemoval, maxPromptGroups, failedTitleChange, maxPrompts, mergeToolEdit, NewestSettings, parsePort, FieldEdit, portStatus, portText, promptEdit, promptMove, promptProblem, promptRemoval, RemoteChanged, remoteStatus, remoteValue, sameSettings, SettingsSaves, statusText, titleControls, toolEdit, toolRemoval } from './dist/settings-model.js';
 
-const agent = { id: 'a', name: 'Agent', command: 'agent', type: 'custom', origin: 'custom', model: '', effort: '', permission: '', path: '', enabled: true, firstMessage: 'manual' };
-const other = { id: 'b', name: 'Other', command: 'other', type: 'custom', origin: 'custom', model: '', effort: '', permission: '', path: '', enabled: true, firstMessage: 'manual' };
+const agent = { id: 'a', name: 'Agent', command: 'agent', type: 'custom', origin: 'custom', profiles: [], defaultProfile: '', path: '', enabled: true, firstMessage: 'manual' };
+const other = { id: 'b', name: 'Other', command: 'other', type: 'custom', origin: 'custom', profiles: [], defaultProfile: '', path: '', enabled: true, firstMessage: 'manual' };
 const settings = { revision: 4, appearance: 'system', defaultTool: 'a', worktree: false, base: 'HEAD', tools: [agent, other] };
 
 test('an unchanged tool or defaults do not need another save', () => {
@@ -18,34 +19,28 @@ test('a saved edit applies its changed fields to the latest tool', () => {
   const latest = { ...agent, command: 'agent --new' };
   assert.deepEqual(mergeToolEdit([other, latest], renamed, agent), [
     other,
-    { id: 'a', name: 'Renamed', command: 'agent --new', type: 'custom', origin: 'custom', model: '', effort: '', permission: '', path: '', enabled: true, firstMessage: 'manual' },
+    { id: 'a', name: 'Renamed', command: 'agent --new', type: 'custom', origin: 'custom', profiles: [], defaultProfile: '', path: '', enabled: true, firstMessage: 'manual' },
   ]);
   assert.throws(() => mergeToolEdit([other], renamed, agent), /removed/);
 });
 
-test('an edit of the type, the model, or the effort saves all three from the edit', () => {
-  const codex = { ...agent, type: 'codex', model: 'gpt-6-luna', effort: 'medium' };
-  const latest = { ...codex, name: 'Codex', effort: 'high' };
-  const edited = { ...codex, model: 'gpt-6-sol' };
-  assert.deepEqual(mergeToolEdit([latest], edited, codex), [{ ...latest, model: 'gpt-6-sol', effort: 'medium' }]);
-  const renamed = { ...codex, name: 'Renamed' };
-  assert.deepEqual(mergeToolEdit([latest], renamed, codex), [{ ...latest, name: 'Renamed' }]);
-  assert.ok(!sameSettings(settings, { ...settings, tools: [{ ...agent, model: 'x' }, other] }));
-});
-
-test('an edit of the permission mode saves only that mode, and another edit keeps the latest mode', () => {
-  const codex = { ...agent, type: 'codex', model: 'gpt-6-luna', effort: 'medium', permission: '' };
-  const latest = { ...codex, effort: 'high', permission: 'read-only' };
-  assert.deepEqual(mergeToolEdit([latest], { ...codex, permission: 'approve-for-me' }, codex), [{ ...latest, permission: 'approve-for-me' }]);
+test('a tool edit keeps the profiles and the default profile of the latest tool', () => {
+  const codex = { ...agent, type: 'codex', origin: 'builtin' };
+  const daily = { id: 'daily', name: 'Daily', model: 'gpt-6-luna', effort: 'medium', permission: '' };
+  // Another view added a profile and made it the default after this view opened the editor.
+  const latest = { ...codex, profiles: [daily], defaultProfile: 'daily' };
   assert.deepEqual(mergeToolEdit([latest], { ...codex, path: '/opt/codex' }, codex), [{ ...latest, path: '/opt/codex' }]);
-  assert.ok(!sameSettings(settings, { ...settings, tools: [{ ...agent, permission: 'yolo' }, other] }));
+  assert.ok(!sameSettings(settings, { ...settings, tools: [{ ...agent, profiles: [daily] }, other] }));
+  assert.ok(!sameSettings(settings, { ...settings, tools: [{ ...agent, profiles: [daily], defaultProfile: 'daily' }, other] }));
+  const changed = { ...settings, tools: [{ ...agent, profiles: [daily] }, other] };
+  assert.ok(!sameSettings(changed, { ...changed, tools: [{ ...agent, profiles: [{ ...daily, effort: 'high' }] }, other] }));
 });
 
 test('an edit of the first message saves only that choice, and another edit keeps the latest choice', () => {
   const claude = { ...agent, type: 'claude', firstMessage: 'argument' };
-  const latest = { ...claude, permission: 'auto', firstMessage: 'manual' };
-  assert.deepEqual(mergeToolEdit([{ ...claude, permission: 'auto' }], { ...claude, firstMessage: 'manual' }, claude), [latest]);
-  assert.deepEqual(mergeToolEdit([latest], { ...claude, path: '/opt/claude' }, claude), [{ ...latest, path: '/opt/claude' }]);
+  const latest = { ...claude, path: '/opt/claude', firstMessage: 'manual' };
+  assert.deepEqual(mergeToolEdit([{ ...claude, path: '/opt/claude' }], { ...claude, firstMessage: 'manual' }, claude), [latest]);
+  assert.deepEqual(mergeToolEdit([latest], { ...claude, path: '/usr/local/bin/claude' }, claude), [{ ...latest, path: '/usr/local/bin/claude' }]);
   assert.ok(!sameSettings(settings, { ...settings, tools: [{ ...agent, firstMessage: 'argument' }, other] }));
 });
 
@@ -169,7 +164,7 @@ test('the Settings page has categories, one tool table, one editor dialog, and a
   for (const name of ['sessions', 'prompts', 'server']) assert.match(html, new RegExp(`<div id="settings-pane-${name}" hidden>`));
   // One table has all tools. The editor dialog opens from Add tool or Edit.
   assert.match(html, /<tbody id="settings-tools">/);
-  assert.match(html, /<th scope="col">On<\/th><th scope="col">Name<\/th><th scope="col">Command<\/th><th scope="col">Default model<\/th><th scope="col"><span class="sr-only">Actions/);
+  assert.match(html, /<th scope="col">On<\/th><th scope="col">Name<\/th><th scope="col">Command<\/th><th scope="col"><span class="sr-only">Actions/);
   assert.doesNotMatch(html, /<th scope="col">Type<\/th>/);
   assert.match(html, /<button id="tool-add" type="button">＋ Add tool<\/button>/);
   // Add tool has a tab for a custom tool and a tab for a CLI plugin, each with a form.
@@ -178,8 +173,14 @@ test('the Settings page has categories, one tool table, one editor dialog, and a
   assert.match(html, /<form id="plugin-editor" class="tool-editor" hidden novalidate>/);
   assert.match(html, /<button id="plugin-submit" type="submit" class="primary" disabled>Install plugin<\/button>/);
   assert.match(html, /<dialog id="tool-remove-dialog"/);
-  // Session defaults come before the tools. Default tool selects one of them.
+  // Session defaults come before the tools. Default tool selects one of them. The
+  // Profiles card follows the tools, in the same category. The tool editor has no model
+  // fields, because the profiles have them.
   assert.ok(html.indexOf('id="settings-tool"') < html.indexOf('id="settings-tools"'));
+  assert.ok(html.indexOf('id="settings-tools"') < html.indexOf('id="settings-profiles"') && html.indexOf('id="settings-profiles"') < html.indexOf('id="settings-pane-prompts"'));
+  assert.doesNotMatch(html, /id="tool-models"|Default model|Default thinking effort|Default permissions/);
+  assert.match(html, /<dialog id="profile-editor-dialog"/);
+  assert.match(html, /<dialog id="profile-remove-dialog"/);
   // Test does not show before the first render.
   assert.match(html, /<button id="title-test" type="button" hidden disabled>/);
 });
@@ -777,4 +778,65 @@ test('NewestSettings accepts settings in revision order and drops an older reply
   // The same revision again, and a newer one, are accepted.
   assert.equal(newest.accept({ revision: 12 }), true);
   assert.equal(newest.accept({ revision: 13 }), true);
+});
+
+const daily = { id: 'daily', name: 'Daily', model: 'opus', effort: 'high', permission: 'auto' };
+const quick = { id: 'quick', name: 'Quick fix', model: 'sonnet', effort: 'low', permission: '' };
+const claude = { ...agent, id: 'claude', name: 'Claude Code', type: 'claude', origin: 'builtin', profiles: [daily, quick], defaultProfile: 'daily' };
+const withClaude = { ...settings, tools: [claude, agent] };
+
+test('the selected profile and the start choices follow the choices of the profiles', () => {
+  assert.equal(matchingProfile([daily, quick], { model: 'sonnet', effort: 'low', permission: '' }), quick);
+  // A change in a menu matches no profile.
+  assert.equal(matchingProfile([daily, quick], { model: 'sonnet', effort: 'medium', permission: '' }), undefined);
+  assert.deepEqual(defaultProfileChoices(claude), { model: 'opus', effort: 'high', permission: 'auto' });
+  // A tool without a default profile, with a removed default profile, or no tool start
+  // with the defaults of the CLI.
+  for (const tool of [{ ...claude, defaultProfile: '' }, { ...claude, defaultProfile: 'gone' }, undefined]) {
+    assert.deepEqual(defaultProfileChoices(tool), { model: '', effort: '', permission: '' });
+  }
+});
+
+test('a profile name is unique in its tool without regard to case, and a tool has at most 50 profiles', () => {
+  assert.equal(profileProblem([daily, quick], 'quick FIX', 'new'), duplicateProfileError);
+  assert.equal(profileProblem([daily, quick], 'Quick fix', 'quick'), null);
+  assert.equal(profileProblem([daily], '', 'new'), 'Enter a name.');
+  const many = Array.from({ length: maxProfiles }, (_, i) => ({ ...daily, id: `p${i}`, name: `Profile ${i}` }));
+  assert.match(profileProblem(many, 'One more', 'new'), /at most 50 profiles/);
+  assert.equal(profileProblem(many, 'Renamed', 'p3'), null);
+});
+
+test('a profile edit applies only its changed name or choices to the latest profile', () => {
+  // Another view renamed Daily after this view opened the editor. This view changed the
+  // effort, so the name of the other view stays.
+  const latest = { ...withClaude, tools: [{ ...claude, profiles: [{ ...daily, name: 'Every day' }, quick] }, agent] };
+  const edited = profileEdit('claude', { ...daily, effort: 'max' }, daily)(latest);
+  assert.deepEqual(edited.tools[0].profiles[0], { id: 'daily', name: 'Every day', model: 'opus', effort: 'max', permission: 'auto' });
+  // A rename keeps the choices of the other view.
+  const renamed = profileEdit('claude', { ...daily, name: 'Main' }, daily)({ ...withClaude, tools: [{ ...claude, profiles: [{ ...daily, model: 'fable' }, quick] }, agent] });
+  assert.deepEqual(renamed.tools[0].profiles[0], { ...daily, name: 'Main', model: 'fable' });
+  // An add goes to the end. A second attempt of the same add replaces its profile.
+  const plan = { id: 'plan', name: 'Plan first', model: '', effort: '', permission: 'plan' };
+  const added = profileEdit('claude', plan)(withClaude);
+  assert.deepEqual(added.tools[0].profiles.map(profile => profile.id), ['daily', 'quick', 'plan']);
+  assert.deepEqual(profileEdit('claude', plan)(added).tools[0].profiles.map(profile => profile.id), ['daily', 'quick', 'plan']);
+  // The other tools do not change.
+  assert.equal(added.tools[1], agent);
+  assert.throws(() => profileEdit('claude', { ...plan, name: 'daily' })(withClaude), /another profile with this name/);
+  assert.throws(() => profileEdit('claude', daily, daily)({ ...withClaude, tools: [{ ...claude, profiles: [quick] }, agent] }), /removed in another view/);
+  assert.throws(() => profileEdit('gone', plan)(withClaude), /tool was removed/);
+});
+
+test('a removal of the default profile clears the default, and a move keeps the other profiles', () => {
+  const removed = profileRemoval('claude', 'daily')(withClaude);
+  assert.deepEqual(removed.tools[0].profiles, [quick]);
+  assert.equal(removed.tools[0].defaultProfile, '');
+  assert.equal(profileRemoval('claude', 'quick')(withClaude).tools[0].defaultProfile, 'daily');
+  assert.deepEqual(profileMove('claude', 'quick', -1)(withClaude).tools[0].profiles, [quick, daily]);
+  // A move past the end changes nothing.
+  assert.equal(profileMove('claude', 'quick', 1)(withClaude).tools[0], claude);
+  assert.throws(() => profileMove('claude', 'gone', 1)(withClaude), /removed in another view/);
+  assert.equal(defaultProfileChange('claude', 'quick')(withClaude).tools[0].defaultProfile, 'quick');
+  assert.equal(defaultProfileChange('claude', '')(withClaude).tools[0].defaultProfile, '');
+  assert.throws(() => defaultProfileChange('claude', 'gone')(withClaude), /removed in another view/);
 });

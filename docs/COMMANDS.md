@@ -593,7 +593,8 @@ tool IDs, use `settings get`, which prints JSON.
 unchanged. If a tool of the user has the same name, the command replaces its startup
 command and keeps its position and ID. bbflow keeps the command of a built-in or plugin
 tool, so `tool add` with its name fails. Set its CLI path in Settings. `--default` makes
-the tool the default for new drafts. Select a model in Settings.
+the tool the default for new drafts. To choose a model, a thinking effort, or
+permissions, make a profile of a plugin tool in Settings.
 
 `tool remove` removes the tool with this name. If it was the default tool, Shell becomes
 the default tool. Drafts and sessions keep their own copy of the command. Built-in and

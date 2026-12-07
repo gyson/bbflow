@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyPluginsRevision, currentPluginsRevision, getPlugin, loadPlugins, onPluginsChanged, PreviewRequester, setPlugins } from './dist/plugins.js';
 
-const server = { protocol: 'bbflow/59', instance: 'plugins-test', dataDir: '/fixture', port: 1 };
+const server = { protocol: 'bbflow/60', instance: 'plugins-test', dataDir: '/fixture', port: 1 };
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 // microtasks runs the waiting promise callbacks, also while a test mocks the timers.
 const microtasks = async () => { for (let turn = 0; turn < 5; turn++) await Promise.resolve(); };

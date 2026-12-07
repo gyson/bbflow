@@ -139,10 +139,10 @@ func (s *Server) prepareContinue(request *protocol.Request) (history.Session, *a
 }
 
 // continueTool returns the tool name and its startup command, with the options of the
-// model, the effort, and the permission mode. An empty value selects
-// the default of the CLI, as in a draft. The view sends the defaults of the tool, unless the user changes
-// them. In a managed worktree, an Antigravity command also trusts the workspace. See
-// trustWorktree.
+// model, the effort, and the permission mode. An empty value selects the default of the
+// CLI, as in a draft. The view sends the choices of the default profile of the tool,
+// unless the user changes them. In a managed worktree, an Antigravity command also
+// trusts the workspace. See trustWorktree.
 func (s *Server) continueTool(id, model, effort, permission string, workspace string) (name, command string, err error) {
 	reg, settings, err := s.registry()
 	if err != nil {

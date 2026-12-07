@@ -9,16 +9,26 @@ Follow these rules when you change this file:
 
 - Describe what is implemented now: the behavior, architecture, rules, and limits that
   later changes must keep. Leave out plans, removed features, and earlier behavior.
-- Leave out details that the code shows, temporary workarounds, and investigation
-  results.
-- Explain a temporary workaround in a code comment. Add its removal to
-  [PLAN.md](PLAN.md). Leave its checks out of [Validation](#validation).
-- Put investigation results and the results of one-time manual checks in the pull
-  request description. See [Pull requests](DEVELOPMENT.md#pull-requests).
+- Keep the text at a high level. Write only what a later change must know and cannot
+  see quickly in the code.
+- Leave out the details of the UI, such as the layout, the sizes, the focus moves, the
+  dialog texts, and the element IDs. Name a control only when a rule needs it.
+  [GUIDE.md](GUIDE.md) has the steps and the labels of user tasks.
+- Leave out details that the code or the tests show, such as error texts, the order of
+  checks, and the cases of a test.
+- Give each rule in one section. In other sections, link to it.
+- Leave out temporary workarounds and investigation results. Explain a temporary
+  workaround in a code comment. Add its removal to [PLAN.md](PLAN.md).
+- Put the details of a change, its reasons, its alternatives, investigation results,
+  and one-time manual checks in the commit message or the pull request description.
+  See [Pull requests](DEVELOPMENT.md#pull-requests).
 - Start each section with a summary. Put the exact rules in topic sub-sections below
   it. Put the limits of a feature in its "Limits" sub-section.
-- Record each automated check and each repeatable manual check in
-  [Validation](#validation), in the group of its feature.
+- In [Validation](#validation), summarize the automated checks of each feature in a few
+  sentences. Name what they cover, not each case. Leave out the checks of a temporary
+  workaround.
+- Add a manual check to Validation only when a later change must repeat it, such as a
+  check of a live agent CLI.
 - Update the [contents](#contents) table when you add, move, or rename a section.
 
 ## Contents
@@ -53,7 +63,7 @@ The Web client section has these features:
 | [Pinned sessions](#pinned-sessions) | The Pinned group at the top of the sidebar, and the pin rules. |
 | [Archive](#archive) | Archive and restore of drafts and ended sessions. |
 | [Projects and launches](#projects-and-launches) | Projects, the project menu, Start session, the shell, the terminal view, and reconnection. |
-| [Session preparation, settings, and worktrees](#session-preparation-settings-and-worktrees) | The Settings page, built-in tools, CLI plugins, tool types, model lists, permission modes, the message at the start, the launch preparation of a session, and managed worktrees. |
+| [Session preparation, settings, and worktrees](#session-preparation-settings-and-worktrees) | The Settings page, the profiles of the tools, built-in tools, CLI plugins, tool types, model lists, permission modes, the message at the start, the launch preparation of a session, and managed worktrees. |
 | [Usage limits](#usage-limits) | The Usage dialog, the check of each agent CLI, and the cache of the server. |
 | [Session status](#session-status) | The four statuses, the sidebar icon, the session toolbar, and the More actions menu. |
 | [Session titles](#session-titles) | User titles, derived titles, and the title tools. |
@@ -106,6 +116,7 @@ executable embeds the web UI, so the deployed binary needs no other files.
   | Type | Value |
   | --- | --- |
   | `history.SessionID`, `history.RunID`, `history.ProjectID` | The ID of a session, a run, or a project. |
+  | `history.ProfileID` | The ID of a profile of a tool. |
   | `history.RunStatus` | The stored status of a run. |
   | `history.PreparationState`, `history.WorktreeState` | The stored state of a draft and its launch, or of a managed worktree. |
   | `history.EventKind` | The kind of an event. |
@@ -1877,9 +1888,8 @@ is no semantic chat transcript.
 This section has three related parts:
 
 - **Settings** is one page for the instance, in four categories. It has the appearance,
-  the updates, the session defaults, the tools with their startup commands, types,
-  default models, and default permission modes, the saved prompts, the server port, and
-  remote access.
+  the updates, the session defaults, the tools with their startup commands and types,
+  the profiles of the tools, the saved prompts, the server port, and remote access.
 - A **preparation** holds the launch choices of a session that did not start: the
   project, the tool with its model, thinking effort, and permission mode, and the
   worktree choices. The message draft saves separately. A start passes it to the agent
@@ -1895,13 +1905,14 @@ categories is at the left of the cards. Each category shows its own cards:
 | Category | Cards |
 | --- | --- |
 | **General** | **Appearance** and **Updates**. See [Updates setting](#updates-setting). |
-| **Sessions** | **Session defaults** and **Tools**. See [Session defaults and tool commands](#session-defaults-and-tool-commands) and [Tools](#tools). |
+| **Sessions** | **Session defaults**, **Tools**, and **Profiles**. See [Session defaults and tool commands](#session-defaults-and-tool-commands), [Tools](#tools), and [Profiles](#profiles). |
 | **Prompts** | One card of the saved prompts, without a visible heading. See [Saved prompts](#saved-prompts). |
 | **Server** | The **Port** card, without a visible heading, and **Remote access**. See [Server port](#server-port) and [Remote access in Settings](#remote-access-in-settings). |
 
 - After a page load, Settings opens at **General**, the first category. Later it opens
   at the category that it showed last. **Manage prompts…** in the ＋ menu of the
-  message editor opens **Prompts**. The dot on **Settings** opens **General**. See
+  message editor opens **Prompts**. **Manage…** in the [Profile row](#profile-row) opens
+  **Sessions**. The dot on **Settings** opens **General**. See
   [Dot on Settings](#dot-on-settings).
 - A click on a category shows its cards from the top. Entries of the other categories
   stay as they are. The save status names them too.
@@ -2029,8 +2040,8 @@ entry is saved. Otherwise it names each entry that is not saved, for example
 
 #### Tools
 
-**Tools** shows all tools in one table. Its columns are **On**, **Name**, **Command**,
-and **Default model**, followed by the row actions. The rows come in three groups:
+**Tools** shows all tools in one table. Its columns are **On**, **Name**, and
+**Command**, followed by the row actions. The rows come in three groups:
 
 | Group | Rows | Row actions |
 | --- | --- | --- |
@@ -2050,9 +2061,7 @@ and **Default model**, followed by the row actions. The rows come in three group
 - Marks follow a name. **DEFAULT** marks the default tool, and **TITLES** marks the
   plugin of the saved title tool. **PLUGIN** marks an external plugin, which also shows
   its namespaced ID (`namespace/name`) below its name.
-- **Default model** shows the model and the effort, for example **gpt-6-luna ·
-  Medium**. For Shell, custom tools, and plugins without model selection, **Default
-  model** shows **—**. For Shell, **Command** also shows **—**.
+- For Shell, **Command** shows **—**.
 - A built-in plugin tool keeps its place and cannot be removed. A custom tool moves only
   among the custom tools.
 - When Settings opens, the page asks the server which CLIs it finds. A plugin without
@@ -2083,13 +2092,12 @@ dialog, so a long tool list needs no scroll to reach it:
 - Each tool that the user adds in **Custom tool** is a Custom tool. Its editor has
   **Name** and **Startup command**. bbflow submits the command unchanged, so it holds
   all options of the tool.
-- For a built-in or external plugin tool, the editor has **CLI path** and only the
-  capability fields that its plugin descriptor declares (**Default model**, **Default
-  thinking effort**, **Default permissions**, and **First message of a session**), with a
-  note that bbflow keeps its name and command. The editor of an external plugin tool also
-  has **Update manifest…** and **Remove plugin**. See [CLI plugins](#cli-plugins),
-  [Tool program](#tool-program), [Permission modes](#permission-modes), and
-  [Message at the start](#message-at-the-start).
+- For a built-in or external plugin tool, the editor has **CLI path** and, when its
+  plugin descriptor declares it, **First message of a session**, with a note that bbflow
+  keeps its name and command. The model, the thinking effort, and the permission mode
+  are in the [profiles](#profiles) of the tool. The editor of an external plugin tool
+  also has **Update manifest…** and **Remove plugin**. See [CLI plugins](#cli-plugins),
+  [Tool program](#tool-program), and [Message at the start](#message-at-the-start).
 - **New sessions submit** shows the exact command built by the server through
   `tool-preview`.
 - **Add tool** or **Save** saves the tool and closes the dialog. **Cancel**, **✕**, and
@@ -2124,9 +2132,30 @@ tool**.
 
 The page sends one settings save at a time. If another view or the CLI saved first,
 the page applies the requested change to the latest settings. An edit keeps the latest
-value of each tool field that the user did not change. The type, the model, and the
-effort count as one field, because the model and the effort belong to the type. The
-permission mode and the choice of the first message are separate fields.
+value of each tool field that the user did not change, and the latest profiles.
+
+#### Profiles
+
+A profile is a named choice of the model, the thinking effort, and the permission mode
+of one plugin tool. The **Profiles** card in **Sessions** is the only place that adds,
+edits, orders, and removes profiles. A draft and **Continue in new terminal** only
+select one in their [Profile row](#profile-row).
+
+- The card has a group for each plugin tool whose plugin has models or permission
+  modes. A tool that is off keeps its group.
+- A tool can have one default profile. New drafts, a newly selected tool, and
+  **Continue in new terminal** get its choices. Without a default profile, bbflow adds
+  no option, and the CLI uses its own defaults.
+- Names are unique in a tool, without regard to case. The server checks the choices of
+  each profile with the plugin of the tool, as for a draft.
+- A draft and a session store their own choices, not a profile. A later change or
+  removal of a profile does not change them.
+
+##### Limits of profiles
+
+- A tool has at most 50 profiles.
+- Shell and custom tools have no profiles. A custom tool has its options in its command.
+- A profile holds only the model, the thinking effort, and the permission mode.
 
 #### CLI plugins in Settings
 
@@ -2227,7 +2256,7 @@ Shell is off too, the first other tool that is on becomes the default tool. The 
 tool that is on cannot turn off or leave the list while it is the default tool.
 
 Shell has the empty ID, as before. Its row in **Tools** has no Edit, because Shell has
-no command, model, or path. The settings save Shell as
+no command, profiles, or path. The settings save Shell as
 `shellOff`. A draft that chose Shell before Shell turned off keeps it, and its menu shows
 **Shell (off)**.
 
@@ -2357,15 +2386,15 @@ output.
 - `plugin-check` runs the checks of `plugin-add`, and it saves nothing. It runs no
   command of the manifest. Its session and title commands use the CLI path that an
   update keeps.
-- An update keeps the CLI path, the defaults, and the switch of the plugin tool. It
+- An update keeps the CLI path, the profiles, and the switch of the plugin tool. It
   fails when it makes a saved setting invalid, unless `--reset-invalid-defaults` is
   passed or **Reset invalid defaults** is selected. The error and the `reset` field of
   `plugin-check` name each invalid setting:
 
   | Saved setting | Invalid when the update | The reset |
   | --- | --- | --- |
-  | The model, effort, or permission mode of the plugin tool | does not accept it | Clears it. |
-  | The plugin tool, when it is on, is the default tool, or has saved defaults or a CLI path | removes `session` | Removes the tool. Shell or the first other tool that is on becomes the default tool. |
+  | The model, effort, or permission mode of a profile of the plugin tool | does not accept it | Clears it, and keeps the profile. |
+  | The plugin tool, when it is on, is the default tool, or has profiles or a CLI path | removes `session` | Removes the tool and its profiles. Shell or the first other tool that is on becomes the default tool. |
   | The title tool | removes `title` | Turns automatic titles off. |
   | The title model and effort | does not accept them, or makes the title command with them and the CLI path longer than 1,000 bytes | Sets the defaults of `title`. |
 
@@ -2608,8 +2637,6 @@ the value of the table. The launch adds the options after the model and effort o
   = "auto_review"` in the Codex configuration does not change them.
 - The server accepts only a mode of the type of the tool. It rejects a mode of another
   type, and a mode for Shell or a Custom tool.
-- A newly selected tool brings its default permission mode, with its default model and
-  effort.
 - The permission menus show no note. The **New sessions submit** line of the tool
   editor and the **bbflow submits** line of a draft and of the **Continue in new
   terminal** dialog show the command with its options.
@@ -2751,15 +2778,16 @@ The server copies defaults when it creates a preparation. Non-Git folders do not
 the worktree default. A preparation stores its chosen tool name and command
 independently of later preset changes, including deletion. Startup commands are edited
 only in Settings. When the user selects a different tool, the server copies its current
-name, type, and command. Shell clears the command. The view then selects the default
-model, effort, and permission mode of the tool.
+name, type, and command. Shell clears the command. The view then selects the choices of
+the default profile of the tool. See [Profiles](#profiles).
 
 The draft has two boxes above the message editor. Each box has its owner in its border,
 and the options of that owner inside:
 
-- The tool box has the tool menu in its border. Inside are **Model**, **Thinking
-  effort**, and **Permissions**, then the **bbflow submits** line. The fields wrap to a
-  second row when the box is too narrow.
+- The tool box has the tool menu in its border. Inside are the **Profile** row, then
+  **Model**, **Thinking effort**, and **Permissions**, then the **bbflow submits** line.
+  The fields wrap to a second row when the box is too narrow. See
+  [Profile row](#profile-row).
 - The workspace box has **Use worktree** in its border. Inside are **Starting branch
   or commit** and **New branch**, then a line about the repository. A sub-session draft
   has **Workspace** in the border, and its two workspace choices inside. See
@@ -2779,6 +2807,16 @@ notes about the model list or the options. Only a failed model list shows its er
 the draft, with **Refresh list**. In Settings, the model field also shows **Loading the
 model list…** and **Refresh list**, and the effort notes of Antigravity stay. No form
 names the source of the model list or the options in a note.
+
+##### Profile row
+
+The **Profile** row lists the profiles of the selected tool, then **Manage…**. It shows
+for each tool that can have [profiles](#profiles), also for a tool without profiles.
+
+- A profile is selected when the menus match its choices. A click on a profile sets the
+  menus to its choices.
+- **Manage…** opens the group of the tool in the **Profiles** card. **Done** returns to
+  the draft, or opens **Continue in new terminal** again with its tool and choices.
 
 **bbflow submits** and **New sessions submit** show the exact command from
 `tool-preview`. For Shell, **bbflow submits** shows **(no startup command)**. A choice
@@ -4108,17 +4146,16 @@ state `ready` to enable the button. If the worktree state blocks the action, hov
 the button or use Tab to see the reason.
 
 The dialog shows the session workspace, the handoff prompt, the tool box of a draft,
-and a Copy button. The tool box has the tool menu in its border. Inside are **Model**,
-**Thinking effort**, and **Permissions**, then the **bbflow submits** line with the
-command. These fields work as in a [draft](#preparation). A newly selected tool brings
-its default model, effort, and permission mode. **Model**, **Thinking effort**, and
-**Permissions** are hidden for Shell and for a Custom tool.
+and a Copy button. The tool box has the tool menu in its border. Inside are the
+**Profile** row, **Model**, **Thinking effort**, and **Permissions**, then the **bbflow
+submits** line with the command. These fields work as in a [draft](#preparation).
+They are hidden for Shell and for a Custom tool.
 
 The dialog selects the tool of the latest terminal, the last choice of the user. If that
 tool is no longer a choice, it selects the tool that the session started with, then the
-default tool, then Shell. The model, the effort, and the permission mode are
-the defaults of the selected tool in Settings. For an `interrupted` run, the dialog warns that an agent from a crashed
-server can still run in the workspace.
+default tool, then Shell. The menus get the choices of the default profile of that
+tool. For an `interrupted` run, the dialog warns that an agent from a crashed server can
+still run in the workspace.
 
 If the session changes while the dialog opens, an error toast explains why continuation
 is unavailable. If the latest run changes or continuation becomes unavailable while the
@@ -6001,8 +6038,8 @@ compacted archive is much smaller.
 ### Database upgrades
 
 The server upgrades the database by itself at start, in one transaction. A failed
-upgrade changes nothing and stops the start. The current format is 30. Formats 3
-through 30 are supported. Format 3 shipped in v0.0.1.
+upgrade changes nothing and stops the start. The current format is 32. Formats 3
+through 32 are supported. Format 3 shipped in v0.0.1.
 
 #### Upgrade transaction
 
@@ -6022,7 +6059,7 @@ loads them. The embedded files stay as released.
 
 #### Formats
 
-- Empty databases run the format 3 baseline, then migrations 4 through 30. In the same
+- Empty databases run the format 3 baseline, then migrations 4 through 32. In the same
   transaction, a new database sets `worktree` to true in the settings JSON, so new
   installations select **Use worktree** by default. Upgrades keep the saved value.
 - Format 3, shipped in v0.0.1, gains projects and a nullable session project reference.
@@ -6164,7 +6201,11 @@ loads them. The embedded files stay as released.
   sequence of its latest `start` event or `input` event that is not quiet. Each other
   terminal gets `recency_seq` 0, and the server reads its blocks after the start. The
   events do not change.
-- Format 31 opens without running scripts or rewriting history, settings, or metadata.
+- Format 31 replaces the default model, effort, and permission mode of each tool with
+  profiles through migration 32. Each tool loses `model`, `effort`, and `permission`,
+  and gains `profiles: []` and `defaultProfile: ""`. The upgrade makes no profile, so
+  these three tool defaults are lost. The preparations keep their own choices.
+- Format 32 opens without running scripts or rewriting history, settings, or metadata.
 
 #### Preserved data
 
@@ -6948,7 +6989,7 @@ keeps the name and the command of a built-in tool, and that a tool of the user i
 Custom tool. The migration fixture has saved tools with the
 command of a built-in tool, a path, other options, and a quoted program. Only the first
 two become built-in tools. The others become Custom tools. A web fixture verifies that the editor of a built-in tool
-shows only the CLI path, the model fields, and **Default permissions**, and that a saved
+shows only the CLI path, that its save keeps the profiles of the tool, and that a saved
 path starts the check and the title commands again.
 
 Model fixtures cover the options of each tool type, the inferred type of a command, and
@@ -6969,12 +7010,18 @@ agent with a chosen model.
 
 Permission fixtures cover the options of each mode, the order of the options after the
 model and effort options, and the rejection of a mode of another type and of a mode for
-Shell or a Custom tool. Store fixtures save a default mode on a built-in tool and a mode
-on a draft, and keep both after a reopen. Server fixtures verify that a draft copies the
-default mode of its tool, and that a draft and a new terminal launch with the options of
-their mode. They also verify that both reject the modes that the store rejects. Web
-fixtures verify the menu of each type, the note and the command in the tool editor, the
-saved mode, and a mode edit that keeps the latest values of the other fields.
+Shell or a Custom tool. Store fixtures save a mode in a profile of a built-in tool and a
+mode on a draft, and keep both after a reopen. Server fixtures verify that a draft
+copies the mode of the default profile of its tool, and that a draft and a new terminal
+launch with the options of their mode. They also verify that both reject the modes that
+the store rejects. Web fixtures verify the menu of each type, the command in the profile
+editor, and the saved mode.
+
+Profile fixtures cover the [profiles](#profiles). Store fixtures save, check, and
+reopen the profiles and the default profile. Plugin update fixtures cover invalid
+profiles and their reset. Server fixtures check the choices of a new draft. Web
+fixtures cover the **Profiles** card, profile changes against newer settings, and the
+**Profile** row of a draft.
 
 A live run of Codex CLI 0.172.0 in a PTY showed `Workspace (Ask for approval)` without
 options, `Workspace (Approve for me)` with `--approve-for-me`, and `Read Only (Ask for
@@ -7240,7 +7287,7 @@ and light appearances, and emulated forced colors:
   accent color and no outline. The name of the draft kept that border while the pointer
   was over it.
 - In Settings, the focused fields of **Add tool**, including **Manifest**, and the
-  **CLI path** and **Default model** of a plugin tool had the same border.
+  **CLI path** of a plugin tool had the same border.
 - The tool menu of a draft had the same border after Shift+Tab, and no outline.
 - **Use worktree** kept its focus outline. The message editor kept the accent border on
   its card, and its text had no outline.
@@ -8765,7 +8812,7 @@ The final display kept its recorded width. This check did not run a real agent C
 
 ### Checks of storage and upgrades
 
-- Frozen schemas from repository history test upgrades from formats 3–30 to format 31
+- Frozen schemas from repository history test upgrades from formats 3–31 to format 32
   and verify that reopen preserves the upgraded data. The format 16 fixture has Codex
   and Code Puppy tools, and the upgrade gives them their types. A blocked preparation
   update rolls back migration 17. The format 17 fixture has both values of remote
@@ -8806,8 +8853,11 @@ The final display kept its recorded width. This check did not run a real agent C
   that is not quiet, and it keeps the events. A run with blocks and a run without
   recency events get `recency_seq` 0. A `recency_seq` column that exists before the
   upgrade rolls back migration 31.
-  Four concurrent opens upgrade a format 19, 20, 21, 23, 24, 26, 27, 28, 29, or 30
-  archive once.
+  Migration 32 removes the tool defaults, gives each tool an empty profile list, and
+  keeps the other values and the revisions. A blocked settings update rolls back
+  migration 32.
+  Four concurrent opens upgrade a format 19, 20, 21, 23, 24, 26, 27, 28, 29, 30, or
+  31 archive once.
 - Concurrent appends from several terminals keep the order of each terminal. A failed
   write in a shared transaction undoes only its own changes. A panic in a write fails
   only that write.

@@ -73,6 +73,7 @@
         <form id="launch-form">
           <fieldset id="launch-tool-group" class="launch-box launch-tool-group">
             <legend><select id="launch-tool" aria-label="Tool"></select></legend>
+            <div id="launch-profiles" class="profile-row" hidden><span id="launch-profiles-label" class="profile-label">Profile</span><div id="launch-profile-chips" class="profile-chips" role="group" aria-labelledby="launch-profiles-label"></div></div>
             <div id="launch-models" class="model-fields" hidden>
               <div class="model-field"><label for="launch-model">Model</label><select id="launch-model"></select>
                 <input id="launch-model-other" maxlength="200" spellcheck="false" autocomplete="off" placeholder="Type the full model name" aria-label="Model name" hidden>
@@ -173,11 +174,16 @@
                 <div class="settings-heading"><h3 id="settings-tools-title">Tools</h3><button id="tool-add" type="button">＋ Add tool</button></div>
                 <div class="tool-table-box">
                   <table class="tool-table" aria-labelledby="settings-tools-title">
-                    <thead><tr><th scope="col">On</th><th scope="col">Name</th><th scope="col">Command</th><th scope="col">Default model</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+                    <thead><tr><th scope="col">On</th><th scope="col">Name</th><th scope="col">Command</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
                     <tbody id="settings-tools"></tbody>
                   </table>
                 </div>
                 <p id="tool-error" class="form-error" role="alert" hidden></p>
+              </section>
+              <section id="settings-profiles" class="settings-card" aria-labelledby="settings-profiles-title">
+                <h3 id="settings-profiles-title" tabindex="-1">Profiles</h3>
+                <div id="settings-profile-groups" class="prompt-groups"></div>
+                <p id="profile-error" class="form-error" role="alert" hidden></p>
               </section>
             </div>
             <div id="settings-pane-prompts" hidden>
@@ -338,13 +344,6 @@
         <input id="tool-path" class="tool-command" maxlength="500" spellcheck="false" autocomplete="off">
         <p id="tool-path-help" class="model-help"></p>
       </div>
-      <div id="tool-models" class="model-fields" hidden>
-        <div class="model-field"><label for="tool-model">Default model</label><select id="tool-model"></select>
-          <input id="tool-model-other" maxlength="200" spellcheck="false" autocomplete="off" placeholder="Type the full model name" aria-label="Default model name" hidden>
-          <p class="model-help"><span id="tool-model-help"></span> <button type="button" id="tool-model-refresh" class="link-button">Refresh list</button></p></div>
-        <div class="model-field"><label for="tool-effort">Default thinking effort</label><select id="tool-effort"></select><p id="tool-effort-help" class="model-help"></p></div>
-        <div class="model-field"><label for="tool-permission">Default permissions</label><select id="tool-permission"></select></div>
-      </div>
       <div id="tool-first-message-field" class="model-field" hidden>
         <label for="tool-first-message">First message of a session</label>
         <select id="tool-first-message"><option value="argument">Pass in the startup command</option><option value="manual">Keep in the message editor</option></select>
@@ -393,6 +392,29 @@
       <div class="tool-editor-actions"><button id="prompt-cancel" type="button">Cancel</button><button id="prompt-submit" type="submit" class="primary">Add prompt</button></div>
     </form>
   </dialog>
+  <dialog id="profile-editor-dialog" class="tool-editor-dialog" aria-labelledby="profile-editor-title">
+    <form id="profile-editor" class="tool-editor" novalidate>
+      <div class="dialog-heading"><h2 id="profile-editor-title">New profile</h2><button type="button" id="profile-close" class="text-button" aria-label="Close the profile editor">✕</button></div>
+      <div class="model-field"><label for="profile-name">Name</label><input id="profile-name" maxlength="200" placeholder="Deep work" autocomplete="off"></div>
+      <div id="profile-models" class="model-fields" hidden>
+        <div class="model-field"><label for="profile-model">Model</label><select id="profile-model"></select>
+          <input id="profile-model-other" maxlength="200" spellcheck="false" autocomplete="off" placeholder="Type the full model name" aria-label="Model name" hidden>
+          <p class="model-help"><span id="profile-model-help"></span> <button type="button" id="profile-model-refresh" class="link-button">Refresh list</button></p></div>
+        <div class="model-field"><label for="profile-effort">Thinking effort</label><select id="profile-effort"></select><p id="profile-effort-help" class="model-help"></p></div>
+        <div class="model-field"><label for="profile-permission">Permissions</label><select id="profile-permission"></select></div>
+      </div>
+      <p class="tool-preview">New sessions submit <code id="profile-command"></code></p>
+      <p id="profile-editor-error" class="form-error" role="alert" hidden></p>
+      <div class="tool-editor-actions"><button id="profile-cancel" type="button">Cancel</button><button id="profile-submit" type="submit" class="primary">Add profile</button></div>
+    </form>
+  </dialog>
+  <dialog id="profile-remove-dialog" aria-labelledby="profile-remove-title">
+    <form id="profile-remove-form">
+      <div class="dialog-heading"><h2 id="profile-remove-title">Remove this profile?</h2><button type="button" id="cancel-profile-remove" class="text-button" aria-label="Close remove profile">✕</button></div>
+      <p id="profile-remove-summary" class="form-help"></p>
+      <button id="profile-remove-submit" type="submit" class="primary">Remove profile</button>
+    </form>
+  </dialog>
   <dialog id="prompt-remove-dialog" aria-labelledby="prompt-remove-title">
     <form id="prompt-remove-form">
       <div class="dialog-heading"><h2 id="prompt-remove-title">Remove this prompt?</h2><button type="button" id="cancel-prompt-remove" class="text-button" aria-label="Close remove prompt">✕</button></div>
@@ -438,6 +460,7 @@
       <p class="form-help">Send the handoff prompt when the agent is ready.</p>
       <fieldset class="launch-box launch-tool-group">
         <legend><select id="continue-tool" aria-label="Tool"></select></legend>
+        <div id="continue-profiles" class="profile-row" hidden><span id="continue-profiles-label" class="profile-label">Profile</span><div id="continue-profile-chips" class="profile-chips" role="group" aria-labelledby="continue-profiles-label"></div></div>
         <div id="continue-models" class="model-fields" hidden>
           <div class="model-field"><label for="continue-model">Model</label><select id="continue-model"></select>
             <input id="continue-model-other" maxlength="200" spellcheck="false" autocomplete="off" placeholder="Type the full model name" aria-label="Model name" hidden>

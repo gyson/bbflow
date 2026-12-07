@@ -2,7 +2,9 @@ import { previewDialogError } from './continue.js';
 import { element } from './dom.js';
 import { ModelPicker } from './model-choice.js';
 import { getPlugin, loadPlugins, onPluginsChanged, PreviewRequester } from './plugins.js';
+import { ProfileRow } from './profile-row.js';
 import { call, errorMessage } from './protocol.js';
+import { defaultProfileChoices } from './settings-model.js';
 import { fillToolMenu } from './tool-menu.js';
 import type { PreparedSession, ServerInfo, Tool } from './protocol.js';
 
@@ -31,6 +33,7 @@ export class PreparationEditor {
   private readonly error = element('launch-error', HTMLElement);
   private readonly command = element('launch-command', HTMLElement);
   private readonly models: ModelPicker;
+  private readonly profiles: ProfileRow;
   private readonly previewReq = new PreviewRequester();
   // The tools of Settings that are on, when the draft opened.
   private tools: Tool[] = [];
@@ -63,9 +66,19 @@ export class PreparationEditor {
     start(): void;
     // The form can start now, or cannot.
     controls(): void;
+    // Manage… of the Profile row opens the profiles of the tool in Settings.
+    manage(toolId: string): void;
   }) {
     // The draft shows no notes about the model list. Settings shows them.
     this.models = new ModelPicker('launch', { server: () => this.host.server(), changed: () => this.changed(), quiet: true, launch: true });
+    // A profile applies its choices to the menus of the draft.
+    this.profiles = new ProfileRow('launch', {
+      apply: profile => {
+        this.models.set(this.selectedTool()?.type ?? '', profile.model, profile.effort, profile.permission);
+        this.changed();
+      },
+      manage: tool => this.host.manage(tool.id),
+    });
     this.form.oninput = this.name.oninput = () => this.changed();
     // Enter in the name completes the edit. It does not start the session.
     this.name.onkeydown = event => { if (event.key === 'Enter' && !event.isComposing) this.name.blur(); };
@@ -86,7 +99,9 @@ export class PreparationEditor {
     };
     window.addEventListener('beforeunload', event => { if (this.unsaved) event.preventDefault(); });
     onPluginsChanged(() => {
-      if (this.visible) this.preview();
+      if (!this.visible) return;
+      this.preview();
+      this.showProfiles();
     });
   }
 
@@ -184,10 +199,11 @@ export class PreparationEditor {
     this.tools = tools;
     this.settingsTools = settings.tools;
     this.models.set(p.toolType, p.model, p.effort, p.permission);
-    // A newly selected tool brings its default model, effort, and permission mode.
+    // A newly selected tool brings the choices of its default profile.
     this.tool.onchange = () => {
       const tool = this.selectedTool();
-      this.models.set(tool?.type ?? '', tool?.model ?? '', tool?.effort ?? '', tool?.permission ?? '');
+      const choices = defaultProfileChoices(tool);
+      this.models.set(tool?.type ?? '', choices.model, choices.effort, choices.permission);
       this.changed();
     };
     this.worktree.checked = p.worktree;
@@ -212,6 +228,7 @@ export class PreparationEditor {
     this.options.hidden = !p.worktree;
     this.show(true);
     this.preview();
+    this.showProfiles();
     void this.inspect();
   }
 
@@ -226,6 +243,7 @@ export class PreparationEditor {
     this.archived = archived;
     for (const field of this.form.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input,select')) field.disabled = blocked;
     this.models.disabled = this.name.disabled = blocked;
+    this.showProfiles();
     this.worktree.disabled = this.placeWorktree.disabled = blocked || !this.available;
     this.placeParent.disabled = blocked || !this.parentReady;
     this.host.controls();
@@ -301,8 +319,14 @@ export class PreparationEditor {
     this.host.controls();
   }
 
+  // showProfiles shows the Profile row of the selected tool with the choices of the menus.
+  private showProfiles(): void {
+    this.profiles.show(this.selectedTool(), this.models.options, this.blocked);
+  }
+
   private changed(): void {
     this.preview();
+    this.showProfiles();
     this.edits++;
     clearTimeout(this.timer);
     this.timer = setTimeout(() => { void this.flush().catch(() => {}); }, 400);

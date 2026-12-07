@@ -98,7 +98,7 @@ func TestPluginCheckPreviewsAManifestAndAnUpdate(t *testing.T) {
 	}
 	for i := range settings.Tools {
 		if settings.Tools[i].Type == "acme/agent" {
-			settings.Tools[i].Permission = "ask"
+			settings.Tools[i].Profiles = []history.Profile{{ID: "ask", Name: "Ask", Permission: "ask"}}
 		}
 	}
 	if _, err := s.store.SaveSettings(settings); err != nil {
@@ -108,10 +108,10 @@ func TestPluginCheckPreviewsAManifestAndAnUpdate(t *testing.T) {
 	// the name of the choice of the web UI. plugin-add names the CLI option.
 	update := json.RawMessage(strings.Replace(string(manifest), `"permissions": [{"value": "ask", "label": "Ask", "args": ["--ask"]}]`, `"permissions": []`, 1))
 	check, err = s.checkPlugin(&protocol.Request{Plugin: update})
-	if err != nil || !check.Update || !strings.HasPrefix(check.Reset, `updated manifest invalidates saved defaults of "Acme Agent"`) || !strings.HasSuffix(check.Reset, "; reset invalid defaults to clear them") {
+	if err != nil || !check.Update || !strings.HasPrefix(check.Reset, `updated manifest invalidates the saved profiles "Ask" of "Acme Agent"`) || !strings.HasSuffix(check.Reset, "; reset invalid defaults to clear their invalid choices") {
 		t.Fatalf("check of an update that needs a reset = %+v, err=%v", check, err)
 	}
-	if _, err := s.addPlugin(&protocol.Request{Plugin: update}); err == nil || !strings.HasSuffix(err.Error(), "; pass --reset-invalid-defaults to clear them") {
+	if _, err := s.addPlugin(&protocol.Request{Plugin: update}); err == nil || !strings.HasSuffix(err.Error(), "; pass --reset-invalid-defaults to clear their invalid choices") {
 		t.Fatalf("add of an update that needs a reset: %v", err)
 	}
 	if _, err := s.addPlugin(&protocol.Request{Plugin: update, ResetInvalidDefaults: true}); err != nil {
