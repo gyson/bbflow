@@ -72,8 +72,12 @@ export class ProfileSettings {
     };
     this.removeCancel.onclick = () => this.removeDialog.close();
     this.removeForm.onsubmit = event => { event.preventDefault(); this.remove(); };
-    // A plugin change can add or remove a group, for example after an install.
-    onPluginsChanged(() => { if (this.rendered) this.render(); });
+    // A plugin change can add or remove a group, for example after an install. The open
+    // editor shows the command of the new plugin.
+    onPluginsChanged(() => {
+      if (this.rendered) this.render();
+      if (this.editing) this.editorChanged();
+    });
   }
 
   // The tools of the groups. A tool that is off keeps its group, so its profiles stay

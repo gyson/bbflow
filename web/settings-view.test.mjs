@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { SettingsView } from './dist/settings.js';
 import { forgetModelLists } from './dist/model-choice.js';
-import { allPlugins, setPlugins } from './dist/plugins.js';
+import { allPlugins, applyPluginsRevision, setPlugins } from './dist/plugins.js';
 import { ConnectionError } from './dist/protocol.js';
 
 const fixturePlugins = [
@@ -200,11 +200,12 @@ async function setup(titleTools = [{ id: 'codex', name: 'Codex', command: 'codex
     createElement: tag => new Node(tag),
   };
   const pending = [];
-  // The reply of plugin-list. A test changes it for a plugin that it installs.
-  const plugins = { revision: 1, plugins: fixturePlugins };
+  // The reply of plugin-list. A test changes it for a plugin that it installs. preview
+  // replaces the reply of tool-preview.
+  const plugins = { revision: 1, plugins: fixturePlugins, preview: null };
   const send = (target, request) => {
     if (request.operation === 'plugin-list') return Promise.resolve(structuredClone(plugins));
-    if (request.operation === 'tool-preview') return Promise.resolve(previewReply(request));
+    if (request.operation === 'tool-preview') return Promise.resolve((plugins.preview ?? previewReply)(request));
     return new Promise((resolve, reject) => pending.push({ request, resolve, reject }));
   };
   const take = operation => {
@@ -1808,6 +1809,25 @@ test('the Profiles card has a group for each tool with options, and it adds, edi
   view.revealProfiles('builtin-codex');
   assert.equal(nodes['settings-cat-sessions'].getAttribute('aria-current'), 'page');
   assert.match(document.getElementById('profile-group-builtin-codex').className, /focus/);
+});
+
+test('an open profile editor shows the command again after a plugin update', async () => {
+  const safe = { id: 'safe', name: 'Safe mode', model: '', effort: '', permission: 'safe' };
+  const demo = { id: 'plugin-acme/demo', name: 'Acme Demo', command: 'acme-demo', type: 'acme/demo', origin: 'external', profiles: [safe], defaultProfile: '', enabled: true, path: '', firstMessage: 'argument' };
+  const { nodes, view, plugins } = await setup();
+  view.saves.update({ ...view.saves.saved, revision: 9, tools: [demo, agent] });
+  document.getElementById('profile-edit-plugin-acme/demo-safe').onclick();
+  await tick();
+  assert.equal(nodes['profile-command'].textContent, 'acme-demo --safe');
+  // The update removes the permission modes of Acme Demo, so the server rejects Safe.
+  plugins.preview = () => ({ command: 'acme-demo', error: 'Acme Demo has no permission mode "safe"' });
+  const updated = fixturePlugins.map(plugin => plugin.id === 'acme/demo' ? { ...plugin, permissions: undefined } : plugin);
+  await applyPluginsRevision({}, 50, async () => ({ revision: 50, plugins: updated }));
+  await tick();
+  assert.ok(nodes['profile-editor-dialog'].open);
+  assert.equal(nodes['profile-command'].textContent, 'acme-demo');
+  assert.equal(nodes['profile-editor-error'].textContent, 'Acme Demo has no permission mode "safe"');
+  assert.ok(!nodes['profile-editor-error'].hidden);
 });
 
 test('a tool keeps its profiles in the card after an update of its plugin removed its options', async () => {

@@ -1940,6 +1940,7 @@ way:
 | Starting branch or commit, Port, Tailscale host name, Tailscale login | On Enter, or when the field loses focus. Escape restores the saved value. |
 | Tools | **Add tool** and **Save** in the tool editor. A switch and the move buttons save at once. **Remove** asks first. |
 | CLI plugins | **Install plugin** or **Update plugin** in the manifest editor. **Remove** and **Remove plugin** ask first. See [CLI plugins in Settings](#cli-plugins-in-settings). |
+| Profiles | **Add profile** and **Save** in the profile editor. **Default profile** and the move buttons save at once. **Remove** asks first. |
 | Prompts | **Add prompt** and **Save** in the prompt editor. **Add group** and **Rename** in the group dialog. The move buttons save at once. **Remove** asks first. |
 | Automatic titles | After a passed test. See [Title controls in Settings](#title-controls-in-settings). |
 | Remote access switch | At once, on a click. See [Remote access in Settings](#remote-access-in-settings). |
@@ -1949,7 +1950,8 @@ entry is saved. Otherwise it names each entry that is not saved, for example
 **Not saved: Port, New tool**. The names are **Starting branch or commit**, **Port**,
 **Tailscale host name**, **Tailscale login**, **Automatic titles**, **Title model**,
 **Custom title command**, **New tool**, **New plugin**, **New prompt**, **New group**,
-**Edit of** with the tool or prompt name, **Manifest of** with the plugin name,
+**New profile for** with the tool name, **Edit of** with the tool, prompt, or profile
+name, **Manifest of** with the plugin name,
 **Rename of** with the group name, and the name of a default that failed to save.
 
 - When the user leaves Settings, the page discards the entries that are not saved. The
@@ -2554,7 +2556,7 @@ folder:
 
 The server keeps each list in memory until **Refresh list**, a change of the program, a
 plugin change, or a server restart. A failed command keeps no list, and its error shows
-below the menu. **Other…** still works then. The tool editor in Settings also has
+below the menu. **Other…** still works then. The profile editor in Settings also has
 **Refresh list**. A draft and the **Continue in new terminal** dialog show only the
 error of a failed list. A refresh also updates each other model menu of the type that
 is in view. A chosen model stays, also when the new list does not have it. When two
@@ -2608,8 +2610,8 @@ The **Thinking effort** menus follow the type and the chosen model:
 #### Permission modes
 
 The **Permissions** menu chooses how the agent asks before it acts. A plugin tool whose
-plugin declares `session.permissions` has it in the tool editor as **Default
-permissions**, in a draft, and in the **Continue in new terminal** dialog. Shell, a
+plugin declares `session.permissions` has it in the profile editor, in a draft, and in
+the **Continue in new terminal** dialog. Shell, a
 Custom tool, and plugins without `session.permissions` have no menu. A Custom tool keeps
 its options in its command.
 
