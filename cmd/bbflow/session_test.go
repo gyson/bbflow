@@ -746,9 +746,10 @@ func TestRecentSessionList(t *testing.T) {
 		store.Append(session.ID, run.ID, "output", []byte("OLD"), "OLD")
 		created = append(created, session)
 	}
+	// Output does not move a session. An input does.
 	first, oldest := created[0], created[1]
 	firstRun, _ := store.LatestRun(first.ID)
-	if _, err := store.Append(first.ID, firstRun.ID, "output", []byte("LATEST"), "LATEST"); err != nil {
+	if _, err := store.Append(first.ID, firstRun.ID, "input", []byte("LATEST"), ""); err != nil {
 		t.Fatal(err)
 	}
 	list := func(request protocol.Request) protocol.SessionPage {

@@ -102,7 +102,13 @@ func Serve(ctx context.Context, listener net.Listener, store *history.Store, ver
 			s.checkReleases(ctx)
 		})
 	}
-	s.jobs.Add(2)
+	s.jobs.Add(3)
+	guard.Go("terminal recency", func() {
+		defer s.jobs.Done()
+		if err := s.store.FillRecency(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("cannot find the recency of some terminals: %v", err)
+		}
+	})
 	guard.Go("row log replay", func() {
 		defer s.jobs.Done()
 		s.fillRowLogs(ctx)

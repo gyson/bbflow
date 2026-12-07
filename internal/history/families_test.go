@@ -55,11 +55,15 @@ func newFamilyStore(t *testing.T) *familyStore {
 }
 
 // touch gives a session terminal activity at a time.
+// touch gives a session a recency event at a time: an input in a new run that ended.
 func (f *familyStore) touch(t *testing.T, title, created string) {
 	t.Helper()
-	event, err := f.Append(f.ids[title], "", "output", nil, "")
+	run, err := f.NewRun(f.ids[title])
 	if err == nil {
-		_, err = f.db.Exec("UPDATE events SET created=? WHERE seq=?", created, event.Seq)
+		_, err = f.Append(run.SessionID, run.ID, "input", []byte("x"), "")
+	}
+	if err == nil {
+		_, err = f.db.Exec("UPDATE runs SET status='exited',started=?,ended=?,recency=? WHERE id=?", created, created, created, run.ID)
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -99,7 +103,7 @@ func TestFamiliesListTogetherAndPageAsOne(t *testing.T) {
 	f.touch(t, "Older", "2026-01-02T00:00:00Z")
 	f.touch(t, "Solo", "2026-01-03T00:00:00Z")
 	f.touch(t, "Parent", "2026-01-04T00:00:00Z")
-	// The activity of a sub-session moves its family. The sub-sessions keep their
+	// The recency of a sub-session moves its family. The sub-sessions keep their
 	// creation order.
 	titles, more := f.list(t, SessionFilter{Groups: []string{string(f.work.ID)}})
 	if want := []string{"Parent", "-Reviewer", "-Docs", "Solo", "Older"}; !reflect.DeepEqual(titles, want) || len(more) != 0 {

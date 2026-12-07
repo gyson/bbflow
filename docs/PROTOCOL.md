@@ -445,21 +445,15 @@ The query has these rules:
 
 ### Session order
 
-`session-list` orders by the latest `start`, `run`, `input`, `output`, or interruption
-`notice` event that is not quiet, newest first, falling back to session creation time.
-The Pinned group orders by the time of the pin, newest first, and activity does not
-change that order. `updated` carries that timestamp. Timestamps compare in whole
-milliseconds. Event sequence determines the order when timestamps are equal. Creation
-order, newest first, breaks remaining ties.
+`session-list` orders by the [recency](SPEC.md#recency) of each session, newest first.
+The recency is the time of the latest terminal `start`, or of the latest `input` that is
+not a focus report or a mouse report. A session without terminals uses its creation
+time. `updated` carries that time. The Pinned group orders by the time of the pin,
+newest first, and recency does not change that order. Timestamps compare in whole
+milliseconds. The event sequence decides for equal timestamps. Creation order, newest
+first, breaks remaining ties. See [session list order](SPEC.md#session-list-order).
 
-A quiet event has `quiet` 1 in the `events` table. It is a focus report or a mouse
-report of a view, or output that is not application output: output that changes
-nothing on the screen, the output of a burst of changes that leaves the screen as it
-was, and output in the 300 milliseconds after an `input`, a `resize`, or a `signal`.
-Output counts only after its flag is final, also for a terminal that starts during the
-list read. See [session list order](SPEC.md#session-list-order).
-
-View changes, focus changes, the redraw after a size change, drafts, attachments,
+Output, the end of a terminal, view changes, focus changes, drafts, attachments,
 terminal replies, and saved screens do not affect order. Reattaching at the same
 dimensions does not resize the PTY or request an application redraw.
 

@@ -8,7 +8,7 @@ import (
 	"bbflow/internal/guard"
 )
 
-// The writer commits the writes of live terminals: output events, quiet flags, and row
+// The writer commits the writes of live terminals: events, recency, quiet flags, and row
 // log updates. The writes that wait during a commit share the next transaction. In a
 // shared transaction, each write runs in its own savepoint, so its error does not undo
 // the other writes. A caller gets its result only after the commit. A failed commit
@@ -24,7 +24,7 @@ type writeRequest struct {
 }
 
 type statements struct {
-	insertEvent, markQuiet, insertRow *sql.Stmt
+	insertEvent, setRecency, markQuiet, insertRow *sql.Stmt
 }
 
 func prepareStatements(db *sql.DB) (statements, error) {
@@ -35,6 +35,7 @@ func prepareStatements(db *sql.DB) (statements, error) {
 		sql  string
 	}{
 		{&s.insertEvent, "INSERT INTO events(session_id,run_id,kind,data,text,created,quiet) VALUES(?,?,?,?,?,?,?)"},
+		{&s.setRecency, "UPDATE runs SET recency=?,recency_seq=? WHERE id=? AND session_id=?"},
 		{&s.markQuiet, "UPDATE events SET quiet=1 WHERE seq=?"},
 		{&s.insertRow, "INSERT INTO terminal_rows(run_id,row,wrapped,text,seq) VALUES(?,?,?,?,?)"},
 	} {
@@ -47,7 +48,7 @@ func prepareStatements(db *sql.DB) (statements, error) {
 }
 
 func (s statements) close() {
-	for _, stmt := range []*sql.Stmt{s.insertEvent, s.markQuiet, s.insertRow} {
+	for _, stmt := range []*sql.Stmt{s.insertEvent, s.setRecency, s.markQuiet, s.insertRow} {
 		if stmt != nil {
 			stmt.Close()
 		}

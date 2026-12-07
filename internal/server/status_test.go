@@ -211,13 +211,10 @@ func TestChangeThatIsChangedBackIsQuiet(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	check := func(reason string, status protocol.SessionStatus, classified int64, marked ...int64) {
+	check := func(reason string, status protocol.SessionStatus, marked ...int64) {
 		t.Helper()
-		r.mu.Lock()
-		got := r.classified
-		r.mu.Unlock()
-		if s := r.status(now); s != status || got != classified || fmt.Sprint(quiet) != fmt.Sprint(marked) {
-			t.Fatalf("%s: status %s, classified %d, quiet events %v; expected %s, %d, %v", reason, s, got, quiet, status, classified, marked)
+		if s := r.status(now); s != status || fmt.Sprint(quiet) != fmt.Sprint(marked) {
+			t.Fatalf("%s: status %s, quiet events %v; expected %s, %v", reason, s, quiet, status, marked)
 		}
 	}
 	// lasts checks that a burst that counts gives the time of its latest change. The
@@ -233,25 +230,25 @@ func TestChangeThatIsChangedBackIsQuiet(t *testing.T) {
 	notice := "\x1b[?25l\x1b[2D\x1b[3B\r\x1b[148C\x1b[1A\x1b[38;2;153;153;153mChecking for updates…\x1b[39m\r\r\n\x1b[2C\x1b[3A\x1b[?25h"
 	erase := "\x1b[?25l\x1b[2D\x1b[3B\r\x1b[148C\x1b[1A\x1b[K\r\r\n\x1b[2C\x1b[3A\x1b[?25h"
 	publish(notice) // 1
-	check("the notice", "idle", 0)
+	check("the notice", "idle")
 	wait(200 * time.Millisecond)
 	publish(erase) // 2
-	check("the erased notice", "idle", 0)
+	check("the erased notice", "idle")
 	wait(settleTime - time.Millisecond)
 	settle(false)
-	check("the screen before it settles", "idle", 0)
+	check("the screen before it settles", "idle")
 	wait(time.Millisecond)
 	settle(false)
-	check("the settled screen", "idle", 2, 1, 2)
+	check("the settled screen", "idle", 1, 2)
 
 	// A notice that stays is activity.
 	wait(time.Minute)
 	publish("\x1b7\x1b[3;1H※ recap: the goal is a fix\x1b8") // 3
 	change := now
-	check("a notice that stays", "idle", 2, 1, 2)
+	check("a notice that stays", "idle", 1, 2)
 	wait(settleTime)
 	settle(false)
-	check("the settled notice", "running", 3, 1, 2)
+	check("the settled notice", "running", 1, 2)
 	lasts("the settled notice", change)
 
 	// A burst counts settleTime after its first change, also when a later change came
@@ -264,10 +261,10 @@ func TestChangeThatIsChangedBackIsQuiet(t *testing.T) {
 	change = now
 	wait(settleTime - 900*time.Millisecond - time.Millisecond)
 	settle(false)
-	check("two changes before one second", "idle", 3, 1, 2)
+	check("two changes before one second", "idle", 1, 2)
 	wait(time.Millisecond)
 	settle(false)
-	check("two changes after one second", "running", 5, 1, 2)
+	check("two changes after one second", "running", 1, 2)
 	lasts("two changes", change)
 
 	// A blink that keeps changing the screen for settleTime is activity, also when the
@@ -279,7 +276,7 @@ func TestChangeThatIsChangedBackIsQuiet(t *testing.T) {
 		publish("\x1b7\x1b[1;1H" + cell + "\x1b8")
 		wait(200 * time.Millisecond)
 	}
-	check("a blink for one second", "running", 11, 1, 2)
+	check("a blink for one second", "running", 1, 2)
 	lasts("a blink", change)
 
 	// The echo after a view action ends a burst, when the echo comes before the view
@@ -293,14 +290,14 @@ func TestChangeThatIsChangedBackIsQuiet(t *testing.T) {
 	r.activity.viewAction(now)
 	wait(50 * time.Millisecond)
 	publish("x") // 14, the echo
-	check("an input after the erased notice", "idle", 14, 1, 2, 12, 13, 14)
+	check("an input after the erased notice", "idle", 1, 2, 12, 13, 14)
 	// The burst is activity when its change still shows. The echo stays quiet.
 	wait(time.Minute)
 	publish("\x1b7\x1b[4;1H? for shortcuts\x1b8") // 15
 	r.activity.viewAction(now)
 	wait(50 * time.Millisecond)
 	publish("\x08 \x08") // 16, the echo
-	check("an input during the change", "running", 16, 1, 2, 12, 13, 14, 16)
+	check("an input during the change", "running", 1, 2, 12, 13, 14, 16)
 
 	// The end of the terminal ends a burst at once.
 	wait(time.Minute)
@@ -308,9 +305,9 @@ func TestChangeThatIsChangedBackIsQuiet(t *testing.T) {
 	publish(notice) // 17
 	wait(100 * time.Millisecond)
 	publish(erase) // 18
-	check("a burst at the end of the terminal", "idle", 16, 1, 2, 12, 13, 14, 16)
+	check("a burst at the end of the terminal", "idle", 1, 2, 12, 13, 14, 16)
 	settle(true)
-	check("the end of the terminal", "idle", 18, 1, 2, 12, 13, 14, 16, 17, 18)
+	check("the end of the terminal", "idle", 1, 2, 12, 13, 14, 16, 17, 18)
 }
 
 // A view action ends a burst when the server accepts it, also when the application
@@ -343,31 +340,28 @@ func TestViewActionEndsABurst(t *testing.T) {
 			t.Fatalf("the runtime got %+v", control)
 		}
 	}
-	check := func(reason string, status protocol.SessionStatus, classified int64, marked ...int64) {
+	check := func(reason string, status protocol.SessionStatus, marked ...int64) {
 		t.Helper()
-		r.mu.Lock()
-		got := r.classified
-		r.mu.Unlock()
-		if s := r.status(time.Now()); s != status || got != classified || fmt.Sprint(quiet) != fmt.Sprint(marked) {
-			t.Fatalf("%s: status %s, classified %d, quiet events %v; expected %s, %d, %v", reason, s, got, quiet, status, classified, marked)
+		if s := r.status(time.Now()); s != status || fmt.Sprint(quiet) != fmt.Sprint(marked) {
+			t.Fatalf("%s: status %s, quiet events %v; expected %s, %v", reason, s, quiet, status, marked)
 		}
 	}
 	// A notice, and an erase after the input. The input ends the burst while the notice
 	// shows, so the notice counts. The erase is a change that lasts too.
 	publish(1, "\x1b7\x1b[24;50Hnotice\x1b8")
 	input()
-	check("an input during the notice", "running", 1)
+	check("an input during the notice", "running")
 	publish(2, "\x1b7\x1b[24;50H\x1b[K\x1b8")
 	if err := r.settle(time.Now().Add(time.Minute), false); err != nil {
 		t.Fatal(err)
 	}
-	check("the erase after the input", "running", 2)
+	check("the erase after the input", "running")
 	// A notice and its erase before the input. The burst is quiet.
 	r.activity.output = idle
 	publish(3, "\x1b7\x1b[24;50Hnotice\x1b8")
 	publish(4, "\x1b7\x1b[24;50H\x1b[K\x1b8")
 	input()
-	check("an input after the erased notice", "idle", 4, 3, 4)
+	check("an input after the erased notice", "idle", 3, 4)
 }
 
 // A quiet flag that the server cannot write stays pending. The session list does not
@@ -390,13 +384,10 @@ func TestFailedQuietFlagIsWrittenLater(t *testing.T) {
 		_, err := r.publishAt(history.Event{Seq: seq, Kind: "output", Data: []byte(data)}, now)
 		return err
 	}
-	check := func(reason string, classified int64, marked ...int64) {
+	check := func(reason string, marked ...int64) {
 		t.Helper()
-		r.mu.Lock()
-		got := r.classified
-		r.mu.Unlock()
-		if got != classified || fmt.Sprint(quiet) != fmt.Sprint(marked) {
-			t.Fatalf("%s: classified %d, quiet events %v; expected %d, %v", reason, got, quiet, classified, marked)
+		if fmt.Sprint(quiet) != fmt.Sprint(marked) {
+			t.Fatalf("%s: quiet events %v; expected %v", reason, quiet, marked)
 		}
 	}
 	if publish(1, "\x1b7\x1b[24;50Hnotice\x1b8") != nil || publish(2, "\x1b7\x1b[24;50H\x1b[K\x1b8") != nil {
@@ -406,145 +397,15 @@ func TestFailedQuietFlagIsWrittenLater(t *testing.T) {
 	if err := r.settle(now, false); err == nil {
 		t.Fatal("the injected failure did not reach settle")
 	}
-	check("a failed flag", 1, 1)
+	check("a failed flag", 1)
 	// A frame that changes nothing writes the pending flag first.
 	if err := publish(3, "\x1b[?25h"); err != nil {
 		t.Fatal(err)
 	}
-	check("the next publish", 3, 1, 2, 3)
+	check("the next publish", 1, 2, 3)
 	if got := r.status(now); got != "idle" {
 		t.Fatalf("the erased notice gave the status %s", got)
 	}
-}
-
-// The runtime records output before the server compares the screen and sets the quiet
-// flag. The session list must not count the output in that time.
-func TestSessionListWaitsForTheQuietFlag(t *testing.T) {
-	s, session := handoffFixture(t)
-	other, err := s.store.CreateSession("other", session.Workspace, session.ProjectID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	marking, release := make(chan struct{}), make(chan struct{})
-	live := &runningSession{id: session.ID, terminal: terminal.New(protocol.Size{Cols: 80, Rows: 24}),
-		quiet: func(seq int64) error { close(marking); <-release; return s.store.MarkQuiet(seq) }}
-	s.sessions[session.ID] = live
-	record := func(id history.SessionID, kind history.EventKind, data string) history.Event {
-		t.Helper()
-		event, err := s.store.Append(id, "run", kind, []byte(data), "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		return event
-	}
-	publish := func(event history.Event) {
-		t.Helper()
-		if _, err := live.publish(event); err != nil {
-			t.Fatal(err)
-		}
-	}
-	first := func(reason string, want history.SessionID) {
-		t.Helper()
-		page, err := s.listSessions(history.SessionFilter{Limit: 10})
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, info := range page.Sessions {
-			if info.ID == session.ID || info.ID == other.ID {
-				if info.ID != want {
-					t.Fatalf("%s: %s comes first, expected %s", reason, info.ID, want)
-				}
-				return
-			}
-		}
-		t.Fatalf("%s: the list has neither session: %+v", reason, page)
-	}
-	publish(record(session.ID, "start", `{"cols":80,"rows":24}`))
-	publish(record(session.ID, "output", "prompt> "))
-	record(other.ID, "output", "newer")
-	first("the newer output", other.ID)
-	// A frame that changes nothing is recorded with quiet=0. The server sets the flag
-	// after it compares the screen.
-	frame := record(session.ID, "output", "\x1b[?25h")
-	done := make(chan error)
-	go func() { _, err := live.publish(frame); done <- err }()
-	<-marking
-	first("a frame before its quiet flag", other.ID)
-	close(release)
-	if err = <-done; err != nil {
-		t.Fatal(err)
-	}
-	first("a frame with its quiet flag", other.ID)
-	// The server knows that a change is activity only after its burst ends.
-	publish(record(session.ID, "output", "answer"))
-	first("a change before the end of its burst", other.ID)
-	if err = live.settle(time.Now().Add(settleTime), false); err != nil {
-		t.Fatal(err)
-	}
-	first("a change after the end of its burst", session.ID)
-}
-
-// A terminal can start while the server reads the session list. The list must not count
-// its output before the quiet flag either. In an empty archive, the latest event is 0.
-func TestSessionListWaitsForTheQuietFlagOfANewTerminal(t *testing.T) {
-	for _, archive := range []string{"empty", "populated"} {
-		t.Run(archive, func(t *testing.T) { newTerminalDuringListRead(t, archive == "populated") })
-	}
-}
-
-func newTerminalDuringListRead(t *testing.T, populated bool) {
-	s, session := handoffFixture(t)
-	other, err := s.store.CreateSession("other", session.Workspace, session.ProjectID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	record := func(id history.SessionID, kind history.EventKind, data string) history.Event {
-		t.Helper()
-		event, err := s.store.Append(id, "run", kind, []byte(data), "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		return event
-	}
-	if populated {
-		record(other.ID, "output", "older")
-	}
-	// The list request reads its bounds. Then the terminal starts.
-	filter, err := s.orderFilter(history.SessionFilter{Limit: 10})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if recorded := filter.Bounds.Recorded; (recorded == 0) == populated {
-		t.Fatalf("the latest event is %d in an archive that is populated: %v", recorded, populated)
-	}
-	marking, release := make(chan struct{}), make(chan struct{})
-	live := &runningSession{id: session.ID, terminal: terminal.New(protocol.Size{Cols: 80, Rows: 24}),
-		quiet: func(seq int64) error { close(marking); <-release; return s.store.MarkQuiet(seq) }}
-	s.mu.Lock()
-	s.sessions[session.ID] = live
-	s.mu.Unlock()
-	if _, err = live.publish(record(session.ID, "start", `{"cols":80,"rows":24}`)); err != nil {
-		t.Fatal(err)
-	}
-	record(other.ID, "input", "x")
-	frame := record(session.ID, "output", "\x1b[?25h")
-	done := make(chan error)
-	go func() { _, err := live.publish(frame); done <- err }()
-	<-marking
-	page, err := s.store.ListSessions(filter)
-	close(release)
-	if err != nil || <-done != nil {
-		t.Fatal(err)
-	}
-	for _, listed := range page.Sessions {
-		if listed.ID == session.ID || listed.ID == other.ID {
-			if listed.ID != other.ID {
-				t.Fatalf("a frame of a terminal that started during the list read came first: %+v", page.Sessions)
-			}
-			return
-		}
-	}
-	t.Fatalf("the list has neither session: %+v", page.Sessions)
 }
 
 func TestLiveStatusesOmitEndedTerminals(t *testing.T) {

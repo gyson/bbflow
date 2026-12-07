@@ -6,8 +6,8 @@ func (s *Store) Append(sid SessionID, rid RunID, kind EventKind, data []byte, te
 	return s.append(sid, rid, kind, data, text, false)
 }
 
-// AppendQuiet records an event that is not session activity, such as a focus report of a
-// view. The order of the session list skips it.
+// AppendQuiet records a quiet event, such as a focus report of a view. A quiet input is
+// not a recency event.
 func (s *Store) AppendQuiet(sid SessionID, rid RunID, kind EventKind, data []byte, text string) (Event, error) {
 	return s.append(sid, rid, kind, data, text, true)
 }
@@ -22,20 +22,22 @@ func (s *Store) append(sid SessionID, rid RunID, kind EventKind, data []byte, te
 		if err == nil {
 			e.Seq, err = result.LastInsertId()
 		}
+		if err == nil && recencyEvent(kind, quiet) {
+			_, err = tx.Stmt(s.stmts.setRecency).Exec(e.Created, e.Seq, rid, sid)
+		}
 		return err
 	})
 	return e, err
 }
 
-// LastEvent returns the sequence of the latest event, or 0 without events.
-func (s *Store) LastEvent() (int64, error) {
-	var seq int64
-	err := s.db.QueryRow("SELECT COALESCE(MAX(seq),0) FROM events").Scan(&seq)
-	return seq, err
+// recencyEvent tells whether an event gives the recency of its run: a start, or an input
+// that is not quiet. Output and run status changes are not recency events.
+func recencyEvent(kind EventKind, quiet bool) bool {
+	return kind == EventStart || (kind == EventInput && !quiet)
 }
 
-// MarkQuiet records that a recorded event is not session activity. The server decides
-// this for output after it records the output, see AppendQuiet.
+// MarkQuiet records that a recorded output is quiet. The server decides this after it
+// records the output, see AppendQuiet.
 func (s *Store) MarkQuiet(seq int64) error {
 	return s.write(func(tx *sql.Tx) error {
 		_, err := tx.Stmt(s.stmts.markQuiet).Exec(seq)

@@ -43,7 +43,7 @@ type runningSession struct {
 	// received runs after the PTY accepts an input that has an ID. It gets the input
 	// bytes. It can be nil.
 	received func(id string, data []byte)
-	// quiet records that a recorded output is not session activity. It can be nil.
+	// quiet records that a recorded output is quiet. It can be nil.
 	quiet func(seq int64) error
 	// logRows adds the rows that left the screen to the row log of the run. It can be
 	// nil, for a side terminal or a fixture. See rows.go.
@@ -54,8 +54,7 @@ type runningSession struct {
 	rowsNext   int64
 	rowsDone   bool
 	rowsFailed bool
-	// classifyMu orders publish and settle. Each of them sets quiet flags, then moves
-	// classified.
+	// classifyMu orders publish and settle. Each of them sets quiet flags.
 	classifyMu sync.Mutex
 	// burst holds the latest changes of the screen until the server knows whether they
 	// last. It is nil between bursts.
@@ -68,11 +67,7 @@ type runningSession struct {
 	unmarked []int64
 	// published is the sequence of the latest event that apply completed.
 	published int64
-	// classified is the sequence of the latest event whose quiet flag is final: the
-	// latest published event, or the event before a burst or an unwritten flag. See
-	// history.OutputBounds.
-	classified int64
-	shell      string // Identifies the shell of a side terminal.
+	shell     string // Identifies the shell of a side terminal.
 }
 
 type attachment struct {
@@ -365,7 +360,7 @@ func (r *runningSession) settleBurst(now time.Time, end bool) []int64 {
 
 // settleNow calls settle at the current time. A flag that settle cannot write stays in
 // unmarked for a later write, so settleNow only logs the error. Until that write, the
-// output keeps quiet 0 and the session list does not count it.
+// output keeps quiet 0.
 func (r *runningSession) settleNow(end bool) {
 	if err := r.settle(time.Now(), end); err != nil {
 		log.Printf("session %s: %v", r.id, err)
@@ -373,9 +368,7 @@ func (r *runningSession) settleNow(end bool) {
 }
 
 // markQuiet sets the quiet flag of each event and of each earlier event whose write
-// failed. Then it moves classified. The flags of the events of a burst are not final,
-// so classified stays before its first event, and before the first unwritten flag.
-// Requires r.classifyMu.
+// failed. Requires r.classifyMu.
 func (r *runningSession) markQuiet(events []int64) error {
 	r.unmarked = append(r.unmarked, events...)
 	if r.quiet == nil {
@@ -387,15 +380,6 @@ func (r *runningSession) markQuiet(events []int64) error {
 			break
 		}
 		r.unmarked = r.unmarked[1:]
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.classified = r.published
-	if r.burst != nil {
-		r.classified = r.burst.events[0] - 1
-	}
-	if len(r.unmarked) > 0 {
-		r.classified = min(r.classified, r.unmarked[0]-1)
 	}
 	return err
 }
@@ -742,10 +726,6 @@ func (s *Server) attach(conn *protocol.Conn, r *runningSession, size protocol.Si
 }
 
 func (s *Server) listSessions(filter history.SessionFilter) (protocol.SessionPage, error) {
-	filter, err := s.orderFilter(filter)
-	if err != nil {
-		return protocol.SessionPage{}, err
-	}
 	page, err := s.store.ListSessions(filter)
 	if err != nil {
 		return protocol.SessionPage{}, err
@@ -765,40 +745,6 @@ func (s *Server) listSessions(filter history.SessionFilter) (protocol.SessionPag
 		result.Sessions = append(result.Sessions, info)
 	}
 	return result, nil
-}
-
-// orderFilter adds the bounds of output with a final quiet flag to a session list filter.
-// See history.OutputBounds. It reads the latest event first. A terminal that
-// starts after that read records only later output, and a terminal leaves the sessions
-// after its last publish. Thus the output up to that event of a session without an entry
-// has a final flag.
-func (s *Server) orderFilter(filter history.SessionFilter) (history.SessionFilter, error) {
-	recorded, err := s.store.LastEvent()
-	if err != nil {
-		return filter, err
-	}
-	filter.Bounds = &history.OutputBounds{Recorded: recorded, Classified: s.classified()}
-	return filter, nil
-}
-
-// classified returns the classified sequence of each live terminal that published an
-// event. Before its first event, a terminal has no output, so it needs no entry.
-func (s *Server) classified() map[history.SessionID]int64 {
-	s.mu.Lock()
-	sessions := make([]*runningSession, 0, len(s.sessions))
-	for _, r := range s.sessions {
-		sessions = append(sessions, r)
-	}
-	s.mu.Unlock()
-	classified := make(map[history.SessionID]int64, len(sessions))
-	for _, r := range sessions {
-		r.mu.Lock()
-		if r.classified > 0 {
-			classified[r.id] = r.classified
-		}
-		r.mu.Unlock()
-	}
-	return classified
 }
 
 // archiveSession archives or restores a session. Archive of a top-level session also

@@ -389,19 +389,13 @@ func (s *Store) RunsToCompact() ([]Run, error) {
 // the next call continues. The last transaction compresses the saved screens of the run
 // and sets runs.blocks.
 //
-// Events after the last run or notice event of the run stay rows, so the latest
-// activity of the session stays a row. An event that a block cannot give back exactly
-// stays a row too. See fits.
+// An event that a block cannot give back exactly stays a row. See fits.
 func (s *Store) CompactRun(ctx context.Context, run Run) (result CompactResult, err error) {
 	defer func() {
 		if err != nil {
 			err = fmt.Errorf("compact terminal %s: %w", run.ID, err)
 		}
 	}()
-	var end sql.NullInt64
-	if err = s.db.QueryRow("SELECT max(seq) FROM events WHERE run_id=? AND session_id=? AND kind IN ('run','notice')", run.ID, run.SessionID).Scan(&end); err != nil {
-		return result, err
-	}
 	var after int64
 	for {
 		if err = ctx.Err(); err != nil {
@@ -409,7 +403,7 @@ func (s *Store) CompactRun(ctx context.Context, run Run) (result CompactResult, 
 		}
 		var done bool
 		var moved CompactResult
-		if moved, after, done, err = s.compactBlock(run, after, end.Int64); err != nil {
+		if moved, after, done, err = s.compactBlock(run, after); err != nil {
 			return result, err
 		}
 		result.add(moved)
@@ -422,16 +416,16 @@ func (s *Store) CompactRun(ctx context.Context, run Run) (result CompactResult, 
 	return result, err
 }
 
-// compactBlock moves the next block of a run, from the rows after after and before end.
-// It returns the last examined sequence, and done when no rows remain.
-func (s *Store) compactBlock(run Run, after, end int64) (result CompactResult, next int64, done bool, err error) {
+// compactBlock moves the next block of a run, from the rows after after. It returns the
+// last examined sequence, and done when no rows remain.
+func (s *Store) compactBlock(run Run, after int64) (result CompactResult, next int64, done bool, err error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return result, after, false, err
 	}
 	defer tx.Rollback()
 	rows, err := tx.Query(`SELECT seq,session_id,kind,created,quiet,data FROM events
-        WHERE run_id=? AND seq>? AND seq<? AND kind IN `+recordingKinds.sql()+` ORDER BY seq LIMIT ?`, run.ID, after, end, blockEvents)
+        WHERE run_id=? AND seq>? AND kind IN `+recordingKinds.sql()+` ORDER BY seq LIMIT ?`, run.ID, after, blockEvents)
 	if err != nil {
 		return result, after, false, err
 	}

@@ -25,7 +25,7 @@ test('a session outside the list shows only while the status watch names it', ()
   assert.deepEqual(ids(homeGroups(listed, extra, { a: 'idle', old: 'running' })), { running: ['old'], idle: ['a'] });
 });
 
-test('Running sorts by title, and Idle shows the latest activity first', () => {
+test('Running sorts by title, and Idle shows the latest recency first', () => {
   const listed = [
     session('r2', { status: 'running', title: 'beta', updated: '2026-11-26T10:00:00Z' }),
     session('r1', { status: 'running', title: 'Alpha', updated: '2026-11-26T09:00:00Z' }),

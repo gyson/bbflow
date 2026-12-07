@@ -9,6 +9,7 @@ import (
 	"math/rand"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -219,8 +220,8 @@ func TestCompactionKeepsTheRecording(t *testing.T) {
 	s := testStore(t)
 	session := create(t, s)
 	run := recordedRun(t, s, session.ID, 3000)
-	// Events that stay rows: data above the limit of a block, a time that a block cannot
-	// give back, and an event after the last status event.
+	// Events that stay rows: data above the limit of a block, and a time that a block
+	// cannot give back. An event after the last status event moves into a block too.
 	large := bytes.Repeat([]byte("paste "), blockEventBytes/5)
 	if _, err := s.Append(session.ID, run.ID, "input", large, ""); err != nil {
 		t.Fatal(err)
@@ -265,14 +266,14 @@ func TestCompactionKeepsTheRecording(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Blocks < 3 || result.Events < int64(len(rows))-3 || result.Screens != 0 || result.Stored >= result.Bytes/5 {
+	if result.Blocks < 3 || result.Events < int64(len(rows))-2 || result.Screens != 0 || result.Stored >= result.Bytes/5 {
 		t.Fatalf("wrong compaction %+v of %d rows", result, len(rows))
 	}
 	var kept []int64
 	for _, row := range recordingRows(t, s, run.ID) {
 		kept = append(kept, row.Seq)
 	}
-	if len(kept) != 3 || kept[2] != late.Seq || int64(len(rows))-result.Events != 3 {
+	if len(kept) != 2 || slices.Contains(kept, late.Seq) || int64(len(rows))-result.Events != 2 {
 		t.Fatal("wrong rows stay", kept, result.Events)
 	}
 	if got := terminalEventRows(t, s, run.ID); !reflect.DeepEqual(got, rows) {
@@ -355,7 +356,7 @@ func TestStoppedCompactionContinues(t *testing.T) {
 	run := recordedRun(t, s, session.ID, 600)
 	rows := recordingRows(t, s, run.ID)
 	replayed := replay(t, s, run)
-	if _, _, _, err := s.compactBlock(*run, 0, 1<<62); err != nil {
+	if _, _, _, err := s.compactBlock(*run, 0); err != nil {
 		t.Fatal(err)
 	}
 	left := recordingRows(t, s, run.ID)

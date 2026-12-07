@@ -376,7 +376,7 @@ func inferredType(command string) string {
 }
 
 func TestMigrationsPreserveReleasedArchives(t *testing.T) {
-	for _, version := range []int{3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29} {
+	for _, version := range []int{3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) {
 			path, db := oldDatabase(t, version)
 			before := snapshotDatabase(t, db)
@@ -953,10 +953,7 @@ func TestForkUpgrade(t *testing.T) {
 	if got := sqlRows(t, store.db, "SELECT count(*) FROM sessions WHERE fork_source IS NOT NULL OR fork_cutoff<>0"); got[0][0] != int64(0) {
 		t.Fatal("made old sessions forks", got)
 	}
-	latest, err := store.LastEvent()
-	if err != nil {
-		t.Fatal(err)
-	}
+	latest := sqlRows(t, store.db, "SELECT max(seq) FROM events")[0][0].(int64)
 	fork, err := store.CreateFork("saved", "Fork", "/missing/workspace", "project", Preparation{})
 	if err != nil || fork.ForkSource != "saved" || fork.ForkCutoff != latest || latest == 0 {
 		t.Fatal("cannot fork an old session after the upgrade", fork, latest, err)
@@ -968,6 +965,50 @@ func TestForkUpgrade(t *testing.T) {
 	defer store.Close()
 	if stored, err := store.Session(fork.ID); err != nil || stored.ForkSource != "saved" || stored.ForkCutoff != latest {
 		t.Fatal("lost the fork after a second open", stored, err)
+	}
+}
+
+// A column that migration 31 needs exists, so the migration fails. The upgrade rolls back
+// and keeps format 30.
+func TestRecencyUpgradeRollsBack(t *testing.T) {
+	path, db := oldDatabase(t, 30)
+	execSQL(t, db, "ALTER TABLE runs ADD COLUMN recency_seq TEXT")
+	before := snapshotDatabase(t, db)
+	db.Close()
+	if store, err := Open(path); err == nil {
+		store.Close()
+		t.Fatal("accepted a blocked recency upgrade")
+	} else if !strings.Contains(err.Error(), "apply history migration 31") {
+		t.Fatal(err)
+	}
+	assertSnapshot(t, rawDatabase(t, path), before, true)
+}
+
+// Migration 31 gives each run without blocks the time and the sequence of its latest
+// start or input that is not quiet. A run with blocks and a run without such events keep
+// recency_seq 0. The events do not change.
+func TestRecencyUpgrade(t *testing.T) {
+	path, db := oldDatabase(t, 30)
+	execSQL(t, db, `INSERT INTO events(seq,session_id,run_id,kind,data,text,created,quiet) VALUES
+    (46,'saved','finished','input',X'1B5B49','','2026-10-01T01:00:07Z',1),
+    (47,'saved','finished','output',X'6F6B','ok','2026-10-01T01:00:08Z',0);
+INSERT INTO runs(id,session_id,status,started) VALUES('compacted','saved','exited','2026-10-01T01:20:00Z');
+INSERT INTO events(seq,session_id,run_id,kind,data,text,created) VALUES
+    (48,'saved','compacted','start',CAST('{}' AS BLOB),'','2026-10-01T01:20:00Z');
+INSERT INTO terminal_blocks VALUES('compacted',49,49,1,0,X'',X'');`)
+	events := sqlRows(t, db, "SELECT seq,session_id,run_id,kind,data,text,created,quiet FROM events ORDER BY seq")
+	db.Close()
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if got := sqlRows(t, store.db, "SELECT seq,session_id,run_id,kind,data,text,created,quiet FROM events ORDER BY seq"); !reflect.DeepEqual(got, events) {
+		t.Fatal("the upgrade changed the events")
+	}
+	want := [][]any{{"finished", "2026-10-01T01:00:02Z", int64(42)}, {"unfinished", "", int64(0)}, {"compacted", "", int64(0)}}
+	if got := sqlRows(t, store.db, "SELECT id,recency,recency_seq FROM runs ORDER BY rowid"); !reflect.DeepEqual(got, want) {
+		t.Fatal("wrong recency after the upgrade", got)
 	}
 }
 
@@ -1067,9 +1108,9 @@ func TestBlocksUpgrade(t *testing.T) {
 	if _, err = store.CompactRun(context.Background(), runs[0]); err != nil {
 		t.Fatal(err)
 	}
-	// The fixture run has no run event, so its events stay rows.
-	if got := sqlRows(t, store.db, "SELECT count(*) FROM events WHERE run_id='finished'"); got[0][0] != int64(3) {
-		t.Fatal("a run without a status event lost rows", got)
+	// The input and the output of the fixture run move into a block. Its start stays a row.
+	if got := sqlRows(t, store.db, "SELECT kind FROM events WHERE run_id='finished'"); !reflect.DeepEqual(got, [][]any{{"start"}}) {
+		t.Fatal("wrong rows of a compacted run", got)
 	}
 }
 
@@ -1385,7 +1426,7 @@ func TestUnsupportedDatabasesRemainUnchanged(t *testing.T) {
 }
 
 func TestConcurrentUpgrade(t *testing.T) {
-	for _, version := range []int{3, 6, 7, 8, 9, 11, 12, 17, 18, 19, 20, 21, 23, 24, 26, 27, 28, 29} {
+	for _, version := range []int{3, 6, 7, 8, 9, 11, 12, 17, 18, 19, 20, 21, 23, 24, 26, 27, 28, 29, 30} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) { concurrentUpgrade(t, version) })
 	}
 }

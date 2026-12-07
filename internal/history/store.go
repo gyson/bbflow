@@ -187,7 +187,7 @@ func checkSchema(ctx context.Context, conn *sql.Conn) error {
 	for _, query := range []string{
 		"SELECT id,name,workspace,created FROM projects LIMIT 0",
 		"SELECT " + sessionColumns + " FROM sessions LIMIT 0",
-		"SELECT " + runColumns + ",row_log,blocks FROM runs LIMIT 0",
+		"SELECT " + runColumns + ",row_log,blocks,recency,recency_seq FROM runs LIMIT 0",
 		"SELECT run_id,row,wrapped,text,seq FROM terminal_rows LIMIT 0",
 		"SELECT run_id,first_seq,last_seq,events,bytes,meta,data FROM terminal_blocks LIMIT 0",
 		"SELECT " + eventColumns + ",quiet FROM events LIMIT 0",

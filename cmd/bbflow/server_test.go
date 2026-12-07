@@ -43,8 +43,8 @@ func TestServerMigratesArchiveBeforeServingAndRecovery(t *testing.T) {
 	db.Close()
 	startTestServer(t, directory)
 	query := `SELECT
- (SELECT hex(data) FROM events WHERE seq=42),
- (SELECT text FROM events WHERE seq=43),
+ (SELECT hex(data) FROM terminal_events('finished') WHERE seq=42),
+ (SELECT hex(data) FROM terminal_events('finished') WHERE seq=43),
  (SELECT status FROM runs WHERE id='unfinished'),
  (SELECT count(*) FROM events WHERE kind='notice'),
  (SELECT count(*) FROM projects),
@@ -59,7 +59,7 @@ func TestServerMigratesArchiveBeforeServingAndRecovery(t *testing.T) {
 		if err != nil || json.Unmarshal(output, &result) != nil {
 			t.Fatalf("query after upgrade: %s %v", output, err)
 		}
-		want := `[["68656C6C6F0D0300","café","interrupted",1,0,0,0,0,2]]`
+		want := `[["68656C6C6F0D0300","1B5B33326D636166C3A91B5B306D0D0A","interrupted",1,0,0,0,0,2]]`
 		got, err := json.Marshal(result.Rows)
 		if err != nil || string(got) != want {
 			t.Fatalf("migration/recovery result: %s %v", got, err)

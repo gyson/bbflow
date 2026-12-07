@@ -21,6 +21,7 @@ Follow these rules when you change this file:
 | [Compaction of long-running terminals](#compaction-of-long-running-terminals) | Future possibility |
 | [Cloud backup](#cloud-backup) | Planned |
 | [Upgrade to xterm.js 6.1.0](#upgrade-to-xtermjs-610) | Planned |
+| [Turn ends in the session order](#turn-ends-in-the-session-order) | Planned |
 
 ## Fork from an earlier point
 
@@ -93,3 +94,25 @@ In a check, 6.1.0-beta.340 drew full rows to their last cell without the correct
   the limits of [Viewport of each view](SPEC.md#viewport-of-each-view).
 
 Still open: whether the upgrade waits for a fix of issue 5893.
+
+## Turn ends in the session order
+
+Status: planned. Move a session up in the sidebar when its agent ends a turn. Today
+only the start of a terminal and input give the [recency](SPEC.md#recency) of a
+session. The terminal output cannot show the end of a turn, so the agent CLI must
+report it. The hooks of the agent CLIs can report it.
+
+- Claude Code 2.1.337, Codex 0.174.0, and Antigravity 1.5.25 run a `Stop` hook at the
+  end of a turn. Code Puppy 0.0.969 runs no hooks.
+- A hook has no terminal, so it reports to the server.
+- A tool without a hook keeps the current order.
+- A hook adds no prompt and does not change the conversation.
+
+Still open:
+
+- How the user turns the hooks on for each tool. [AGENTS.md](../AGENTS.md) allows a
+  launch to add only what the user chose, and it limits the CLI plugins.
+- Codex asks the user to trust a new hook once. Antigravity takes no hooks for one
+  launch, so bbflow would change its global hook file.
+- Whether a permission prompt also moves a session up.
+- Whether the archive keeps the final reply text that a hook receives.

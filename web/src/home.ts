@@ -15,7 +15,7 @@ const byTitle = (a: SessionInfo, b: SessionInfo) =>
 // live terminals. An extra session counts only while it has a pushed status, because its
 // own status can be old.
 // The order of a group does not follow the output of the sessions. Running sorts by
-// title. Idle shows the session with the latest activity first.
+// title. Idle shows the session with the latest recency first.
 export function homeGroups(listed: SessionInfo[], extra: SessionInfo[], statuses: Record<string, string>): HomeGroups {
   const groups: HomeGroups = { running: [], idle: [] };
   const seen = new Set<string>();
@@ -266,7 +266,8 @@ export function longestIncreasing(positions: number[]): Set<number> {
 // The contents of one row.
 interface RowModel {
   id: string; status: 'running' | 'idle'; title: string; place: string;
-  // The time since the latest activity and that activity time, or '' for no time.
+  // The time since the recency of the session and the time of the recency, or '' for no
+  // time.
   time: string; updated: string;
   tip: string;
   // The latest sent message and its age, or '' for none.
@@ -290,7 +291,7 @@ function showRow(parts: RowParts, item: RowModel): void {
   write(parts.title, item.title);
   write(parts.time, item.time);
   parts.time.hidden = !item.time;
-  parts.time.title = item.time ? `Latest activity: ${new Date(item.updated).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}` : '';
+  parts.time.title = item.time ? `Last used: ${new Date(item.updated).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}` : '';
   write(parts.place, item.place);
   write(parts.words, item.last);
   write(parts.sent, item.sent ? `${item.sent} ago` : '');
