@@ -214,7 +214,8 @@ editor. Click **Send** after the agent is ready.
 - Close the tab when you want. The session and its recording continue in the server.
 - The sidebar lists the sessions of each project in the order of their last use, newest
   first. A session moves up when you start a terminal in it or type or send input. The
-  output of an agent does not move it. See
+  output of an agent does not move it, and **Stop session** or **Stop family** does not
+  move it either. See
   [Session list order](SPEC.md#session-list-order).
 - To end the session, click **Stop session** in the **More actions** (⋯) menu.
 - To end a session or a sub-session from the sidebar, point to it and click its ⋯

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -116,6 +117,46 @@ func TestOnlyInputMovesASession(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool { return sessionInfos(t, 10)[0].ID == firstID })
+}
+
+// Stop session and Stop family end terminals. The end of a terminal is not a recency
+// event, so the stopped sessions keep their places and their update times.
+func TestStopDoesNotMoveSessions(t *testing.T) {
+	startTestServer(t, t.TempDir())
+	target := client.Target{Dir: os.Getenv("BBFLOW_DIR")}
+	newShell(t, t.TempDir(), "Parent")
+	parent := sessionInfos(t, 10)[0].ID
+	data, err := target.Call(protocol.Request{Operation: "project-draft", Parent: parent})
+	if err != nil {
+		t.Fatalf("sub-session draft: %s %v", data, err)
+	}
+	var child history.Session
+	if err = json.Unmarshal(data, &child); err != nil {
+		t.Fatal(err)
+	}
+	view := openSessionView(t, protocol.Request{Operation: "session-start", Session: child.ID, Revision: child.Preparation.Revision, Size: protocol.Size{Rows: 24, Cols: 80}})
+	waitFor(t, func() bool { return strings.Contains(view.text(), "BBFLOW_SHELL_PROMPT> ") })
+	newShell(t, t.TempDir(), "Single")
+	single := sessionInfos(t, 10)[0].ID
+	newShell(t, t.TempDir(), "Newest")
+	before := settledInfos(t)
+	if len(before) != 4 || before[0].ID == single || before[0].ID == parent {
+		t.Fatalf("wrong order before the stops: %+v", before)
+	}
+	stopTestSession(t, single)
+	if output, err := target.Call(protocol.Request{Operation: "session-stop", Session: parent, Members: []history.SessionID{parent, child.ID}}); err != nil {
+		t.Fatalf("stop family: %s %v", output, err)
+	}
+	after := sessionInfos(t, 10)
+	stopped := map[history.SessionID]bool{single: true, parent: true, child.ID: true}
+	for i := range before {
+		if after[i].ID != before[i].ID || after[i].Updated != before[i].Updated {
+			t.Fatalf("a stop changed the order: before=%+v after=%+v", before, after)
+		}
+		if stopped[after[i].ID] && after[i].Status != "ended" {
+			t.Fatalf("session %s did not stop: %+v", after[i].ID, after[i])
+		}
+	}
 }
 
 func TestSessionStatusFollowsApplicationOutput(t *testing.T) {

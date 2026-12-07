@@ -5560,7 +5560,8 @@ Only an explicit `session-continue` starts a new terminal in an ended session.
 The server orders families by the [recency](#recency) of their most recent member in
 the collection, newest first. Only the start of a terminal and input move a session.
 Output, such as a recap or a notice of an agent CLI, does not move it. The end of a
-terminal does not move it either, also at a server stop. A family lists its top-level
+terminal does not move it either: an exit, **Stop session**, **Stop family**, or a
+server stop. A family lists its top-level
 session first, then its sub-sessions in creation order. The UI requests 101 to display
 100 entries and detect another page.
 
@@ -8692,7 +8693,9 @@ repository, and a folder outside Git, each with a shell session.
   removed session commands, and opener failures.
 
 Order fixtures check that same-size reattachment, a real PTY size change with its
-redraw, and detached output do not move a session. Typed input then moves it. History
+redraw, and detached output do not move a session. Typed input then moves it. A
+fixture stops a single shell with **Stop session**, and a shell with a live sub-session
+with **Stop family**. The order and the update times of the list stay the same. History
 tests check that only a `start` and an `input` that is not quiet move a session. Output,
 `run` and `notice` events, the end of a run, display events, a quiet input, drafts, and
 a rename do not. They check the start time of a run without a recency event, the latest
