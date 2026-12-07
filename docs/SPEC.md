@@ -123,7 +123,7 @@ executable embeds the web UI, so the deployed binary needs no other files.
   | `protocol.SessionStatus` | The status of a session that the UI shows. |
   | `protocol.UpdateState` | The state of an update offer. |
   | `plugin.ID`, `plugin.Origin` | The identifier (`codex`, `namespace/name`) and origin (`builtin`, `external`, `custom`) of a CLI plugin or tool. |
-  | `plugin.ModelSource`, `plugin.EffortStyle`, `plugin.FirstMessageStyle` | The model list source, thinking effort style, and first-message style of a CLI plugin. |
+  | `plugin.ModelSource`, `plugin.EffortStyle`, `plugin.MessageArgStyle` | The model list source, the thinking effort style, and the style of a message argument (`firstMessage`, `title.prompt`) of a CLI plugin. |
 
 - The compiler rejects one of these types in the place of another. Their values in
   SQLite and in JSON are plain strings.
@@ -2316,7 +2316,7 @@ must declare `session`, `title`, or both:
 | `name` | A display name of 1 to 200 characters, without control characters, and without a space at the start or the end. The other names of a manifest have the same rule. |
 | `program` | The default program: a name on the PATH, or a path that starts with `/` or `~/`. It follows the [CLI path](#tool-program) rules. |
 | `session` | Optional `{ presetArgs, permissions, firstMessage }`. It gives the plugin sessions and a plugin tool in `settings.tools`. `presetArgs` is an argument list. `permissions` is a list of `{ value, label, args }`. `value` is a lowercase ASCII slug of 1 to 50 bytes, `label` follows the rules of `name`, and `args` is an argument list. `firstMessage` is `{ style, flag }`. Its `style` is `positional-after-dash`, without `flag`, or `flag-equals`, with a `flag` such as `--prompt-interactive`. |
-| `title` | Optional `{ name, argsPrefix, argsSuffix, defaultModel, defaultEffort }`. It gives the plugin automatic titles. The server sends the prompt on standard input and reads a line that starts with `bbflow-title:`. `argsPrefix` and `argsSuffix` are argument lists, and the options of `models` go between them. `defaultModel` and `defaultEffort` need `models`. |
+| `title` | Optional `{ name, argsPrefix, argsSuffix, prompt, defaultModel, defaultEffort }`. It gives the plugin automatic titles. The server sends the request on standard input and reads a line that starts with `bbflow-title:`. `argsPrefix` and `argsSuffix` are argument lists, and the options of `models` go between them. `prompt` has the form and the styles of `firstMessage`. With `prompt`, the command ends with `FLAG="$(cat)"` or `-- "$(cat)"`, so the CLI gets the request as an argument. Use it for a CLI that reads a headless prompt only from an argument. `defaultModel` and `defaultEffort` need `models`. |
 | `models` | Optional `{ source, command, format, flag, items, effort }`, for sessions and automatic titles. `source` is `static` or `command`. A `static` list needs `items`, a list of `{ id, name, efforts, default }` with the fields of the [model list format](#output-of-plugin-commands). Unlike a list command, each item needs a `name`, and a second item with the same `id` is an error. A repeated effort in an item or in `defaultChoices` is an error too. A `command` list needs `command`, and it can name the output `format` of the command. `flag` is an argument list with `{model}` once. `effort` is `{ style, flag, defaultChoices }`. Its `style` is `separate`, with a `flag` that has `{effort}` once, or `model-suffix`, without `flag`, which adds `-<effort>` to the model ID. |
 | `usage` | Optional `{ command, format }`, with `session` only. `command` prints the usage report, and `format` can name its output format. |
 
@@ -3397,7 +3397,9 @@ A plugin and Custom have different controls:
 - A note in the panel tells what the shown tool needs, or what bbflow cannot check.
   Claude, Codex, and Apple each have a note about their installation and where the
   message goes. An external plugin has a note that bbflow cannot check that its title
-  command turns off the tools of its CLI or its access to files. Custom has a note that
+  command turns off the tools of its CLI or its access to files. For a plugin with
+  `title.prompt`, the note also tells that other programs on the Mac can read the
+  message in the command arguments. Custom has a note that
   bbflow does not limit what a custom command can do. The note of the selected tool
   shows before its test runs.
 - A built-in tool has no edit action. To run another command, select Custom. The CLI
@@ -3559,7 +3561,10 @@ no events for it.
 - It replaces each `/` with `∕` (U+2215) and each `~` with `∼` (U+223C). Thus no path,
   home reference, or link in the request names a file. The server changes these
   characters back in the title.
-- Message text never enters the command line that bbflow writes.
+- Message text never enters the command line that bbflow writes. For a plugin with
+  `title.prompt`, `"$(cat)"` in the shell reads the request from standard input. The
+  arguments of the CLI process then hold the request, and other programs on the Mac can
+  read them.
 - The request starts with plain text, so a CLI does not treat it as a `!` or `/`
   command.
 

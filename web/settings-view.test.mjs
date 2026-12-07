@@ -143,7 +143,7 @@ const ids = ['settings-view', 'settings-form', 'settings-appearance', 'settings-
   'tool-tabs', 'tool-tab-custom', 'tool-tab-plugin', 'tool-plugin-actions', 'tool-manifest', 'tool-plugin-remove', 'plugin-editor', 'plugin-json',
   'plugin-open', 'plugin-file', 'plugin-preview', 'plugin-reset-reason', 'plugin-reset-field', 'plugin-reset', 'plugin-enable-field', 'plugin-enable',
   'plugin-editor-error', 'plugin-cancel', 'plugin-submit', 'tool-remove-title', 'tool-remove-titles', 'tool-remove-submit',
-  'title-panel', 'title-notes', 'title-note-codex', 'title-note-apple', 'title-note-external', 'title-note-custom', 'title-cancel',
+  'title-panel', 'title-notes', 'title-note-codex', 'title-note-apple', 'title-note-external', 'title-note-arguments', 'title-note-custom', 'title-cancel',
   'tool-editor-title', 'tool-name', 'tool-command', 'tool-command-help', 'tool-path-field', 'tool-path', 'tool-path-help', 'tool-builtin-note', 'tool-identity', 'tool-command-field',
   'tool-first-message-field', 'tool-first-message',
   'tool-preview', 'tool-submit', 'tool-cancel', 'tool-editor-error', 'tool-remove-dialog', 'tool-remove-form',
@@ -1451,6 +1451,20 @@ test('refreshPlugins updates the Automatic titles dropdown when external title p
   assert.deepEqual(nodes['title-tool'].children.map(option => option.value), ['none', 'codex', 'apple', 'acme/titler', 'custom']);
   // An external plugin shows its ID, and a missing CLI says so.
   assert.deepEqual(nodes['title-tool'].children.map(option => option.text), ['None', 'Codex', 'Apple (not found)', 'Fast Titler (acme/titler)', 'Custom']);
+});
+
+test('the note of an external title plugin tells when the plugin gets the message in its arguments', async () => {
+  const { nodes, view } = await setup([{ id: 'acme/titler', name: 'Fast Titler', origin: 'external', command: 'titler --prompt="$(cat)"' }]);
+  const titler = { id: 'acme/titler', name: 'Acme Titler', origin: 'external', program: 'titler', hasTitle: true };
+  const shownNotes = () => nodes['title-notes'].children.filter(note => !note.hidden).map(note => note.id);
+  setPlugins([...fixturePlugins, { ...titler, titleInArguments: true }], 2);
+  view.saves.update({ ...view.saves.saved, revision: 9, titleTool: 'acme/titler' });
+  assert.deepEqual(shownNotes(), ['title-note-external']);
+  assert.ok(!nodes['title-note-arguments'].hidden);
+  setPlugins([...fixturePlugins, titler], 3);
+  view.saves.update({ ...view.saves.saved, revision: 10 });
+  assert.deepEqual(shownNotes(), ['title-note-external']);
+  assert.ok(nodes['title-note-arguments'].hidden);
 });
 
 test('the categories show one pane each, and Manage prompts opens Prompts', async () => {

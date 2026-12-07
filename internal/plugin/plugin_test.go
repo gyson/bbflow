@@ -217,6 +217,60 @@ func TestBuildCommandAndWithMessage(t *testing.T) {
 	}
 }
 
+func TestTitlePrompt(t *testing.T) {
+	manifest := func(title string) string {
+		return `{"apiVersion":1,"id":"acme/puppy","name":"Puppy","program":"puppy","session":{},` +
+			`"models":{"source":"static","flag":["--model","{model}"],"items":[{"id":"gpt-6-luna","name":"Luna"}],` +
+			`"effort":{"style":"separate","flag":["--effort","{effort}"],"defaultChoices":["low"]}},"title":` + title + `}`
+	}
+	for name, c := range map[string]struct{ title, want string }{
+		"flag-equals": {
+			`{"argsPrefix":["--no-tools"],"argsSuffix":["--quiet"],"prompt":{"style":"flag-equals","flag":"--prompt"},"defaultModel":"gpt-6-luna"}`,
+			`/opt/puppy --no-tools --model gpt-6-luna --effort low --quiet --prompt="$(cat)"`,
+		},
+		"positional-after-dash": {
+			`{"argsPrefix":["run"],"argsSuffix":["--quiet"],"prompt":{"style":"positional-after-dash"}}`,
+			`/opt/puppy run --model gpt-6-luna --effort low --quiet -- "$(cat)"`,
+		},
+	} {
+		m, err := ParseManifest([]byte(manifest(c.title)))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := TitleCommand(m, "/opt/puppy", "gpt-6-luna", "low"); got != c.want {
+			t.Errorf("%s: TitleCommand = %q, want %q", name, got, c.want)
+		}
+		if !Describe(NewExternal(m)).TitleInArguments {
+			t.Errorf("%s: titleInArguments is false", name)
+		}
+	}
+
+	for name, c := range map[string]struct{ title, want string }{
+		"bad flag":        {`{"prompt":{"style":"flag-equals","flag":"prompt"}}`, "title.prompt.flag"},
+		"no flag":         {`{"prompt":{"style":"flag-equals"}}`, "title.prompt.flag"},
+		"flag positional": {`{"prompt":{"style":"positional-after-dash","flag":"--prompt"}}`, "title.prompt.flag"},
+		"unknown style":   {`{"prompt":{"style":"positional"}}`, "title.prompt.style"},
+		"unknown field":   {`{"prompt":{"style":"positional-after-dash","quote":true}}`, "quote"},
+	} {
+		_, err := ParseManifest([]byte(manifest(c.title)))
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: error %v, want one that names %s", name, err, c.want)
+		}
+	}
+
+	// Without title.prompt, the request stays on standard input only.
+	m, err := ParseManifest([]byte(manifest(`{"argsPrefix":["--no-tools"]}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := TitleCommand(m, "", "", ""); got != "puppy --no-tools" {
+		t.Errorf("TitleCommand = %q", got)
+	}
+	if Describe(NewExternal(m)).TitleInArguments {
+		t.Error("titleInArguments is true without title.prompt")
+	}
+}
+
 type stubRunner struct {
 	exec  func(ctx context.Context, command string, extraEnv []string, timeout time.Duration, limit int) (string, error)
 	until func(command, input string, done func([]byte) bool, extraEnv []string) (string, error)

@@ -199,7 +199,7 @@ func ValidateManifest(m Manifest, origin Origin) error {
 			return err
 		}
 		if m.Session.FirstMessage != nil {
-			if err := validateFirstMessageSpec(m.Session.FirstMessage); err != nil {
+			if err := validateMessageArgSpec("firstMessage", m.Session.FirstMessage); err != nil {
 				return err
 			}
 		}
@@ -241,6 +241,11 @@ func validateTitleSpec(m Manifest) error {
 	for _, arg := range spec.ArgsSuffix {
 		if err := validateArgToken(arg); err != nil {
 			return fmt.Errorf("title.argsSuffix: %w", err)
+		}
+	}
+	if spec.Prompt != nil {
+		if err := validateMessageArgSpec("title.prompt", spec.Prompt); err != nil {
+			return err
 		}
 	}
 	if err := ValidateChoices(m, spec.DefaultModel, spec.DefaultEffort, ""); err != nil {
@@ -368,20 +373,21 @@ func validatePermissions(perms []Permission) error {
 	return nil
 }
 
-func validateFirstMessageSpec(spec *FirstMessageSpec) error {
+// validateMessageArgSpec checks the manifest field with the name field.
+func validateMessageArgSpec(field string, spec *MessageArgSpec) error {
 	switch spec.Style {
-	case FirstPositionalAfterDash:
+	case MessageArgPositionalAfterDash:
 		if spec.Flag != "" {
-			return errors.New("firstMessage.flag is not used with positional-after-dash")
+			return fmt.Errorf("%s.flag is not used with positional-after-dash", field)
 		}
 		return nil
-	case FirstFlagEquals:
+	case MessageArgFlagEquals:
 		if !flagNamePattern.MatchString(spec.Flag) {
-			return fmt.Errorf("firstMessage.flag %q must be a CLI flag such as --prompt-interactive", spec.Flag)
+			return fmt.Errorf("%s.flag %q must be a CLI flag such as --prompt", field, spec.Flag)
 		}
 		return nil
 	}
-	return fmt.Errorf("firstMessage.style must be %q or %q", FirstPositionalAfterDash, FirstFlagEquals)
+	return fmt.Errorf("%s.style must be %q or %q", field, MessageArgPositionalAfterDash, MessageArgFlagEquals)
 }
 
 // ValidateChoices checks model, effort, and permission selections against a plugin's

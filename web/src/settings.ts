@@ -204,6 +204,7 @@ export class SettingsView {
   // The controls of the title tool in the list. None shows none of them.
   private readonly titlePanel = element('title-panel', HTMLElement);
   private readonly titleNotes = element('title-notes', HTMLElement);
+  private readonly titleNoteArguments = element('title-note-arguments', HTMLElement);
   private readonly titleCancel = element('title-cancel', HTMLButtonElement);
   private readonly titleSpinner = element('title-spinner', HTMLElement);
   private readonly titleBuiltin = element('title-builtin', HTMLElement);
@@ -1349,6 +1350,7 @@ export class SettingsView {
     const origin = this.titleTool.value === 'custom' ? 'custom' : shown?.origin;
     const note = origin === 'custom' || origin === 'external' ? origin : shown?.id;
     for (const child of Array.from(this.titleNotes.children)) (child as HTMLElement).hidden = child.id !== `title-note-${note}`;
+    this.titleNoteArguments.hidden = origin !== 'external' || !getPlugin(shown?.id ?? '')?.titleInArguments;
     // The panel shows the controls of the shown tool, and the result of a change to None.
     this.titlePanel.hidden = this.titleTool.value === 'none' && this.testResult.hidden && !this.busy;
   }
