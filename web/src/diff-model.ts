@@ -261,13 +261,33 @@ export function statusTitle(change: ChangedFile): string {
   }
 }
 
+// A line count with a comma for thousands, as in 1,240.
+export function lineCount(count: number): string {
+  return count.toLocaleString('en-US');
+}
+
 // Counts are -1 when the server does not know them, for example for a binary file.
 export function countText(change: ChangedFile): { added: string; removed: string } {
   if (change.binary) return { added: 'binary', removed: '' };
   return {
-    added: change.added >= 0 ? `+${change.added}` : '',
-    removed: change.removed > 0 ? `−${change.removed}` : '',
+    added: change.added >= 0 ? `+${lineCount(change.added)}` : '',
+    removed: change.removed > 0 ? `−${lineCount(change.removed)}` : '',
   };
+}
+
+// The sum of the line counts of the listed files. A binary file has no lines. The sum
+// is a minimum when a text file has no count or when the list is incomplete.
+export interface LineTotal { added: number; removed: number; minimum: boolean }
+
+export function lineTotal(files: ChangedFile[], truncated: boolean): LineTotal {
+  const total = { added: 0, removed: 0, minimum: truncated };
+  for (const file of files) {
+    if (file.binary) continue;
+    if (file.added < 0 || file.removed < 0) total.minimum = true;
+    total.added += Math.max(file.added, 0);
+    total.removed += Math.max(file.removed, 0);
+  }
+  return total;
 }
 
 // Explain a side that has no text to show. Return an empty string for text.

@@ -4413,8 +4413,24 @@ The sub-sections that follow give the exact rules.
 #### View headers
 
 - Each view has its own selected file and its own filter text.
-- Only the Changes header has the scope button, **Split**, and **Unified**.
+- Only the Changes header has the scope button, **Split**, **Unified**, and the line
+  total.
 - The Files header has **Refresh** and **×** only.
+- Line counts use a comma for thousands, as in `+1,240`.
+
+#### Line total
+
+- The line total shows the added and removed lines of the selected changes, as
+  `+1,240 −318`. It is at the right end of the Changes header.
+- It adds the line counts of all listed files. The filter text does not change it.
+- A binary file has no lines, so it adds nothing.
+- When a text file has no line count, or the list is incomplete, the total starts with
+  `≥`. Its tooltip says that the total is a minimum.
+- After a new choice in the scope menu, the total is empty until the changes of that
+  choice arrive.
+- Without changed files, or outside Git, the header shows no total.
+- The total keeps a minimum width, so the other controls do not move when the numbers
+  change. In a narrow pane, it goes to a second row of the header.
 
 #### Session base
 
@@ -7527,6 +7543,9 @@ These checks apply to the [Changes pane](#changes-pane) and its file menu.
   commit.
 - Scope fixtures cover the requests and the labels of each scope, ranges in either
   order, and the steps of `[` and `]`.
+- Line total fixtures cover the sum, binary files, a file without a count, an
+  incomplete list, the thousands separator, and the filter. They also cover an empty
+  total before the reply of a new choice, no changed files, and another session.
 - Pane fixtures cover the requests after a file reply without the selected commit, a
   failed list read after it, and a late file reply after a new choice. They also cover
   two dots, a cancel with the same dot, a range of every row, the focus after a row,
@@ -7632,6 +7651,16 @@ Markdown file.
   console.
 - A headless Chrome check with emulated forced colors showed separate checked and open
   task boxes. Code in a level 4 heading kept its case.
+
+**Line total.** A headless Chrome check used a demo instance and its worktree session
+with three commits.
+
+- It checked the total of All changes, Uncommitted changes, each commit, and a range of
+  the three commits. The commits and the uncommitted file added up to All changes.
+- It checked a wide pane, a narrow pane with the total on a second row, and a phone
+  width without horizontal scroll.
+- An untracked text file above 1 MiB gave `≥` and the tooltip. The browser console
+  stayed empty.
 
 **Images.** A browser check of the image view used a demo instance with a modified PNG
 file and a modified SVG file that has only a `viewBox`. It also used an added PNG file

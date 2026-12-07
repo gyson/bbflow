@@ -20,7 +20,7 @@ class FixtureParser {
   }
 }
 globalThis.DOMParser = FixtureParser;
-import { baselineMoved, baselineRequest, baseText, countText, effectiveLayout, fileEntries, fenceLanguage, FolderTree, Generation, hasSVG, imageDetails, imageSides, isSVG, svgRoot, languageName, openable, openFolders, scopeId, scopeLabel, scopeOf, scopeRange, scopeRequest, sideImage, sideNote, sizeText, statusTitle, stepScope, timelineHeading, treeRows } from './dist/diff-model.js';
+import { baselineMoved, baselineRequest, baseText, countText, effectiveLayout, fileEntries, fenceLanguage, FolderTree, Generation, hasSVG, imageDetails, imageSides, isSVG, svgRoot, languageName, lineCount, lineTotal, openable, openFolders, scopeId, scopeLabel, scopeOf, scopeRange, scopeRequest, sideImage, sideNote, sizeText, statusTitle, stepScope, timelineHeading, treeRows } from './dist/diff-model.js';
 
 const change = (path, status = 'M', extra = {}) => ({ path, status, added: 1, removed: 2, ...extra });
 
@@ -265,10 +265,27 @@ test('counts and titles describe each status', () => {
   assert.deepEqual(countText(change('a.txt')), { added: '+1', removed: '−2' });
   assert.deepEqual(countText(change('a.bin', 'M', { binary: true, added: -1, removed: -1 })), { added: 'binary', removed: '' });
   assert.deepEqual(countText(change('a.txt', 'A', { added: -1, removed: 0 })), { added: '', removed: '' });
+  assert.deepEqual(countText(change('big.txt', 'M', { added: 12345, removed: 1000 })), { added: '+12,345', removed: '−1,000' });
   assert.equal(statusTitle(change('new', 'R', { oldPath: 'old' })), 'Renamed from old');
   assert.equal(statusTitle(change('new', 'A', { untracked: true })), 'Added, not tracked by Git');
   assert.equal(statusTitle(change('kept', 'M', { untracked: true })), 'Modified, not tracked by Git');
   assert.equal(statusTitle(change('x', 'D')), 'Deleted');
+});
+
+test('the line total adds the counts of text files and reports a minimum', () => {
+  assert.equal(lineCount(0), '0');
+  assert.equal(lineCount(1240), '1,240');
+  assert.equal(lineCount(1234567), '1,234,567');
+  assert.deepEqual(lineTotal([], false), { added: 0, removed: 0, minimum: false });
+  const files = [change('a.txt', 'M', { added: 1000, removed: 18 }), change('b.txt', 'D', { added: 0, removed: 300 }), change('c.txt', 'A', { added: 240, removed: 0 })];
+  assert.deepEqual(lineTotal(files, false), { added: 1240, removed: 318, minimum: false });
+  // A binary file has no lines, so the total stays exact.
+  const binary = change('a.png', 'M', { binary: true, added: -1, removed: -1 });
+  assert.deepEqual(lineTotal([...files, binary], false), { added: 1240, removed: 318, minimum: false });
+  // An untracked file above the count limit has no count. A cut list misses files.
+  const uncounted = change('big.log', 'A', { untracked: true, added: -1, removed: 0 });
+  assert.deepEqual(lineTotal([...files, uncounted], false), { added: 1240, removed: 318, minimum: true });
+  assert.deepEqual(lineTotal(files, true), { added: 1240, removed: 318, minimum: true });
 });
 
 test('only text and missing sides have no note', () => {

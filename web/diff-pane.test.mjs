@@ -53,7 +53,7 @@ class Node {
 }
 
 const ids = ['diff-pane', 'diff-title', 'diff-controls', 'diff-scope', 'diff-scope-id', 'diff-scope-label', 'diff-scope-menu',
-  'diff-split', 'diff-unified', 'diff-status', 'diff-filter', 'diff-list', 'diff-path', 'diff-counts',
+  'diff-split', 'diff-unified', 'diff-total', 'diff-status', 'diff-filter', 'diff-list', 'diff-path', 'diff-counts',
   'diff-toggle', 'diff-source', 'diff-preview', 'preview-dialog', 'preview-title', 'preview-body', 'diff-note', 'diff-editor',
   'diff-refresh', 'diff-close', 'diff-back', 'preview-close', 'diff-menu-box', 'diff-menu-open', 'diff-menu', 'diff-menu-status'];
 // The items of the file menu, in menu order.
@@ -193,6 +193,58 @@ test('a late file reply does not change a newer menu choice', async () => {
   await settle();
   assert.equal(shown.length, 2);
   assert.equal(nodes['diff-note'].hidden, true);
+});
+
+test('the line total follows the selected changes and waits for the reply of a new choice', async () => {
+  const { nodes, pending, pane } = setup();
+  const total = () => nodes['diff-total'].textContent;
+  assert.equal(total(), '');
+  const files = [{ path: 'a.txt', status: 'M', added: 1200, removed: 18 }, { path: 'b.txt', status: 'A', added: 40, removed: 0 },
+    { path: 'c.png', status: 'M', added: -1, removed: -1, binary: true }];
+  pending[0].resolve(changes(baselines.head, { files }));
+  await settle();
+  assert.equal(total(), '+1,240−18');
+  assert.equal(nodes['diff-total'].title, '');
+  // The filter does not change the total.
+  nodes['diff-filter'].value = 'b.txt';
+  nodes['diff-filter'].oninput();
+  assert.equal(total(), '+1,240−18');
+  nodes['diff-filter'].value = '';
+  nodes['diff-filter'].oninput();
+
+  // The list still has the changes of the earlier choice. The total is empty until the
+  // reply of the commit arrives.
+  nodes['diff-scope'].onclick();
+  row(nodes, 1).onclick();
+  const request = pending.findLast(entry => entry.request.operation === 'workspace-changes');
+  assert.deepEqual(request.request.diff, { baseline: 'commit', from: commit, to: commit });
+  assert.equal(total(), '');
+  request.resolve(changes(baselines.commit));
+  await settle();
+  assert.equal(total(), '+1−1');
+
+  // A file without a count, or a cut list, makes the total a minimum.
+  nodes['diff-refresh'].onclick();
+  pending.at(-1).resolve(changes(baselines.commit, { files: [...files, { path: 'big.log', status: 'A', added: -1, removed: 0, untracked: true }] }));
+  await settle();
+  assert.equal(total(), '≥+1,240−18');
+  assert.match(nodes['diff-total'].title, /minimum/);
+  nodes['diff-refresh'].onclick();
+  pending.at(-1).resolve(changes(baselines.commit, { truncated: true }));
+  await settle();
+  assert.equal(total(), '≥+1−1');
+
+  // No changes, and another session, show no total.
+  nodes['diff-refresh'].onclick();
+  pending.at(-1).resolve(changes(baselines.commit, { files: [] }));
+  await settle();
+  assert.equal(total(), '');
+  nodes['diff-refresh'].onclick();
+  pending.at(-1).resolve(changes(baselines.commit));
+  await settle();
+  assert.equal(total(), '+1−1');
+  pane.select('other');
+  assert.equal(total(), '');
 });
 
 test('two dots select a range, the same dot cancels, and the keys step', async () => {
