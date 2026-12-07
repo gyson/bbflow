@@ -179,7 +179,7 @@ interface SessionView {
 
 // start claims a prepared draft. continue starts a new terminal in an ended session.
 // message names the draft revision that the startup command passes to the agent, or zero.
-type Launch = { kind: 'start'; message: number } | { kind: 'continue'; tool: string; model: string; effort: string; permission: string };
+type Launch = { kind: 'start'; message: number } | { kind: 'continue'; tool: string; name: string; model: string; effort: string; permission: string };
 
 let server: ServerInfo | null = null;
 let connection: SessionConnection | null = null;
@@ -1513,7 +1513,11 @@ async function showSession(session: SessionView, open: number, launch?: Launch, 
   messageNav.select('');
   // A start or a continue adds a terminal, so the list of the session is stale. Until the
   // new list arrives, the view shows no terminal selector and no tool.
+  // The selector of a new terminal from a continue shows before the first fit, with the
+  // label that the terminal gets.
+  const number = launch?.kind === 'continue' ? Math.max(2, (selected?.id === session.id ? terminalPicker.all.length : 0) + 1) : 0;
   if (start || selected?.id !== session.id) terminalPicker.update([]);
+  if (launch?.kind === 'continue') terminalPicker.reserve({ number, run: '', tool: launch.name, status: 'running', started: '', ended: '' });
   selected = session;
   // The form of another draft does not stay with this session. Its Start session button
   // would start that draft.
@@ -2375,9 +2379,10 @@ async function initialize() {
       const continuation = continueAction(selected, !!connection?.peer?.active, terminalPicker.shownRun);
       if (restarted || continueDialogProblem(continuation, selected.run?.id, continueRun)) return;
       const tool = $('continue-tool').value;
+      const name = continueTool()?.name ?? 'Shell';
       const { model, effort, permission } = continueModels.options;
       $('continue-dialog').close();
-      await openSession(selected, { kind: 'continue', tool, model, effort, permission });
+      await openSession(selected, { kind: 'continue', tool, name, model, effort, permission });
     }, failed('start a new terminal in', selected));
   };
   $('fit-terminal').onclick = () => { void fitToView(); };

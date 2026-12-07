@@ -176,6 +176,26 @@ func TestSideTerminalIsSeparateFromTheSession(t *testing.T) {
 	}
 }
 
+// A side terminal takes the size of each view that joins it, unlike a session terminal.
+// A web view counts the size of its request as sent, so it would not ask for it again.
+func TestSideTerminalTakesTheSizeOfAJoiningView(t *testing.T) {
+	startTestServer(t, t.TempDir())
+	newShell(t, t.TempDir(), "side size fixture")
+	id := sessionInfos(t, 10)[0].ID
+	first := sideView(t, "side-terminal-open", id)
+	waitFor(t, func() bool { return strings.Contains(first.text(), "BBFLOW_SHELL_PROMPT> ") })
+	second := openSessionView(t, protocol.Request{Operation: "side-terminal-resume", Session: id, Size: protocol.Size{Rows: 30, Cols: 100}})
+	waitFor(t, func() bool { return strings.Contains(second.text(), "BBFLOW_SHELL_PROMPT> ") })
+	if _, err := second.Write([]byte("echo SIZE-$(stty size | tr ' ' x)\r")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return strings.Contains(second.text(), "SIZE-30x100") })
+	if _, err := sideCall(t, protocol.Request{Operation: "side-terminal-stop", Session: id}); err != nil {
+		t.Fatal(err)
+	}
+	stopTestSession(t, id)
+}
+
 func TestSideTerminalNeedsAStartedSession(t *testing.T) {
 	startTestServer(t, t.TempDir())
 	request := shellStartRequest(t, t.TempDir(), "draft", protocol.Size{Rows: 24, Cols: 80})

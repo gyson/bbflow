@@ -206,6 +206,33 @@ func TestResizeKeepsTheBottomRowWithRowsBelowTheCursor(t *testing.T) {
 	check("fewer rows", []string{"a1", "a2", "a3"}, []string{"a4", "a5", "a6", "status"}, 2)
 }
 
+// A saved cursor names a row of the buffer, not of the screen. A resize that moves rows
+// between the screen and the history must keep the row of the saved cursor. The
+// alternate screen saves the cursor, so the cursor returns to its text when the
+// application leaves the alternate screen.
+func TestResizeKeepsTheSavedCursorOnItsRow(t *testing.T) {
+	state := New(protocol.Size{Cols: 20, Rows: 4})
+	apply := func(kind history.EventKind, data string) {
+		t.Helper()
+		if _, err := state.Apply(history.Event{Kind: kind, Data: []byte(data)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The cursor is on the row of a6, after its second character.
+	apply("output", "a1\r\na2\r\na3\r\na4\r\na5\r\na6\r\nstatus\x1b[3;3H\x1b[?1049h")
+	apply("resize", `{"cols":20,"rows":6}`)
+	apply("output", "\x1b[?1049lX")
+	if view := state.View(); view.PlainText() != "a1\na2\na3\na4\na5\na6X\nstatus\n" || view.CursorY != 4 {
+		t.Fatalf("more rows: text %q, cursor row %d", view.PlainText(), view.CursorY)
+	}
+	apply("output", "\x1b[?1049h")
+	apply("resize", `{"cols":20,"rows":3}`)
+	apply("output", "\x1b[?1049lY")
+	if view := state.View(); view.PlainText() != "a1\na2\na3\na4\na5\na6XY\nstatus\n" || view.CursorY != 1 {
+		t.Fatalf("fewer rows: text %q, cursor row %d", view.PlainText(), view.CursorY)
+	}
+}
+
 // The empty rows at the end of a screen that never scrolled go first, so that the first
 // rows of a shell stay on the screen.
 func TestFewerRowsKeepTheTopOfAScreenThatNeverScrolled(t *testing.T) {

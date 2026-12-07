@@ -5284,21 +5284,31 @@ This also applies when rows are below the cursor, such as the status rows of Cla
 Code. The emulator alone moves rows only while no row is below the cursor.
 
 - A resize to more rows moves history rows back to the top of the screen.
-- A resize to fewer rows moves the top rows of the screen into the history. The rows
-  below the cursor stay on the screen.
+- A resize to fewer rows moves the top rows of the screen into the history, up to the
+  row of the cursor. The rows below the cursor stay on the screen when the screen has
+  enough rows above the cursor.
 - A screen that never scrolled first drops its empty rows at the end. Thus its first
   rows stay, for example the first prompt of a shell.
 
 Claude Code erases its screen after a resize and draws again the rows that it expects
-there. When the screen has other rows, its text shows twice or a part of it is lost. A
-change of the width still makes Claude Code wrap its text again. Then the rows in the
-history can differ from the rows that it draws.
+there. When the screen has other rows, its text shows twice or a part of it is lost.
+
+A resize keeps the row of a saved cursor in the buffer, so the cursor returns to its
+text after a restore. The alternate screen saves the cursor of the normal screen.
+
+#### Limits of a resize
+
+- When a resize to fewer rows removes more rows than the screen has above the cursor,
+  the emulator removes the other rows from the end of the screen. These rows go to
+  neither the history nor the [row log](#row-log).
+- A change of the width makes the application wrap its text again. The rows in the
+  history keep the earlier wrap, so the application can show some text twice.
 
 #### Views and saved screens
 
-Each view keeps the limit of the terminal width. The 8 MiB budget of rendered rows can keep fewer rows.
-Before the browser parses a full frame, it sets the xterm.js scrollback to the limit of
-the frame width. A saved final screen keeps the rows of its terminal. When the server
+Each view keeps the limit of the terminal width. The 8 MiB budget of rendered rows can
+keep fewer rows. Before the browser parses a full frame, it sets the xterm.js scrollback
+to the limit of the frame width. A saved final screen keeps the rows of its terminal. When the server
 reads a saved screen, it keeps the newest rows within the limit of the saved width.
 
 ## Session views
@@ -5360,13 +5370,18 @@ a few columns.
 - Before the first fit, the row above the terminal shows the
   [message bar](#message-bar), and the hint of the earlier view goes. The size in the
   request thus includes these rows.
+- **Continue in new terminal** gives the session two or more terminals. Thus its view
+  shows the [terminal selector](#terminal-selector) before the first fit, with the
+  label `Terminal`, until the list of terminals arrives. In a narrow window, the
+  selector takes a row of its own, and the request counts that row.
 - A new terminal starts at 20 columns and 5 rows, so that it does not overflow the
   terminal area. Then one fit sets its size. A hidden terminal does not fit. It joins
   with the size that the [view switch](#view-switch) gives.
-- A fit cannot measure the terminal area while the on-screen keyboard shows. Thus an
-  open of a session terminal first takes the focus from the control that has it, so
-  that the keyboard goes away. The first fit waits until the page has its full height
-  again, for at most 1 second. This applies to a start, a new terminal, and a join.
+- The on-screen keyboard makes the terminal area lower for a short time. A terminal
+  keeps the size of its start, so the start must not get that lower size. Thus an open
+  of a session terminal first takes the focus from the control that has it, so that the
+  keyboard goes away. The first fit waits until the page has its full height again, for
+  at most 1 second. This applies to a start, a new terminal, and a join.
 - A fit measures the terminal area without its padding. It counts the
   [message editor](#layout-and-size) at its lowest height. It gives the largest number
   of columns and rows that xterm.js draws in that area. xterm.js draws n cells in
@@ -5397,8 +5412,9 @@ a few columns.
   xterm.js 6.0.0 allows this. In xterm.js master, a resize first parses the waiting
   writes, which includes the write in progress. Check the [frames](#frames) of a view
   again before an xterm.js upgrade.
-- When the on-screen keyboard still shows after 1 second, the start request has 5 rows.
-  **Fit to this view** then gives the terminal its size.
+- When the on-screen keyboard still shows after 1 second, the start request has the
+  rows that fit above the keyboard. **Fit to this view** then gives the terminal the
+  size of the full area.
 - A session that starts on a wide desktop window keeps that width on a phone. The phone
   view scrolls sideways until a user chooses **Fit to this view** there.
 - The terminal area has no visible horizontal scroll bar while the terminal is wider
@@ -8188,6 +8204,8 @@ repository, and a folder outside Git, each with a shell session.
   shell continues after its views close and after Stop session. It also checks
   `side-terminal-stop`, a shell that exits, archive, and refusal for drafts, archived
   sessions, and unknown sessions.
+- A fixture joins a side terminal of 24 × 80 with a view of 30 × 100. `stty size` in
+  the shell then reports 30 rows and 100 columns.
 - It checks that a resume or stop with the ID of an ended shell does not join or stop a
   later shell. It checks that SQLite has no side terminal events and that the session
   gets no status messages or view count from them.
@@ -8433,6 +8451,20 @@ repository, and a folder outside Git, each with a shell session.
   waits does not start the wait again. A return to the sent size sends nothing. A typed
   key and a message of the message editor each send a size that waits before their
   input, and a report does not. A closed view sends no size.
+- A clip fixture checks the wheel. A vertical wheel moves the shown part of a lower
+  area until its end in that direction. Then the area does not move, and xterm.js gets
+  the wheel. An area that shows all rows does not move.
+- A browser check used a demo instance and headless Chrome with the Demo agent:
+  - Changes between a 1400 × 900 window and a 400 × 800 phone viewport recorded no
+    `resize`. A horizontal wheel moved the area sideways.
+  - **Fit to this view** at the phone width recorded one `resize`, to 28 rows and 42
+    columns. Back at 1400 × 900, the item showed, and the area had blank space at the
+    right of the 42 columns.
+  - **Continue in new terminal** in an ended Shell session started terminals of 27 × 42
+    at 400 × 800, 24 × 57 at 768 × 812, and 30 × 130 at 1400 × 900. Each terminal fitted
+    its area after the list of terminals arrived. **Fit to this view** stayed hidden, and
+    no `resize` was recorded. Before the selector showed at the first fit, the starts at
+    400 × 800 and 768 × 812 had more rows than the area.
 - A connection fixture checks **Fit to this view**. A fit sends its size at once, and a
   size that waited before it is not sent after it. The fit size counts as sent.
 - Fixtures with the xterm.js engine check a full frame. At the end of the task that
@@ -8495,7 +8527,16 @@ repository, and a folder outside Git, each with a shell session.
 - A terminal test resizes a screen with a status row below the cursor to more rows and
   back. History rows move back to the top of the screen, the status row stays the last
   row, and the cursor stays on its text. Another test checks that fewer rows keep the
-  first rows of a screen that never scrolled.
+  first rows of a screen that never scrolled. A third test resizes the terminal while
+  the alternate screen shows, and the saved cursor returns to its text.
+- An offline replay used three recorded runs of Claude Code 2.1.336 with height-only
+  resizes: 23 to 19 to 23 rows, 35 to 33 rows, and 41 to 33 rows. It fed the recorded
+  output and resizes to the emulator with and without the rule above, and compared the
+  row logs and the final screens. Without the rule, one run had a second copy of the
+  Claude Code header, and another run lost two lines of a reply after the resize. With
+  the rule, both were correct. The third run had the same result both ways. The output
+  of Claude Code depends only on the sizes that it gets, so a replay gives the output of
+  the live run. A live run with the installed Claude Code 2.1.337 was not checked.
 - Terminal tests verify shared history snapshots across full and partial cache drops,
   including garbage collection of dropped rows once no view references them.
 - Terminal tests also verify rendered SGR styles, combined runes, and cropped wide

@@ -78,6 +78,8 @@ export class TerminalPicker {
   private run = '';
   private blocked = false;
   private expanded = false;
+  // The label from reserve, until the next list.
+  private reserved = '';
 
   constructor(private readonly host: { select(run: string): void; refresh(): void }) {
     this.menu.onclick = () => this.open(!this.expanded);
@@ -129,6 +131,17 @@ export class TerminalPicker {
 
   update(terminals: TerminalInfo[]): void {
     this.terminals = terminals;
+    this.reserved = '';
+    this.render();
+  }
+
+  // Show the selector with the label of this new latest terminal before the list of a
+  // session arrives. A new terminal from Continue in new terminal gives the session two
+  // or more terminals, and the first fit of that terminal must count the selector. In a
+  // narrow window, the width of the label decides whether the selector takes a row of its
+  // own. The next list ends it.
+  reserve(latest: TerminalInfo): void {
+    this.reserved = terminalLabel(latest, latest.number);
     this.render();
   }
 
@@ -156,9 +169,9 @@ export class TerminalPicker {
   private render(): void {
     const shown = this.shown();
     const count = this.terminals.length;
-    this.box.hidden = count < 2;
+    this.box.hidden = count < 2 && !this.reserved;
     if (this.box.hidden) this.open(false);
-    this.label.textContent = shown ? terminalLabel(shown, count) : 'Terminal';
+    this.label.textContent = shown ? terminalLabel(shown, count) : this.reserved || 'Terminal';
     this.menu.title = this.label.textContent;
     this.menu.disabled = this.blocked;
     this.previous.disabled = this.blocked || stepRun(this.terminals, this.run, -1) === null;

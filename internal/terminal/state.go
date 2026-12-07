@@ -259,7 +259,6 @@ func (s *State) pullHistory(rows int) {
 	b.YBase -= n
 	b.YDisp = max(b.YDisp-n, 0)
 	b.Y += n
-	b.SavedState.Y += n
 }
 
 // pushHistory moves the top rows of the screen into the history before a resize to fewer
@@ -287,7 +286,6 @@ func (s *State) pushHistory(rows int) {
 	}
 	b.YBase += k
 	b.Y -= k
-	b.SavedState.Y = max(b.SavedState.Y-k, 0)
 }
 
 // Apply feeds one event to the emulator. Live output and the replay of a stored run both
