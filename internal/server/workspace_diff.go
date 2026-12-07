@@ -67,9 +67,9 @@ func gitCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
 }
 
 // gitRead runs a read-only Git command in dir and returns at most limit bytes of
-// stdout. More reports that Git wrote more output. Paths are literal. Clean filters
-// from the repository configuration, such as Git LFS, still run when Git compares work
-// files.
+// stdout. More reports that Git wrote more output. A failed command also returns its
+// output. Paths are literal. Clean filters from the repository configuration, such as
+// Git LFS, still run when Git compares work files.
 func gitRead(ctx context.Context, dir string, limit int, args ...string) (out []byte, more bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, gitReadTimeout)
 	defer cancel()
@@ -97,7 +97,7 @@ func gitRead(ctx context.Context, dir string, limit int, args ...string) (out []
 		return nil, false, fmt.Errorf("git %s took more than %s", args[0], gitReadTimeout) //nolint:nilaway // Each caller gives a Git command.
 	}
 	if err != nil {
-		return nil, false, &gitError{command: args[0], err: err, stderr: strings.TrimSpace(stderr.String())}
+		return out, false, &gitError{command: args[0], err: err, stderr: strings.TrimSpace(stderr.String())}
 	}
 	return out, false, readErr
 }
@@ -686,20 +686,108 @@ func (s *Server) workspaceFile(ctx context.Context, id history.SessionID, reques
 			return result, err
 		}
 		if target.baseline.To != "" {
-			result.New, err = treeSide(ctx, target.workspace, target.baseline.To, request.Path)
+			if result.New, err = treeSide(ctx, target.workspace, target.baseline.To, request.Path); err != nil {
+				return result, err
+			}
+		} else if result.New, err = currentSide(target.workspace, request.Path); err != nil {
 			return result, err
 		}
+		if result.Old.State == "text" && result.New.State == "text" {
+			result.Changes, err = lineChanges(ctx, target.workspace, result.Old.Text, result.New.Text)
+		}
+		return result, err
 	case withoutGit(err) && target.workspace != "":
+		result.New, err = currentSide(target.workspace, request.Path)
+		return result, err
 	default:
 		return result, err
 	}
-	root, err := os.OpenRoot(target.workspace)
+}
+
+// currentSide reads one path of the current workspace files.
+func currentSide(workspace, path string) (protocol.FileSide, error) {
+	root, err := os.OpenRoot(workspace)
 	if err != nil {
-		return result, err
+		return protocol.FileSide{}, err
 	}
 	defer root.Close()
-	result.New = readSide(root, request.Path, maxFileSide, maxImageSide)
-	return result, nil
+	return readSide(root, path, maxFileSide, maxImageSide), nil
+}
+
+// lineChanges compares two texts with `git diff --no-index`. It reads the same Git
+// configuration as the line counts of the file list. Git compares copies of the texts,
+// so a file that changes after its read cannot shift the ranges.
+func lineChanges(ctx context.Context, workspace, oldText, newText string) ([]protocol.LineChange, error) {
+	changes := []protocol.LineChange{}
+	if oldText == newText {
+		return changes, nil
+	}
+	dir, err := os.MkdirTemp("", "bbflow-diff-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	oldFile, newFile := filepath.Join(dir, "old"), filepath.Join(dir, "new")
+	if err = os.WriteFile(oldFile, []byte(oldText), 0600); err != nil {
+		return nil, err
+	}
+	if err = os.WriteFile(newFile, []byte(newText), 0600); err != nil {
+		return nil, err
+	}
+	out, more, err := gitRead(ctx, workspace, maxGitList, "diff", "--no-index", "--no-color", "--no-ext-diff", "--no-textconv", "-U0", "--inter-hunk-context=0", "--", oldFile, newFile)
+	if more {
+		return nil, errors.New("git diff wrote more output than the limit")
+	}
+	// The exit status 1 reports that the files differ.
+	var exit *exec.ExitError
+	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
+		return nil, err
+	}
+	return parseHunks(out)
+}
+
+// parseHunks reads the hunk headers of `git diff -U0` output, such as
+// "@@ -12,3 +12,0 @@". A header gives the first line and the line count of each side.
+// A count of 0 gives the line before the change, and an omitted count is 1. Other
+// lines of the output start with another character.
+func parseHunks(out []byte) ([]protocol.LineChange, error) {
+	changes := []protocol.LineChange{}
+	side := func(text string) (from, to int, err error) {
+		start, count, found := strings.Cut(text, ",")
+		first, err := strconv.Atoi(start)
+		lines := 1
+		if err == nil && found {
+			lines, err = strconv.Atoi(count)
+		}
+		if err != nil || first < 0 || lines < 0 || (lines > 0 && first == 0) {
+			return 0, 0, fmt.Errorf("unexpected git diff hunk %q", text)
+		}
+		if lines > 0 {
+			first--
+		}
+		return first, first + lines, nil
+	}
+	for line := range strings.Lines(string(out)) {
+		header, found := strings.CutPrefix(line, "@@ -")
+		if !found {
+			continue
+		}
+		oldRange, rest, ok := strings.Cut(header, " +")
+		newRange, _, closed := strings.Cut(rest, " @@")
+		if !ok || !closed {
+			return nil, fmt.Errorf("unexpected git diff hunk %q", strings.TrimSpace(line))
+		}
+		var change protocol.LineChange
+		var err error
+		if change.OldFrom, change.OldTo, err = side(oldRange); err != nil {
+			return nil, err
+		}
+		if change.NewFrom, change.NewTo, err = side(newRange); err != nil {
+			return nil, err
+		}
+		changes = append(changes, change)
+	}
+	return changes, nil
 }
 
 // workspaceFolders lists the entries of folders in the session workspace. An empty

@@ -4844,6 +4844,11 @@ at that commit. Files always shows the current files.
 - Unchanged regions fold into bars. Click a bar to show its lines.
 - Both layouts use green for added lines and red for removed lines. Stronger fills mark
   changed text.
+- Git finds the changed lines on the server, so they agree with the line counts. See
+  [Server rules](#server-rules). The browser then finds the changed text inside each
+  block of changed lines.
+- Two blocks with only a short unchanged line between them, such as an empty line,
+  show as one block. Thus a block can include a few lines that Git did not change.
 - Split shows a gutter marker for each changed line. Unified shows one `−` per block of
   removed lines and one `+` per added line.
 - Syntax colors, line numbers, and folded regions follow Appearance. The file view uses
@@ -5107,6 +5112,13 @@ The server runs Git with these rules:
 - Git messages use the C locale. Only a "not a git repository" message from Git shows
   "Not a Git repository." Other failures, such as a missing Git executable or a
   `safe.directory` refusal, show their error.
+- When both sides of a file are text, the server writes copies of the two sides to a
+  temporary folder. It compares them with `git diff --no-index -U0
+  --inter-hunk-context=0`, and it sends the changed lines with the file. Thus a file
+  that changes after its read cannot shift the changed lines.
+- This comparison uses the Git configuration of the workspace, such as
+  `diff.algorithm`, as the line counts do. When the comparison fails, the file shows
+  the error.
 
 The server gets the ignore marks of the tree with these rules:
 
@@ -5129,7 +5141,8 @@ The server gets the ignore marks of the tree with these rules:
 | Folders in one request | 200 | A refresh closes the open folders above this number. |
 | Reads for the line counts of untracked files, for each list | 32 MiB | Later untracked files show no count. The line total is a minimum. |
 | Commits in the commit list | 30 | The menu shows "Older commits are not listed." |
-| Detailed diff of the shown file | 1.5 seconds | The rest of the diff uses a faster match. A changed block can then include unchanged lines. |
+| Block for marks of changed text | 4,000 characters on each side | The block has no marks of changed text. |
+| Time for marks of changed text, for each file | 0.5 seconds | Later blocks have no marks of changed text. |
 
 File content has these limits:
 
@@ -5156,10 +5169,6 @@ File content has these limits:
 The views have these limits:
 
 - The pane shows one file at a time.
-- The browser computes the diff of the shown file, and Git computes the line counts.
-  Thus the changed blocks can differ a little from the counts.
-- The browser does not respond while it computes a diff. In a long file with changes in
-  many places, this can take about 2 seconds.
 - The **Uncommitted changes** row has no file count.
 - The filter of **Files** does not find ignored files.
 - The tree has no arrow key navigation. Use Tab and Enter.
@@ -8063,8 +8072,14 @@ These checks apply to the [Changes pane](#changes-pane) and its file menu.
   failed list read after it, and a late file reply after a new choice. They also cover
   two dots, a cancel with the same dot, a range of every row, the focus after a row,
   the keys, a base that is gone, and the notice of omitted commits with an empty list.
-- A diff fixture uses a synthetic file of 6,000 lines with a change every 500 lines.
-  The diff marks only the 12 changed lines.
+- Line change fixtures cover the changed lines of each file kind, an empty list for
+  equal text, and a long file with a replacement, a deletion, and an insertion. They
+  cover the sides of a commit and two near changes with `diff.interHunkContext` set.
+  Hunk header fixtures cover omitted counts, empty sides, and malformed headers.
+- Web fixtures convert the changed lines of a synthetic file of 6,000 lines with a
+  change every 500 lines. They mark only the 12 changed lines and the changed words.
+  They also cover CRLF, a lone CR, a last line without a line break, a file without
+  changed lines, joined blocks, a large block, and the time limit of the marks.
 
 #### Fixtures for folders and lists
 

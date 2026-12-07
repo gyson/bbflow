@@ -69,7 +69,8 @@ const baselines = {
 };
 const changes = (baseline, extra = {}) => ({ repository: true, baseline, commits: [{ id: commit, subject: 'Fix', files: 1 }],
   files: [{ path: 'a.txt', status: 'M', added: 1, removed: 1 }], truncated: false, ...extra });
-const file = baseline => ({ path: 'a.txt', baseline, old: { state: 'text', text: 'a\n', size: 2 }, new: { state: 'text', text: 'b\n', size: 2 } });
+const lines = [{ oldFrom: 0, oldTo: 1, newFrom: 0, newTo: 1 }];
+const file = baseline => ({ path: 'a.txt', baseline, old: { state: 'text', text: 'a\n', size: 2 }, new: { state: 'text', text: 'b\n', size: 2 }, changes: lines });
 const htmlFile = (path, baseline) => ({ path, baseline, old: { state: 'missing', size: 0 }, new: { state: 'text', text: '<p>Hi</p>\n', size: 10 } });
 
 function setup() {
@@ -82,17 +83,17 @@ function setup() {
   globalThis.document = { getElementById: id => nodes[id], createElement: tag => new Node(tag), addEventListener() {}, activeElement: null };
   const pending = [];
   const send = (server, request, signal) => new Promise((resolve, reject) => pending.push({ request, signal, resolve, reject }));
-  const shown = [];
+  const shown = [], diffLines = [];
   const view = { destroy() {} };
   const editor = {
-    showDiff: (parent, path, old, now) => { shown.push(`${path}: ${old}->${now}`); return view; },
+    showDiff: (parent, path, old, now, changes) => { shown.push(`${path}: ${old}->${now}`); diffLines.push(changes); return view; },
     showFile: (parent, path, text) => { shown.push(`${path}: ${text}`); return view; },
     showImages: (parent, sides, layout) => { shown.push(`${layout}: ${sides.map(side => [side.label, side.format || (side.text !== undefined ? `text ${side.text}` : side.note)].filter(Boolean).join(' ')).join(', ')}`); return view; },
   };
   const pane = new DiffPane(() => server, send, editor);
   pane.select('session');
   pane.setShown(true, 'changed');
-  return { nodes, pending, shown, pane };
+  return { nodes, pending, shown, diffLines, pane };
 }
 
 // The buttons of the open scope menu.
@@ -109,7 +110,7 @@ const rows = nodes => {
 const key = (nodes, name) => nodes['diff-pane'].listeners.keydown({ key: name, target: { closest: () => null }, preventDefault() {} });
 
 test('a file reply without the selected commit reads the list again, and a failed read stops there', async () => {
-  const { nodes, pending, shown } = setup();
+  const { nodes, pending, shown, diffLines } = setup();
   assert.deepEqual(pending[0].request.diff, {});
   pending[0].resolve(changes(baselines.head));
   await settle();
@@ -117,6 +118,8 @@ test('a file reply without the selected commit reads the list again, and a faile
   pending[1].resolve(file(baselines.head));
   await settle();
   assert.equal(shown.length, 1);
+  // The diff gets the changed lines of the reply.
+  assert.deepEqual(diffLines, [lines]);
   assert.equal(nodes['diff-scope-label'].textContent, 'Uncommitted changes');
 
   // Select the commit. Its row closes the menu and gives the focus to the scope button.

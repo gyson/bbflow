@@ -949,7 +949,7 @@ export class DiffPane {
     const blocked = [file.old, file.new].map(sideNote).find(Boolean);
     if (blocked) return this.showNote(blocked);
     this.showNote(file.old.symlink || file.new.symlink ? 'Symbolic link. The text is the link target.' : '');
-    this.view = this.editor.showDiff(this.editorParent, file.path, file.old.text ?? '', file.new.text ?? '', layout);
+    this.view = this.editor.showDiff(this.editorParent, file.path, file.old.text ?? '', file.new.text ?? '', file.changes, layout);
     this.shownLayout = layout;
   }
 

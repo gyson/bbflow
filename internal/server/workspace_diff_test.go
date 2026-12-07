@@ -156,22 +156,27 @@ func TestWorkspaceFileReadsBothSides(t *testing.T) {
 	text := func(value string) protocol.FileSide {
 		return protocol.FileSide{State: "text", Text: value, Size: int64(len(value))}
 	}
+	// Only two text sides have line changes. Equal text has an empty list.
 	cases := []struct {
 		path, oldPath string
 		old, new      protocol.FileSide
+		changes       []protocol.LineChange
 	}{
-		{"edit.txt", "", text("old\n"), text("new\n")},
-		{"delete.txt", "", text("gone\n"), protocol.FileSide{State: "missing"}},
-		{"added.txt", "", protocol.FileSide{State: "missing"}, text("fresh\n")},
-		{"new.txt", "old.txt", text("renamed\n"), text("renamed\n")},
-		{"large.txt", "", text("small\n"), protocol.FileSide{State: "tooLarge", Size: maxFileSide + 1}},
-		{"bytes.txt", "", text("plain\n"), protocol.FileSide{State: "binary", Size: 2}},
-		{"link", "", protocol.FileSide{State: "text", Text: "edit.txt", Size: 8, Symlink: true}, protocol.FileSide{State: "text", Text: "edit.txt", Size: 8, Symlink: true}},
+		{"edit.txt", "", text("old\n"), text("new\n"), []protocol.LineChange{{OldFrom: 0, OldTo: 1, NewFrom: 0, NewTo: 1}}},
+		{"delete.txt", "", text("gone\n"), protocol.FileSide{State: "missing"}, nil},
+		{"added.txt", "", protocol.FileSide{State: "missing"}, text("fresh\n"), nil},
+		{"new.txt", "old.txt", text("renamed\n"), text("renamed\n"), []protocol.LineChange{}},
+		{"large.txt", "", text("small\n"), protocol.FileSide{State: "tooLarge", Size: maxFileSide + 1}, nil},
+		{"bytes.txt", "", text("plain\n"), protocol.FileSide{State: "binary", Size: 2}, nil},
+		{"link", "", protocol.FileSide{State: "text", Text: "edit.txt", Size: 8, Symlink: true}, protocol.FileSide{State: "text", Text: "edit.txt", Size: 8, Symlink: true}, []protocol.LineChange{}},
 	}
 	for _, c := range cases {
 		file := read(c.path, c.oldPath)
 		if !reflect.DeepEqual(file.Old, c.old) || !reflect.DeepEqual(file.New, c.new) || file.Path != c.path || file.Baseline.Kind != "head" {
 			t.Errorf("%s:\n got old %+v new %+v\nwant old %+v new %+v", c.path, file.Old, file.New, c.old, c.new)
+		}
+		if !reflect.DeepEqual(file.Changes, c.changes) {
+			t.Errorf("%s: changes %#v, want %#v", c.path, file.Changes, c.changes)
 		}
 	}
 	writeFiles(t, repo, map[string]string{"folder/inside.txt": "inside\n"})
@@ -179,6 +184,57 @@ func TestWorkspaceFileReadsBothSides(t *testing.T) {
 	fixtureGit(t, repo, "commit", "-q", "-m", "folder")
 	if file := read("folder", ""); file.New.State != "other" || file.Old.State != "other" {
 		t.Errorf("folder: %+v", file)
+	}
+}
+
+func TestWorkspaceFileGivesLineChangesOfGit(t *testing.T) {
+	s := diffServer(t)
+	lines := make([]string, 6000)
+	for i := range lines {
+		lines[i] = fmt.Sprintf("Line %d of a long synthetic document.\n", i)
+	}
+	repo := diffRepository(t, map[string]string{"long.txt": strings.Join(lines, "")})
+	// Git must not join the two near changes into one hunk.
+	fixtureGit(t, repo, "config", "diff.interHunkContext", "10")
+	edited := slices.Clone(lines)
+	edited[100], edited[103] = "Changed line 100.\n", "Changed line 103.\n"
+	edited = slices.Delete(edited, 3000, 3001)
+	edited = slices.Insert(edited, 5000, "Inserted after line 5000.\n")
+	writeFiles(t, repo, map[string]string{"long.txt": strings.Join(edited, "")})
+	id := diffSession(t, s, repo)
+	want := []protocol.LineChange{
+		{OldFrom: 100, OldTo: 101, NewFrom: 100, NewTo: 101},
+		{OldFrom: 103, OldTo: 104, NewFrom: 103, NewTo: 104},
+		{OldFrom: 3000, OldTo: 3001, NewFrom: 3000, NewTo: 3000},
+		{OldFrom: 5001, OldTo: 5001, NewFrom: 5000, NewTo: 5001},
+	}
+	file, err := s.workspaceFile(context.Background(), id, &protocol.DiffRequest{Path: "long.txt"})
+	if err != nil || !reflect.DeepEqual(file.Changes, want) {
+		t.Fatalf("current file: %+v, %v", file.Changes, err)
+	}
+	// The sides of a commit get the same changes.
+	fixtureGit(t, repo, "commit", "-q", "-am", "edit")
+	commit := fixtureGit(t, repo, "rev-parse", "HEAD")
+	file, err = s.workspaceFile(context.Background(), id, &protocol.DiffRequest{Path: "long.txt", Baseline: "commit", From: commit, To: commit})
+	if err != nil || file.Baseline.To != commit || !reflect.DeepEqual(file.Changes, want) {
+		t.Fatalf("commit: %+v %+v, %v", file.Baseline, file.Changes, err)
+	}
+}
+
+func TestParseHunksReadsHeaders(t *testing.T) {
+	out := "diff --git a/old b/new\n--- a/old\n+++ b/new\n@@ -2 +2 @@ a\n-b\n+@@ -9 +9 @@\n@@ -4,0 +5,2 @@ d\n+e\n+f\n@@ -7,3 +8,0 @@\n-g\n-h\n-i\n\\ No newline at end of file\n"
+	changes, err := parseHunks([]byte(out))
+	want := []protocol.LineChange{{OldFrom: 1, OldTo: 2, NewFrom: 1, NewTo: 2}, {OldFrom: 4, OldTo: 4, NewFrom: 4, NewTo: 6}, {OldFrom: 6, OldTo: 9, NewFrom: 8, NewTo: 8}}
+	if err != nil || !reflect.DeepEqual(changes, want) {
+		t.Fatalf("changes %+v, %v", changes, err)
+	}
+	if changes, err := parseHunks([]byte("@@ -0,0 +1,3 @@\n")); err != nil || !reflect.DeepEqual(changes, []protocol.LineChange{{OldFrom: 0, OldTo: 0, NewFrom: 0, NewTo: 3}}) {
+		t.Fatalf("empty old side: %+v, %v", changes, err)
+	}
+	for _, header := range []string{"@@ -1 @@\n", "@@ -x +1 @@\n", "@@ -0 +1 @@\n", "@@ -1,-2 +1 @@\n", "@@ -1 +1\n"} {
+		if _, err := parseHunks([]byte(header)); err == nil {
+			t.Errorf("%q: no error", header)
+		}
 	}
 }
 

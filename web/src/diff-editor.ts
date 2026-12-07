@@ -1,20 +1,63 @@
 import { EditorState, type Extension } from '@codemirror/state';
 import { EditorView, highlightSpecialChars, lineNumbers } from '@codemirror/view';
 import { syntaxHighlighting } from '@codemirror/language';
-import { MergeView, unifiedMergeView } from '@codemirror/merge';
+import { Change, diff, MergeView, unifiedMergeView } from '@codemirror/merge';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { codeHighlighter, parser } from './code-highlight.js';
 import { fenceLanguage, languageName, type DiffLayout } from './diff-model.js';
+import type { LineChange } from './protocol.js';
 
 // The diff and file views are read-only. CodeMirror renders file text as DOM text, never
 // as HTML.
 export interface CodeView { destroy(): void }
 
 const collapse = { margin: 3, minSize: 4 };
-// After 1.5 seconds, the diff uses a faster match for the rest of the file. The result
-// is then less exact. Do not set scanLimit. With it, the library marks a long range
-// between two changes as changed, even when most of its lines are unchanged.
-export const diffConfig = { timeout: 1500 };
+// The library has no time limit for the diff of some texts. Thus the browser marks the
+// changed text only in small blocks, and it stops after a time limit.
+const markSize = 4000; // Characters on each side of a block.
+const markTime = 500; // Milliseconds for the marks of one file.
+
+// lineStarts gives the document position of the start of each line that Git counts, and
+// then the document length. Git ends a line only at "\n". A CodeMirror document also ends
+// a line at a lone "\r", and it has one "\n" in place of each "\r\n".
+function lineStarts(text: string): number[] {
+  const starts = [0];
+  let pairs = 0;
+  for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) {
+    if (text.charCodeAt(i - 1) === 13) pairs++;
+    starts.push(i + 1 - pairs);
+  }
+  starts.push(text.length - pairs);
+  return starts;
+}
+
+// changesFromLines converts the changed lines of Git into changes of the documents a and
+// b, which CodeMirror made from oldText and newText. Without lines, the whole text is one
+// change. Then the library adds the marks of changed text in each small block.
+export function changesFromLines(oldText: string, newText: string, a: string, b: string, lines: readonly LineChange[] | null, now = Date.now): Change[] {
+  const blocks: Change[] = [];
+  if (!lines) {
+    if (a !== b) blocks.push(new Change(0, a.length, 0, b.length));
+  } else {
+    const oldStarts = lineStarts(oldText), newStarts = lineStarts(newText);
+    const at = (starts: number[], line: number) => starts[Math.min(line, starts.length - 1)] ?? 0;
+    for (const line of lines) {
+      const block = new Change(at(oldStarts, line.oldFrom), at(oldStarts, line.oldTo), at(newStarts, line.newFrom), at(newStarts, line.newTo));
+      const last = blocks.at(-1);
+      // The library joins changes that are less than 3 characters apart. It removes one
+      // array item for each join, so a long list of such changes is slow.
+      if (last && block.fromA - last.toA < 3 && block.fromB - last.toB < 3) blocks[blocks.length - 1] = new Change(last.fromA, block.toA, last.fromB, block.toB);
+      else blocks.push(block);
+    }
+  }
+  const stop = now() + markTime;
+  return blocks.flatMap(block => {
+    const sizeA = block.toA - block.fromA, sizeB = block.toB - block.fromB;
+    if (!sizeA || !sizeB || sizeA > markSize || sizeB > markSize || now() > stop) return [block];
+    return diff(a.slice(block.fromA, block.toA), b.slice(block.fromB, block.toB), { scanLimit: 500 })
+      .map(c => new Change(block.fromA + c.fromA, block.fromA + c.toA, block.fromB + c.fromB, block.fromB + c.toB));
+  });
+}
 
 const theme = EditorView.theme({
   '&': { fontSize: '12px', backgroundColor: 'var(--diff-background)', color: 'var(--text)' },
@@ -60,7 +103,8 @@ function extensions(path: string): Extension[] {
   ];
 }
 
-export function showDiff(parent: HTMLElement, path: string, oldText: string, newText: string, layout: DiffLayout): CodeView {
+export function showDiff(parent: HTMLElement, path: string, oldText: string, newText: string, lines: readonly LineChange[] | null, layout: DiffLayout): CodeView {
+  const diffConfig = { override: (a: string, b: string) => changesFromLines(oldText, newText, a, b, lines) };
   if (layout === 'split') {
     return new MergeView({
       a: { doc: oldText, extensions: extensions(path) },
