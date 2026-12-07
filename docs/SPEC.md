@@ -12,7 +12,7 @@ Follow these rules when you change this file:
 - Leave out details that the code shows, temporary workarounds, and investigation
   results.
 - Explain a temporary workaround in a code comment. Add its removal to
-  [PLAN.md](PLAN.md).
+  [PLAN.md](PLAN.md). Leave its checks out of [Validation](#validation).
 - Put investigation results and the results of one-time manual checks in the pull
   request description. See [Pull requests](DEVELOPMENT.md#pull-requests).
 - Start each section with a summary. Put the exact rules in topic sub-sections below
