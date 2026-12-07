@@ -5372,8 +5372,9 @@ a few columns.
   request thus includes these rows.
 - **Continue in new terminal** gives the session two or more terminals. Thus its view
   shows the [terminal selector](#terminal-selector) before the first fit, with the
-  label `Terminal`, until the list of terminals arrives. In a narrow window, the
-  selector takes a row of its own, and the request counts that row.
+  label of the new terminal, such as `Terminal 2 of 2 · Shell · running`, until the
+  list of terminals arrives. In a narrow window, the width of the label decides whether
+  the selector takes a row of its own, so the request counts that row.
 - A new terminal starts at 20 columns and 5 rows, so that it does not overflow the
   terminal area. Then one fit sets its size. A hidden terminal does not fit. It joins
   with the size that the [view switch](#view-switch) gives.
