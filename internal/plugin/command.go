@@ -118,15 +118,22 @@ func BuildCommand(m Manifest, base, model, effort, permission string) string {
 // plugin with Session.FirstMessage. quotedFile is the shell-quoted path of a private
 // file holding the message.
 func WithMessage(m Manifest, command, quotedFile string) string {
-	argument := `"$(cat ` + quotedFile + `)"`
+	return withMessageArg(*m.Session.FirstMessage, command, "cat "+quotedFile)
+}
+
+// withMessageArg appends to command the argument of spec, with the output of reader as
+// its value. reader is a shell command such as "cat" or "cat FILE".
+func withMessageArg(spec MessageArgSpec, command, reader string) string {
+	argument := `"$(` + reader + `)"`
 	base := strings.TrimRight(command, " ")
-	if spec := m.Session.FirstMessage; spec.Style == FirstFlagEquals {
+	if spec.Style == MessageArgFlagEquals {
 		return base + " " + spec.Flag + "=" + argument
 	}
 	return base + " -- " + argument
 }
 
-// TitleCommand builds the automatic title command of a plugin with Title. A plugin
+// TitleCommand builds the automatic title command of a plugin with Title. With
+// Title.Prompt, its last argument reads the request from standard input. A plugin
 // without Session capability (such as Apple or a title-only external plugin) ignores
 // program and always runs m.Program.
 func TitleCommand(m Manifest, program, model, effort string) string {
@@ -141,6 +148,9 @@ func TitleCommand(m Manifest, program, model, effort string) string {
 	command := BuildCommand(m, prefix, model, effort, "")
 	if len(m.Title.ArgsSuffix) > 0 {
 		command += " " + FormatArgs(m.Title.ArgsSuffix)
+	}
+	if m.Title.Prompt != nil {
+		command = withMessageArg(*m.Title.Prompt, command, "cat")
 	}
 	return command
 }

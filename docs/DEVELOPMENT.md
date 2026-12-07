@@ -244,6 +244,9 @@ The saved settings hold durable data of the CLI plugins. Follow these rules for 
 - When you add a built-in plugin with sessions, add a migration that adds its tool to
   `settings.tools`. The server adds no tool at a start.
 - When you change the stored JSON of the settings, also update `cmd/bbflow/skill.md`.
+- When you add a manifest field, add a migration, even one that changes no data. An
+  earlier bbflow that opens the database drops an unknown field when it saves the
+  settings. The new format makes it reject the database.
 
 ## Pull requests
 

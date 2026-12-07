@@ -1,0 +1,3 @@
+-- A saved plugin manifest can have title.prompt. The upgrade changes no data. A bbflow
+-- that supports only format 32 or earlier rejects format 33. Thus it cannot drop the
+-- field when it saves the settings.

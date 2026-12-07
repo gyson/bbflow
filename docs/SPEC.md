@@ -123,7 +123,7 @@ executable embeds the web UI, so the deployed binary needs no other files.
   | `protocol.SessionStatus` | The status of a session that the UI shows. |
   | `protocol.UpdateState` | The state of an update offer. |
   | `plugin.ID`, `plugin.Origin` | The identifier (`codex`, `namespace/name`) and origin (`builtin`, `external`, `custom`) of a CLI plugin or tool. |
-  | `plugin.ModelSource`, `plugin.EffortStyle`, `plugin.FirstMessageStyle` | The model list source, thinking effort style, and first-message style of a CLI plugin. |
+  | `plugin.ModelSource`, `plugin.EffortStyle`, `plugin.MessageArgStyle` | The model list source, the thinking effort style, and the style of a message argument (`firstMessage`, `title.prompt`) of a CLI plugin. |
 
 - The compiler rejects one of these types in the place of another. Their values in
   SQLite and in JSON are plain strings.
@@ -2316,7 +2316,7 @@ must declare `session`, `title`, or both:
 | `name` | A display name of 1 to 200 characters, without control characters, and without a space at the start or the end. The other names of a manifest have the same rule. |
 | `program` | The default program: a name on the PATH, or a path that starts with `/` or `~/`. It follows the [CLI path](#tool-program) rules. |
 | `session` | Optional `{ presetArgs, permissions, firstMessage }`. It gives the plugin sessions and a plugin tool in `settings.tools`. `presetArgs` is an argument list. `permissions` is a list of `{ value, label, args }`. `value` is a lowercase ASCII slug of 1 to 50 bytes, `label` follows the rules of `name`, and `args` is an argument list. `firstMessage` is `{ style, flag }`. Its `style` is `positional-after-dash`, without `flag`, or `flag-equals`, with a `flag` such as `--prompt-interactive`. |
-| `title` | Optional `{ name, argsPrefix, argsSuffix, defaultModel, defaultEffort }`. It gives the plugin automatic titles. The server sends the prompt on standard input and reads a line that starts with `bbflow-title:`. `argsPrefix` and `argsSuffix` are argument lists, and the options of `models` go between them. `defaultModel` and `defaultEffort` need `models`. |
+| `title` | Optional `{ name, argsPrefix, argsSuffix, prompt, defaultModel, defaultEffort }`. It gives the plugin automatic titles. The server sends the request on standard input and reads a line that starts with `bbflow-title:`. `argsPrefix` and `argsSuffix` are argument lists, and the options of `models` go between them. `prompt` has the form and the styles of `firstMessage`. With `prompt`, the command ends with `FLAG="$(cat)"` or `-- "$(cat)"`, so the CLI gets the request as an argument. Use it for a CLI that reads a headless prompt only from an argument. `defaultModel` and `defaultEffort` need `models`. |
 | `models` | Optional `{ source, command, format, flag, items, effort }`, for sessions and automatic titles. `source` is `static` or `command`. A `static` list needs `items`, a list of `{ id, name, efforts, default }` with the fields of the [model list format](#output-of-plugin-commands). Unlike a list command, each item needs a `name`, and a second item with the same `id` is an error. A repeated effort in an item or in `defaultChoices` is an error too. A `command` list needs `command`, and it can name the output `format` of the command. `flag` is an argument list with `{model}` once. `effort` is `{ style, flag, defaultChoices }`. Its `style` is `separate`, with a `flag` that has `{effort}` once, or `model-suffix`, without `flag`, which adds `-<effort>` to the model ID. |
 | `usage` | Optional `{ command, format }`, with `session` only. `command` prints the usage report, and `format` can name its output format. |
 
@@ -3397,7 +3397,9 @@ A plugin and Custom have different controls:
 - A note in the panel tells what the shown tool needs, or what bbflow cannot check.
   Claude, Codex, and Apple each have a note about their installation and where the
   message goes. An external plugin has a note that bbflow cannot check that its title
-  command turns off the tools of its CLI or its access to files. Custom has a note that
+  command turns off the tools of its CLI or its access to files. For a plugin with
+  `title.prompt`, the note also tells that other programs on the Mac can read the
+  message in the command arguments. Custom has a note that
   bbflow does not limit what a custom command can do. The note of the selected tool
   shows before its test runs.
 - A built-in tool has no edit action. To run another command, select Custom. The CLI
@@ -3559,7 +3561,10 @@ no events for it.
 - It replaces each `/` with `∕` (U+2215) and each `~` with `∼` (U+223C). Thus no path,
   home reference, or link in the request names a file. The server changes these
   characters back in the title.
-- Message text never enters the command line that bbflow writes.
+- Message text never enters the command line that bbflow writes. For a plugin with
+  `title.prompt`, `"$(cat)"` in the shell reads the request from standard input. The
+  arguments of the CLI process then hold the request, and other programs on the Mac can
+  read them.
 - The request starts with plain text, so a CLI does not treat it as a `!` or `/`
   command.
 
@@ -6041,8 +6046,8 @@ compacted archive is much smaller.
 ### Database upgrades
 
 The server upgrades the database by itself at start, in one transaction. A failed
-upgrade changes nothing and stops the start. The current format is 32. Formats 3
-through 32 are supported. Format 3 shipped in v0.0.1.
+upgrade changes nothing and stops the start. The current format is 33. Formats 3
+through 33 are supported. Format 3 shipped in v0.0.1.
 
 #### Upgrade transaction
 
@@ -6062,7 +6067,7 @@ loads them. The embedded files stay as released.
 
 #### Formats
 
-- Empty databases run the format 3 baseline, then migrations 4 through 32. In the same
+- Empty databases run the format 3 baseline, then migrations 4 through 33. In the same
   transaction, a new database sets `worktree` to true in the settings JSON, so new
   installations select **Use worktree** by default. Upgrades keep the saved value.
 - Format 3, shipped in v0.0.1, gains projects and a nullable session project reference.
@@ -6208,7 +6213,11 @@ loads them. The embedded files stay as released.
   profiles through migration 32. Each tool loses `model`, `effort`, and `permission`,
   and gains `profiles: []` and `defaultProfile: ""`. The upgrade makes no profile, so
   these three tool defaults are lost. The preparations keep their own choices.
-- Format 32 opens without running scripts or rewriting history, settings, or metadata.
+- Format 32 becomes format 33 through migration 33, which changes no data. From format
+  33, a saved plugin manifest can have `title.prompt`. A bbflow that supports only
+  format 32 or earlier thus rejects the database before it can save the settings
+  without that field.
+- Format 33 opens without running scripts or rewriting history, settings, or metadata.
 
 #### Preserved data
 
@@ -8815,7 +8824,7 @@ The final display kept its recorded width. This check did not run a real agent C
 
 ### Checks of storage and upgrades
 
-- Frozen schemas from repository history test upgrades from formats 3–31 to format 32
+- Frozen schemas from repository history test upgrades from formats 3–32 to format 33
   and verify that reopen preserves the upgraded data. The format 16 fixture has Codex
   and Code Puppy tools, and the upgrade gives them their types. A blocked preparation
   update rolls back migration 17. The format 17 fixture has both values of remote
@@ -8859,8 +8868,10 @@ The final display kept its recorded width. This check did not run a real agent C
   Migration 32 removes the tool defaults, gives each tool an empty profile list, and
   keeps the other values and the revisions. A blocked settings update rolls back
   migration 32.
-  Four concurrent opens upgrade a format 19, 20, 21, 23, 24, 26, 27, 28, 29, 30, or
-  31 archive once.
+  Migration 33 keeps all data, including the bytes of a saved external manifest. After
+  it, a manifest with `title.prompt` keeps the field through a save and a reopen.
+  Four concurrent opens upgrade a format 19, 20, 21, 23, 24, 26, 27, 28, 29, 30, 31,
+  or 32 archive once.
 - Concurrent appends from several terminals keep the order of each terminal. A failed
   write in a shared transaction undoes only its own changes. A panic in a write fails
   only that write.

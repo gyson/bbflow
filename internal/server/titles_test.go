@@ -142,6 +142,53 @@ func TestRunTitleCommandUsesStandardInputAndEmptyFolder(t *testing.T) {
 	}
 }
 
+// A plugin with title.prompt gets the request in its last argument. The script saves its
+// standard input and the argument, and its title comes from the argument.
+func TestTitlePromptPassesTheRequestInAnArgument(t *testing.T) {
+	t.Setenv("SHELL", "/bin/sh")
+	dir := t.TempDir()
+	script := filepath.Join(dir, "titler.sh")
+	body := `#!/bin/sh
+out=$(dirname "$0")
+while [ $# -gt 0 ]; do
+  case $1 in
+    --prompt=*) prompt=${1#--prompt=} ;;
+    --) shift; prompt=$1 ;;
+  esac
+  shift
+done
+cat > "$out/input"
+printf '%s' "$prompt" > "$out/prompt"
+case $prompt in *Fix*) echo 'bbflow-title: From the argument' ;; esac
+`
+	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	message := "Fix /Users/me/app/login.go; $(touch injected) `rm -rf ~` 'quote"
+	for _, prompt := range []string{`{"style":"flag-equals","flag":"--prompt"}`, `{"style":"positional-after-dash"}`} {
+		m, err := plugin.ParseManifest([]byte(`{"apiVersion":1,"id":"acme/titler","name":"Titler","program":"` + script +
+			`","title":{"argsPrefix":["--no-tools"],"prompt":` + prompt + `}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		title, err := runTitleCommand(context.Background(), plugin.TitleCommand(m, "", "", ""), message)
+		if err != nil || title != "From the argument" {
+			t.Fatalf("%s: title %q, %v", prompt, title, err)
+		}
+		input, err := os.ReadFile(filepath.Join(dir, "input"))
+		if err != nil || len(input) != 0 {
+			t.Fatalf("%s: standard input %q, %v", prompt, input, err)
+		}
+		argument, err := os.ReadFile(filepath.Join(dir, "prompt"))
+		if err != nil || string(argument) != strings.TrimRight(titleRequest(message), "\n") {
+			t.Fatalf("%s: argument %q, %v", prompt, argument, err)
+		}
+		if strings.Contains(string(argument), "/Users/me") || !strings.Contains(string(argument), "$(touch injected)") {
+			t.Fatalf("%s: argument %q", prompt, argument)
+		}
+	}
+}
+
 func TestRunTitleCommandReportsFailures(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh")
 	for _, test := range []struct{ name, body, message, want string }{

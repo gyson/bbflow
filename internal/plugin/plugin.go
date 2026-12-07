@@ -55,14 +55,15 @@ const (
 	EffortModelSuffix EffortStyle = "model-suffix"
 )
 
-// FirstMessageStyle tells how a plugin receives the first message in its startup command.
+// MessageArgStyle tells how a command of a plugin receives message text as an argument:
+// the first message in the startup command, or the title request in the title command.
 // Only dash-safe forms are supported so a message starting with "-" is never parsed as an
 // option.
-type FirstMessageStyle string
+type MessageArgStyle string
 
 const (
-	FirstPositionalAfterDash FirstMessageStyle = "positional-after-dash"
-	FirstFlagEquals          FirstMessageStyle = "flag-equals"
+	MessageArgPositionalAfterDash MessageArgStyle = "positional-after-dash"
+	MessageArgFlagEquals          MessageArgStyle = "flag-equals"
 )
 
 // Model is one choice of a model list. Efforts lists its thinking efforts. Default is the
@@ -163,21 +164,23 @@ func (m Manifest) TitleDisplayName() string {
 
 // SessionSpec describes interactive session launch options for a plugin.
 type SessionSpec struct {
-	PresetArgs   []string          `json:"presetArgs,omitempty"`
-	Permissions  []Permission      `json:"permissions,omitempty"`
-	FirstMessage *FirstMessageSpec `json:"firstMessage,omitempty"`
+	PresetArgs   []string        `json:"presetArgs,omitempty"`
+	Permissions  []Permission    `json:"permissions,omitempty"`
+	FirstMessage *MessageArgSpec `json:"firstMessage,omitempty"`
 }
 
 // TitleSpec describes an automatic session title command for a plugin. The server sends
-// the prompt on standard input and parses a line starting with "bbflow-title:" on
+// the request on standard input and parses a line starting with "bbflow-title:" on
 // standard output. Model and effort flags from Models are placed between ArgsPrefix and
-// ArgsSuffix.
+// ArgsSuffix. With Prompt, the command ends with an argument that reads the request from
+// standard input with "$(cat)".
 type TitleSpec struct {
-	Name          string   `json:"name,omitempty"`
-	ArgsPrefix    []string `json:"argsPrefix,omitempty"`
-	ArgsSuffix    []string `json:"argsSuffix,omitempty"`
-	DefaultModel  string   `json:"defaultModel,omitempty"`
-	DefaultEffort string   `json:"defaultEffort,omitempty"`
+	Name          string          `json:"name,omitempty"`
+	ArgsPrefix    []string        `json:"argsPrefix,omitempty"`
+	ArgsSuffix    []string        `json:"argsSuffix,omitempty"`
+	Prompt        *MessageArgSpec `json:"prompt,omitempty"`
+	DefaultModel  string          `json:"defaultModel,omitempty"`
+	DefaultEffort string          `json:"defaultEffort,omitempty"`
 }
 
 // ModelSpec describes model selection and optional thinking effort for a plugin.
@@ -205,10 +208,10 @@ type Permission struct {
 	Args  []string `json:"args,omitempty"`
 }
 
-// FirstMessageSpec describes how the startup command passes the first draft message.
-type FirstMessageSpec struct {
-	Style FirstMessageStyle `json:"style"`
-	Flag  string            `json:"flag,omitempty"`
+// MessageArgSpec describes how a command passes message text as its last argument.
+type MessageArgSpec struct {
+	Style MessageArgStyle `json:"style"`
+	Flag  string          `json:"flag,omitempty"`
 }
 
 // UsageSpec declares the usage limit check of a plugin. Command prints a UsageReport as
@@ -239,32 +242,34 @@ type PermissionDescriptor struct {
 // Descriptor is the client-facing capability summary of an active plugin. Clients use it
 // to render menus and controls without hardcoding CLI names or building shell commands.
 type Descriptor struct {
-	ID            ID                     `json:"id"`
-	Name          string                 `json:"name"`
-	Origin        Origin                 `json:"origin"`
-	Program       string                 `json:"program"`
-	HasSession    bool                   `json:"hasSession,omitempty"`
-	HasTitle      bool                   `json:"hasTitle,omitempty"`
-	TitleUsesPath bool                   `json:"titleUsesPath,omitempty"`
-	Models        *ModelDescriptor       `json:"models,omitempty"`
-	Permissions   []PermissionDescriptor `json:"permissions,omitempty"`
-	FirstMessage  bool                   `json:"firstMessage,omitempty"`
-	HasUsage      bool                   `json:"hasUsage,omitempty"`
+	ID               ID                     `json:"id"`
+	Name             string                 `json:"name"`
+	Origin           Origin                 `json:"origin"`
+	Program          string                 `json:"program"`
+	HasSession       bool                   `json:"hasSession,omitempty"`
+	HasTitle         bool                   `json:"hasTitle,omitempty"`
+	TitleUsesPath    bool                   `json:"titleUsesPath,omitempty"`
+	TitleInArguments bool                   `json:"titleInArguments,omitempty"`
+	Models           *ModelDescriptor       `json:"models,omitempty"`
+	Permissions      []PermissionDescriptor `json:"permissions,omitempty"`
+	FirstMessage     bool                   `json:"firstMessage,omitempty"`
+	HasUsage         bool                   `json:"hasUsage,omitempty"`
 }
 
 // Describe returns the client-facing Descriptor of a plugin.
 func Describe(p *Plugin) Descriptor {
 	m := p.Manifest()
 	d := Descriptor{
-		ID:            m.ID,
-		Name:          m.Name,
-		Origin:        p.Origin(),
-		Program:       m.Program,
-		HasSession:    m.HasSession(),
-		HasTitle:      m.HasTitle(),
-		TitleUsesPath: m.HasTitle() && m.HasSession(),
-		FirstMessage:  m.Session != nil && m.Session.FirstMessage != nil,
-		HasUsage:      m.Usage != nil,
+		ID:               m.ID,
+		Name:             m.Name,
+		Origin:           p.Origin(),
+		Program:          m.Program,
+		HasSession:       m.HasSession(),
+		HasTitle:         m.HasTitle(),
+		TitleUsesPath:    m.HasTitle() && m.HasSession(),
+		TitleInArguments: m.Title != nil && m.Title.Prompt != nil,
+		FirstMessage:     m.Session != nil && m.Session.FirstMessage != nil,
+		HasUsage:         m.Usage != nil,
 	}
 	if m.Models != nil {
 		md := &ModelDescriptor{Source: m.Models.Source}

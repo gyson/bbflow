@@ -60,7 +60,7 @@ codes.
 ### Protocol version
 
 This is an early development protocol. The server greeting and first request verify
-version `bbflow/60`. The protocol needs no WebSocket subprotocol header. Session
+version `bbflow/61`. The protocol needs no WebSocket subprotocol header. Session
 operations and health checks reject unsupported versions. Shutdown uses the verified
 server's advertised version, so `server restart` can replace a server after a session
 protocol change. This requires the same greeting and shutdown envelope.
@@ -87,7 +87,7 @@ The server immediately sends a greeting:
 {
   "type": "server",
   "server": {
-    "protocol": "bbflow/60",
+    "protocol": "bbflow/61",
     "instance": "random-instance-id",
     "pid": 12345,
     "dataDir": "/Users/example/.bbflow",
@@ -126,7 +126,7 @@ seconds:
 {
   "type": "request",
   "request": {
-    "protocol": "bbflow/60",
+    "protocol": "bbflow/61",
     "operation": "session-list",
     "groups": [""],
     "limit": 10
@@ -940,6 +940,7 @@ current revision.
 | `hasSession` | True when the plugin supports interactive sessions (and has a row in `settings.tools`). |
 | `hasTitle` | True when the plugin supports automatic session titles (and appears in `title-tools`). |
 | `titleUsesPath` | True when the plugin supports both sessions and titles, so its CLI path override also applies to its title command. False for title-only plugins such as `apple`. |
+| `titleInArguments` | True when the title command of the plugin passes the request in its arguments, because its manifest has `title.prompt`. |
 | `models` | Optional `{ "source": "static" \| "command", "effort": { "style", "defaultChoices" } }`. |
 | `permissions` | Optional list of `{ "value", "label" }`. |
 | `firstMessage` | True when the plugin accepts the first draft message in its startup command. |
@@ -1607,13 +1608,13 @@ const socket = new WebSocket(`ws://${location.host}/ws`);
 socket.onmessage = event => {
   const message = JSON.parse(event.data);
   if (message.type === "server") {
-    if (message.server.protocol !== "bbflow/60") {
+    if (message.server.protocol !== "bbflow/61") {
       socket.close();
       throw new Error("Unsupported bbflow protocol");
     }
     socket.send(JSON.stringify({
       type: "request",
-      request: { protocol: "bbflow/60", operation: "session-list", groups: [""], limit: 10 }
+      request: { protocol: "bbflow/61", operation: "session-list", groups: [""], limit: 10 }
     }));
   } else {
     console.log(message);
@@ -1825,6 +1826,9 @@ versions.
   `profiles` and `defaultProfile`. A new draft of `project-draft` and `session-fork` gets
   the choices of the default profile of the default tool. SQLite format 32 removes the
   three values from each saved tool, and it gives each tool an empty list of profiles.
+- Protocol 61 adds `titleInArguments` to each plugin descriptor of `plugin-list`. See
+  [Plugins and command preview](#plugins-and-command-preview). SQLite format 33 allows
+  `title.prompt` in the saved plugin manifests. It changes no data.
 
 ## Source files
 

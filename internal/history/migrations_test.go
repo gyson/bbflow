@@ -174,10 +174,13 @@ func assertSnapshot(t *testing.T, db *sql.DB, snapshot map[string][][]any, inclu
 			if _, exists := original["checkTools"]; !exists {
 				original["tools"], original["checkTools"], original["shellOff"] = upgradedTools(original["tools"].([]any)), true, false
 			}
-			// Migration 22 gives each tool the empty permission mode, the CLI default.
-			for _, tool := range original["tools"].([]any) {
-				if _, exists := tool.(map[string]any)["permission"]; !exists {
-					tool.(map[string]any)["permission"] = ""
+			// Migration 22 gives each tool the empty permission mode, the CLI default. A tool
+			// of format 32 or later has profiles in place of a permission mode.
+			for _, item := range original["tools"].([]any) {
+				tool := item.(map[string]any)
+				_, permission := tool["permission"]
+				if _, profiles := tool["profiles"]; !permission && !profiles {
+					tool["permission"] = ""
 				}
 			}
 			// Migration 23 adds an empty list of prompt groups, and puts each prompt at the
@@ -388,7 +391,7 @@ func inferredType(command string) string {
 }
 
 func TestMigrationsPreserveReleasedArchives(t *testing.T) {
-	for _, version := range []int{3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31} {
+	for _, version := range []int{3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) {
 			path, db := oldDatabase(t, version)
 			before := snapshotDatabase(t, db)
@@ -1440,7 +1443,7 @@ func TestUnsupportedDatabasesRemainUnchanged(t *testing.T) {
 }
 
 func TestConcurrentUpgrade(t *testing.T) {
-	for _, version := range []int{3, 6, 7, 8, 9, 11, 12, 17, 18, 19, 20, 21, 23, 24, 26, 27, 28, 29, 30, 31} {
+	for _, version := range []int{3, 6, 7, 8, 9, 11, 12, 17, 18, 19, 20, 21, 23, 24, 26, 27, 28, 29, 30, 31, 32} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) { concurrentUpgrade(t, version) })
 	}
 }
@@ -1706,5 +1709,45 @@ func TestProfilesUpgrade(t *testing.T) {
 	settings.Tools[1].DefaultProfile = "daily"
 	if saved, err := store.SaveSettings(settings); err != nil || saved.Revision != 10 || saved.Tools[1].Default() == nil || saved.Tools[0].Default() != nil {
 		t.Fatal("cannot save a profile after the upgrade", saved, err)
+	}
+}
+
+// Migration 33 changes no data. A saved external manifest keeps its bytes. After the
+// upgrade, a manifest with title.prompt keeps the field through a save and a reopen.
+func TestTitlePromptUpgrade(t *testing.T) {
+	path, db := oldDatabase(t, 32)
+	execSQL(t, db, `UPDATE settings SET data=json_set(data,'$.plugins',json('[{"apiVersion":1,"id":"acme/titler","name":"Titler","program":"titler","title":{"argsPrefix":["--no-tools"]}}]')) WHERE id=1`)
+	before := snapshotDatabase(t, db)
+	db.Close()
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for query, want := range before {
+		if query == "PRAGMA user_version" {
+			continue
+		}
+		if got := sqlRows(t, store.db, query); !reflect.DeepEqual(got, want) {
+			t.Fatalf("migration 33 changed %s:\ngot  %v\nwant %v", query, got, want)
+		}
+	}
+	m, err := plugin.ParseManifest([]byte(`{"apiVersion":1,"id":"acme/titler","name":"Titler","program":"titler","title":{"argsPrefix":["--no-tools"],"prompt":{"style":"flag-equals","flag":"--prompt"}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, added, err := store.AddPlugin(m, false, false); err != nil || added {
+		t.Fatal("cannot update the plugin", added, err)
+	}
+	store.Close()
+	if store, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	settings, err := store.Settings()
+	if err != nil || len(settings.Plugins) != 1 || !reflect.DeepEqual(settings.Plugins[0].Title.Prompt, &plugin.MessageArgSpec{Style: plugin.MessageArgFlagEquals, Flag: "--prompt"}) {
+		t.Fatal("the saved manifest lost title.prompt", settings.Plugins, err)
+	}
+	if got := sqlRows(t, store.db, "SELECT json_extract(data, '$.plugins[0].title.prompt.flag') FROM settings"); got[0][0] != "--prompt" {
+		t.Fatal("the stored manifest lost title.prompt", got)
 	}
 }
