@@ -195,16 +195,19 @@ test('a late file reply does not change a newer menu choice', async () => {
   assert.equal(nodes['diff-note'].hidden, true);
 });
 
-test('the line total follows the selected changes and waits for the reply of a new choice', async () => {
+test('the line total follows the selected changes and keeps its space until the reply of a new choice', async () => {
   const { nodes, pending, pane } = setup();
-  const total = () => nodes['diff-total'].textContent;
-  assert.equal(total(), '');
+  const node = nodes['diff-total'];
+  const total = () => node.textContent;
+  const waiting = () => node.classes.has('waiting');
+  assert.equal(node.hidden, true);
   const files = [{ path: 'a.txt', status: 'M', added: 1200, removed: 18 }, { path: 'b.txt', status: 'A', added: 40, removed: 0 },
     { path: 'c.png', status: 'M', added: -1, removed: -1, binary: true }];
   pending[0].resolve(changes(baselines.head, { files }));
   await settle();
+  assert.equal(node.hidden, false);
   assert.equal(total(), '+1,240−18');
-  assert.equal(nodes['diff-total'].title, '');
+  assert.equal(node.title, '');
   // The filter does not change the total.
   nodes['diff-filter'].value = 'b.txt';
   nodes['diff-filter'].oninput();
@@ -212,39 +215,49 @@ test('the line total follows the selected changes and waits for the reply of a n
   nodes['diff-filter'].value = '';
   nodes['diff-filter'].oninput();
 
-  // The list still has the changes of the earlier choice. The total is empty until the
-  // reply of the commit arrives.
+  // The list still has the changes of the earlier choice. The numbers are hidden, and
+  // keep their space, until the reply of the commit arrives.
   nodes['diff-scope'].onclick();
   row(nodes, 1).onclick();
   const request = pending.findLast(entry => entry.request.operation === 'workspace-changes');
   assert.deepEqual(request.request.diff, { baseline: 'commit', from: commit, to: commit });
-  assert.equal(total(), '');
+  assert.equal(waiting(), true);
+  assert.equal(node.hidden, false);
   request.resolve(changes(baselines.commit));
   await settle();
+  assert.equal(waiting(), false);
   assert.equal(total(), '+1−1');
 
   // A file without a count, or a cut list, makes the total a minimum.
   nodes['diff-refresh'].onclick();
+  assert.equal(waiting(), false);
   pending.at(-1).resolve(changes(baselines.commit, { files: [...files, { path: 'big.log', status: 'A', added: -1, removed: 0, untracked: true }] }));
   await settle();
   assert.equal(total(), '≥+1,240−18');
-  assert.match(nodes['diff-total'].title, /minimum/);
+  assert.match(node.title, /minimum/);
   nodes['diff-refresh'].onclick();
   pending.at(-1).resolve(changes(baselines.commit, { truncated: true }));
   await settle();
   assert.equal(total(), '≥+1−1');
 
-  // No changes, and another session, show no total.
+  // No changed files give a zero total. A folder outside Git and another session have no
+  // total.
   nodes['diff-refresh'].onclick();
   pending.at(-1).resolve(changes(baselines.commit, { files: [] }));
   await settle();
-  assert.equal(total(), '');
+  assert.equal(total(), '+0−0');
+  assert.equal(node.title, '');
+  nodes['diff-refresh'].onclick();
+  pending.at(-1).resolve({ repository: false, reason: 'Not a Git repository.', baseline: baselines.head, commits: [], files: [], truncated: false });
+  await settle();
+  assert.equal(node.hidden, true);
   nodes['diff-refresh'].onclick();
   pending.at(-1).resolve(changes(baselines.commit));
   await settle();
+  assert.equal(node.hidden, false);
   assert.equal(total(), '+1−1');
   pane.select('other');
-  assert.equal(total(), '');
+  assert.equal(node.hidden, true);
 });
 
 test('two dots select a range, the same dot cancels, and the keys step', async () => {

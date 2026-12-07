@@ -4423,14 +4423,17 @@ The sub-sections that follow give the exact rules.
 - The line total shows the added and removed lines of the selected changes, as
   `+1,240 −318`. It is at the right end of the Changes header.
 - It adds the line counts of all listed files. The filter text does not change it.
-- A binary file has no lines, so it adds nothing.
-- When a text file has no line count, or the list is incomplete, the total starts with
-  `≥`. Its tooltip says that the total is a minimum.
-- After a new choice in the scope menu, the total is empty until the changes of that
-  choice arrive.
-- Without changed files, or outside Git, the header shows no total.
-- The total keeps a minimum width, so the other controls do not move when the numbers
-  change. In a narrow pane, it goes to a second row of the header.
+- A file that the server marks as binary adds nothing.
+- When a listed file has no line count, or the list is incomplete, the total starts
+  with `≥`. Its tooltip says that the total is a minimum. The "Limits" sub-section of
+  this section names the files without a line count.
+- Without changed files, the total is `+0 −0`. Outside Git, the header has no total.
+- After a new choice in the scope menu, the numbers are hidden until the changes of
+  that choice arrive. They keep their space, so the header keeps its height.
+- When the pane is narrower than 560 pixels, the total has its own row at the bottom of
+  the header. Thus the numbers do not change the height of the header.
+- In a wider pane, the total has a minimum width. The other controls move only when the
+  total is wider than that.
 
 #### Session base
 
@@ -4793,11 +4796,11 @@ The server gets the ignore marks of the tree with these rules:
 | --- | --- | --- |
 | Text side of a file | 1 MiB | A note shows instead of its content. |
 | Image side of a file | 5 MiB | A note shows instead of its content. |
-| Changed list | 5,000 files | The list shows a note. |
+| Changed list | 5,000 files | The list shows a note. The line total is a minimum. |
 | Filter list of **Files** | 20,000 paths | The list shows a note. |
 | Entries in one reply of folder lists | 20,000 | The folder shows a note and an arbitrary part of its entries. |
 | Folders in one request | 200 | A refresh closes the open folders above this number. |
-| Reads for the line counts of untracked files, for each list | 32 MiB | Later untracked files show no count. |
+| Reads for the line counts of untracked files, for each list | 32 MiB | Later untracked files show no count. The line total is a minimum. |
 | Commits in the commit list | 30 | The menu shows "Older commits are not listed." |
 
 File content has these limits:
@@ -4813,6 +4816,12 @@ File content has these limits:
 - Other image formats, such as AVIF, HEIC, TIFF, BMP, and ICO, show as binary files.
 - An untracked file above 1 MiB has no line count. When its first 512 bytes are binary
   data with a PNG, JPEG, GIF, or WebP signature, it counts as binary.
+- These files have no line count, so the line total is a minimum when the list has one:
+  - An untracked file above 1 MiB that is not a PNG, JPEG, GIF, or WebP image. This
+    includes other binary files.
+  - An untracked path that is not a regular file, such as a nested repository.
+  - A path that is deleted from the index and also untracked, for example after
+    `git rm --cached`.
 - In a Git LFS repository, Git gives the LFS pointer text for a committed side. Then
   the diff shows that text in place of the old image.
 
@@ -7544,8 +7553,9 @@ These checks apply to the [Changes pane](#changes-pane) and its file menu.
 - Scope fixtures cover the requests and the labels of each scope, ranges in either
   order, and the steps of `[` and `]`.
 - Line total fixtures cover the sum, binary files, a file without a count, an
-  incomplete list, the thousands separator, and the filter. They also cover an empty
-  total before the reply of a new choice, no changed files, and another session.
+  incomplete list, the thousands separator, and the filter. They also cover the hidden
+  numbers before the reply of a new choice, no changed files, a folder outside Git, and
+  another session.
 - Pane fixtures cover the requests after a file reply without the selected commit, a
   failed list read after it, and a late file reply after a new choice. They also cover
   two dots, a cancel with the same dot, a range of every row, the focus after a row,
@@ -7661,6 +7671,11 @@ with three commits.
   width without horizontal scroll.
 - An untracked text file above 1 MiB gave `≥` and the tooltip. The browser console
   stayed empty.
+- A later check measured the header and the top of the file list in panes of 443, 593,
+  708, 770, 390, and 320 pixels. Each step with `[` and `]` was measured before and
+  after its reply. The header and the top of the list did not move in a pane, also with
+  numbers of `+1,000,017 −1,000,003`. A session without changes had the same header
+  height.
 
 **Images.** A browser check of the image view used a demo instance with a modified PNG
 file and a modified SVG file that has only a `viewBox`. It also used an added PNG file

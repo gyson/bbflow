@@ -524,15 +524,14 @@ export class DiffPane {
   }
 
   // The line total of the selected changes. The filter does not change it. A new choice
-  // empties it until its reply arrives, because the list still has the earlier changes.
+  // hides the numbers until its reply arrives, because the list still has the earlier
+  // changes. The hidden numbers keep their space, so the header keeps its height.
   private renderTotal(): void {
-    const changes = this.changes;
-    const waiting = !!this.choice && !!changes && baselineMoved(this.choice, changes.baseline);
-    if (!changes?.repository || changes.files.length === 0 || waiting) {
-      this.total.replaceChildren();
-      this.total.title = '';
-      return;
-    }
+    const changes = this.changes?.repository ? this.changes : null;
+    const waiting = !!changes && !!this.choice && baselineMoved(this.choice, changes.baseline);
+    this.total.hidden = !changes;
+    this.total.classList.toggle('waiting', waiting);
+    if (!changes || waiting) return;
     const total = lineTotal(changes.files, changes.truncated);
     const added = textSpan('added', `+${lineCount(total.added)}`);
     const removed = textSpan('removed', `−${lineCount(total.removed)}`);

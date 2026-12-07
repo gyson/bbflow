@@ -757,8 +757,11 @@ body.resizing-diff, body.resizing-diff * { cursor: col-resize !important; user-s
 #diff-controls[hidden] { display: none; }
 #diff-refresh { margin-left: auto; }
 /* The line total keeps a minimum width at the right end of the controls. Thus the scope
-   button and the layout buttons stay in place when the numbers change. */
+   button and the layout buttons stay in place when the numbers change. Hidden numbers
+   keep their space, so the header keeps its height. */
 #diff-total { flex: none; min-width: 10ch; margin-left: auto; display: flex; justify-content: flex-end; gap: 6px; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#diff-total[hidden] { display: none; }
+#diff-total.waiting { visibility: hidden; }
 #diff-total .minimum { color: var(--text-muted); }
 #search-pane, #diff-pane, #side-terminal, #messages-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 /* A container query on the width of Changes and Files shows the file list and the file
@@ -993,6 +996,9 @@ body.resizing-file-list, body.resizing-file-list * { cursor: col-resize !importa
    header shows the list again. */
 #diff-back { display: none; }
 @container diff-pane (width < 560px) {
+  /* The line total has its own row of the header. Thus the width of the numbers does not
+     change the height of the header. */
+  #diff-total { flex-basis: 100%; }
   .diff-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
   .diff-files { border-right: 0; }
   #diff-files-divider, .diff-view, #diff-pane.reading .diff-files { display: none; }
