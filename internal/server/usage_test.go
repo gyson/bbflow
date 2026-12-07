@@ -233,6 +233,16 @@ func TestRunUntilStopsACommandWithoutAnAnswer(t *testing.T) {
 	if time.Since(start) > 10*time.Second {
 		t.Fatal("the command ran long after its answer")
 	}
+	// A command that fails after its answer fails, also when it ends only after its
+	// input closes. A clean exit after the answer passes.
+	for _, command := range []string{"echo answer; echo broken >&2; exit 7", "echo answer; read line; echo broken >&2; exit 7"} {
+		if _, err := runUntil(ctx, command, "", done, nil, 5*time.Second, 1<<10); err == nil || !strings.Contains(err.Error(), "broken") {
+			t.Fatalf("%q: got %v", command, err)
+		}
+	}
+	if line, err := runUntil(ctx, "echo answer; cat >/dev/null", "", done, nil, 5*time.Second, 1<<10); err != nil || line != "answer" {
+		t.Fatalf("a clean exit: %q %v", line, err)
+	}
 }
 
 func TestLineWatchFindsALineAcrossWrites(t *testing.T) {

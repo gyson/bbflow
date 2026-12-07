@@ -84,8 +84,8 @@ export class UsageDialog {
   // A close ends the requests of the dialog. Their answers then change nothing.
   private generation = 0;
 
-  // settings runs with the settings that the dialog reads.
-  constructor(private readonly host: { server(): ServerInfo | null, settings(settings: Settings): void }) {
+  // settings runs with the settings that the dialog reads. send replaces call in tests.
+  constructor(private readonly host: { server(): ServerInfo | null, settings(settings: Settings): void, send?: typeof call }) {
     element('usage-close', HTMLButtonElement).onclick = element('usage-done', HTMLButtonElement).onclick = () => this.dialog.close();
     this.check.onclick = () => this.load(true);
     this.dialog.addEventListener('close', () => { this.generation++; });
@@ -96,18 +96,30 @@ export class UsageDialog {
     const server = this.host.server();
     if (!server) return;
     const [settings] = await Promise.all([
-      call(server, { operation: 'settings-get' }),
+      (this.host.send ?? call)(server, { operation: 'settings-get' }),
       loadPlugins(server),
     ]);
-    this.generation++;
-    this.tools = usageTools(settings.tools);
+    this.show(settings);
     this.host.settings(settings);
-    this.reports.clear();
-    this.failures.clear();
-    this.pending.clear();
     this.render();
     this.dialog.showModal();
     this.load(false);
+  }
+
+  // After a plugin change, an open dialog shows the tools of the new settings and checks
+  // each tool again. The answers of the earlier requests then change nothing.
+  update(settings: Settings): void {
+    if (!this.dialog.open) return;
+    this.show(settings);
+    this.load(false);
+  }
+
+  private show(settings: Settings): void {
+    this.generation++;
+    this.tools = usageTools(settings.tools);
+    this.reports.clear();
+    this.failures.clear();
+    this.pending.clear();
   }
 
   private load(refresh: boolean): void {
@@ -117,7 +129,7 @@ export class UsageDialog {
     for (const tool of this.tools) {
       if (this.pending.has(tool.type)) continue;
       this.pending.add(tool.type);
-      call(server, { operation: 'tool-usage', toolType: tool.type, refresh }).then(report => {
+      (this.host.send ?? call)(server, { operation: 'tool-usage', toolType: tool.type, refresh }).then(report => {
         if (generation !== this.generation) return;
         this.reports.set(tool.type, report);
         this.failures.delete(tool.type);

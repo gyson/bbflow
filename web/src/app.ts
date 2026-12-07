@@ -1129,9 +1129,12 @@ function watchStatuses(info: ServerInfo) {
       // update the open views.
       void applyPluginsRevision(info, message.pluginsRevision ?? 0).then(newer => {
         if (!newer) return;
-        void call(info, { operation: 'settings-get' }).then(showUsageButton, () => {});
+        void call(info, { operation: 'settings-get' }).then(settings => {
+          showUsageButton(settings);
+          usageDialog.update(settings);
+          if ($('continue-dialog').open) refreshContinueTools(settings);
+        }, () => {});
         void settingsView.refreshPlugins();
-        if ($('continue-dialog').open) previewContinue();
       });
     },
     // Without the watch, the list refresh supplies each status.
@@ -1721,6 +1724,23 @@ function selectContinueTool(): void {
   const tool = continueTool();
   continueModels.set(tool?.type ?? '', tool?.model ?? '', tool?.effort ?? '', tool?.permission ?? '');
   previewContinue();
+}
+
+// After a plugin change, the Continue dialog reads the tools again. It keeps the
+// selected tool and its pending model, effort, and permission mode, and it shows the
+// current command of the tool. A tool that is no longer a choice gives way to the default
+// tool.
+function refreshContinueTools(settings: Settings): void {
+  const menu = $('continue-tool') as HTMLSelectElement;
+  const chosen = menu.value;
+  fillToolMenu(menu, settings.tools, !settings.shellOff);
+  continueTools = settings.tools.filter(tool => tool.enabled);
+  const groups = toolGroups(settings.tools, !settings.shellOff);
+  const choices = [...groups.builtin, ...groups.custom].filter(choice => choice.id);
+  const kept = defaultContinueTool(choices, [chosen, settings.defaultTool], !settings.shellOff);
+  menu.value = kept;
+  if (kept === chosen) previewContinue();
+  else selectContinueTool();
 }
 
 // Show the command that the new terminal submits.

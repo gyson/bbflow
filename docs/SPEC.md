@@ -2276,7 +2276,9 @@ must declare `session`, `title`, or both:
 - An argument list is a list of tokens. A token is valid UTF-8 without control
   characters, single quotes (`'`), or backslashes (`\`).
 - `models.command`, `usage.command`, the startup command, and the title command are each
-  one line of at most 1,000 bytes.
+  one line of at most 1,000 bytes. The limit also applies after bbflow adds the CLI
+  path, the model, and the effort. A title tool with a model that makes its command
+  longer fails in the preview, in the test, and in each run.
 - A model name has at most 200 letters, digits, and the characters `. _ : / @ + -`, and
   it starts with a letter or a digit. An effort name is one lowercase word.
 
@@ -2293,8 +2295,8 @@ Without `format`, `models.command` prints a model list as JSON, `{ models, effor
 
 Without `format`, `usage.command` prints a usage report as JSON,
 `{ plan, groups: [{ name, windows: [{ label, model, used, resets }] }] }`. `used` is a
-finite percentage from 0 to 100, and bbflow rounds it to one decimal. A value outside
-that range is an error. `resets` is an optional time in RFC 3339 format.
+required finite percentage from 0 to 100, and bbflow rounds it to one decimal. A missing
+`used`, `null`, or a value outside that range is an error. `resets` is an optional time in RFC 3339 format.
 
 A `format` names the output of a built-in CLI, and the server reads it. The built-in
 manifests use these formats, and an external manifest can use them too:
@@ -2335,9 +2337,12 @@ output.
   gets ` (plugin)`, or ` (plugin 2)` and so on. The name is first shortened, so that it
   has at most 200 characters.
 - The server parses the `plugin` field of `plugin-check` and `plugin-add` with the rules
-  of a manifest file. Thus a client cannot send an unknown field.
+  of a manifest file. Thus a client cannot send an unknown field. `bbflow plugin add`
+  sends the bytes of the file, so `bbflow plugin validate` and `plugin add` apply the
+  same size limit.
 - `plugin-check` runs the checks of `plugin-add`, and it saves nothing. It runs no
-  command of the manifest.
+  command of the manifest. Its session and title commands use the CLI path that an
+  update keeps.
 - An update keeps the CLI path, the defaults, and the switch of the plugin tool. It
   fails when it makes a saved setting invalid, unless `--reset-invalid-defaults` is
   passed or **Reset invalid defaults** is selected. The error and the `reset` field of
@@ -2365,7 +2370,11 @@ output.
   sends it on `status-watch`. The server builds the plugin registry from the saved
   manifests for each request. It does not use a model list or a usage report of an
   earlier revision, for any plugin. Open views read `plugin-list` and `title-tools`
-  again, and they drop the model lists of earlier revisions and their late replies.
+  again, and they drop the model lists of earlier revisions and their late replies. An
+  open **Continue in new terminal** dialog reads the tools again. It keeps the selected
+  tool and its pending choices, and it shows the current command. If the tool is gone,
+  the dialog selects the default tool. An open **Usage** dialog checks the tools of the
+  new settings, and the replies of earlier requests change nothing.
 
 #### Plugin commands and Start
 
@@ -2926,8 +2935,9 @@ temporary folder. The command runs the [program](#tool-program) of the plugin to
 
 - Codex exits at the end of its input without the answer of a pending request. Thus
   standard input stays open until the reply line arrives. Then bbflow closes standard
-  input. If the process still runs 2 seconds later, bbflow stops its process group. A
-  stopped check also stops the process group.
+  input. If the process still runs 2 seconds later, bbflow stops its process group, and
+  the check uses the reply. A process that ends with an error fails the check, also after
+  its reply. A stopped check also stops the process group.
 - A Codex window of 300 minutes is **5-hour**. A window of 10,080 minutes is
   **Weekly**. Another length gets a name such as **8-hour**.
 - The **Current session** line of Claude Code is **5-hour**. Each **Current week** line
@@ -6983,7 +6993,8 @@ Fixtures in `internal/plugin` and `internal/plugin/builtin` verify:
   lines, Antigravity groups without limits, and a failed Antigravity status.
 - The runners of model and usage commands: the variables, the output of a format, the
   input that the Codex usage format keeps open, and a failed command that printed a
-  valid output.
+  valid output. A usage window without a number in `used` is an error, and an explicit
+  `0` is valid.
 - A model list with an `efforts` key for each model, also a model without efforts.
 - A CLI path with `~` in a folder name.
 - That the trust option of a managed worktree is only for the built-in Antigravity
@@ -6999,6 +7010,9 @@ Server fixtures verify:
   on, because a reset cannot remove that tool.
 - A plugin tool name that a collision shortens to 200 characters, and an update that
   fails because its startup command with the saved CLI path passes 1,000 bytes.
+- `plugin-check` with the saved CLI path in its session and title commands.
+- A title model that makes the title command pass 1,000 bytes, which fails in
+  `tool-preview`, in a test, and in `title-tool-set`.
 - The commands of plugins with `/bin/sh` while `$SHELL` names no program, the output
   limit of a command that prints more, and the check of 60 CLIs with long IDs and of a
   program named `-v`.
@@ -7022,7 +7036,8 @@ verify `remove` with the reset of automatic titles, and the messages of a built-
 plugin and of an unknown ID. They verify `validate` with `--test-commands`, also with a
 format and with a CLI that fails after a valid output, and `bbflow title-tool
 list|set|show` with an external title-only plugin. `title-tool set` with a model that
-the server rejects prints no **Testing** line.
+the server rejects prints no **Testing** line. A manifest of about 108 KB, which a new
+encoding would make larger than 128 KiB, passes `validate` and `add`.
 
 Web fixtures verify:
 
@@ -7071,6 +7086,12 @@ Through the manifest editor, it installed a session+title manifest, with the pre
 from `plugin-check`, and removed it. **Use for titles** selected Claude and started no
 test, and **Cancel** showed Apple again. The editor of an external plugin tool opened
 its manifest with **Update plugin**.
+
+A headless Chrome check of a demo instance opened **Continue in new terminal** with an
+external plugin tool whose command was `/bin/echo first`. While the dialog stayed open,
+`bbflow plugin add` changed the command to `/bin/echo second`, and the dialog showed the
+new command with the same tool. After `bbflow plugin remove`, the dialog selected the
+default tool, and the menu no longer had the plugin tool.
 
 Browser checks with a temporary instance verified settings, project drafts, saved
 preparations after refresh, and startup in a timestamped worktree. They verified
@@ -7145,10 +7166,12 @@ A later browser check with the demo instance verified the saves in Settings:
 - A server fixture with a script that acts like `codex app-server` verifies that
   standard input stays open until the answer. The same script gives no answer when its
   input closes at once. Other fixtures verify the time limit, a command that ends without
-  an answer, a missing CLI, a command that runs after its answer, a reply line that
-  arrives in parts, and a canceled request that starts no command.
+  an answer, a missing CLI, a command that runs after its answer, a command that fails
+  after its answer, a reply line that arrives in parts, and a canceled request that
+  starts no command.
 - Web fixtures verify the tools of the dialog, the part that is left, the levels, the
-  names of the limits, and the reset texts.
+  names of the limits, and the reset texts. An open dialog takes the tools of a plugin
+  change, checks them again, and drops the replies of earlier requests.
 - A live check ran the commands of the built-in manifests with the real Codex 0.174.0,
   Claude Code 2.1.337, and agy 1.5.25, through `bbflow plugin validate
   --test-commands` on copies with namespaced IDs. Each usage check returned the limits

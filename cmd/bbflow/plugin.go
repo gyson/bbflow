@@ -103,11 +103,9 @@ func pluginCommand(target client.Target, args []string) error {
 		if flags.NArg() != 1 {
 			return errors.New("provide the path of one JSON manifest file, for example: bbflow plugin add manifest.json")
 		}
-		manifest, err := readPluginManifest(flags.Arg(0))
-		if err != nil {
-			return err
-		}
-		data, err := json.Marshal(manifest)
+		// The server checks the bytes of the file, so that the size limit is the same as
+		// in bbflow plugin validate.
+		manifest, data, err := readPluginManifest(flags.Arg(0))
 		if err != nil {
 			return err
 		}
@@ -179,7 +177,7 @@ func pluginCommand(target client.Target, args []string) error {
 		if flags.NArg() != 1 {
 			return errors.New("provide the path of one JSON manifest file, for example: bbflow plugin validate manifest.json")
 		}
-		manifest, err := readPluginManifest(flags.Arg(0))
+		manifest, _, err := readPluginManifest(flags.Arg(0))
 		if err != nil {
 			return err
 		}
@@ -225,16 +223,19 @@ func pluginCommand(target client.Target, args []string) error {
 	}
 }
 
-func readPluginManifest(path string) (plugin.Manifest, error) {
+// readPluginManifest reads and parses a manifest file. It also returns the bytes of the
+// file.
+func readPluginManifest(path string) (plugin.Manifest, []byte, error) {
 	file, err := os.Open(path)
 	if err != nil {
-		return plugin.Manifest{}, err
+		return plugin.Manifest{}, nil, err
 	}
 	defer file.Close()
 	// ParseManifest rejects a manifest above MaxManifestBytes.
 	data, err := io.ReadAll(io.LimitReader(file, plugin.MaxManifestBytes+1))
 	if err != nil {
-		return plugin.Manifest{}, err
+		return plugin.Manifest{}, nil, err
 	}
-	return plugin.ParseManifest(data)
+	m, err := plugin.ParseManifest(data)
+	return m, data, err
 }

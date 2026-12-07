@@ -73,7 +73,24 @@ func TestPluginCheckPreviewsAManifestAndAnUpdate(t *testing.T) {
 	if check, err = s.checkPlugin(&protocol.Request{Plugin: manifest}); err != nil || !check.Update || check.Reset != "" {
 		t.Fatalf("check of the installed manifest = %+v, err=%v", check, err)
 	}
+	// An update keeps the CLI path of the plugin tool, so the commands of the check use it.
 	settings, err := s.store.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range settings.Tools {
+		if settings.Tools[i].Type == "acme/agent" {
+			settings.Tools[i].Path = "/opt/acme/bin/acme"
+		}
+	}
+	if _, err = s.store.SaveSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	if check, err = s.checkPlugin(&protocol.Request{Plugin: manifest}); err != nil ||
+		check.Session != "/opt/acme/bin/acme chat --profile 'work space'" || check.Title != "/opt/acme/bin/acme title --model fast" {
+		t.Fatalf("check with a CLI path = %+v, err=%v", check, err)
+	}
+	settings, err = s.store.Settings()
 	if err != nil {
 		t.Fatal(err)
 	}

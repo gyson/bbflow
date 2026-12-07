@@ -195,22 +195,27 @@ func runUntil(ctx context.Context, command, input string, done func([]byte) bool
 	select {
 	case <-lines.found:
 	case err := <-exited:
-		// The answer and the exit can come together.
+		// The answer and the exit can come together. A failed command fails, also after
+		// an answer.
+		if err != nil {
+			return "", commandError(err, stderr)
+		}
 		if line, ok := lines.answer(); ok {
 			return line, nil
 		}
-		if err == nil {
-			return "", errors.New("the command ended without an answer")
-		}
-		return "", commandError(err, stderr)
+		return "", errors.New("the command ended without an answer")
 	case <-ctx.Done():
 		stop()
 		return "", fmt.Errorf("the command did not finish in %s", timeout)
 	}
 	stdin.Close()
 	select {
-	case <-exited:
+	case err := <-exited:
+		if err != nil {
+			return "", commandError(err, stderr)
+		}
 	case <-time.After(2 * time.Second):
+		// The command still runs after its answer, so the stop is not a failure.
 		stop()
 	}
 	line, _ := lines.answer()

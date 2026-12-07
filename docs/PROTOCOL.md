@@ -937,8 +937,8 @@ saves nothing. It runs no command of the manifest. Its reply has these fields:
 | --- | --- |
 | `plugin` | The descriptor of the plugin, with the fields of `plugin-list`. |
 | `update` | True when a plugin with the same ID is installed. |
-| `session` | For a plugin with sessions, its startup command without options. |
-| `title` | For a plugin with titles, its title command with the default model and effort. |
+| `session` | For a plugin with sessions, its startup command without options, with the CLI path that an update keeps. |
+| `title` | For a plugin with titles, its title command with the default model and effort, and with the CLI path that an update keeps. |
 | `models` | The `models.command` of the manifest. |
 | `usage` | The `usage.command` of the manifest. |
 | `reset` | Set when the update makes saved settings invalid. It names each of them and what the reset does, and `plugin-add` then needs `resetInvalidDefaults`. |

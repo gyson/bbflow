@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setPlugins } from './dist/plugins.js';
-import { checkedText, left, level, resetText, untilText, usageTools, windowName } from './dist/usage.js';
+import { checkedText, left, level, resetText, untilText, UsageDialog, usageTools, windowName } from './dist/usage.js';
 
 const tool = (type, name, origin = 'builtin', enabled = true) => ({ id: `${origin === 'external' ? 'plugin' : 'builtin'}-${type}`, name, command: type, type, origin, model: '', effort: '', permission: '', enabled, path: '' });
 
@@ -53,4 +53,54 @@ test('a reset tells its time and the time until it', () => {
   assert.equal(resetText('soon', now), '');
   assert.match(checkedText(new Date(2026, 10, 25, 10, 41).toISOString(), 'en-US'), /^10:41\s?AM$/);
   assert.equal(checkedText(''), '');
+});
+
+test('an open Usage dialog takes the tools of a plugin change and drops the answers of earlier requests', async t => {
+  class Node {
+    hidden = false; disabled = false; open = false; textContent = ''; className = ''; children = []; style = {};
+    replaceChildren(...nodes) { this.children = nodes; }
+    append(...nodes) { this.children.push(...nodes); }
+    setAttribute() {}
+    addEventListener() {}
+  }
+  const nodes = {};
+  const globals = { HTMLElement: Node, HTMLDialogElement: Node, HTMLButtonElement: Node,
+    document: { getElementById: id => nodes[id] ??= new Node(), createElement: () => new Node() } };
+  for (const [name, value] of Object.entries(globals)) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { value, configurable: true });
+    t.after(() => { if (original) Object.defineProperty(globalThis, name, original); else delete globalThis[name]; });
+  }
+  setPlugins([
+    { id: 'acme/a', name: 'A', origin: 'external', program: 'a', hasSession: true, hasUsage: true },
+    { id: 'acme/b', name: 'B', origin: 'external', program: 'b', hasSession: true, hasUsage: true },
+  ], 1);
+  const calls = [];
+  const send = (_server, request) => new Promise((resolve, reject) => calls.push({ request, resolve, reject }));
+  const dialog = new UsageDialog({ server: () => ({ instance: 'usage-test' }), settings() {}, send });
+  const tool = (type, name) => ({ id: `plugin-${type}`, name, command: type, type, origin: 'external', enabled: true, model: '', effort: '', permission: '', path: '', firstMessage: 'manual' });
+  const texts = node => [node.textContent, ...node.children.flatMap(texts)].filter(Boolean);
+  const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+
+  // A closed dialog takes no update.
+  dialog.update({ tools: [tool('acme/a', 'A')] });
+  assert.equal(calls.length, 0);
+  nodes['usage-dialog'].open = true;
+  dialog.update({ tools: [tool('acme/a', 'A'), tool('acme/b', 'B')] });
+  assert.deepEqual(calls.map(call => call.request.toolType), ['acme/a', 'acme/b']);
+  // Another tab removes A while the checks run. The dialog checks B again, and the
+  // answers of the earlier requests change nothing.
+  dialog.update({ tools: [tool('acme/b', 'B')] });
+  assert.deepEqual(calls.map(call => call.request.toolType), ['acme/a', 'acme/b', 'acme/b']);
+  calls[0].resolve({ type: 'acme/a', plan: 'old a', groups: [] });
+  calls[1].resolve({ type: 'acme/b', plan: 'old b', groups: [] });
+  await tick();
+  assert.ok(!texts(nodes['usage-list']).some(text => text.startsWith('OLD')));
+  assert.ok(texts(nodes['usage-list']).includes('B') && !texts(nodes['usage-list']).includes('A'));
+  calls[2].resolve({ type: 'acme/b', plan: 'new', groups: [] });
+  await tick();
+  assert.ok(texts(nodes['usage-list']).includes('NEW'));
+  // Check now asks only for the tools of the new settings.
+  nodes['usage-check'].onclick();
+  assert.deepEqual(calls.slice(3).map(call => [call.request.toolType, call.request.refresh]), [['acme/b', true]]);
 });

@@ -4,6 +4,8 @@ package plugin
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"time"
 )
 
@@ -88,6 +90,25 @@ type UsageWindow struct {
 	Model  string  `json:"model,omitempty"`
 	Used   float64 `json:"used"`
 	Resets string  `json:"resets,omitempty"`
+}
+
+// UnmarshalJSON requires a number in used. A missing used or null would read as 0, which
+// shows as a limit with all of it left.
+func (w *UsageWindow) UnmarshalJSON(data []byte) error {
+	type plain UsageWindow
+	var window struct {
+		plain
+		Used *float64 `json:"used"`
+	}
+	if err := json.Unmarshal(data, &window); err != nil {
+		return err
+	}
+	if window.Used == nil {
+		return errors.New("a usage window needs a number in used")
+	}
+	*w = UsageWindow(window.plain)
+	w.Used = *window.Used
+	return nil
 }
 
 // UsageGroup is a set of models that share their limits. A group without a name applies

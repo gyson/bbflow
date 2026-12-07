@@ -129,12 +129,18 @@ func (s *Server) checkPlugin(req *protocol.Request) (protocol.PluginCheck, error
 	if err != nil {
 		return protocol.PluginCheck{}, err
 	}
+	settings, err := s.store.Settings()
+	if err != nil {
+		return protocol.PluginCheck{}, err
+	}
+	// An update keeps the CLI path of the plugin tool, so the commands use it.
+	path := settings.PluginPath(m.ID)
 	check := protocol.PluginCheck{Plugin: plugin.Describe(plugin.NewExternal(m))}
 	if m.HasSession() {
-		check.Session = plugin.BaseCommand(m, "")
+		check.Session = plugin.BaseCommand(m, path)
 	}
 	if m.HasTitle() {
-		check.Title = plugin.TitleCommand(m, "", m.Title.DefaultModel, m.Title.DefaultEffort)
+		check.Title = plugin.TitleCommand(m, path, m.Title.DefaultModel, m.Title.DefaultEffort)
 	}
 	if m.Models != nil {
 		check.Models = m.Models.Command

@@ -93,7 +93,12 @@ func findTitleToolFor(reg *plugin.Registry, choice history.TitleChoice, programs
 		return protocol.TitleTool{ID: id, Name: customTitleTool, Command: command}, nil
 	}
 	if plug != nil {
-		return titleTool(plug, programs[id], choice.Model, choice.Effort), nil
+		tool := titleTool(plug, programs[id], choice.Model, choice.Effort)
+		// The model, the effort, and the CLI path can make the command too long.
+		if err := plugin.ValidateCommand(tool.Command); err != nil {
+			return protocol.TitleTool{}, fmt.Errorf("title command: %w", err)
+		}
+		return tool, nil
 	}
 	if id == "" || id == "none" {
 		return protocol.TitleTool{}, errors.New("choose a title tool")

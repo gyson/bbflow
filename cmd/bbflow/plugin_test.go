@@ -1,10 +1,13 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"bbflow/internal/plugin"
 )
 
 func TestPluginValidateOffline(t *testing.T) {
@@ -139,6 +142,23 @@ func TestPluginLifecycleAgainstLiveServer(t *testing.T) {
 	if got := cli("plugin", "list"); !strings.Contains(got, "acme/minimal\tAcme Minimal\texternal\tsession\tacme-min\toff") {
 		t.Fatalf("plugin list after add:\n%s", got)
 	}
+	// A manifest near the size limit installs as it validates. The CLI sends the bytes of
+	// the file, which a new encoding would make larger.
+	items := make([]string, 4000)
+	for i := range items {
+		items[i] = fmt.Sprintf(`{"id":"m%04d","name":"M"}`, i)
+	}
+	largePath := filepath.Join(t.TempDir(), "large.json")
+	large := `{"apiVersion":1,"id":"acme/large","name":"Acme Large","program":"acme-large","session":{},"models":{"source":"static","flag":["--model","{model}"],"items":[` + strings.Join(items, ",") + `]}}`
+	if len(large) > plugin.MaxManifestBytes || len(large)+len(items)*len(`,"efforts":null`) <= plugin.MaxManifestBytes {
+		t.Fatalf("the large manifest has %d bytes", len(large))
+	}
+	if err := os.WriteFile(largePath, []byte(large), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cli("plugin", "validate", largePath)
+	cli("plugin", "add", largePath)
+	cli("plugin", "remove", "acme/large")
 	fails("bbflow plugin remove acme/minimal", "tool", "remove", "Acme Minimal")
 	fails("built-in plugin \"codex\" cannot be removed; turn its tool off instead", "plugin", "remove", "codex")
 	fails("built-in plugin \"apple\" cannot be removed", "plugin", "remove", "apple")

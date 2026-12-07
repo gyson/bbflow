@@ -647,8 +647,9 @@ See [Add a CLI plugin](GUIDE.md#add-a-cli-plugin).
   (`builtin` or `external`), capabilities (`session`, `title`, or `session,title`),
   program (its CLI path or the program of the manifest), and `on`, `off`, or `—` for a
   title-only plugin, divided by tabs.
-- `add FILE` reads one JSON manifest file of at most 128 KiB, and it installs or updates
-  the plugin on the running server. Put the options before `FILE`.
+- `add FILE` reads one JSON manifest file of at most 128 KiB. It sends the file as it is
+  to the running server, which installs or updates the plugin. Put the options before
+  `FILE`.
   - `--enable` turns on the plugin tool of a new plugin with sessions, or of an updated
     plugin. A new plugin tool starts off without it. A title-only plugin rejects it.
   - `--reset-invalid-defaults` lets an update reset the saved settings that it makes

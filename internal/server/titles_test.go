@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -899,5 +900,32 @@ func TestTitleSaveStopsWhenTheCLIPathChangesDuringTheTest(t *testing.T) {
 	// A test of the current path saves.
 	if _, err := s.setTitleTool(context.Background(), history.TitleChoice{Tool: "claude"}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The model of a title tool can make its command longer than a startup command can be.
+// The preview, the test, and a change of the title tool then fail.
+func TestTitleCommandKeepsItsLimitWithAModel(t *testing.T) {
+	s, _ := composerServer(t)
+	long := strings.Repeat("m", 150)
+	manifest := json.RawMessage(fmt.Sprintf(`{"apiVersion":1,"id":"acme/titler","name":"Titler","program":"titler",
+		"title":{"argsPrefix":[%q],"defaultModel":"fast"},
+		"models":{"source":"static","flag":["--model","{model}"],"items":[{"id":"fast","name":"Fast"},{"id":%q,"name":"Long"}]}}`,
+		strings.Repeat("p", 900), long))
+	if _, err := s.addPlugin(&protocol.Request{Plugin: manifest}); err != nil {
+		t.Fatal(err)
+	}
+	if preview, err := s.previewTool(&protocol.Request{TitleTool: "acme/titler", Model: "fast"}); err != nil || preview.Error != "" {
+		t.Fatalf("the default model: %+v %v", preview, err)
+	}
+	if preview, err := s.previewTool(&protocol.Request{TitleTool: "acme/titler", Model: long}); err != nil || !strings.Contains(preview.Error, "1000 bytes") {
+		t.Fatalf("the long model: %+v %v", preview, err)
+	}
+	choice := history.TitleChoice{Tool: "acme/titler", Model: long}
+	if _, err := s.testTitleTool(context.Background(), choice); err == nil || !strings.Contains(err.Error(), "1000 bytes") {
+		t.Fatalf("test: %v", err)
+	}
+	if _, err := s.setTitleTool(context.Background(), choice); err == nil || !strings.Contains(err.Error(), "1000 bytes") {
+		t.Fatalf("set: %v", err)
 	}
 }

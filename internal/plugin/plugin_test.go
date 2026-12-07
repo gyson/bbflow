@@ -281,8 +281,19 @@ func TestExternalCommandsAndValidation(t *testing.T) {
 		t.Fatalf("unexpected usage report: %+v", report)
 	}
 
-	// Out-of-range used values must return an error instead of silently clamping.
+	// An explicit 0 is valid.
+	zeroRun := stubRunner{exec: func(context.Context, string, []string, time.Duration, int) (string, error) {
+		return `{"groups":[{"windows":[{"label":"Weekly","used":0}]}]}`, nil
+	}}
+	if report, err := ext.CheckUsage(context.Background(), zeroRun, ""); err != nil || report.Groups[0].Windows[0].Used != 0 {
+		t.Fatalf("used 0: %+v %v", report, err)
+	}
+
+	// Out-of-range used values must return an error instead of silently clamping. A
+	// window without a number in used would show all of its limit left.
 	for _, bad := range []string{
+		`{"groups":[{"windows":[{"label":"Weekly"}]}]}`,
+		`{"groups":[{"windows":[{"label":"Weekly","used":null}]}]}`,
 		`{"groups":[{"windows":[{"label":"5-hour","used":4200}]}]}`,
 		`{"groups":[{"windows":[{"label":"5-hour","used":-1}]}]}`,
 		`{"groups":[{"windows":[{"label":"5-hour","used":100.1}]}]}`,
