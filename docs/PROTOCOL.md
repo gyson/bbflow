@@ -1827,8 +1827,8 @@ versions.
   the choices of the default profile of the default tool. SQLite format 32 removes the
   three values from each saved tool, and it gives each tool an empty list of profiles.
 - Protocol 61 adds `titleInArguments` to each plugin descriptor of `plugin-list`. See
-  [Plugins and command preview](#plugins-and-command-preview). The SQLite format does
-  not change.
+  [Plugins and command preview](#plugins-and-command-preview). SQLite format 33 allows
+  `title.prompt` in the saved plugin manifests. It changes no data.
 
 ## Source files
 

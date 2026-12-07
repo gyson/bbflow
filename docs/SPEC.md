@@ -6046,8 +6046,8 @@ compacted archive is much smaller.
 ### Database upgrades
 
 The server upgrades the database by itself at start, in one transaction. A failed
-upgrade changes nothing and stops the start. The current format is 32. Formats 3
-through 32 are supported. Format 3 shipped in v0.0.1.
+upgrade changes nothing and stops the start. The current format is 33. Formats 3
+through 33 are supported. Format 3 shipped in v0.0.1.
 
 #### Upgrade transaction
 
@@ -6067,7 +6067,7 @@ loads them. The embedded files stay as released.
 
 #### Formats
 
-- Empty databases run the format 3 baseline, then migrations 4 through 32. In the same
+- Empty databases run the format 3 baseline, then migrations 4 through 33. In the same
   transaction, a new database sets `worktree` to true in the settings JSON, so new
   installations select **Use worktree** by default. Upgrades keep the saved value.
 - Format 3, shipped in v0.0.1, gains projects and a nullable session project reference.
@@ -6213,7 +6213,11 @@ loads them. The embedded files stay as released.
   profiles through migration 32. Each tool loses `model`, `effort`, and `permission`,
   and gains `profiles: []` and `defaultProfile: ""`. The upgrade makes no profile, so
   these three tool defaults are lost. The preparations keep their own choices.
-- Format 32 opens without running scripts or rewriting history, settings, or metadata.
+- Format 32 becomes format 33 through migration 33, which changes no data. From format
+  33, a saved plugin manifest can have `title.prompt`. A bbflow that supports only
+  format 32 or earlier thus rejects the database before it can save the settings
+  without that field.
+- Format 33 opens without running scripts or rewriting history, settings, or metadata.
 
 #### Preserved data
 
@@ -8820,7 +8824,7 @@ The final display kept its recorded width. This check did not run a real agent C
 
 ### Checks of storage and upgrades
 
-- Frozen schemas from repository history test upgrades from formats 3–31 to format 32
+- Frozen schemas from repository history test upgrades from formats 3–32 to format 33
   and verify that reopen preserves the upgraded data. The format 16 fixture has Codex
   and Code Puppy tools, and the upgrade gives them their types. A blocked preparation
   update rolls back migration 17. The format 17 fixture has both values of remote
@@ -8864,8 +8868,10 @@ The final display kept its recorded width. This check did not run a real agent C
   Migration 32 removes the tool defaults, gives each tool an empty profile list, and
   keeps the other values and the revisions. A blocked settings update rolls back
   migration 32.
-  Four concurrent opens upgrade a format 19, 20, 21, 23, 24, 26, 27, 28, 29, 30, or
-  31 archive once.
+  Migration 33 keeps all data, including the bytes of a saved external manifest. After
+  it, a manifest with `title.prompt` keeps the field through a save and a reopen.
+  Four concurrent opens upgrade a format 19, 20, 21, 23, 24, 26, 27, 28, 29, 30, 31,
+  or 32 archive once.
 - Concurrent appends from several terminals keep the order of each terminal. A failed
   write in a shared transaction undoes only its own changes. A panic in a write fails
   only that write.
