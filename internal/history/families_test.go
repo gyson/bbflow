@@ -54,7 +54,6 @@ func newFamilyStore(t *testing.T) *familyStore {
 	return f
 }
 
-// touch gives a session terminal activity at a time.
 // touch gives a session a recency event at a time: an input in a new run that ended.
 func (f *familyStore) touch(t *testing.T, title, created string) {
 	t.Helper()

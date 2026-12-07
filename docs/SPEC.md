@@ -1167,8 +1167,8 @@ Server-side search matches project names and paths, or session titles, workspace
 IDs, before the group limits. A match of a sub-session also shows its top-level session
 as context. It uses SQLite's case-insensitive ASCII matching and treats wildcard
 characters literally. This UI does not search message or terminal
-contents. Each refresh reads the most recent sessions again, so activity changes can
-move a session into or out of the shown part of a group.
+contents. Each refresh reads the most recent sessions again, so a change of
+[recency](#recency) can move a session into or out of the shown part of a group.
 
 #### Refresh and selection
 
@@ -1482,7 +1482,7 @@ pins.
   the More actions menu of the toolbar. For a pinned session, **Unpin** replaces it.
 - A pin moves the family to the top of **Pinned** and expands that group.
 - An unpin returns the family to its project group, at the position of its latest
-  activity, and expands that group. A family that is older than the shown families of
+  [recency](#recency), and expands that group. A family that is older than the shown families of
   the group is then behind **Show more**.
 - After a pin or an unpin with the keyboard from a row menu, the focus moves to the ⋯
   button of the row in its new place. When the row is behind **Show more**, the focus
@@ -1496,7 +1496,7 @@ pins.
 #### Pinned group
 
 - **Pinned** comes first in the list. It shows only when it has families.
-- The newest pin comes first. Activity does not change the order.
+- The newest pin comes first. Recency does not change the order.
 - Each top-level row shows the name of its project below the title. A session without a
   saved project shows its workspace there.
 - **Pinned** has no ＋ button, no ⋯ button, and no **Show more**. Its arrow collapses
@@ -6781,8 +6781,9 @@ at window widths of 1200, 1600, and 1920 pixels.
 ### Checks of pinned sessions
 
 - Pin fixtures verify the Pinned group: the newest pin first, also for pins in quick
-  succession and after the clock moved back, an order that activity does not change, families that leave their project group, sub-sessions, search
-  context, paging, and an included session. They verify that Archived ignores pins, that
+  succession and after the clock moved back, an order that recency does not change,
+  families that leave their project group, sub-sessions, search context, paging, and an
+  included session. They verify that Archived ignores pins, that
   an unpin returns the family to its project group, and that a pin stays after project
   removal.
 - Pin fixtures verify the rules: a sub-session, an archived session, and a missing

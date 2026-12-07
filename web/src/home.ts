@@ -408,9 +408,8 @@ export class HomeView {
         id: session.id, status,
         title: sessionTitle(session) || 'Untitled session',
         place: placeLine(session, this.projects, session.parentId ? this.rows.session(session.parentId) : undefined, detail?.tool),
-        // The group tells that a session runs, so only an idle row shows a time. The
-        // update time of a running session changes with each list read. The row does not
-        // show it, so it must not replace the buttons.
+        // The group tells that a session runs, so only an idle row shows a time. A running
+        // row keeps no update time, so an input in its session does not change the row.
         time: status === 'idle' ? since(session.updated, now) : '',
         updated: status === 'idle' ? session.updated : '',
         tip: listStatusText(status, session),

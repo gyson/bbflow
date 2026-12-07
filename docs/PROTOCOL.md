@@ -425,8 +425,8 @@ Groups, families, and windows have these rules:
   top-level session first, then its sub-sessions in creation order.
 - If the `session` ID matches the collection, the query, and a listed group, a reply
   without `offset` includes its family outside its group limit.
-- Separate replies can see different activity, so a client that joins windows must drop
-  repeated families.
+- Separate replies can see a different recency, so a client that joins windows must
+  drop repeated families.
 - If a result exceeds the 16 MiB message limit, the reply is an `error`.
 
 The query has these rules:

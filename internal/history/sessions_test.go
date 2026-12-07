@@ -32,6 +32,26 @@ func TestSessionOrderFollowsRecencyEvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Fixed times for the creation of the sessions and the start of the runs, before the
+	// times of the events. Thus no two of them share a millisecond.
+	const olderCreated, newerCreated = "2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z"
+	const olderStarted, newerStarted = "2026-01-03T00:00:00Z", "2026-01-04T00:00:00Z"
+	for id, created := range map[SessionID]string{older.ID: olderCreated, newer.ID: newerCreated} {
+		if _, err = store.db.Exec("UPDATE sessions SET created=? WHERE id=?", created, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	newRun := func(id SessionID, started string) *Run {
+		t.Helper()
+		run, err := store.NewRun(id)
+		if err == nil {
+			_, err = store.db.Exec("UPDATE runs SET started=? WHERE id=?", started, run.ID)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return run
+	}
 	record := func(add func(sid SessionID, rid RunID, kind EventKind, data []byte, text string) (Event, error), run *Run, kind EventKind) Event {
 		t.Helper()
 		event, err := add(run.SessionID, run.ID, kind, nil, "")
@@ -51,17 +71,11 @@ func TestSessionOrderFollowsRecencyEvents(t *testing.T) {
 	if _, err = store.Append(older.ID, "", "draft", nil, ""); err != nil {
 		t.Fatal(err)
 	}
-	first("a draft", newer.ID, newer.Created)
-	olderRun, err := store.NewRun(older.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	first("a run without a recency event", older.ID, olderRun.Started)
-	newerRun, err := store.NewRun(newer.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	first("a later run without a recency event", newer.ID, newerRun.Started)
+	first("a draft", newer.ID, newerCreated)
+	olderRun := newRun(older.ID, olderStarted)
+	first("a run without a recency event", older.ID, olderStarted)
+	newerRun := newRun(newer.ID, newerStarted)
+	first("a later run without a recency event", newer.ID, newerStarted)
 	start := record(store.Append, olderRun, "start")
 	first("a start", older.ID, start.Created)
 	for _, kind := range []EventKind{"output", "resize", "terminal-response", "terminal-screen", "notice", "run"} {

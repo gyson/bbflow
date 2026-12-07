@@ -38,7 +38,7 @@ func TestPinnedFamiliesFormTheirOwnGroup(t *testing.T) {
 	if !reflect.DeepEqual(titles, pinned) || len(more) != 0 {
 		t.Fatal(titles, more)
 	}
-	// Activity does not change the order of the Pinned group.
+	// Recency does not change the order of the Pinned group.
 	f.touch(t, "Solo", "2026-03-01T00:00:00Z")
 	f.touch(t, "Docs", "2026-03-02T00:00:00Z")
 	if titles, _ = f.list(t, SessionFilter{Groups: []string{PinnedGroup}}); !reflect.DeepEqual(titles, pinned) {
@@ -99,7 +99,7 @@ func TestPinnedFamiliesFormTheirOwnGroup(t *testing.T) {
 	if titles, _ = f.list(t, SessionFilter{Groups: []string{PinnedGroup}}); !reflect.DeepEqual(titles, []string{"Parent", "-Reviewer", "Other", "Solo"}) {
 		t.Fatal(titles)
 	}
-	// An unpin returns the family to the group of its project, at its activity position.
+	// An unpin returns the family to the group of its project, at its recency position.
 	if err := f.SetSessionPinned(f.ids["Solo"], false); err != nil {
 		t.Fatal(err)
 	}
