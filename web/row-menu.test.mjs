@@ -14,7 +14,11 @@ class Element {
   #classes = new Set();
   constructor(tag) { this.tag = tag; }
   get classList() {
-    return { add: name => this.#classes.add(name), remove: name => this.#classes.delete(name), contains: name => this.#classes.has(name) };
+    return {
+      add: (...names) => names.forEach(name => this.#classes.add(name)),
+      remove: (...names) => names.forEach(name => this.#classes.delete(name)),
+      contains: name => this.#classes.has(name),
+    };
   }
   set innerHTML(html) { this.html = html; }
   append(...children) { this.children.push(...children); }
@@ -121,4 +125,26 @@ test('a press on an item keeps the menu open when the focus moves to the sidebar
   // A move of the focus to a control outside the menu closes it.
   menu.box.listeners.get('focusout')({ relatedTarget: new Element('button') });
   assert.equal(menus.open, false);
+});
+
+test('a confirmation near the bottom of the session list opens upward and clears when done', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const { menus, render } = setup();
+    const list = { getBoundingClientRect: () => ({ top: 0, bottom: 200, height: 200 }) };
+    const { menu } = render();
+    menu.button.closest = selector => selector === '#sessions' ? list : null;
+    menu.button.getBoundingClientRect = () => ({ top: 170, bottom: 194, height: 24 });
+    menus.confirm('project-menu:p1', 'Session ID copied');
+    assert.equal(menu.button.dataset.tip, 'Session ID copied');
+    assert.equal(menu.button.classList.contains('tip-open'), true);
+    assert.equal(menu.button.classList.contains('tip-up'), true);
+    // A list refresh keeps the upward confirmation on the new button.
+    const refreshed = render().menu;
+    assert.equal(refreshed.button.classList.contains('tip-open'), true);
+    assert.equal(refreshed.button.classList.contains('tip-up'), true);
+    mock.timers.tick(1800);
+    assert.equal(refreshed.button.classList.contains('tip-open'), false);
+    assert.equal(refreshed.button.classList.contains('tip-up'), false);
+  } finally { mock.timers.reset(); }
 });

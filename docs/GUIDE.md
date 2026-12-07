@@ -207,6 +207,10 @@ editor. Click **Send** after the agent is ready.
   the device does not resize it, and the terminal area scrolls instead. To give the
   terminal the size of the area that you see, click **Fit to this view** in the
   **More actions** (⋯) menu. The agent then draws its screen again.
+- To reference a session without switching views, point to it in the sidebar and click
+  its ⋯ button. Click **Copy session ID** or **Copy workspace path**. Both items are also
+  in the **More actions** (⋯) menu of the toolbar. The ⋯ button shows **Session ID
+  copied** or **Workspace path copied** for a short time.
 - Close the tab when you want. The session and its recording continue in the server.
 - To end the session, click **Stop session** in the **More actions** (⋯) menu.
 - To end a session or a sub-session from the sidebar, point to it and click its ⋯
@@ -360,7 +364,8 @@ A fork is a new session that starts with the history of another session. Use it 
 continue with a different agent while the first session stays as it is, or to try
 another approach in a different folder. The first session can be live.
 
-1. In the sidebar, point to the session and click its ⋯ button.
+1. In the sidebar, point to the session and click its ⋯ button. As an alternative, click
+   the **More actions** (⋯) button in the toolbar of the session.
 2. Click **Fork session**. bbflow opens a draft with the name **Fork of** and the title
    of the session.
 3. Select the **Tool**, as in a new session.
