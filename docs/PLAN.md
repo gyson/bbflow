@@ -17,24 +17,11 @@ Follow these rules when you change this file:
 
 | Plan | Status |
 | --- | --- |
-| [Custom context](#custom-context) | Deferred |
-| [Session forks](#session-forks) | Future possibility |
+| [Fork from an earlier point](#fork-from-an-earlier-point) | Future possibility |
 | [Compaction of long-running terminals](#compaction-of-long-running-terminals) | Future possibility |
 | [Cloud backup](#cloud-backup) | Planned |
 
-## Custom context
-
-Status: deferred. Let the user add, edit, and apply custom context to projects and
-sessions. Today bbflow neither inserts context nor delivers it automatically.
-
-- Saved context lives in SQLite.
-- The user sees the selected context and its scope before bbflow applies it.
-- Context is delivered only through interfaces that the agent supports.
-- The feature includes guidance for searches across sessions with `bbflow query`.
-
-The scope and the interface are still open.
-
-## Session forks
+## Fork from an earlier point
 
 Status: future possibility. A user can [fork a session](SPEC.md#session-forks) at the
 current time. Let the user also select an earlier point of a session and continue from
