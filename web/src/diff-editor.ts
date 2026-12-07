@@ -103,8 +103,19 @@ function extensions(path: string): Extension[] {
   ];
 }
 
+function diffConfig(oldText: string, newText: string, lines: readonly LineChange[] | null) {
+  return { override: (a: string, b: string) => changesFromLines(oldText, newText, a, b, lines) };
+}
+
+// unifiedDiff is the extension of the Unified layout for a document of newText. A text
+// for `original` splits only at "\n" and "\r\n". Thus the old document comes from an
+// EditorState, which also splits at a lone "\r", as the new document and Split do.
+export function unifiedDiff(oldText: string, newText: string, lines: readonly LineChange[] | null): Extension {
+  const original = EditorState.create({ doc: oldText }).doc;
+  return unifiedMergeView({ original, mergeControls: false, gutter: true, highlightChanges: true, collapseUnchanged: collapse, diffConfig: diffConfig(oldText, newText, lines) });
+}
+
 export function showDiff(parent: HTMLElement, path: string, oldText: string, newText: string, lines: readonly LineChange[] | null, layout: DiffLayout): CodeView {
-  const diffConfig = { override: (a: string, b: string) => changesFromLines(oldText, newText, a, b, lines) };
   if (layout === 'split') {
     return new MergeView({
       a: { doc: oldText, extensions: extensions(path) },
@@ -113,18 +124,12 @@ export function showDiff(parent: HTMLElement, path: string, oldText: string, new
       gutter: true,
       highlightChanges: true,
       collapseUnchanged: collapse,
-      diffConfig,
+      diffConfig: diffConfig(oldText, newText, lines),
     });
   }
   return new EditorView({
     parent,
-    state: EditorState.create({
-      doc: newText,
-      extensions: [
-        ...extensions(path),
-        unifiedMergeView({ original: oldText, mergeControls: false, gutter: true, highlightChanges: true, collapseUnchanged: collapse, diffConfig }),
-      ],
-    }),
+    state: EditorState.create({ doc: newText, extensions: [...extensions(path), unifiedDiff(oldText, newText, lines)] }),
   });
 }
 

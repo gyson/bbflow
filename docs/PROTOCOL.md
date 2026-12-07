@@ -761,8 +761,10 @@ image. SVG is text, so the client shows it from `text`:
 ```
 
 Since protocol 59, `changes` lists the changed lines when both sides are `text` and
-Git is available. Git compares the two sides that the reply holds. Each item is one
-block of changed lines:
+Git is available. They come from `git diff` with the commits and paths of the line
+counts. When those lines do not fit the two sides of the reply, Git compares copies of
+the two sides. See [Server rules](SPEC.md#server-rules). Each item is one block of
+changed lines:
 
 ```json
 { "oldFrom": 840, "oldTo": 842, "newFrom": 840, "newTo": 843 }
@@ -772,6 +774,8 @@ block of changed lines:
   `\n`.
 - An empty range on one side is an insertion or a deletion at that line.
 - Equal text has an empty list. In other replies, `changes` is `null`.
+- A reply has at most 10,000 blocks. Above that, the server joins the blocks with the
+  shortest gaps, so that the reply fits in one message.
 - When Git cannot compare the sides, the operation fails.
 
 Since protocol 23, `workspace-file` also works without Git. For a folder that Git does

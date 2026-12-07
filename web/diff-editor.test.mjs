@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Chunk } from '@codemirror/merge';
+import { Chunk, getChunks, getOriginalDoc } from '@codemirror/merge';
 import { EditorState } from '@codemirror/state';
-import { changesFromLines } from './dist/diff-editor.js';
+import { changesFromLines, unifiedDiff } from './dist/diff-editor.js';
 
 const doc = text => EditorState.create({ doc: text }).doc;
 // A clock that passes the time limit of the marks after its first call.
@@ -38,6 +38,20 @@ test('the lines of Git find the same lines in a document with CRLF or a lone CR'
   assert.deepEqual(chunkLines('p\rq\nr\n', 'p\rq\nR\n', [{ oldFrom: 1, oldTo: 2, newFrom: 1, newTo: 2 }]), [[3, 3, 3, 3]]);
   // A last line without a line break ends at the end of the document.
   assert.deepEqual(chunkLines('a\r\nb', 'a\r\nc', [{ oldFrom: 1, oldTo: 2, newFrom: 1, newTo: 2 }]), [[2, 2, 2, 2]]);
+});
+
+test('Unified finds the same lines as Split in a file with a lone CR', () => {
+  // Git counts "a\rb" as one line. CodeMirror shows "a" and "b" as two lines.
+  const oldText = 'a\rb\nc\n', newText = 'a\rB\nc\n';
+  const lines = [{ oldFrom: 0, oldTo: 1, newFrom: 0, newTo: 1 }];
+  const state = EditorState.create({ doc: newText, extensions: unifiedDiff(oldText, newText, lines) });
+  const original = getOriginalDoc(state);
+  const unified = getChunks(state).chunks.map(chunk => [
+    original.lineAt(chunk.fromA).number, original.lineAt(chunk.endA).number,
+    state.doc.lineAt(chunk.fromB).number, state.doc.lineAt(chunk.endB).number,
+  ]);
+  assert.deepEqual(unified, [[2, 2, 2, 2]]);
+  assert.deepEqual(chunkLines(oldText, newText, lines), unified);
 });
 
 test('without the lines of Git, the whole text is one change', () => {
