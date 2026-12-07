@@ -20,6 +20,7 @@ Follow these rules when you change this file:
 | [Fork from an earlier point](#fork-from-an-earlier-point) | Future possibility |
 | [Compaction of long-running terminals](#compaction-of-long-running-terminals) | Future possibility |
 | [Cloud backup](#cloud-backup) | Planned |
+| [Upgrade to xterm.js 6.1.0](#upgrade-to-xtermjs-610) | Planned |
 
 ## Fork from an earlier point
 
@@ -71,3 +72,24 @@ tool, running as a separate process. No tool has been selected or tested yet.
 
 Still open: the replication tool, the cloud backend, credentials, retention, and which
 process owns replication.
+
+## Upgrade to xterm.js 6.1.0
+
+Status: planned. Upgrade xterm.js from 6.0.0 to 6.1.0 when 6.1.0 is a stable release.
+In December 2026, the latest stable release is 6.0.0, and 6.1.0 is a beta.
+
+The DOM renderer of 6.0.0 measures characters in whole pixels. It then draws each
+character slightly too wide, and a wide row clips its last character. At 268 columns, a
+row clips half of its last character. `web/src/terminal-width.ts` corrects the
+measurement through private renderer state. xterm.js 6.1.0 measures characters with a
+canvas ([xterm.js pull request 5549](https://github.com/xtermjs/xterm.js/pull/5549)).
+In a check, 6.1.0-beta.340 drew full rows to their last cell without the correction.
+
+- The upgrade removes `web/src/terminal-width.ts` and its fixture.
+- The canvas measurement made emoji rows too narrow in 6.1.0-beta.65
+  ([xterm.js issue 5893](https://github.com/xtermjs/xterm.js/issues/5893)). The issue
+  was open in December 2026.
+- The fit and the frames of a view depend on private state and behavior of 6.0.0. See
+  the limits of [Viewport of each view](SPEC.md#viewport-of-each-view).
+
+Still open: whether the upgrade waits for a fix of issue 5893.
