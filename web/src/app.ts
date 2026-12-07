@@ -27,6 +27,7 @@ import { fitEndedRows } from './ended-fit.js';
 import { touchScroll } from './terminal-touch.js';
 import { hiddenSize, smallestSize, terminalSize } from './terminal-size.js';
 import { fitSize } from './terminal-fit.js';
+import { exactWidths } from './terminal-width.js';
 import { onTerminalInput } from './terminal-input.js';
 import { KeyBar } from './key-bar.js';
 import { Sidebar, mobileQuery, nearestRow } from './sidebar.js';
@@ -1424,6 +1425,7 @@ function makeTerminal(): Terminal {
   host.className = 'terminal-host';
   $('terminal').append(host);
   terminal.open(host);
+  exactWidths(view);
   // The hint of the earlier view goes before the fit. Its row would make the fit lower.
   hint();
   if (terminalShown()) {

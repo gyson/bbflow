@@ -74,7 +74,7 @@ code.
 | [docs/REMOTE.md](docs/REMOTE.md) | The setup of remote access with Tailscale Serve. |
 | [docs/GOAL.md](docs/GOAL.md) | Product intent. |
 | [docs/PLAN.md](docs/PLAN.md) | Planned work, at a high level. |
-| [docs/SPEC.md](docs/SPEC.md) | What is implemented now: behavior, architecture, rules, limits, and checks. It has no plans, removed features, or earlier behavior. |
+| [docs/SPEC.md](docs/SPEC.md) | What is implemented now: behavior, architecture, rules, limits, and checks. |
 | [docs/PROTOCOL.md](docs/PROTOCOL.md) | The WebSocket messages between the clients and the server. |
 | [docs/COMMANDS.md](docs/COMMANDS.md) | The `bbflow` commands, with their options, defaults, and effects. |
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | The build, check, migration, pull request, and release procedures. |
@@ -83,10 +83,7 @@ code.
 
 Keep the structure of each document:
 
-- In `SPEC.md`, start each section with a summary. Put the exact rules in topic
-  sub-sections below it. Put the limits of a feature in its "Limits" sub-section.
-- In `SPEC.md`, record each check in "Validation", in the group of its feature. Update
-  the contents table when you add, move, or rename a section.
+- In `SPEC.md`, obey the rules at the top of that file.
 - In `PROTOCOL.md`, add each operation to the table of its area. Add each protocol
   version to "Protocol versions".
 - In `COMMANDS.md`, give each command a row in the summary table, and a section with

@@ -6,6 +6,7 @@ import { SessionConnection } from './session-connection.js';
 import { element } from './dom.js';
 import { terminalSize } from './terminal-size.js';
 import { fitSize } from './terminal-fit.js';
+import { exactWidths } from './terminal-width.js';
 import { onTerminalInput } from './terminal-input.js';
 import { keyboardShown } from './keyboard.js';
 import { followCursor, showCursor } from './terminal-clip.js';
@@ -177,6 +178,7 @@ export class SideTerminal {
     host.className = 'terminal-host';
     this.screen.replaceChildren(host);
     view.open(host);
+    exactWidths(view);
     const fitted = fitSize(view);
     if (fitted) view.resize(fitted.cols, fitted.rows);
     view.onResize(() => {

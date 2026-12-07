@@ -5,6 +5,22 @@ manages the server, edits settings, runs read-only SQL queries, prints a storage
 and updates the installed executable.
 See [GOAL.md](GOAL.md) for continuation, imports, and richer workspace goals.
 
+Follow these rules when you change this file:
+
+- Describe what is implemented now: the behavior, architecture, rules, and limits that
+  later changes must keep. Leave out plans, removed features, and earlier behavior.
+- Leave out details that the code shows, temporary workarounds, and investigation
+  results.
+- Explain a temporary workaround in a code comment. Add its removal to
+  [PLAN.md](PLAN.md). Leave its checks out of [Validation](#validation).
+- Put investigation results and the results of one-time manual checks in the pull
+  request description. See [Pull requests](DEVELOPMENT.md#pull-requests).
+- Start each section with a summary. Put the exact rules in topic sub-sections below
+  it. Put the limits of a feature in its "Limits" sub-section.
+- Record each automated check and each repeatable manual check in
+  [Validation](#validation), in the group of its feature.
+- Update the [contents](#contents) table when you add, move, or rename a section.
+
 ## Contents
 
 Each section starts with a summary. The sub-sections after the summary give the exact
