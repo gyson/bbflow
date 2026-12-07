@@ -4860,6 +4860,12 @@ at that commit. Files always shows the current files.
 - Unchanged regions fold into bars. Click a bar to show its lines.
 - Both layouts use green for added lines and red for removed lines. Stronger fills mark
   changed text.
+- Git finds the changed lines on the server, with the commits and paths of the line
+  counts. Thus they agree with the counts, except in the cases of
+  [Server rules](#server-rules). The browser then finds the changed text inside each
+  block of changed lines.
+- Two blocks with only a short unchanged line between them, such as an empty line,
+  show as one block. Thus a block can include a few lines that Git did not change.
 - Split shows a gutter marker for each changed line. Unified shows one `−` per block of
   removed lines and one `+` per added line.
 - Syntax colors, line numbers, and folded regions follow Appearance. The file view uses
@@ -5123,6 +5129,23 @@ The server runs Git with these rules:
 - Git messages use the C locale. Only a "not a git repository" message from Git shows
   "Not a Git repository." Other failures, such as a missing Git executable or a
   `safe.directory` refusal, show their error.
+- When both sides of a file are text, the server finds their changed lines with `git
+  diff -U0 --inter-hunk-context=0`. It uses the commits and paths of the line counts.
+  Thus the file attributes apply, such as an `eol` setting.
+- The server reads the hunk headers while Git writes its output, and it keeps no other
+  output. Git repeats a line of the file after each hunk header, so a patch can be
+  much larger than the file. Thus the size of the patch has no limit.
+- The changed lines must fit the two sides of the reply. The blocks must follow each
+  other, and the lines between them must be equal. Only the CR of a CRLF line end does
+  not count.
+- When the changed lines do not fit, the server writes copies of the two sides to a
+  temporary folder. It compares them with `git diff --no-index`. This happens when a
+  file changes between the reads. It also happens when Git compares other sides, for
+  example after `git rm --cached` or a change of the file type.
+- The file attributes do not apply to the copies. Thus the changed lines of the copies
+  can differ from the line counts.
+- Both comparisons use the Git configuration of the workspace, such as
+  `diff.algorithm`. When a comparison fails, the file shows the error.
 
 The server gets the ignore marks of the tree with these rules:
 
@@ -5145,6 +5168,9 @@ The server gets the ignore marks of the tree with these rules:
 | Folders in one request | 200 | A refresh closes the open folders above this number. |
 | Reads for the line counts of untracked files, for each list | 32 MiB | Later untracked files show no count. The line total is a minimum. |
 | Commits in the commit list | 30 | The menu shows "Older commits are not listed." |
+| Blocks of changed lines in one file | 10,000 | The server joins the blocks with the shortest gaps, and the first ones of equal gaps, until 10,000 blocks remain. A joined block includes the unchanged lines between its parts. |
+| Block for marks of changed text | 4,000 characters on each side | All text of the block has the stronger fill. |
+| Time for marks of changed text, for each file | 0.5 seconds | All text of each later block has the stronger fill. |
 
 File content has these limits:
 
@@ -5171,6 +5197,8 @@ File content has these limits:
 The views have these limits:
 
 - The pane shows one file at a time.
+- Unified shows all lines of a removed block at once. For a block of many lines, such
+  as a deleted file of 1 MiB, the page can wait for some seconds.
 - The **Uncommitted changes** row has no file count.
 - The filter of **Files** does not find ignored files.
 - The tree has no arrow key navigation. Use Tab and Enter.
@@ -8074,6 +8102,24 @@ These checks apply to the [Changes pane](#changes-pane) and its file menu.
   failed list read after it, and a late file reply after a new choice. They also cover
   two dots, a cancel with the same dot, a range of every row, the focus after a row,
   the keys, a base that is gone, and the notice of omitted commits with an empty list.
+- Line change fixtures cover the changed lines of each file kind, an empty list for
+  equal text, and a long file with a replacement, a deletion, and an insertion. They
+  cover the sides of a commit and two near changes with `diff.interHunkContext` set.
+- They also cover a CRLF file with `eol=crlf` that has the line counts of Git, and the
+  copies after `git rm --cached`. Fit fixtures cover blocks out of order, blocks past
+  the end, unequal lines between blocks, a final LF, and a final lone CR.
+- A WebSocket fixture sends two text sides at the size limit with a change on every
+  second line, also with a long first line that Git repeats after each hunk header.
+  The patch is then larger than 16 MiB. The server joins exactly the blocks above the
+  limit, and the reply fits in one message. A join fixture covers equal gaps.
+- Hunk header fixtures cover omitted counts, empty sides, malformed headers, and a long
+  line with `@@ -` in it.
+- Web fixtures convert the changed lines of a synthetic file of 6,000 lines with a
+  change every 500 lines. They mark only the 12 changed lines and the changed words.
+  They also cover CRLF, a lone CR, a last line without a line break, a file without
+  changed lines, joined blocks, a large block, and the time limit of the marks.
+- A fixture of the Unified extension checks that a file with a lone CR has the chunk of
+  Split.
 
 #### Fixtures for folders and lists
 

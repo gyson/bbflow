@@ -60,7 +60,7 @@ codes.
 ### Protocol version
 
 This is an early development protocol. The server greeting and first request verify
-version `bbflow/58`. The protocol needs no WebSocket subprotocol header. Session
+version `bbflow/59`. The protocol needs no WebSocket subprotocol header. Session
 operations and health checks reject unsupported versions. Shutdown uses the verified
 server's advertised version, so `server restart` can replace a server after a session
 protocol change. This requires the same greeting and shutdown envelope.
@@ -87,7 +87,7 @@ The server immediately sends a greeting:
 {
   "type": "server",
   "server": {
-    "protocol": "bbflow/58",
+    "protocol": "bbflow/59",
     "instance": "random-instance-id",
     "pid": 12345,
     "dataDir": "/Users/example/.bbflow",
@@ -126,7 +126,7 @@ seconds:
 {
   "type": "request",
   "request": {
-    "protocol": "bbflow/58",
+    "protocol": "bbflow/59",
     "operation": "session-list",
     "groups": [""],
     "limit": 10
@@ -271,7 +271,7 @@ See [Workspace changes](#workspace-changes) for the `diff` object and each reply
 | `workspace-changes` | `session` ID, `diff` object with optional `baseline` and `from` | `result`, containing `repository`, `base`, `baseline`, `commits`, an optional `moreCommits`, `files`, and `truncated` |
 | `workspace-files` | `session` ID | `result`, containing `repository`, `paths`, and `truncated` |
 | `workspace-folders` | `session` ID, `diff` object with `folders` | `result`, containing `folders` and an optional `ignoreError` |
-| `workspace-file` | `session` ID, `diff` object with `path`, optional `oldPath`, `baseline`, and `from` | `result`, containing `path`, `baseline`, and the `old` and `new` sides |
+| `workspace-file` | `session` ID, `diff` object with `path`, optional `oldPath`, `baseline`, and `from` | `result`, containing `path`, `baseline`, the `old` and `new` sides, and `changes` |
 | `workspace-open` | `session` ID, `diff` object with `path` | `result`, containing `opened` |
 | `workspace-reveal` | `session` ID, `diff` object with `path` | `result`, containing `revealed` |
 
@@ -741,7 +741,8 @@ from the tree of that commit. Otherwise, it is the current file:
   "path": "src/main.go",
   "baseline": { "kind": "head", "label": "Uncommitted changes", "commit": "…" },
   "old": { "state": "text", "text": "package main\n", "size": 13 },
-  "new": { "state": "missing", "size": 0 }
+  "new": { "state": "missing", "size": 0 },
+  "changes": null
 }
 ```
 
@@ -758,6 +759,24 @@ image. SVG is text, so the client shows it from `text`:
 ```json
 { "state": "image", "mediaType": "image/png", "data": "iVBORw0KGgo…", "size": 3419 }
 ```
+
+Since protocol 59, `changes` lists the changed lines when both sides are `text` and
+Git is available. They come from `git diff` with the commits and paths of the line
+counts. When those lines do not fit the two sides of the reply, Git compares copies of
+the two sides. See [Server rules](SPEC.md#server-rules). Each item is one block of
+changed lines:
+
+```json
+{ "oldFrom": 840, "oldTo": 842, "newFrom": 840, "newTo": 843 }
+```
+
+- Lines count from 0, and each range ends before its `To` line. Git ends a line only at
+  `\n`.
+- An empty range on one side is an insertion or a deletion at that line.
+- Equal text has an empty list. In other replies, `changes` is `null`.
+- A reply has at most 10,000 blocks. Above that, the server joins the blocks with the
+  shortest gaps, so that the reply fits in one message.
+- When Git cannot compare the sides, the operation fails.
 
 Since protocol 23, `workspace-file` also works without Git. For a folder that Git does
 not manage, or a server without a Git executable, the fields of `baseline` are empty,
@@ -1589,13 +1608,13 @@ const socket = new WebSocket(`ws://${location.host}/ws`);
 socket.onmessage = event => {
   const message = JSON.parse(event.data);
   if (message.type === "server") {
-    if (message.server.protocol !== "bbflow/58") {
+    if (message.server.protocol !== "bbflow/59") {
       socket.close();
       throw new Error("Unsupported bbflow protocol");
     }
     socket.send(JSON.stringify({
       type: "request",
-      request: { protocol: "bbflow/58", operation: "session-list", groups: [""], limit: 10 }
+      request: { protocol: "bbflow/59", operation: "session-list", groups: [""], limit: 10 }
     }));
   } else {
     console.log(message);
@@ -1799,6 +1818,10 @@ versions.
   A join and `input` no longer resize the PTY, and each `resize` from any view resizes
   it. Each frame has the PTY size. See [terminal size](#terminal-size). No message is
   new. The SQLite format does not change.
+- Protocol 59 adds `changes` to the `workspace-file` reply. Git finds the changed
+  lines on the server. The client compares text only inside these lines. See
+  [workspace-files and workspace-file](#workspace-files-and-workspace-file). The SQLite
+  format does not change.
 
 ## Source files
 

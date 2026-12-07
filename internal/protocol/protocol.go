@@ -13,7 +13,7 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-const Version = "bbflow/58"
+const Version = "bbflow/59"
 const Path = "/ws"
 const maxMessage = 16 << 20
 
@@ -232,12 +232,24 @@ type FolderEntry struct {
 
 // WorkspaceFile holds both sides of one file. Old comes from the baseline commit. New
 // comes from the To commit of the baseline, or else from the current workspace files.
-// Without Git, Baseline is empty and Old is missing.
+// Without Git, Baseline is empty and Old is missing. Changes holds the changed lines
+// when both sides are text and Git is available. It is nil otherwise.
 type WorkspaceFile struct {
-	Path     string   `json:"path"`
-	Baseline Baseline `json:"baseline"`
-	Old      FileSide `json:"old"`
-	New      FileSide `json:"new"`
+	Path     string       `json:"path"`
+	Baseline Baseline     `json:"baseline"`
+	Old      FileSide     `json:"old"`
+	New      FileSide     `json:"new"`
+	Changes  []LineChange `json:"changes"`
+}
+
+// LineChange is one block of changed lines that Git found between the two sides. Lines
+// count from 0, and each range ends before its To line. An empty range on one side is
+// an insertion or a deletion at that line.
+type LineChange struct {
+	OldFrom int `json:"oldFrom"`
+	OldTo   int `json:"oldTo"`
+	NewFrom int `json:"newFrom"`
+	NewTo   int `json:"newTo"`
 }
 
 // FileSide is one version of a file. State is "text", "missing", "binary", "image",

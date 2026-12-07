@@ -2,7 +2,7 @@ import { replaces, restartedMessage, serverReplaced } from './restart.js';
 
 // The browser and Go CLI use the same protocol. A stream uses a connection of its own.
 // The other calls of a page share one connection. See SharedCalls.
-export const VERSION = 'bbflow/58';
+export const VERSION = 'bbflow/59';
 
 // After a lost connection, a view tries again with increasing delays up to this limit.
 // A short limit lets open tabs find a restarted server soon.
@@ -220,7 +220,8 @@ export interface WorkspaceFolder { path: string; missing?: boolean; entries: Fol
 export interface WorkspaceFolders { folders: WorkspaceFolder[]; ignoreError?: string }
 // An image side has its media type and its bytes in base64.
 export interface FileSide { state: 'text' | 'missing' | 'binary' | 'image' | 'tooLarge' | 'other'; text?: string; mediaType?: string; data?: string; size: number; symlink?: boolean }
-export interface WorkspaceFile { path: string; baseline: Baseline; old: FileSide; new: FileSide }
+export interface LineChange { oldFrom: number; oldTo: number; newFrom: number; newTo: number }
+export interface WorkspaceFile { path: string; baseline: Baseline; old: FileSide; new: FileSide; changes: LineChange[] | null }
 type ChangesRequest = { operation: 'workspace-changes'; session: string; diff: DiffRequest };
 type FilesRequest = { operation: 'workspace-files'; session: string };
 type FoldersRequest = { operation: 'workspace-folders'; session: string; diff: DiffRequest };

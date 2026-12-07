@@ -1,7 +1,9 @@
 package server
 
 import (
+	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -442,6 +444,19 @@ func revision(ctx context.Context, dir, name string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
+// diffOptions starts each `git diff` of the changed files and of their changed lines.
+// --relative limits a repository subfolder session to its own folder.
+var diffOptions = []string{"diff", "--no-ext-diff", "--no-textconv", "--no-color", "--relative", "-M"}
+
+// sides gives the commits that Git compares. Without a to commit, Git compares the
+// baseline commit with the current files.
+func (target *diffTarget) sides() []string {
+	if target.baseline.To != "" {
+		return []string{target.baseline.Commit, target.baseline.To}
+	}
+	return []string{target.baseline.Commit}
+}
+
 func (s *Server) workspaceChanges(ctx context.Context, id history.SessionID, request *protocol.DiffRequest) (protocol.WorkspaceChanges, error) {
 	result := protocol.WorkspaceChanges{Commits: []protocol.Commit{}, Files: []protocol.ChangedFile{}}
 	target, err := s.resolveDiff(ctx, id, request)
@@ -457,13 +472,8 @@ func (s *Server) workspaceChanges(ctx context.Context, id history.SessionID, req
 		result.Commits = append(result.Commits, commit.Commit)
 	}
 	result.MoreCommits = target.moreCommits
-	// --relative limits a repository subfolder session to its own folder. Without a to
-	// commit, Git compares the baseline commit with the current files.
-	sides := []string{target.baseline.Commit}
-	if target.baseline.To != "" {
-		sides = append(sides, target.baseline.To)
-	}
-	diff := []string{"diff", "--no-ext-diff", "--no-textconv", "--no-color", "--relative", "-M", "-z"}
+	sides := target.sides()
+	diff := slices.Concat(diffOptions, []string{"-z"})
 	names, moreNames, err := gitRead(ctx, target.workspace, maxGitList, slices.Concat(diff, []string{"--name-status"}, sides, []string{"--"})...)
 	if err != nil {
 		return result, err
@@ -686,20 +696,248 @@ func (s *Server) workspaceFile(ctx context.Context, id history.SessionID, reques
 			return result, err
 		}
 		if target.baseline.To != "" {
-			result.New, err = treeSide(ctx, target.workspace, target.baseline.To, request.Path)
+			if result.New, err = treeSide(ctx, target.workspace, target.baseline.To, request.Path); err != nil {
+				return result, err
+			}
+		} else if result.New, err = currentSide(target.workspace, request.Path); err != nil {
 			return result, err
 		}
+		if result.Old.State == "text" && result.New.State == "text" {
+			result.Changes, err = lineChanges(ctx, &target, oldPath, request.Path, result.Old.Text, result.New.Text)
+		}
+		return result, err
 	case withoutGit(err) && target.workspace != "":
+		result.New, err = currentSide(target.workspace, request.Path)
+		return result, err
 	default:
 		return result, err
 	}
-	root, err := os.OpenRoot(target.workspace)
+}
+
+// currentSide reads one path of the current workspace files.
+func currentSide(workspace, path string) (protocol.FileSide, error) {
+	root, err := os.OpenRoot(workspace)
 	if err != nil {
-		return result, err
+		return protocol.FileSide{}, err
 	}
 	defer root.Close()
-	result.New = readSide(root, request.Path, maxFileSide, maxImageSide)
-	return result, nil
+	return readSide(root, path, maxFileSide, maxImageSide), nil
+}
+
+// maxLineChanges limits the changed blocks of one file. Thus a reply with two text sides
+// at the size limit stays below the message limit. Tests make it smaller.
+var maxLineChanges = 10000
+
+// hunkOptions make `git diff` give each block of changed lines as one hunk, without
+// unchanged lines. A diff.interHunkContext setting would join near hunks.
+var hunkOptions = []string{"-U0", "--inter-hunk-context=0"}
+
+// lineChanges finds the changed lines of a file. It runs `git diff` with the commits and
+// paths of the line counts, so that the file attributes apply, such as an eol setting.
+// Those lines must fit the two sides of the reply. They do not fit when the file changed
+// after its read, or when Git does not compare these two sides, as after `git rm
+// --cached`. Then Git compares copies of the two sides.
+func lineChanges(ctx context.Context, target *diffTarget, oldPath, path, oldText, newText string) ([]protocol.LineChange, error) {
+	if oldText == newText {
+		return []protocol.LineChange{}, nil
+	}
+	paths := []string{oldPath}
+	if path != oldPath {
+		paths = append(paths, path)
+	}
+	changes, err := gitHunks(ctx, target.workspace, slices.Concat(diffOptions, hunkOptions, target.sides(), []string{"--"}, paths)...)
+	if err != nil || !fits(changes, oldText, newText) {
+		if changes, err = copyChanges(ctx, target.workspace, oldText, newText); err != nil {
+			return nil, err
+		}
+	}
+	return joinNear(changes), nil
+}
+
+// fits reports that changes describe the two texts. The blocks must follow each other,
+// and the lines between them must be equal.
+func fits(changes []protocol.LineChange, oldText, newText string) bool {
+	oldLines, newLines := gitLines(oldText), gitLines(newText)
+	same := func(oldLine, newLine, count int) bool {
+		for i := range count {
+			if !sameLine(oldLines[oldLine+i], newLines[newLine+i]) {
+				return false
+			}
+		}
+		return true
+	}
+	oldLine, newLine := 0, 0
+	for _, c := range changes {
+		if c.OldFrom < oldLine || c.NewFrom < newLine || c.OldTo < c.OldFrom || c.NewTo < c.NewFrom ||
+			c.OldTo > len(oldLines) || c.NewTo > len(newLines) || c.OldFrom-oldLine != c.NewFrom-newLine ||
+			!same(oldLine, newLine, c.OldFrom-oldLine) {
+			return false
+		}
+		oldLine, newLine = c.OldTo, c.NewTo
+	}
+	return len(oldLines)-oldLine == len(newLines)-newLine && same(oldLine, newLine, len(oldLines)-oldLine)
+}
+
+// gitLines splits text after each "\n", as Git counts lines.
+func gitLines(text string) []string {
+	lines := strings.SplitAfter(text, "\n")
+	if lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	return lines
+}
+
+// sameLine compares two lines of Git. The CR of a CRLF line end does not count, because
+// Git compares a file after the line end conversion of its attributes.
+func sameLine(a, b string) bool {
+	text := func(line string) (string, bool) {
+		if body, ended := strings.CutSuffix(line, "\n"); ended {
+			return strings.TrimSuffix(body, "\r"), true
+		}
+		return line, false
+	}
+	textA, endA := text(a)
+	textB, endB := text(b)
+	return textA == textB && endA == endB
+}
+
+// joinNear joins the blocks with the shortest gaps until maxLineChanges blocks remain.
+// Of equal gaps, it joins the first ones. A joined block includes the unchanged lines
+// between its parts.
+func joinNear(changes []protocol.LineChange) []protocol.LineChange {
+	if len(changes) <= maxLineChanges {
+		return changes
+	}
+	gap := func(i int) int { return changes[i+1].OldFrom - changes[i].OldTo }
+	order := make([]int, len(changes)-1)
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(x, y int) int { return cmp.Compare(gap(x), gap(y)) })
+	join := make([]bool, len(order))
+	for _, i := range order[:len(changes)-maxLineChanges] {
+		join[i] = true
+	}
+	joined := []protocol.LineChange{changes[0]}
+	for i, change := range changes[1:] {
+		if join[i] {
+			last := &joined[len(joined)-1]
+			last.OldTo, last.NewTo = change.OldTo, change.NewTo
+		} else {
+			joined = append(joined, change)
+		}
+	}
+	return joined
+}
+
+// copyChanges compares copies of two texts with `git diff --no-index`. The copies are
+// outside the repository, so the file attributes do not apply.
+func copyChanges(ctx context.Context, workspace, oldText, newText string) ([]protocol.LineChange, error) {
+	dir, err := os.MkdirTemp("", "bbflow-diff-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	oldFile, newFile := filepath.Join(dir, "old"), filepath.Join(dir, "new")
+	if err = os.WriteFile(oldFile, []byte(oldText), 0600); err != nil {
+		return nil, err
+	}
+	if err = os.WriteFile(newFile, []byte(newText), 0600); err != nil {
+		return nil, err
+	}
+	return gitHunks(ctx, workspace, slices.Concat([]string{"diff", "--no-index", "--no-color", "--no-ext-diff", "--no-textconv"}, hunkOptions, []string{"--", oldFile, newFile})...)
+}
+
+// gitHunks runs a `git diff` command in dir and reads the hunk headers of its output
+// while Git writes it. It keeps no other output, so the size of the patch has no limit.
+// Git repeats a line of the file after each hunk header, so the patch can be much larger
+// than the file. The exit status 1 of `--no-index` reports that the files differ.
+func gitHunks(ctx context.Context, dir string, args ...string) ([]protocol.LineChange, error) {
+	ctx, cancel := context.WithTimeout(ctx, gitReadTimeout)
+	defer cancel()
+	cmd := gitCommand(ctx, dir, args...)
+	cmd.Env = append(cmd.Env, "GIT_LITERAL_PATHSPECS=1")
+	var stderr bytes.Buffer
+	cmd.Stderr = &limitedWriter{buffer: &stderr, limit: 4096}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err = cmd.Start(); err != nil {
+		return nil, err
+	}
+	changes, readErr := parseHunks(stdout)
+	if readErr != nil {
+		cancel()
+	}
+	err = cmd.Wait()
+	switch {
+	case readErr != nil:
+		return nil, readErr
+	case ctx.Err() == context.DeadlineExceeded:
+		return nil, fmt.Errorf("git diff took more than %s", gitReadTimeout)
+	}
+	var exit *exec.ExitError
+	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
+		return nil, &gitError{command: "diff", err: err, stderr: strings.TrimSpace(stderr.String())}
+	}
+	return changes, nil
+}
+
+// parseHunks reads the hunk headers of `git diff -U0` output, such as
+// "@@ -12,3 +12,0 @@". A header gives the first line and the line count of each side.
+// A count of 0 gives the line before the change, and an omitted count is 1. Other
+// lines of the output start with another character.
+func parseHunks(out io.Reader) ([]protocol.LineChange, error) {
+	changes := []protocol.LineChange{}
+	side := func(text string) (from, to int, err error) {
+		start, count, found := strings.Cut(text, ",")
+		first, err := strconv.Atoi(start)
+		lines := 1
+		if err == nil && found {
+			lines, err = strconv.Atoi(count)
+		}
+		if err != nil || first < 0 || lines < 0 || (lines > 0 && first == 0) {
+			return 0, 0, fmt.Errorf("unexpected git diff hunk %q", text)
+		}
+		if lines > 0 {
+			first--
+		}
+		return first, first + lines, nil
+	}
+	reader := bufio.NewReaderSize(out, 64<<10)
+	lineStart := true
+	for {
+		// A line longer than the buffer comes in parts. Only the first part can start a
+		// header.
+		part, err := reader.ReadSlice('\n')
+		if header, found := bytes.CutPrefix(part, []byte("@@ -")); lineStart && found {
+			oldRange, rest, ok := strings.Cut(string(header), " +")
+			newRange, _, closed := strings.Cut(rest, " @@")
+			if !ok || !closed {
+				return nil, fmt.Errorf("unexpected git diff hunk %q", strings.TrimSpace(string(part)))
+			}
+			var change protocol.LineChange
+			var sideErr error
+			if change.OldFrom, change.OldTo, sideErr = side(oldRange); sideErr != nil {
+				return nil, sideErr
+			}
+			if change.NewFrom, change.NewTo, sideErr = side(newRange); sideErr != nil {
+				return nil, sideErr
+			}
+			changes = append(changes, change)
+		}
+		switch {
+		case err == nil:
+			lineStart = true
+		case errors.Is(err, bufio.ErrBufferFull):
+			lineStart = false
+		case errors.Is(err, io.EOF):
+			return changes, nil
+		default:
+			return nil, err
+		}
+	}
 }
 
 // workspaceFolders lists the entries of folders in the session workspace. An empty
