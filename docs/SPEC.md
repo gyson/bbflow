@@ -7016,8 +7016,9 @@ Server fixtures verify:
 - A plugin tool name that a collision shortens to 200 characters, and an update that
   fails because its startup command with the saved CLI path passes 1,000 bytes.
 - `plugin-check` with the saved CLI path in its session and title commands.
-- A saved manifest of about 128 KB, with `&` in its names and without `efforts`, which
-  encodes to the bytes of its file and passes `plugin-check` again.
+- A saved manifest of about 128 KB, with `&` in its names and without its optional
+  fields, such as the `efforts` of a model and the `args` of a permission. It encodes to
+  the bytes of its file and passes `plugin-check` again.
 - An update that makes the title command of the title tool too long with its saved
   model, which needs the reset. The reset gives a command that fits. With a long CLI
   path, the same kind of update fails, also with the reset.

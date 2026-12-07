@@ -555,14 +555,18 @@ func TestStatusWatchPublishesThePluginRevision(t *testing.T) {
 }
 
 // A saved manifest near the size limit checks again as the manifest editor sends it: as
-// JSON without HTML escapes. The saved form adds no field that the file left out.
+// JSON without HTML escapes. The saved form adds no field that the file left out. The
+// manifest leaves out each optional field that its parts can leave out.
 func TestSavedManifestChecksAgainNearTheSizeLimit(t *testing.T) {
 	s, _ := composerServer(t)
 	items := make([]string, 4000)
 	for i := range items {
 		items[i] = fmt.Sprintf(`{"id":"m%04d","name":"R&D R&D"}`, i)
 	}
-	file := []byte(`{"apiVersion":1,"id":"acme/large","name":"Acme Large","program":"acme-large","session":{},"models":{"source":"static","flag":["--model","{model}"],"items":[` + strings.Join(items, ",") + `]}}`)
+	file := []byte(`{"apiVersion":1,"id":"acme/large","name":"Acme Large","program":"acme-large",` +
+		`"session":{"permissions":[{"value":"default","label":"Use CLI default"}],"firstMessage":{"style":"positional-after-dash"}},` +
+		`"title":{},"models":{"source":"static","flag":["--model","{model}"],"items":[` + strings.Join(items, ",") + `],"effort":{"style":"model-suffix"}},` +
+		`"usage":{"command":"acme-large usage"}}`)
 	if len(file) > plugin.MaxManifestBytes {
 		t.Fatalf("the manifest has %d bytes", len(file))
 	}

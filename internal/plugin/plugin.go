@@ -197,11 +197,12 @@ type EffortSpec struct {
 	DefaultChoices []string    `json:"defaultChoices,omitempty"`
 }
 
-// Permission is one choice of the Permissions menu of a plugin.
+// Permission is one choice of the Permissions menu of a plugin. Without args, its JSON has
+// no args key, so a saved manifest is not larger than its file.
 type Permission struct {
 	Value string   `json:"value"`
 	Label string   `json:"label"`
-	Args  []string `json:"args"`
+	Args  []string `json:"args,omitempty"`
 }
 
 // FirstMessageSpec describes how the startup command passes the first draft message.
