@@ -49,7 +49,9 @@ server holds the port at `127.0.0.1` and `::1`, because browsers open the UI at
 
 The transport uses [Gorilla WebSocket](https://github.com/gorilla/websocket). Each
 WebSocket text message contains one JSON object. There is no bbflow length prefix or
-binary envelope. The limit is 16 MiB per message, including all fragments.
+binary envelope. The limit is 16 MiB per message, including all fragments. The Go
+client of the CLI sends `&`, `<`, and `>` as they are, without the escapes such as
+`\u0026` of Go's `json.Marshal`.
 
 The server rejects binary messages, malformed JSON, and multiple JSON values in one
 message. Terminal bytes use base64 in `data`. This preserves arbitrary bytes and control

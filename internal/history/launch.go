@@ -733,7 +733,12 @@ func applyPlugin(settings *Settings, m plugin.Manifest, enable, resetInvalidDefa
 			} else {
 				settings.TitleTool, settings.TitleModel, settings.TitleEffort = "none", "", ""
 			}
-		} else if err := plugin.ValidateChoices(m, settings.TitleModel, settings.TitleEffort, ""); err != nil {
+		} else if err := titleChoiceFits(m, *settings, settings.TitleModel, settings.TitleEffort); err != nil {
+			// The reset gives the defaults of title. When they do not fit either, no reset
+			// helps, so the update fails at once.
+			if err := titleChoiceFits(m, *settings, m.Title.DefaultModel, m.Title.DefaultEffort); err != nil {
+				return false, fmt.Errorf("the title command of %q with its CLI path: %w", m.Name, err)
+			}
 			if !resetInvalidDefaults {
 				invalid.add(fmt.Sprintf("updated manifest invalidates the saved title model or effort of %q (%v)", m.Name, err), "reset them")
 			} else {
@@ -748,6 +753,15 @@ func applyPlugin(settings *Settings, m plugin.Manifest, enable, resetInvalidDefa
 
 	sortToolsByOrigin(settings.Tools)
 	return added, nil
+}
+
+// titleChoiceFits checks a title model and effort of the title plugin m: the manifest
+// accepts them, and the title command with them and the CLI path has at most 1,000 bytes.
+func titleChoiceFits(m plugin.Manifest, settings Settings, model, effort string) error {
+	if err := plugin.ValidateChoices(m, model, effort, ""); err != nil {
+		return err
+	}
+	return plugin.ValidateCommand(plugin.TitleCommand(m, settings.PluginPath(m.ID), model, effort))
 }
 
 // removeTool removes the tool at index. When it is the default tool, Shell or the first

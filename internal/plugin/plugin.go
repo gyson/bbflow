@@ -74,6 +74,15 @@ type Model struct {
 	Default string   `json:"default,omitempty"`
 }
 
+// ModelItem is one model of a static list in a manifest. Unlike Model, its JSON leaves
+// out empty efforts, so a saved manifest is not larger than its file.
+type ModelItem struct {
+	ID      string   `json:"id"`
+	Name    string   `json:"name"`
+	Efforts []string `json:"efforts,omitempty"`
+	Default string   `json:"default,omitempty"`
+}
+
 // Catalog is the model list of a plugin. Source names the command that printed it, or is
 // empty for a static list. Efforts lists the efforts that the CLI accepts with any model,
 // including the CLI default model.
@@ -175,7 +184,7 @@ type TitleSpec struct {
 type ModelSpec struct {
 	Source  ModelSource `json:"source"`
 	Flag    []string    `json:"flag"`
-	Items   []Model     `json:"items,omitempty"`
+	Items   []ModelItem `json:"items,omitempty"`
 	Command string      `json:"command,omitempty"`
 	Format  Format      `json:"format,omitempty"`
 	Effort  *EffortSpec `json:"effort,omitempty"`

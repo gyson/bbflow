@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { fallbackTool, toolSwitch, defaultLabels, duplicateGroupError, duplicateName, duplicateNameError, duplicatePromptError, groupEdit, groupMove, groupProblem, groupRemoval, maxPromptGroups, failedTitleChange, maxPrompts, mergeToolEdit, parsePort, FieldEdit, portStatus, portText, promptEdit, promptMove, promptProblem, promptRemoval, RemoteChanged, remoteStatus, remoteValue, sameSettings, SettingsSaves, statusText, titleControls, toolEdit, toolRemoval } from './dist/settings-model.js';
+import { fallbackTool, toolSwitch, defaultLabels, duplicateGroupError, duplicateName, duplicateNameError, duplicatePromptError, groupEdit, groupMove, groupProblem, groupRemoval, maxPromptGroups, failedTitleChange, maxPrompts, mergeToolEdit, NewestSettings, parsePort, FieldEdit, portStatus, portText, promptEdit, promptMove, promptProblem, promptRemoval, RemoteChanged, remoteStatus, remoteValue, sameSettings, SettingsSaves, statusText, titleControls, toolEdit, toolRemoval } from './dist/settings-model.js';
 
 const agent = { id: 'a', name: 'Agent', command: 'agent', type: 'custom', origin: 'custom', model: '', effort: '', permission: '', path: '', enabled: true, firstMessage: 'manual' };
 const other = { id: 'b', name: 'Other', command: 'other', type: 'custom', origin: 'custom', model: '', effort: '', permission: '', path: '', enabled: true, firstMessage: 'manual' };
@@ -767,4 +767,14 @@ test('the Settings page has prompt blocks, one editor dialog, a group dialog, an
   const order = ['id="composer-attach"', 'id="handoff-open"', 'id="composer-prompts"', 'id="composer-prompts-note"', 'id="composer-prompts-manage"', 'id="composer-flyout"'].map(id => menu.indexOf(id));
   assert.ok(order.every((index, i) => index >= 0 && (i === 0 || index > order[i - 1])), order.join());
   assert.doesNotMatch(html, /＋ Attach files|Put in message editor/);
+});
+
+test('NewestSettings accepts settings in revision order and drops an older reply', () => {
+  const newest = new NewestSettings();
+  // The read of the second plugin change answers first.
+  assert.equal(newest.accept({ revision: 12 }), true);
+  assert.equal(newest.accept({ revision: 11 }), false);
+  // The same revision again, and a newer one, are accepted.
+  assert.equal(newest.accept({ revision: 12 }), true);
+  assert.equal(newest.accept({ revision: 13 }), true);
 });

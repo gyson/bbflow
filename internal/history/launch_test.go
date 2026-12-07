@@ -1018,3 +1018,75 @@ func TestPluginToolsStayValid(t *testing.T) {
 		t.Fatalf("check: %v", err)
 	}
 }
+
+// An update that makes the title command of the title tool too long with its saved model
+// needs the reset, and the reset gives a command that fits. When the defaults of title do
+// not fit either, no reset helps, so the update fails at once.
+func TestPluginUpdateChecksTheTitleCommandOfTheTitleTool(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "history.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	long := strings.Repeat("m", 100)
+	titler := func(prefix int) plugin.Manifest {
+		t.Helper()
+		m, err := plugin.ParseManifest([]byte(`{"apiVersion":1,"id":"acme/titler","name":"Titler","program":"titler",
+			"title":{"argsPrefix":["` + strings.Repeat("p", prefix) + `"],"defaultModel":"fast"},
+			"models":{"source":"static","flag":["--model","{model}"],"items":[{"id":"fast","name":"Fast"},{"id":"` + long + `","name":"Long"}]}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	settings, _, err := store.AddPlugin(titler(100), false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = store.SetTitleTool(TitleChoice{Tool: "acme/titler", Model: long}, settings.Choice()); err != nil {
+		t.Fatal(err)
+	}
+	// The command with the default model fits, and the command with the saved model does not.
+	wide := titler(900)
+	var invalid *InvalidDefaultsError
+	if _, err = store.CheckPlugin(wide); !errors.As(err, &invalid) || invalid.Reset != "reset them" {
+		t.Fatalf("check: %v", err)
+	}
+	if settings, _, err = store.AddPlugin(wide, false, true); err != nil || settings.TitleModel != "fast" {
+		t.Fatalf("reset: %+v %v", settings.Choice(), err)
+	}
+	if command := plugin.TitleCommand(wide, "", settings.TitleModel, settings.TitleEffort); plugin.ValidateCommand(command) != nil {
+		t.Fatalf("the reset gave a command of %d bytes", len(command))
+	}
+
+	// A plugin with sessions uses the CLI path of its tool for titles too. With that path,
+	// even the default model does not fit, so no reset helps.
+	both := func(prefix int) plugin.Manifest {
+		t.Helper()
+		m, err := plugin.ParseManifest([]byte(`{"apiVersion":1,"id":"acme/both","name":"Both","program":"both","session":{},
+			"title":{"argsPrefix":["` + strings.Repeat("p", prefix) + `"],"defaultModel":"fast"},
+			"models":{"source":"static","flag":["--model","{model}"],"items":[{"id":"fast","name":"Fast"}]}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	if settings, _, err = store.AddPlugin(both(100), false, false); err != nil {
+		t.Fatal(err)
+	}
+	path := "/" + strings.Repeat("b", 399)
+	for i := range settings.Tools {
+		if settings.Tools[i].Type == "acme/both" {
+			settings.Tools[i].Path = path
+		}
+	}
+	if settings, err = store.SaveSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = store.SetTitleTool(TitleChoice{Tool: "acme/both", Model: "fast", Path: path}, settings.Choice()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = store.CheckPlugin(both(700)); err == nil || errors.As(err, &invalid) || !strings.Contains(err.Error(), "with its CLI path") {
+		t.Fatalf("check of a command that no reset fixes: %v", err)
+	}
+}

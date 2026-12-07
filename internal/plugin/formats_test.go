@@ -319,7 +319,7 @@ func TestManifestFormatsAreChecked(t *testing.T) {
 			m.Models.Format = FormatCodexUsage
 		},
 		"format of a static list": func(m *Manifest) {
-			m.Models = &ModelSpec{Source: SourceStatic, Format: FormatCodexModels, Flag: []string{"--model", "{model}"}, Items: []Model{{ID: "m", Name: "M"}}}
+			m.Models = &ModelSpec{Source: SourceStatic, Format: FormatCodexModels, Flag: []string{"--model", "{model}"}, Items: []ModelItem{{ID: "m", Name: "M"}}}
 		},
 		"unknown usage format":   func(m *Manifest) { m.Usage.Format = "gemini-usage" },
 		"model format for usage": func(m *Manifest) { m.Usage.Format = FormatAgyModels },

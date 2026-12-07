@@ -143,14 +143,15 @@ func TestPluginLifecycleAgainstLiveServer(t *testing.T) {
 		t.Fatalf("plugin list after add:\n%s", got)
 	}
 	// A manifest near the size limit installs as it validates. The CLI sends the bytes of
-	// the file, which a new encoding would make larger.
+	// the file. An escape of each & or a new encoding would make them larger.
 	items := make([]string, 4000)
 	for i := range items {
-		items[i] = fmt.Sprintf(`{"id":"m%04d","name":"M"}`, i)
+		items[i] = fmt.Sprintf(`{"id":"m%04d","name":"R&D R&D"}`, i)
 	}
 	largePath := filepath.Join(t.TempDir(), "large.json")
 	large := `{"apiVersion":1,"id":"acme/large","name":"Acme Large","program":"acme-large","session":{},"models":{"source":"static","flag":["--model","{model}"],"items":[` + strings.Join(items, ",") + `]}}`
-	if len(large) > plugin.MaxManifestBytes || len(large)+len(items)*len(`,"efforts":null`) <= plugin.MaxManifestBytes {
+	// The escape \u0026 has 5 bytes more than &.
+	if len(large) > plugin.MaxManifestBytes || len(large)+5*strings.Count(large, "&") <= plugin.MaxManifestBytes {
 		t.Fatalf("the large manifest has %d bytes", len(large))
 	}
 	if err := os.WriteFile(largePath, []byte(large), 0o600); err != nil {

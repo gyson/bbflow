@@ -325,6 +325,19 @@ export interface SettingsService {
   conflict(error: unknown): boolean;
 }
 
+// NewestSettings accepts settings that are not older than the settings that it accepted
+// last. The server runs the calls of a tab at the same time, so a reply can come after a
+// newer one.
+export class NewestSettings {
+  private revision = -1;
+
+  accept(settings: { revision: number }): boolean {
+    if (settings.revision < this.revision) return false;
+    this.revision = settings.revision;
+    return true;
+  }
+}
+
 // SettingsSaves runs the saves of one Settings view one at a time. Each save applies its
 // change to the latest saved settings. After a conflict, it applies the change again to
 // the latest settings. Pending defaults save together. The port and remote access each

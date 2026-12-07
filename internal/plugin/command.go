@@ -154,7 +154,7 @@ func StaticCatalog(m Manifest) Catalog {
 	}
 	models := make([]Model, len(m.Models.Items))
 	for i, item := range m.Models.Items {
-		models[i] = item
+		models[i] = Model(item)
 		if models[i].Efforts == nil {
 			models[i].Efforts = []string{}
 		}

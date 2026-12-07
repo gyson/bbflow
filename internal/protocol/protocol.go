@@ -4,6 +4,7 @@ package protocol
 import (
 	"bbflow/internal/history"
 	"bbflow/internal/plugin"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"sync"
@@ -565,7 +566,7 @@ func (c *Conn) SetReadDeadline(deadline time.Time) error {
 // Send permits output and terminal control to share a connection. A stalled
 // peer cannot block process cleanup indefinitely.
 func (c *Conn) Send(message Message) error {
-	data, err := json.Marshal(message)
+	data, err := encode(message)
 	if err != nil {
 		return err
 	}
@@ -576,6 +577,19 @@ func (c *Conn) Send(message Message) error {
 	defer c.mu.Unlock()
 	c.socket.SetWriteDeadline(time.Now().Add(5 * time.Second))
 	return c.socket.WriteMessage(websocket.TextMessage, data)
+}
+
+// encode is json.Marshal without HTML escapes. No client puts a message in HTML, and an
+// escape such as \u0026 for & makes a field larger than its text, for example a plugin
+// manifest near its size limit.
+func encode(message Message) ([]byte, error) {
+	var buffer bytes.Buffer
+	encoder := json.NewEncoder(&buffer)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(message); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buffer.Bytes(), []byte("\n")), nil
 }
 
 func (c *Conn) Receive() (Message, error) {

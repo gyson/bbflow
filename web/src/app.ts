@@ -39,6 +39,7 @@ import { PreparationEditor } from './preparation.js';
 import { ModelPicker } from './model-choice.js';
 import { applyPluginsRevision, loadPlugins, PreviewRequester } from './plugins.js';
 import { SettingsView } from './settings.js';
+import { NewestSettings } from './settings-model.js';
 import { UpdatePanel } from './update.js';
 import { ErrorToasts } from './toasts.js';
 import { pageBar } from './page-bar.js';
@@ -454,17 +455,16 @@ const mobileLayout = matchMedia(mobileQuery);
 new FileListWidth();
 
 let showingSettings = false;
-// Usage shows only when a tool with a usage check is on. The page load, Settings, and the
-// Usage dialog read the settings, and each read updates it. The server runs the calls of
-// a tab at the same time, so a reply can come after a newer one. An older revision
-// changes nothing.
+// Usage shows only when a tool with a usage check is on. The page load, Settings, the
+// Usage dialog, and each plugin change read the settings, and each read updates it. An
+// older revision changes nothing, and the function then returns false.
 // The server does not tell this tab about a change in another tab.
-let usageRevision = -1;
+const usageSettings = new NewestSettings();
 const continuePreviewReq = new PreviewRequester();
-function showUsageButton(settings: Settings): void {
-  if (settings.revision < usageRevision) return;
-  usageRevision = settings.revision;
+function showUsageButton(settings: Settings): boolean {
+  if (!usageSettings.accept(settings)) return false;
   $('usage-open').hidden = !usageTools(settings.tools).length;
+  return true;
 }
 const settingsView = new SettingsView(() => server, updateTerminalTheme, (title, detail) => toasts.show(title, detail), showUsageButton);
 const preparation = new PreparationEditor({
@@ -1130,7 +1130,8 @@ function watchStatuses(info: ServerInfo) {
       void applyPluginsRevision(info, message.pluginsRevision ?? 0).then(newer => {
         if (!newer) return;
         void call(info, { operation: 'settings-get' }).then(settings => {
-          showUsageButton(settings);
+          // A reply can come after the reply of a newer change.
+          if (!showUsageButton(settings)) return;
           usageDialog.update(settings);
           if ($('continue-dialog').open) refreshContinueTools(settings);
         }, () => {});

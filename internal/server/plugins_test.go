@@ -1,8 +1,10 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -550,4 +552,38 @@ func TestStatusWatchPublishesThePluginRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 	revision("after plugin-remove", 2)
+}
+
+// A saved manifest near the size limit checks again as the manifest editor sends it: as
+// JSON without HTML escapes. The saved form adds no field that the file left out.
+func TestSavedManifestChecksAgainNearTheSizeLimit(t *testing.T) {
+	s, _ := composerServer(t)
+	items := make([]string, 4000)
+	for i := range items {
+		items[i] = fmt.Sprintf(`{"id":"m%04d","name":"R&D R&D"}`, i)
+	}
+	file := []byte(`{"apiVersion":1,"id":"acme/large","name":"Acme Large","program":"acme-large","session":{},"models":{"source":"static","flag":["--model","{model}"],"items":[` + strings.Join(items, ",") + `]}}`)
+	if len(file) > plugin.MaxManifestBytes {
+		t.Fatalf("the manifest has %d bytes", len(file))
+	}
+	if _, err := s.addPlugin(&protocol.Request{Plugin: file}); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := s.store.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := slices.IndexFunc(settings.Plugins, func(m plugin.Manifest) bool { return m.ID == "acme/large" })
+	var saved bytes.Buffer
+	encoder := json.NewEncoder(&saved)
+	encoder.SetEscapeHTML(false)
+	if err = encoder.Encode(settings.Plugins[index]); err != nil {
+		t.Fatal(err)
+	}
+	if got := bytes.TrimSpace(saved.Bytes()); !bytes.Equal(got, file) {
+		t.Fatalf("the saved manifest has %d bytes, the file %d", len(got), len(file))
+	}
+	if _, err = s.checkPlugin(&protocol.Request{Plugin: bytes.TrimSpace(saved.Bytes())}); err != nil {
+		t.Fatal(err)
+	}
 }

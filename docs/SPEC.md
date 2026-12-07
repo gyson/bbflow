@@ -2338,8 +2338,9 @@ output.
   has at most 200 characters.
 - The server parses the `plugin` field of `plugin-check` and `plugin-add` with the rules
   of a manifest file. Thus a client cannot send an unknown field. `bbflow plugin add`
-  sends the bytes of the file, so `bbflow plugin validate` and `plugin add` apply the
-  same size limit.
+  sends the bytes of the file without new escapes, so `bbflow plugin validate` and
+  `plugin add` apply the same size limit. A saved manifest has no field that its file
+  left out, so the manifest editor can send it again.
 - `plugin-check` runs the checks of `plugin-add`, and it saves nothing. It runs no
   command of the manifest. Its session and title commands use the CLI path that an
   update keeps.
@@ -2353,11 +2354,13 @@ output.
   | The model, effort, or permission mode of the plugin tool | does not accept it | Clears it. |
   | The plugin tool, when it is on, is the default tool, or has saved defaults or a CLI path | removes `session` | Removes the tool. Shell or the first other tool that is on becomes the default tool. |
   | The title tool | removes `title` | Turns automatic titles off. |
-  | The title model and effort | does not accept them | Sets the defaults of `title`. |
+  | The title model and effort | does not accept them, or makes the title command with them and the CLI path longer than 1,000 bytes | Sets the defaults of `title`. |
 
   An update that removes `session` from a plugin tool without such settings removes the
   tool. An update that removes `session` from the default tool fails, also with the
-  reset, when no other tool is on and Shell is off.
+  reset, when no other tool is on and Shell is off. An update also fails, also with the
+  reset, when the title command of the title tool with the defaults of `title` and the CLI
+  path has more than 1,000 bytes.
 - An install or an update fails when the startup command of the plugin tool, with its
   saved CLI path, has more than 1,000 bytes.
 - A removal deletes the manifest and the plugin tool. If the tool was the default tool,
@@ -2374,7 +2377,8 @@ output.
   open **Continue in new terminal** dialog reads the tools again. It keeps the selected
   tool and its pending choices, and it shows the current command. If the tool is gone,
   the dialog selects the default tool. An open **Usage** dialog checks the tools of the
-  new settings, and the replies of earlier requests change nothing.
+  new settings, and the replies of earlier requests change nothing. A settings reply that
+  is older than one that the tab used already changes neither dialog.
 
 #### Plugin commands and Start
 
@@ -6247,7 +6251,8 @@ errors. The temporary server and shell exited after validation.
   closes the connection. So does an ID that is not larger than the ID before it: the
   same ID at once after its reply, a smaller ID, a leading zero, zero, and a word. A
   failed write of a reply closes the connection. A result above 16 MiB gets an error,
-  and the connection stays usable. A panic of an operation gets an error with the ID,
+  and the connection stays usable. A sent message keeps `&`, `<`, and `>` without
+  escapes. A panic of an operation gets an error with the ID,
   the log gets its stack, and the server and the connection continue. A slow usage
   check does not delay a later call. A cancel ends
   the process of that check without a reply, and the connection stays open. A close of
@@ -7011,6 +7016,11 @@ Server fixtures verify:
 - A plugin tool name that a collision shortens to 200 characters, and an update that
   fails because its startup command with the saved CLI path passes 1,000 bytes.
 - `plugin-check` with the saved CLI path in its session and title commands.
+- A saved manifest of about 128 KB, with `&` in its names and without `efforts`, which
+  encodes to the bytes of its file and passes `plugin-check` again.
+- An update that makes the title command of the title tool too long with its saved
+  model, which needs the reset. The reset gives a command that fits. With a long CLI
+  path, the same kind of update fails, also with the reset.
 - A title model that makes the title command pass 1,000 bytes, which fails in
   `tool-preview`, in a test, and in `title-tool-set`.
 - The commands of plugins with `/bin/sh` while `$SHELL` names no program, the output
@@ -7036,8 +7046,9 @@ verify `remove` with the reset of automatic titles, and the messages of a built-
 plugin and of an unknown ID. They verify `validate` with `--test-commands`, also with a
 format and with a CLI that fails after a valid output, and `bbflow title-tool
 list|set|show` with an external title-only plugin. `title-tool set` with a model that
-the server rejects prints no **Testing** line. A manifest of about 108 KB, which a new
-encoding would make larger than 128 KiB, passes `validate` and `add`.
+the server rejects prints no **Testing** line. A manifest of about 128 KB with 8,000
+`&` characters passes `validate` and `add`. HTML escapes or a new encoding would make it
+larger than 128 KiB.
 
 Web fixtures verify:
 
@@ -7047,7 +7058,8 @@ Web fixtures verify:
   model without efforts, shows after **CLI default**.
 - `tool-preview` updates, the delay of a preview, and a late reply.
 - `plugin-list` and `pluginsRevision`: one read for a revision, an older reply, a failed
-  read, and one notification after the descriptors load.
+  read, and one notification after the descriptors load. A settings reply after the reply
+  of a newer revision is dropped.
 - The draft form: a missing or title-only plugin that blocks Start, the reason of a
   failed start that a preview keeps, and the same choices for the preview and the save.
   A saved permission mode that the plugin lost shows, stays in a save of another field,

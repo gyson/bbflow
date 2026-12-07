@@ -313,7 +313,7 @@ func TestExternalCommandsAndValidation(t *testing.T) {
 func TestModelListsAlwaysHaveEfforts(t *testing.T) {
 	m := Manifest{
 		APIVersion: CurrentAPIVersion, ID: "acme/static", Name: "Static", Program: "static", Session: &SessionSpec{},
-		Models: &ModelSpec{Source: SourceStatic, Flag: []string{"--model", "{model}"}, Items: []Model{{ID: "m1", Name: "M1"}}},
+		Models: &ModelSpec{Source: SourceStatic, Flag: []string{"--model", "{model}"}, Items: []ModelItem{{ID: "m1", Name: "M1"}}},
 	}
 	catalog, err := json.Marshal(StaticCatalog(m))
 	if err != nil || !strings.Contains(string(catalog), `{"id":"m1","name":"M1","efforts":[]}`) {
