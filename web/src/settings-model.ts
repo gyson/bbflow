@@ -345,10 +345,12 @@ function withTool(settings: Settings, id: string, change: (tool: Tool) => Tool):
 }
 
 // profileEdit is the change that adds a profile to a tool, or that saves an edit of
-// original. An edit applies only the name or the choices that the user changed, as for
-// the prompts. It checks the name against the settings of each attempt, because another
-// view can save the name first. An add can find its own ID when an earlier attempt saved
-// but its reply did not come. The entry of the new attempt then replaces that profile.
+// original. An edit applies only the fields that the user changed, as a tool edit does.
+// The model and the effort count as one field, because the effort belongs to the model.
+// The name and the permission mode are separate fields. The change checks the name
+// against the settings of each attempt, because another view can save the name first.
+// An add can find its own ID when an earlier attempt saved but its reply did not come.
+// The entry of the new attempt then replaces that profile.
 export function profileEdit(toolId: string, edited: Profile, original?: Profile): SettingsChange {
   return settings => withTool(settings, toolId, tool => {
     const profiles = [...tool.profiles];
@@ -357,8 +359,14 @@ export function profileEdit(toolId: string, edited: Profile, original?: Profile)
     if (original) {
       const current = profiles[index];
       if (!current) throw new Error(removedProfileError);
-      const choices = sameChoices(edited, original) ? current : edited;
-      next = { id: current.id, name: edited.name === original.name ? current.name : edited.name, model: choices.model, effort: choices.effort, permission: choices.permission };
+      const model = edited.model !== original.model || edited.effort !== original.effort ? edited : current;
+      next = {
+        id: current.id,
+        name: edited.name === original.name ? current.name : edited.name,
+        model: model.model,
+        effort: model.effort,
+        permission: edited.permission === original.permission ? current.permission : edited.permission,
+      };
     }
     if (next.name !== original?.name && duplicateProfileName(profiles, next.name, next.id)) throw new Error(duplicateProfileError);
     if (index >= 0) profiles[index] = next;

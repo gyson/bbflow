@@ -34,6 +34,8 @@ function fixture(t) {
     querySelectorAll() { return []; }
     setAttribute(key, value) { this.attributes[key] = value; }
     getAttribute(key) { return this.attributes[key] ?? null; }
+    contains(node) { return node === this || this.children.includes(node); }
+    focus() { globalThis.document.activeElement = this; }
   }
   const nodes = {};
   const reads = [], parents = [], inspections = [], checks = [], saves = [], previews = [], prepared = [];
@@ -391,10 +393,18 @@ test('the Profile row shows the profiles of the tool, applies one, and follows t
   assert.deepEqual(profileRow(nodes), ['Daily', '*Quick fix', 'Manage…']);
   await editor.flush();
   assert.deepEqual([prepared.at(-1).model, prepared.at(-1).effort, prepared.at(-1).permission], ['sonnet', 'low', '']);
+  // A refresh with the same content keeps the chips. A new render keeps the focus on the
+  // chip of the same profile.
+  const chips = nodes['launch-profile-chips'].children;
+  editor.controls(false);
+  assert.equal(nodes['launch-profile-chips'].children, chips);
+  chips[1].focus();
   // A change in a menu that matches no profile selects no chip.
   nodes['launch-effort'].value = 'medium';
   nodes['launch-effort'].onchange();
   assert.deepEqual(profileRow(nodes), ['Daily', 'Quick fix', 'Manage…']);
+  assert.notEqual(nodes['launch-profile-chips'].children, chips);
+  assert.equal(document.activeElement, nodes['launch-profile-chips'].children[1]);
   // Manage… opens the profiles of the tool in Settings.
   nodes['launch-profile-chips'].children.at(-1).onclick();
   assert.deepEqual(managed, ['builtin-claude']);
@@ -421,4 +431,21 @@ test('the Profile row shows the profiles of the tool, applies one, and follows t
   nodes['launch-tool'].onchange();
   editor.controls(true);
   assert.ok(nodes['launch-profile-chips'].children.every(chip => chip.disabled));
+});
+
+test('a draft keeps the Profile row of its tool after the tool turned off', async t => {
+  const { editor, reads, hold, prepared, nodes } = fixture(t);
+  const daily = { id: 'daily', name: 'Daily', model: 'opus', effort: 'high', permission: 'plan' };
+  const quick = { id: 'quick', name: 'Quick fix', model: 'sonnet', effort: 'low', permission: '' };
+  hold.tools = [{ id: 'builtin-claude', name: 'Claude Code', command: 'claude', type: 'claude', origin: 'builtin', profiles: [daily, quick], defaultProfile: 'daily', enabled: false, path: '', firstMessage: 'manual' }];
+  const session = draft('a', 'First draft');
+  Object.assign(session.preparation, { toolId: 'builtin-claude', toolType: 'claude', toolName: 'Claude Code', command: 'claude', model: 'opus', effort: 'high', permission: 'plan' });
+  const opened = editor.open(session);
+  await settle();
+  reads.shift()();
+  await opened;
+  assert.deepEqual(profileRow(nodes), ['*Daily', 'Quick fix', 'Manage…']);
+  nodes['launch-profile-chips'].children[1].onclick();
+  await editor.flush();
+  assert.deepEqual([prepared.at(-1).toolId, prepared.at(-1).model, prepared.at(-1).effort, prepared.at(-1).permission], ['builtin-claude', 'sonnet', 'low', '']);
 });

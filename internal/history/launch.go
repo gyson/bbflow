@@ -749,6 +749,7 @@ func applyPlugin(settings *Settings, m plugin.Manifest, enable, resetInvalidDefa
 				Command:      plugin.BaseCommand(m, ""),
 				Type:         string(m.ID),
 				Origin:       plugin.OriginExternal,
+				Profiles:     []Profile{},
 				Enabled:      enable,
 				FirstMessage: first,
 			})

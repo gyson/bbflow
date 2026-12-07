@@ -806,12 +806,19 @@ test('a profile name is unique in its tool without regard to case, and a tool ha
   assert.equal(profileProblem(many, 'Renamed', 'p3'), null);
 });
 
-test('a profile edit applies only its changed name or choices to the latest profile', () => {
+test('a profile edit applies only its changed name, model and effort, or permission mode to the latest profile', () => {
   // Another view renamed Daily after this view opened the editor. This view changed the
   // effort, so the name of the other view stays.
   const latest = { ...withClaude, tools: [{ ...claude, profiles: [{ ...daily, name: 'Every day' }, quick] }, agent] };
   const edited = profileEdit('claude', { ...daily, effort: 'max' }, daily)(latest);
   assert.deepEqual(edited.tools[0].profiles[0], { id: 'daily', name: 'Every day', model: 'opus', effort: 'max', permission: 'auto' });
+  // Another view saved Plan permissions. This view changed only the effort, so both
+  // changes stay.
+  const planned = { ...withClaude, tools: [{ ...claude, profiles: [{ ...daily, permission: 'plan' }, quick] }, agent] };
+  assert.deepEqual(profileEdit('claude', { ...daily, effort: 'max' }, daily)(planned).tools[0].profiles[0], { ...daily, effort: 'max', permission: 'plan' });
+  // A permission edit keeps the model and the effort of the other view.
+  const faster = { ...withClaude, tools: [{ ...claude, profiles: [{ ...daily, model: 'sonnet', effort: 'low' }, quick] }, agent] };
+  assert.deepEqual(profileEdit('claude', { ...daily, permission: 'plan' }, daily)(faster).tools[0].profiles[0], { ...daily, model: 'sonnet', effort: 'low', permission: 'plan' });
   // A rename keeps the choices of the other view.
   const renamed = profileEdit('claude', { ...daily, name: 'Main' }, daily)({ ...withClaude, tools: [{ ...claude, profiles: [{ ...daily, model: 'fable' }, quick] }, agent] });
   assert.deepEqual(renamed.tools[0].profiles[0], { ...daily, name: 'Main', model: 'fable' });

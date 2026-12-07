@@ -1010,9 +1010,10 @@ test('a built-in tool shows only its CLI path, its save keeps its profiles, and 
   assert.equal(nodes['tool-path'].placeholder, 'codex');
   type('tool-path', ' /opt/homebrew/bin/codex ');
   assert.equal(nodes['settings-status'].textContent, 'Not saved: Edit of Codex');
-  // Sessions run the path, with the fixed arguments of Codex (after debounce).
+  // Sessions run the path, with the fixed arguments of Codex and the option of the
+  // default profile (after debounce).
   await new Promise(resolve => setTimeout(resolve, 180));
-  assert.equal(nodes['tool-preview'].textContent, '/opt/homebrew/bin/codex --no-alt-screen');
+  assert.equal(nodes['tool-preview'].textContent, '/opt/homebrew/bin/codex --no-alt-screen --approve-for-me');
   nodes['tool-editor'].onsubmit(event);
   await tick();
   const request = await reply('settings-save');
@@ -1027,7 +1028,10 @@ test('a built-in tool shows only its CLI path, its save keeps its profiles, and 
 });
 
 test('the editor of a plugin tool tells what bbflow runs its CLI path for, including an absolute program and external plugins', async () => {
-  const claude = { id: 'builtin-claude', name: 'Claude Code', command: 'claude', type: 'claude', origin: 'builtin', profiles: [], defaultProfile: '', enabled: true, path: '', firstMessage: 'argument' };
+  // New sessions of Claude Code start with its default profile, so the preview has its
+  // choices.
+  const daily = { id: 'daily', name: 'Daily', model: 'opus', effort: 'high', permission: '' };
+  const claude = { id: 'builtin-claude', name: 'Claude Code', command: 'claude', type: 'claude', origin: 'builtin', profiles: [daily], defaultProfile: 'daily', enabled: true, path: '', firstMessage: 'argument' };
   const codex = { id: 'builtin-codex', name: 'Codex', command: 'codex --no-alt-screen', type: 'codex', origin: 'builtin', profiles: [], defaultProfile: '', enabled: true, path: '', firstMessage: 'argument' };
   const agy = { id: 'builtin-agy', name: 'Antigravity', command: 'agy', type: 'agy', origin: 'builtin', profiles: [], defaultProfile: '', enabled: true, path: '', firstMessage: 'argument' };
   const local = { id: 'plugin-acme/local', name: 'Acme Local', command: '/opt/acme/local', type: 'acme/local', origin: 'external', profiles: [], defaultProfile: '', enabled: true, path: '', firstMessage: 'manual' };
@@ -1044,7 +1048,7 @@ test('the editor of a plugin tool tells what bbflow runs its CLI path for, inclu
   document.getElementById('tool-edit-builtin-claude').onclick();
   await tick();
   assert.equal(nodes['tool-path-help'].textContent, 'Leave it empty to run claude from the PATH of the server. bbflow runs this program for sessions, the check for the CLI, automatic titles, and the usage check.');
-  assert.equal(nodes['tool-preview'].textContent, 'claude');
+  assert.equal(nodes['tool-preview'].textContent, 'claude --model opus --effort high');
   nodes['tool-cancel'].onclick();
   document.getElementById('tool-edit-plugin-acme/local').onclick();
   await tick();
@@ -1804,4 +1808,29 @@ test('the Profiles card has a group for each tool with options, and it adds, edi
   view.revealProfiles('builtin-codex');
   assert.equal(nodes['settings-cat-sessions'].getAttribute('aria-current'), 'page');
   assert.match(document.getElementById('profile-group-builtin-codex').className, /focus/);
+});
+
+test('a tool keeps its profiles in the card after an update of its plugin removed its options', async () => {
+  // A reset of the update cleared the permission mode of Ask first, and its plugin has no
+  // models and no permission modes now.
+  const ask = { id: 'ask', name: 'Ask first', model: '', effort: '', permission: '' };
+  const local = { id: 'plugin-acme/local', name: 'Acme Local', command: '/opt/acme/local', type: 'acme/local', origin: 'external', profiles: [ask], defaultProfile: 'ask', enabled: true, path: '', firstMessage: 'manual' };
+  const { nodes, view, reply } = await setup();
+  view.saves.update({ ...view.saves.saved, revision: 9, tools: [local, agent] });
+  assert.deepEqual(profileGroups(nodes), [['Acme Local', 'ask', 'Ask first: CLI defaults']]);
+  // The group has no Add profile, because the plugin has no options.
+  assert.ok(!document.getElementById('profile-add-plugin-acme/local'));
+  const select = document.getElementById('profile-default-plugin-acme/local');
+  select.value = '';
+  select.onchange();
+  await tick();
+  let request = await reply('settings-save');
+  assert.equal(request.settings.tools[0].defaultProfile, '');
+  document.getElementById('profile-remove-plugin-acme/local-ask').onclick();
+  nodes['profile-remove-form'].onsubmit(event);
+  await tick();
+  request = await reply('settings-save');
+  assert.deepEqual(request.settings.tools[0].profiles, []);
+  // Without profiles, the group goes.
+  assert.deepEqual(profileGroups(nodes), []);
 });

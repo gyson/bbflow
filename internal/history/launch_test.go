@@ -736,6 +736,10 @@ func TestExternalPluginsAddUpdateRemoveAndSaveIsolation(t *testing.T) {
 	if extTool.ID != "plugin-acme/demo" || extTool.Origin != plugin.OriginExternal || extTool.Enabled || extTool.FirstMessage != plugin.FirstArgument {
 		t.Fatalf("unexpected external tool row: %+v", extTool)
 	}
+	// The reply of the install goes to the client, which reads the profiles as a list.
+	if data, err := json.Marshal(extTool); err != nil || !strings.Contains(string(data), `"profiles":[]`) {
+		t.Fatalf("the new external tool has no empty profile list: %s %v", data, err)
+	}
 
 	// Enable the plugin, add a profile, and verify SaveSettings preserves settings.Plugins
 	// even when the caller passes nil/empty Plugins.

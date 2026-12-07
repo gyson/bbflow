@@ -77,9 +77,10 @@ export class ProfileSettings {
   }
 
   // The tools of the groups. A tool that is off keeps its group, so its profiles stay
-  // for the time that it is on again.
+  // for the time that it is on again. A tool whose plugin lost its options keeps its group
+  // while it has profiles, so that the user can remove them.
   private get tools(): Tool[] {
-    return sortedBuiltins((this.host.saves.saved?.tools ?? []).filter(tool => hasProfiles(tool)));
+    return sortedBuiltins((this.host.saves.saved?.tools ?? []).filter(tool => hasProfiles(tool) || tool.profiles.length > 0 || tool.defaultProfile));
   }
 
   private tool(id: string): Tool | undefined {
@@ -192,9 +193,11 @@ export class ProfileSettings {
       row.append(rowName, summary, actions);
       section.append(row);
     });
-    const add = button(addId(tool.id), '＋ Add profile', `Add a profile to ${tool.name}`, () => this.openEditor(tool, null));
-    add.className = 'prompt-add-row';
-    section.append(add);
+    if (hasProfiles(tool)) {
+      const add = button(addId(tool.id), '＋ Add profile', `Add a profile to ${tool.name}`, () => this.openEditor(tool, null));
+      add.className = 'prompt-add-row';
+      section.append(add);
+    }
     return section;
   }
 

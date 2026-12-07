@@ -74,7 +74,7 @@ export class PreparationEditor {
     // A profile applies its choices to the menus of the draft.
     this.profiles = new ProfileRow('launch', {
       apply: profile => {
-        this.models.set(this.selectedTool()?.type ?? '', profile.model, profile.effort, profile.permission);
+        this.models.set(this.profileTool()?.type ?? '', profile.model, profile.effort, profile.permission);
         this.changed();
       },
       manage: tool => this.host.manage(tool.id),
@@ -319,9 +319,15 @@ export class PreparationEditor {
     this.host.controls();
   }
 
+  // The tool of the Profile row. A tool that is off is not a new choice, but a draft that
+  // selected it keeps its profiles.
+  private profileTool(): Tool | undefined {
+    return this.settingsTools.find(tool => tool.id === this.tool.value);
+  }
+
   // showProfiles shows the Profile row of the selected tool with the choices of the menus.
   private showProfiles(): void {
-    this.profiles.show(this.selectedTool(), this.models.options, this.blocked);
+    this.profiles.show(this.profileTool(), this.models.options, this.blocked);
   }
 
   private changed(): void {

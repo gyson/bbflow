@@ -2099,7 +2099,7 @@ dialog, so a long tool list needs no scroll to reach it:
   also has **Update manifest…** and **Remove plugin**. See [CLI plugins](#cli-plugins),
   [Tool program](#tool-program), and [Message at the start](#message-at-the-start).
 - **New sessions submit** shows the exact command built by the server through
-  `tool-preview`.
+  `tool-preview`. For a plugin tool, it has the choices of the default profile.
 - **Add tool** or **Save** saves the tool and closes the dialog. **Cancel**, **✕**, and
   Escape discard the entry. An error keeps the dialog and its values. The dialog stays
   open while a save runs.
@@ -2142,7 +2142,8 @@ edits, orders, and removes profiles. A draft and **Continue in new terminal** on
 select one in their [Profile row](#profile-row).
 
 - The card has a group for each plugin tool whose plugin has models or permission
-  modes. A tool that is off keeps its group.
+  modes. A tool that is off keeps its group. A tool whose plugin lost these options
+  keeps its group while it has profiles, so that the user can remove them.
 - A tool can have one default profile. New drafts, a newly selected tool, and
   **Continue in new terminal** get its choices. Without a default profile, bbflow adds
   no option, and the CLI uses its own defaults.
@@ -2150,6 +2151,8 @@ select one in their [Profile row](#profile-row).
   each profile with the plugin of the tool, as for a draft.
 - A draft and a session store their own choices, not a profile. A later change or
   removal of a profile does not change them.
+- A profile edit keeps the latest value of each field that the user did not change. The
+  model and the effort count as one field, because the effort belongs to the model.
 
 ##### Limits of profiles
 
@@ -2637,9 +2640,9 @@ the value of the table. The launch adds the options after the model and effort o
   = "auto_review"` in the Codex configuration does not change them.
 - The server accepts only a mode of the type of the tool. It rejects a mode of another
   type, and a mode for Shell or a Custom tool.
-- The permission menus show no note. The **New sessions submit** line of the tool
-  editor and the **bbflow submits** line of a draft and of the **Continue in new
-  terminal** dialog show the command with its options.
+- The permission menus show no note. The **New sessions submit** line of Settings and
+  the **bbflow submits** line of a draft and of the **Continue in new terminal** dialog
+  show the command with its options.
 - The title tools have no permission mode. Their commands set their own limits. See
   [Title models](#title-models).
 
@@ -2784,10 +2787,9 @@ the default profile of the tool. See [Profiles](#profiles).
 The draft has two boxes above the message editor. Each box has its owner in its border,
 and the options of that owner inside:
 
-- The tool box has the tool menu in its border. Inside are the **Profile** row, then
-  **Model**, **Thinking effort**, and **Permissions**, then the **bbflow submits** line.
-  The fields wrap to a second row when the box is too narrow. See
-  [Profile row](#profile-row).
+- The tool box has the tool menu in its border. Inside are the
+  [Profile row](#profile-row), **Model**, **Thinking effort**, **Permissions**, and the
+  **bbflow submits** line.
 - The workspace box has **Use worktree** in its border. Inside are **Starting branch
   or commit** and **New branch**, then a line about the repository. A sub-session draft
   has **Workspace** in the border, and its two workspace choices inside. See
@@ -2811,7 +2813,8 @@ names the source of the model list or the options in a note.
 ##### Profile row
 
 The **Profile** row lists the profiles of the selected tool, then **Manage…**. It shows
-for each tool that can have [profiles](#profiles), also for a tool without profiles.
+for each tool that can have [profiles](#profiles), also for a tool without profiles and
+for the saved tool of a draft that is off.
 
 - A profile is selected when the menus match its choices. A click on a profile sets the
   menus to its choices.
@@ -4145,11 +4148,9 @@ while you view the latest terminal of an unarchived session after that terminal 
 state `ready` to enable the button. If the worktree state blocks the action, hover over
 the button or use Tab to see the reason.
 
-The dialog shows the session workspace, the handoff prompt, the tool box of a draft,
-and a Copy button. The tool box has the tool menu in its border. Inside are the
-**Profile** row, **Model**, **Thinking effort**, and **Permissions**, then the **bbflow
-submits** line with the command. These fields work as in a [draft](#preparation).
-They are hidden for Shell and for a Custom tool.
+The dialog shows the session workspace, the handoff prompt, the tool box of a
+[draft](#preparation), and a Copy button. The tool box works as in a draft. Its menus
+are hidden for Shell and for a Custom tool.
 
 The dialog selects the tool of the latest terminal, the last choice of the user. If that
 tool is no longer a choice, it selects the tool that the session started with, then the

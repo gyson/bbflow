@@ -6,7 +6,7 @@ import { forgetModelLists, ModelPicker } from './model-choice.js';
 import { allPlugins, applyPluginsRevision, getPlugin, loadPlugins, pathUsesDescription, PreviewRequester } from './plugins.js';
 import { call, ConnectionError, errorMessage, isPluginTool } from './protocol.js';
 import type { PluginCheck, PluginDescriptor, ServerInfo, Settings, TitleTool, Tool } from './protocol.js';
-import { defaultLabels, duplicateName, duplicateNameError, failedTitleChange, FieldEdit, parsePort, portStatus, portText, remoteStatus, remoteValue, fallbackTool, sameTools, SettingsSaves, statusText, titleControls, toolEdit, toolRemoval, toolSwitch } from './settings-model.js';
+import { defaultLabels, defaultProfileChoices, duplicateName, duplicateNameError, failedTitleChange, FieldEdit, parsePort, portStatus, portText, remoteStatus, remoteValue, fallbackTool, sameTools, SettingsSaves, statusText, titleControls, toolEdit, toolRemoval, toolSwitch } from './settings-model.js';
 import type { Defaults, RemoteKey, RemoteValues, SettingsChange } from './settings-model.js';
 
 // The categories of Settings. Each category shows its own cards.
@@ -918,7 +918,8 @@ export class SettingsView {
   }
 
   // editorChanged shows the command that new sessions submit, and the status. Plugin
-  // tools ask the server's tool-preview RPC so Go builds every command.
+  // tools ask the server's tool-preview RPC so Go builds every command. The command has
+  // the choices of the default profile of the tool, as a new draft does.
   private editorChanged(debounceMs = 0): void {
     const type = this.editorType();
     const pluginTool = !!this.editing && isPluginTool(this.editing);
@@ -929,9 +930,10 @@ export class SettingsView {
       this.showStatus();
       return;
     }
+    const latest = this.saved?.tools.find(tool => tool.id === this.editing?.id) ?? this.editing ?? undefined;
     this.toolPreviewReq.request(
       this.server(),
-      { toolType: type, path: this.toolPath.value.trim() },
+      { toolType: type, path: this.toolPath.value.trim(), ...defaultProfileChoices(latest) },
       preview => {
         if (preview.command) this.toolPreview.textContent = preview.command;
         if (preview.error) {

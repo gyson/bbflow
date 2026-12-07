@@ -22,6 +22,8 @@ export function hasProfiles(tool: Pick<Tool, 'origin' | 'type'> | undefined): bo
 export class ProfileRow {
   private readonly row: HTMLElement;
   private readonly chips: HTMLElement;
+  // The content of the last render.
+  private content = '';
 
   constructor(prefix: string, private readonly host: { apply(profile: Profile): void; manage(tool: Tool): void }) {
     this.row = element(`${prefix}-profiles`, HTMLElement);
@@ -29,33 +31,44 @@ export class ProfileRow {
   }
 
   // show renders the row for tool with the choices of the view. disabled turns the buttons
-  // off, as for the other fields of the view.
+  // off, as for the other fields of the view. A refresh with the same content changes
+  // nothing, and a new render keeps the focus on the button of the same profile.
   show(tool: Tool | undefined, choices: ProfileChoices, disabled = false): void {
-    this.row.hidden = !tool || !hasProfiles(tool);
-    if (!tool || this.row.hidden) {
+    const visible = !!tool && hasProfiles(tool);
+    this.row.hidden = !visible;
+    if (!tool || !visible) {
       this.chips.replaceChildren();
+      this.content = '';
       return;
     }
     const plugin = getPlugin(tool.type);
     const selected = matchingProfile(tool.profiles, choices);
-    const buttons = tool.profiles.map(profile => {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'profile-chip';
-      button.textContent = profile.name;
-      button.title = profileSummary(plugin, profile);
-      button.setAttribute('aria-pressed', String(profile === selected));
-      button.disabled = disabled;
-      button.onclick = () => this.host.apply(profile);
-      return button;
+    const content = JSON.stringify([tool.id, tool.name, tool.profiles.map(profile => [profile.id, profile.name, profileSummary(plugin, profile)]), selected?.id, disabled]);
+    if (content === this.content) return;
+    this.content = content;
+    const active = document.activeElement;
+    const focused = active && this.chips.contains(active) ? active.getAttribute('data-profile') : null;
+    const button = (key: string, text: string, click: () => void) => {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.textContent = text;
+      item.setAttribute('data-profile', key);
+      item.disabled = disabled;
+      item.onclick = click;
+      return item;
+    };
+    const chips = tool.profiles.map(profile => {
+      const chip = button(profile.id, profile.name, () => this.host.apply(profile));
+      chip.className = 'profile-chip';
+      chip.title = profileSummary(plugin, profile);
+      chip.setAttribute('aria-pressed', String(profile === selected));
+      return chip;
     });
-    const manage = document.createElement('button');
-    manage.type = 'button';
+    // A profile ID is never empty, so the empty key marks Manage….
+    const manage = button('', 'Manage…', () => this.host.manage(tool));
     manage.className = 'link-button profile-manage';
-    manage.textContent = 'Manage…';
     manage.setAttribute('aria-label', `Manage the profiles of ${tool.name}`);
-    manage.disabled = disabled;
-    manage.onclick = () => this.host.manage(tool);
-    this.chips.replaceChildren(...buttons, manage);
+    this.chips.replaceChildren(...chips, manage);
+    if (focused !== null) [...chips, manage].find(item => item.getAttribute('data-profile') === focused)?.focus({ preventScroll: true });
   }
 }
