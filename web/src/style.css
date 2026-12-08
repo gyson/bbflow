@@ -325,8 +325,10 @@ h1 { margin: 0; font-size: 18px; font-weight: 600; overflow: hidden; text-overfl
 #reconnect, #terminal-latest { flex: none; padding: 4px 10px; font-size: 11px; }
 #terminal { flex: 1; min-height: 0; background: var(--terminal-background); border-radius: 9px; padding: 16px; overflow: auto; }
 /* A vertical finger drag scrolls the terminal. See terminal-touch.ts. Thus the browser
-   does not pan the page for it. */
-#terminal .xterm, #side-screen .xterm { touch-action: pan-x pinch-zoom; }
+   does not pan the page for it. The drag shifts the rows by a part of a row, and the
+   terminal clips the rows at its top and bottom edges. The marks of the sent messages
+   are at the left of the rows, so the left and right edges do not clip. */
+#terminal .xterm, #side-screen .xterm { touch-action: pan-x pinch-zoom; overflow-y: clip; }
 .terminal-host { height: 100%; }
 /* A session terminal keeps its PTY size, which can be larger or smaller than its area.
    Its host has the size of the terminal, so that the area scrolls to the padding after

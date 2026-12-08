@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addSample, clipDrag, dragAxis, glide, releaseSpeed, rowSteps, touchScroll } from './dist/terminal-touch.js';
+import { addSample, clipDrag, dragAxis, glide, limitSteps, releaseSpeed, rowSteps, touchScroll } from './dist/terminal-touch.js';
 
 test('a drag scrolls by the whole rows that the finger passes', () => {
   // A cell of 21 pixels, as on a phone.
@@ -78,6 +78,21 @@ test('a horizontal swipe with a vertical drift is not a vertical drag', () => {
   assert.equal(dragAxis(12, 30), 'y');
 });
 
+test('a drag stops at the ends of the history, with no shift there', () => {
+  assert.deepEqual(limitSteps(3, 5, 10, 10), { rows: 3, rest: 5 });
+  assert.deepEqual(limitSteps(-3, -5, 10, 10), { rows: -3, rest: -5 });
+  // Two earlier rows are left.
+  assert.deepEqual(limitSteps(3, 5, 2, 10), { rows: 2, rest: 0 });
+  assert.deepEqual(limitSteps(2, 5, 2, 10), { rows: 2, rest: 0 });
+  assert.deepEqual(limitSteps(0, 5, 0, 10), { rows: 0, rest: 0 });
+  // The view shows the last rows.
+  assert.deepEqual(limitSteps(-1, -5, 10, 0), { rows: 0, rest: 0 });
+  assert.deepEqual(limitSteps(0, -5, 10, 0), { rows: 0, rest: 0 });
+  // A drag away from the end keeps its shift.
+  assert.deepEqual(limitSteps(0, 5, 10, 0), { rows: 0, rest: 5 });
+  assert.deepEqual(limitSteps(0, -5, 0, 10), { rows: 0, rest: -5 });
+});
+
 test('a drag first moves the shown part of a lower view', () => {
   // The view shows the last rows: position 333 of 333.
   assert.deepEqual(clipDrag(333, 333, 75), { top: 258, distance: 0 });
@@ -116,7 +131,10 @@ class FakeElement {
   dispatchEvent(event) { this.wheels.push(event.deltaY); return true; }
 }
 
-function fixture(scrollTop, mode = 'none') {
+// The history has 500 rows above the view and 500 rows below it. render() draws the rows
+// of the scrolls, as the next animation frame of xterm.js does. A view of 480 pixels
+// shows all rows.
+function fixture(scrollTop, mode = 'none', shown = 147) {
   const listeners = {};
   const options = {};
   const frames = [];
@@ -124,13 +142,30 @@ function fixture(scrollTop, mode = 'none') {
   globalThis.WheelEvent = class { static DOM_DELTA_LINE = 1; constructor(type, init) { Object.assign(this, init); } };
   globalThis.requestAnimationFrame = callback => frames.push(callback);
   globalThis.cancelAnimationFrame = id => { frames[id - 1] = null; };
+  globalThis.matchMedia = () => ({ matches: false });
   const target = new FakeElement();
+  const screen = {
+    clientHeight: 480, style: { transform: '' }, animations: [],
+    animate(keyframes) { const animation = { keyframes, cancel() { this.cancelled = true; } }; this.animations.push(animation); return animation; },
+  };
   const container = {
-    scrollTop, scrollHeight: 480, clientHeight: 147,
-    querySelector: () => ({ clientHeight: 480 }),
+    scrollTop, scrollHeight: 480, clientHeight: shown,
+    querySelector: () => screen,
     addEventListener: (type, listener, option) => { listeners[type] = listener; options[type] = option; },
   };
-  const terminal = { rows: 30, lines: 0, modes: { mouseTrackingMode: mode }, scrollLines(count) { this.lines += count; } };
+  const renders = new Set();
+  const terminal = {
+    rows: 30, lines: 0, modes: { mouseTrackingMode: mode },
+    buffer: { active: { viewportY: 500, baseY: 1000 } },
+    scrollLines(count) {
+      const buffer = this.buffer.active;
+      const next = Math.max(0, Math.min(buffer.baseY, buffer.viewportY + count));
+      this.lines += next - buffer.viewportY;
+      buffer.viewportY = next;
+    },
+    onRender(listener) { renders.add(listener); return { dispose: () => renders.delete(listener) }; },
+  };
+  const render = () => { for (const listener of renders) listener(); };
   const stop = touchScroll(container, () => terminal);
   // The touch events and the frames use one clock, as in a browser.
   let time = 0;
@@ -156,7 +191,7 @@ function fixture(scrollTop, mode = 'none') {
     callback(time);
     return true;
   };
-  return { container, terminal, target, stop, touch, frame, options };
+  return { container, terminal, target, screen, stop, touch, frame, render, options };
 }
 
 test('a movement across the first shown row scrolls the history with the distance that is left', () => {
@@ -321,4 +356,92 @@ test('the handler does not cancel a touch cancel', () => {
   touch('touchstart', 100, 100);
   touch('touchmove', 100, 140);
   assert.equal(touch('touchcancel', 100, 140).defaultPrevented, false);
+});
+
+test('the rows follow the finger between whole rows', () => {
+  const { terminal, screen, touch, render } = fixture(0, 'none', 480);
+  touch('touchstart', 100, 100);
+  // The cell is 16 pixels. The first movement has no direction yet.
+  touch('touchmove', 100, 105);
+  touch('touchmove', 100, 110);
+  assert.equal(terminal.lines, 0);
+  assert.equal(screen.style.transform, 'translateY(10px)');
+  // A whole row scrolls. The shift waits for the render of that row.
+  touch('touchmove', 100, 120);
+  assert.equal(terminal.lines, -1);
+  assert.equal(screen.style.transform, 'translateY(10px)');
+  touch('touchmove', 100, 122);
+  assert.equal(screen.style.transform, 'translateY(10px)');
+  render();
+  assert.equal(screen.style.transform, 'translateY(6px)');
+  touch('touchmove', 100, 118);
+  assert.equal(screen.style.transform, 'translateY(2px)');
+});
+
+test('the end of a drag moves the rows to the nearest whole row', () => {
+  const { terminal, screen, touch, render } = fixture(0, 'none', 480);
+  touch('touchstart', 100, 100);
+  touch('touchmove', 100, 112, 100);
+  touch('touchmove', 100, 128, 100);
+  render();
+  assert.equal(terminal.lines, -1);
+  assert.equal(screen.style.transform, 'translateY(12px)');
+  // A slow release starts no glide. 12 pixels are nearer to the next row.
+  touch('touchend', 100, 128, 100);
+  assert.equal(terminal.lines, -2);
+  render();
+  assert.equal(screen.style.transform, '');
+  assert.deepEqual(screen.animations.at(-1).keyframes, [{ transform: 'translateY(-4px)' }, { transform: 'none' }]);
+});
+
+test('a drag has no shift at the first row of the history', () => {
+  const { terminal, screen, touch, render } = fixture(0, 'none', 480);
+  terminal.buffer.active.viewportY = 1;
+  touch('touchstart', 100, 100);
+  touch('touchmove', 100, 140);
+  render();
+  assert.equal(terminal.lines, -1);
+  assert.equal(screen.style.transform, '');
+  // A movement back down shows later rows again with a shift.
+  touch('touchmove', 100, 130);
+  assert.equal(screen.style.transform, 'translateY(-10px)');
+});
+
+test('a glide ends at a whole row', () => {
+  const { terminal, screen, touch, frame, render } = fixture(0, 'none', 480);
+  touch('touchstart', 100, 100);
+  touch('touchmove', 100, 130);
+  touch('touchmove', 100, 165);
+  touch('touchend', 100, 165);
+  while (frame(16)) render();
+  render();
+  assert.equal(screen.style.transform, '');
+  assert.ok(terminal.lines < -20, `lines ${terminal.lines}`);
+});
+
+test('typed input removes the shift, and a touch that stops a glide keeps it', () => {
+  const { screen, touch, frame, render, stop } = fixture(0, 'none', 480);
+  touch('touchstart', 100, 100);
+  touch('touchmove', 100, 160);
+  touch('touchend', 100, 160);
+  frame(16);
+  render();
+  const shifted = screen.style.transform;
+  touch('touchstart', 100, 300);
+  assert.equal(screen.style.transform, shifted);
+  // The drag continues from the shift.
+  touch('touchmove', 100, 310);
+  touch('touchmove', 100, 311);
+  stop();
+  assert.equal(screen.style.transform, '');
+});
+
+test('a drag with mouse reports has no shift', () => {
+  const { screen, touch } = fixture(0, 'vt200', 480);
+  touch('touchstart', 100, 100);
+  touch('touchmove', 100, 110);
+  touch('touchmove', 100, 140);
+  assert.equal(screen.style.transform, '');
+  assert.equal(touch('touchend', 100, 140).defaultPrevented, true);
+  assert.deepEqual(screen.animations, []);
 });
