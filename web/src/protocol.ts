@@ -2,7 +2,7 @@ import { replaces, restartedMessage, serverReplaced } from './restart.js';
 
 // The browser and Go CLI use the same protocol. A stream uses a connection of its own.
 // The other calls of a page share one connection. See SharedCalls.
-export const VERSION = 'bbflow/61';
+export const VERSION = 'bbflow/62';
 
 // After a lost connection, a view tries again with increasing delays up to this limit.
 // A short limit lets open tabs find a restarted server soon.
@@ -44,6 +44,9 @@ export type PluginOrigin = 'builtin' | 'external' | 'custom';
 export interface EffortDescriptor { style: 'separate' | 'model-suffix'; defaultChoices?: string[] }
 export interface ModelDescriptor { source: 'static' | 'command'; effort?: EffortDescriptor }
 export interface PermissionDescriptor { value: string; label: string }
+export interface InputDescriptor { id: string; label: string }
+// The values of the launch inputs of a plugin, by input ID.
+export type InputValues = Record<string, string>;
 export interface PluginDescriptor {
   id: string;
   name: string;
@@ -55,6 +58,7 @@ export interface PluginDescriptor {
   titleInArguments?: boolean;
   models?: ModelDescriptor;
   permissions?: PermissionDescriptor[];
+  inputs?: InputDescriptor[];
   firstMessage?: boolean;
   hasUsage?: boolean;
 }
@@ -127,14 +131,14 @@ export interface TitleTool { id: string; name: string; origin?: PluginOrigin; co
 export interface TitleTools { tools: TitleTool[]; sample: string }
 // toolType is empty for Shell. The launch adds the options of model, effort, and
 // permission to the end of command.
-export interface Preparation { revision: number; state: string; toolId: string; toolName: string; toolType: string; command: string; model: string; effort: string; permission: string; worktree: boolean; base: string; branch: string }
+export interface Preparation { revision: number; state: string; toolId: string; toolName: string; toolType: string; command: string; model: string; effort: string; permission: string; inputs?: InputValues; worktree: boolean; base: string; branch: string }
 export interface Worktree { path: string; repository: string; base: string; commit: string; branch: string; state: string }
 export interface Run { id: string; status: string }
 // One terminal of a session. number counts from 1 in start order. A new terminal has an
 // empty run until its process starts.
 // toolId is the tool ID of Settings, and empty for Shell. An older run can have no
 // recorded ID.
-export interface TerminalInfo { number: number; run: string; tool: string; toolId?: string; status: string; started: string; ended: string }
+export interface TerminalInfo { number: number; run: string; tool: string; toolId?: string; inputs?: InputValues; status: string; started: string; ended: string }
 // status is the session status that the server derives. run.status is the stored status
 // of the latest run.
 // title is the title that the user set, or empty. autoTitle is derived by the server.
@@ -276,7 +280,7 @@ type PluginListRequest = { operation: 'plugin-list' };
 type PluginCheckRequest = { operation: 'plugin-check'; plugin: unknown };
 type PluginAddRequest = { operation: 'plugin-add'; plugin: unknown; enable?: boolean; resetInvalidDefaults?: boolean };
 type PluginRemoveRequest = { operation: 'plugin-remove'; pluginId: string };
-export type ToolPreviewRequest = { operation: 'tool-preview'; toolType?: string; base?: string; path?: string; titleTool?: string; model?: string; effort?: string; permission?: string };
+export type ToolPreviewRequest = { operation: 'tool-preview'; toolType?: string; base?: string; path?: string; titleTool?: string; model?: string; effort?: string; permission?: string; inputs?: InputValues };
 type TitleToolsRequest = { operation: 'title-tools' };
 type ToolModelsRequest = { operation: 'tool-models'; toolType: string; refresh?: boolean };
 type ToolCheckRequest = { operation: 'tool-check' };
@@ -293,7 +297,7 @@ type PrepareRequest = { operation: 'project-draft'; project: string } | { operat
 // The server creates the draft of a fork of the session. The fork is a top-level session
 // in the same project.
 type ForkRequest = { operation: 'session-fork'; session: string };
-type ConfigRequest = { operation: 'session-config'; session: string; preparation?: Pick<Preparation, 'revision' | 'toolId' | 'model' | 'effort' | 'permission' | 'worktree' | 'base' | 'branch'>; name?: string };
+type ConfigRequest = { operation: 'session-config'; session: string; preparation?: Pick<Preparation, 'revision' | 'toolId' | 'model' | 'effort' | 'permission' | 'inputs' | 'worktree' | 'base' | 'branch'>; name?: string };
 type RemoveWorktreeRequest = { operation: 'worktree-remove'; session: string };
 type HandoffRequest = { operation: 'session-handoff'; session: string };
 type TerminalsRequest = { operation: 'session-terminals'; session: string };
@@ -307,7 +311,7 @@ export type StreamRequest =
   | { operation: 'session-resume'; session: string; size: Size; run?: string }
   // latestRun is the latest run that this view saw. An empty tool selects Shell. An empty
   // model, effort, or permission selects the default of the CLI.
-  | { operation: 'session-continue'; session: string; latestRun: string; tool: string; model: string; effort: string; permission: string; size: Size }
+  | { operation: 'session-continue'; session: string; latestRun: string; tool: string; model: string; effort: string; permission: string; inputs?: InputValues; size: Size }
   // A side terminal is an unrecorded shell in the session workspace. Open starts a shell
   // when none runs. Resume only joins a live shell.
   | { operation: 'side-terminal-open'; session: string; size: Size }

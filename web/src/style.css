@@ -519,13 +519,17 @@ form input, form textarea, form select { margin-top: 8px; font-weight: 400; }
 .launch-box > legend { margin-left: -6px; padding: 0 6px; }
 .launch-box > legend select { display: block; width: auto; margin: 0; max-width: 100%; padding: 6px 9px; font-size: 12px; font-weight: 600; }
 .launch-box > legend .checkbox, .launch-box-title { display: flex; align-items: center; min-height: 31px; font-size: 12px; font-weight: 550; }
-.launch-box .model-field > label, .worktree-fields > label { font-size: 11px; font-weight: 550; color: var(--text-muted); }
-.launch-box .model-field > :is(select, input), .worktree-fields input { margin-top: 5px; padding: 7px 9px; font-size: 12px; color: var(--text); }
+.launch-box .model-field > label, .worktree-fields > label, .input-fields > label { font-size: 11px; font-weight: 550; color: var(--text-muted); }
+.launch-box .model-field > :is(select, input), .worktree-fields input, .input-fields input { margin-top: 5px; padding: 7px 9px; font-size: 12px; color: var(--text); }
 .launch-box > .place-group, .worktree-fields { margin-top: 4px; }
 .place-group:not([hidden]) + .worktree-fields { margin-top: 10px; }
 .worktree-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px 14px; }
-.worktree-fields > label { display: block; }
-.worktree-fields input { min-height: 33px; }
+/* Each input field is about one menu column wide. More fields share the row. */
+.input-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr)); gap: 10px 14px; }
+.worktree-fields > label, .input-fields > label { display: block; }
+.worktree-fields input, .input-fields input { min-height: 33px; }
+/* The launch inputs of a plugin, such as Issue, follow the menus of the tool. */
+.launch-tool-group > .input-fields { margin-top: 8px; }
 #launch-repository { margin: 8px 0 0; }
 .settings-heading { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 16px; }
 #settings-status { font-size: 11px; color: var(--text-muted); line-height: 1.7; }
@@ -719,7 +723,7 @@ button.primary.danger-action:hover:not(:disabled) { background: var(--danger); b
 .tool-plugin-actions { display: flex; gap: 10px; margin-right: auto; }
 #tool-remove-dialog .form-help, #remove-project-dialog .form-help { margin: 0 0 14px; overflow-wrap: anywhere; }
 #settings-error { margin: 16px 0 0; }
-@media (max-width: 620px) { .place-group, .model-fields, .worktree-fields { grid-template-columns: 1fr; } .launch-tool-group > .model-fields { grid-template-columns: 1fr 1fr; } .profile-row { grid-template-columns: minmax(0, 1fr); } .profile-label { padding-top: 0; } }
+@media (max-width: 620px) { .place-group, .model-fields, .worktree-fields, .input-fields { grid-template-columns: 1fr; } .launch-tool-group > .model-fields { grid-template-columns: 1fr 1fr; } .profile-row { grid-template-columns: minmax(0, 1fr); } .profile-label { padding-top: 0; } }
 .continue-dialog { width: 620px; }
 /* The Usage dialog shows a bar for each usage limit. The bar shows the part that is left. */
 .usage-dialog { width: 560px; }

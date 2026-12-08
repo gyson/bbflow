@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 )
@@ -83,7 +84,7 @@ func TestArchivePersistenceAndSearchAcrossPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := s.Session(first.ID)
-	if err != nil || got.Archived || got.ProjectID != "" || got.Title != first.Title || got.Workspace != first.Workspace || got.Run != nil || *got.Preparation != *first.Preparation {
+	if err != nil || got.Archived || got.ProjectID != "" || got.Title != first.Title || got.Workspace != first.Workspace || got.Run != nil || !reflect.DeepEqual(got.Preparation, first.Preparation) {
 		t.Fatal("restore changed session content", got, err)
 	}
 	draft, err := s.LatestDraft(first.ID)

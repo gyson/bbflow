@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -295,21 +296,23 @@ func TitlePlugin(reg *plugin.Registry, id string) *plugin.Plugin {
 
 // Preparation stores a snapshot of the selected tool. ToolType is the plugin ID,
 // "custom", or empty for Shell. Model, Effort, and Permission are the choices of the
-// draft. The launch adds their options to Command with the manifest of the plugin at
+// draft. Inputs holds the values of the launch inputs of the plugin. The launch adds the
+// options of the choices and the inputs to Command with the manifest of the plugin at
 // that time.
 type Preparation struct {
-	Revision   int64            `json:"revision"`
-	State      PreparationState `json:"state"`
-	ToolID     string           `json:"toolId"`
-	ToolName   string           `json:"toolName"`
-	ToolType   string           `json:"toolType"`
-	Command    string           `json:"command"`
-	Model      string           `json:"model"`
-	Effort     string           `json:"effort"`
-	Permission string           `json:"permission"`
-	Worktree   bool             `json:"worktree"`
-	Base       string           `json:"base"`
-	Branch     string           `json:"branch"`
+	Revision   int64                     `json:"revision"`
+	State      PreparationState          `json:"state"`
+	ToolID     string                    `json:"toolId"`
+	ToolName   string                    `json:"toolName"`
+	ToolType   string                    `json:"toolType"`
+	Command    string                    `json:"command"`
+	Model      string                    `json:"model"`
+	Effort     string                    `json:"effort"`
+	Permission string                    `json:"permission"`
+	Inputs     map[plugin.InputID]string `json:"inputs,omitempty"`
+	Worktree   bool                      `json:"worktree"`
+	Base       string                    `json:"base"`
+	Branch     string                    `json:"branch"`
 }
 
 type Worktree struct {
@@ -336,9 +339,9 @@ func FallbackTool(settings Settings, leaving string) (string, bool) {
 	return "", false
 }
 
-// ErrToolOptions is the error of a model, an effort, or a permission mode for Shell or a
-// custom tool.
-var ErrToolOptions = errors.New("a custom tool or Shell has no model, effort, or permissions; put them in its command")
+// ErrToolOptions is the error of a model, an effort, a permission mode, or an input for
+// Shell or a custom tool.
+var ErrToolOptions = errors.New("a custom tool or Shell has no model, effort, permissions, or inputs; put them in its command")
 
 // SessionPlugin returns the plugin of reg that starts the sessions of a tool type.
 func SessionPlugin(reg *plugin.Registry, toolType string) (*plugin.Plugin, error) {
@@ -352,29 +355,34 @@ func SessionPlugin(reg *plugin.Registry, toolType string) (*plugin.Plugin, error
 	return plug, nil
 }
 
-// checkPreparation checks the command and the tool choice of a draft against reg. A save
-// that keeps the tool and its choices of existing passes, also when the plugin is no
-// longer installed or no longer accepts a choice. Then the user can edit the other
-// fields of the draft before choosing another tool. Start checks the choice again.
+// checkPreparation checks the command, the tool choice, and the inputs of a draft against
+// reg. A save that keeps the tool, its choices, and its inputs of existing passes, also
+// when the plugin is no longer installed or no longer accepts a choice. Then the user can
+// edit the other fields of the draft before choosing another tool. A draft can save
+// without a value of an input. Start checks the choices and the inputs again.
 func checkPreparation(reg *plugin.Registry, p *Preparation, existing *Preparation) error {
 	if err := plugin.ValidateCommand(p.Command); err != nil {
 		return err
 	}
 	if p.ToolType == "" || p.ToolType == plugin.Custom {
-		if p.Model != "" || p.Effort != "" || p.Permission != "" {
+		if p.Model != "" || p.Effort != "" || p.Permission != "" || len(p.Inputs) > 0 {
 			return ErrToolOptions
 		}
 		return nil
 	}
 	if existing != nil && existing.ToolID == p.ToolID && existing.ToolType == p.ToolType &&
-		existing.Model == p.Model && existing.Effort == p.Effort && existing.Permission == p.Permission {
+		existing.Model == p.Model && existing.Effort == p.Effort && existing.Permission == p.Permission &&
+		maps.Equal(existing.Inputs, p.Inputs) {
 		return nil
 	}
 	plug, err := SessionPlugin(reg, p.ToolType)
 	if err != nil {
 		return fmt.Errorf("%w; choose another tool", err)
 	}
-	return plugin.ValidateChoices(plug.Manifest(), p.Model, p.Effort, p.Permission)
+	if err = plugin.ValidateChoices(plug.Manifest(), p.Model, p.Effort, p.Permission); err != nil {
+		return err
+	}
+	return plugin.ValidateInputs(plug.Manifest(), p.Inputs, false)
 }
 
 func (s *Store) Settings() (Settings, error) {

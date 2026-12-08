@@ -60,7 +60,7 @@ codes.
 ### Protocol version
 
 This is an early development protocol. The server greeting and first request verify
-version `bbflow/61`. The protocol needs no WebSocket subprotocol header. Session
+version `bbflow/62`. The protocol needs no WebSocket subprotocol header. Session
 operations and health checks reject unsupported versions. Shutdown uses the verified
 server's advertised version, so `server restart` can replace a server after a session
 protocol change. This requires the same greeting and shutdown envelope.
@@ -87,7 +87,7 @@ The server immediately sends a greeting:
 {
   "type": "server",
   "server": {
-    "protocol": "bbflow/61",
+    "protocol": "bbflow/62",
     "instance": "random-instance-id",
     "pid": 12345,
     "dataDir": "/Users/example/.bbflow",
@@ -126,7 +126,7 @@ seconds:
 {
   "type": "request",
   "request": {
-    "protocol": "bbflow/61",
+    "protocol": "bbflow/62",
     "operation": "session-list",
     "groups": [""],
     "limit": 10
@@ -251,9 +251,9 @@ replies.
 | `session-archive` | `session` ID, `archived` boolean (true to archive, false to restore), optional `members` (the sub-session IDs that the user confirmed; missing confirms none) | `result`, containing `archived`. Applies to the family. See [Session archive](#session-archive). Rejects active runs and unfinished launch claims. |
 | `session-pin` | `session` ID, `pinned` boolean (true to pin, false to unpin) | `result`, containing `pinned`. See [Session pins](#session-pins). |
 | `worktree-remove` | `session` | `result`, containing `removed`. Preserves branch and history. |
-| `session-terminals` | `session` ID | `result`, containing the terminals of the session in start order. Each has `number`, `run`, `tool`, an optional `toolId`, `status`, `started`, and `ended`. |
+| `session-terminals` | `session` ID | `result`, containing the terminals of the session in start order. Each has `number`, `run`, `tool`, an optional `toolId`, optional `inputs`, `status`, `started`, and `ended`. |
 | `session-handoff` | `session` ID | `result`, containing the handoff `folder`, `prompt`, and `available` (true when the folder has its README, and for the draft of a fork). Writes no files and starts no process. |
-| `session-continue` | `session`, `latestRun` (the latest run ID that the view saw), `tool` (a tool ID, or empty for Shell), optional `model`, `effort`, and `permission`, terminal `size` | `session`, then a terminal stream. Writes the handoff folder and starts one new terminal. |
+| `session-continue` | `session`, `latestRun` (the latest run ID that the view saw), `tool` (a tool ID, or empty for Shell), optional `model`, `effort`, `permission`, and `inputs`, terminal `size` | `session`, then a terminal stream. Writes the handoff folder and starts one new terminal. |
 
 ### History operations
 
@@ -298,7 +298,7 @@ See [Settings and prepared launches](#settings-and-prepared-launches).
 | `plugin-check` | `plugin` manifest | `result`, containing `plugin`, optional `update`, `session`, `title`, `models`, `usage`, and `reset`. Checks a manifest as `plugin-add` does, and saves nothing. |
 | `plugin-add` | `plugin` manifest, optional `enable`, optional `resetInvalidDefaults` | `result`, containing `settings`, `added`, and `pluginsRevision`. Installs or updates an external plugin without restarting the server. |
 | `plugin-remove` | `pluginId` | `result`, containing `settings`, `name`, optional `titleReset`, and `pluginsRevision`. Removes an external plugin and its plugin tool. |
-| `tool-preview` | `toolType` (or `titleTool`), optional `path`, `base`, `model`, `effort`, `permission` | `result`, containing `command` and optional `error`. Builds the exact startup or title command with the server command builder. |
+| `tool-preview` | `toolType` (or `titleTool`), optional `path`, `base`, `model`, `effort`, `permission`, `inputs` | `result`, containing `command` and optional `error`. Builds the exact startup or title command with the server command builder. |
 | `tool-check` | None | `result`, containing `installed`: the plugin IDs whose [program](SPEC.md#tool-program) the server finds, such as `{"codex": true}`. It finds only the CLI. |
 | `tool-models` | `toolType`: any active plugin ID with a model list. Optional `refresh` | `result`, the model list of the plugin. See [Model lists](#model-lists). |
 | `tool-usage` | `toolType`: any active plugin ID with a usage check. Optional `refresh` | `result`, the last usage check of the plugin. See [Usage limits](#usage-limits). |
@@ -943,6 +943,7 @@ current revision.
 | `titleInArguments` | True when the title command of the plugin passes the request in its arguments, because its manifest has `title.prompt`. |
 | `models` | Optional `{ "source": "static" \| "command", "effort": { "style", "defaultChoices" } }`. |
 | `permissions` | Optional list of `{ "value", "label" }`. |
+| `inputs` | Optional list of `{ "id", "label" }`: the [launch inputs](SPEC.md#launch-inputs) of the plugin, in the order of the manifest. |
 | `firstMessage` | True when the plugin accepts the first draft message in its startup command. |
 | `hasUsage` | True when the plugin supports `tool-usage`. |
 
@@ -985,9 +986,11 @@ caches.
 - With `titleTool`, it builds the exact built-in or external plugin title command for
   `titleTool`, `model`, and `effort`, using the saved CLI path for session+title plugins
   or `manifest.program` for title-only plugins (such as `apple`).
-- With `toolType` and optional `path`, `base`, `model`, `effort`, and `permission`, it
-  builds the startup command for Settings (`path`), a draft snapshot (`base`), or
-  Continue in new terminal, and returns an inline error for title-only plugins. Validation
+- With `toolType` and optional `path`, `base`, `model`, `effort`, `permission`, and
+  `inputs`, it builds the startup command for Settings (`path`), a draft snapshot
+  (`base`), or Continue in new terminal, and returns an inline error for title-only
+  plugins. It adds the flags of the inputs that have a value. A missing value is no
+  error here. Validation
   errors return in `error` inside `result`.
 
 ### Model lists
@@ -1061,9 +1064,10 @@ server](SPEC.md#cache-of-the-server).
 ### Preparation
 
 A prepared session includes preparation with revision, state, toolId, toolName,
-toolType, command, model, effort, permission, worktree, base, and branch. Configuration
-saves send the current preparation revision with toolId, model, effort, permission,
-worktree, base, and branch, plus name for the session title. Project, workspace,
+toolType, command, model, effort, permission, optional inputs, worktree, base, and
+branch. Configuration saves send the current preparation revision with toolId, model,
+effort, permission, inputs, worktree, base, and branch, plus name for the session
+title. Project, workspace,
 toolName, toolType, command, and state are not writable configuration fields.
 
 - A change to toolId copies the name, type, and command of the selected tool from
@@ -1074,9 +1078,14 @@ toolName, toolType, command, and state are not writable configuration fields.
 - The server rejects a model, an effort, or a permission mode that the plugin does not
   accept. A save that keeps the tool and its choices passes, also when the plugin is no
   longer installed or no longer accepts a choice.
-- Start checks the plugin and the choices again. It rejects a draft whose plugin is
-  missing, has no sessions, or does not accept a choice, and the draft stays editable.
-  Start adds the options of the current manifest to the end of the command. In a managed
+- `inputs` maps the ID of each [launch input](SPEC.md#launch-inputs) to its value. A
+  save drops empty values, and it accepts a draft without a value. It rejects an ID that
+  the plugin does not declare, an unsafe value, and an input for Shell or a Custom tool.
+  An omitted `inputs` clears the values.
+- Start checks the plugin, the choices, and the inputs again. It rejects a draft whose
+  plugin is missing, has no sessions, or does not accept a choice, and a draft without a
+  value for each input. The draft stays editable. Start adds the options of the current
+  manifest to the end of the command. In a managed
   worktree, an Antigravity start also adds an option that trusts the workspace.
 
 See [Plugin commands and Start](SPEC.md#plugin-commands-and-start) and
@@ -1153,18 +1162,22 @@ them with the rules of a draft. It rejects a model, an effort, or a permission m
 Shell and for a Custom tool. The web UI sends the defaults of the selected tool, unless
 the user changes them.
 
+`inputs` has the values of the [launch inputs](SPEC.md#launch-inputs) of the tool, with
+the rules of a start: each input needs a value. The web UI sends the values of the
+latest terminal when it used the same tool, unless the user changes them.
+
 A rejected request writes no files and starts no process. A repeated request with the
 same `latestRun` fails after the first request started a terminal. After a lost
 response, read session-config. If its latest run changed, use session-resume to join
 the new terminal. Do not send session-continue again only because a response was lost.
 
 The server records and submits the `command` of the selected tool once, with the
-options of the model, the effort, and the permission mode, and the variable of Code
-Mode. In a managed worktree, an Antigravity command also gets the trust option of
+options of the model, the effort, the permission mode, and the launch inputs. In a
+managed worktree, an Antigravity command also gets the trust option of
 [Tool types and models](SPEC.md#tool-types-and-models). Shell submits nothing. The
 client shows the handoff prompt for the user to send. The start event of the new run
-records `tool`, `toolId` (the empty ID for Shell), `continues` (the previous run ID),
-and `handoff` (the folder).
+records `tool`, `toolId` (the empty ID for Shell), `inputs` (when the tool has inputs),
+`continues` (the previous run ID), and `handoff` (the folder).
 
 ### Handoff folder
 
@@ -1193,6 +1206,9 @@ no files.
 `toolId` is the tool ID from the start event, and the empty ID for Shell. Start events
 from bbflow 0.0.23 and earlier have no tool ID. The first run then has the tool ID of
 the preparation. A later run has no `toolId`, because its tool is unknown.
+
+`inputs` has the values of the launch inputs from the start event. A run of a tool
+without inputs has no `inputs`.
 
 ## Side terminals
 
@@ -1608,13 +1624,13 @@ const socket = new WebSocket(`ws://${location.host}/ws`);
 socket.onmessage = event => {
   const message = JSON.parse(event.data);
   if (message.type === "server") {
-    if (message.server.protocol !== "bbflow/61") {
+    if (message.server.protocol !== "bbflow/62") {
       socket.close();
       throw new Error("Unsupported bbflow protocol");
     }
     socket.send(JSON.stringify({
       type: "request",
-      request: { protocol: "bbflow/61", operation: "session-list", groups: [""], limit: 10 }
+      request: { protocol: "bbflow/62", operation: "session-list", groups: [""], limit: 10 }
     }));
   } else {
     console.log(message);
@@ -1829,6 +1845,11 @@ versions.
 - Protocol 61 adds `titleInArguments` to each plugin descriptor of `plugin-list`. See
   [Plugins and command preview](#plugins-and-command-preview). SQLite format 33 allows
   `title.prompt` in the saved plugin manifests. It changes no data.
+- Protocol 62 adds [launch inputs](SPEC.md#launch-inputs): `inputs` in each plugin
+  descriptor of `plugin-list`, in the preparation and the configuration save of
+  `session-config`, in `session-continue`, in `tool-preview`, and in each terminal of
+  `session-terminals`. `session-start` and `session-continue` reject a missing value.
+  The SQLite format does not change.
 
 ## Source files
 

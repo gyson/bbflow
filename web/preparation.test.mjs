@@ -433,6 +433,65 @@ test('the Profile row shows the profiles of the tool, applies one, and follows t
   assert.ok(nodes['launch-profile-chips'].children.every(chip => chip.disabled));
 });
 
+test('a draft of a plugin with inputs starts only with a value in each field, and saves the values', async t => {
+  const { editor, reads, hold, prepared, previews, nodes } = fixture(t);
+  hold.plugins = [...defaultPlugins, { id: 'acme/ticket', name: 'Ticket', origin: 'external', program: 'ticket', hasSession: true, inputs: [{ id: 'issue', label: 'Issue' }] }];
+  const tool = (id, type) => ({ id, name: id, command: id, type, origin: type === 'custom' ? 'custom' : 'external', profiles: [], defaultProfile: '', enabled: true, path: '', firstMessage: 'manual' });
+  hold.tools = [tool('plugin-acme/ticket', 'acme/ticket'), tool('script', 'custom')];
+  const session = draft('a', 'Fix');
+  Object.assign(session.preparation, { toolId: 'plugin-acme/ticket', toolType: 'acme/ticket', toolName: 'Ticket', command: 'ticket' });
+  const opened = editor.open(session);
+  await settle();
+  reads.shift()();
+  await opened;
+  await settle();
+  const box = nodes['launch-inputs'];
+  const field = () => box.children[0].children[1];
+  assert.equal(box.hidden, false);
+  assert.equal(box.children[0].children[0].textContent, 'Issue');
+  assert.deepEqual([field().value, field().required, field().placeholder], ['', true, 'Required']);
+  assert.equal(editor.canStart, false);
+  // The save and the preview send the value without the spaces at its ends.
+  field().value = ' XYZABCD-123 ';
+  field().oninput();
+  nodes['launch-form'].oninput();
+  assert.equal(editor.canStart, true);
+  await editor.flush();
+  assert.deepEqual(prepared.at(-1).inputs, { issue: 'XYZABCD-123' });
+  assert.deepEqual(previews.at(-1).inputs, { issue: 'XYZABCD-123' });
+  // The field waits while the draft cannot change, as the other fields do.
+  editor.controls(true);
+  assert.equal(field().disabled, true);
+  editor.controls(false);
+  assert.equal(field().disabled, false);
+  // Another tool has no input. A return to the plugin brings an empty field.
+  nodes['launch-tool'].value = 'script';
+  nodes['launch-tool'].onchange();
+  assert.equal(box.hidden, true);
+  assert.equal(editor.canStart, true);
+  await editor.flush();
+  assert.deepEqual(prepared.at(-1).inputs, {});
+  nodes['launch-tool'].value = 'plugin-acme/ticket';
+  nodes['launch-tool'].onchange();
+  assert.equal(field().value, '');
+  assert.equal(editor.canStart, false);
+});
+
+test('a draft shows its saved input values when it opens', async t => {
+  const { editor, reads, hold, nodes } = fixture(t);
+  hold.plugins = [...defaultPlugins, { id: 'acme/ticket', name: 'Ticket', origin: 'external', program: 'ticket', hasSession: true, inputs: [{ id: 'issue', label: 'Issue' }] }];
+  hold.tools = [{ id: 'plugin-acme/ticket', name: 'Ticket', command: 'ticket', type: 'acme/ticket', origin: 'external', profiles: [], defaultProfile: '', enabled: true, path: '', firstMessage: 'manual' }];
+  const session = draft('a', 'Fix');
+  Object.assign(session.preparation, { toolId: 'plugin-acme/ticket', toolType: 'acme/ticket', toolName: 'Ticket', command: 'ticket', inputs: { issue: 'XYZABCD-7' } });
+  const opened = editor.open(session);
+  await settle();
+  reads.shift()();
+  await opened;
+  await settle();
+  assert.equal(nodes['launch-inputs'].children[0].children[1].value, 'XYZABCD-7');
+  assert.equal(editor.canStart, true);
+});
+
 test('a draft keeps the Profile row of its tool after the tool turned off', async t => {
   const { editor, reads, hold, prepared, nodes } = fixture(t);
   const daily = { id: 'daily', name: 'Daily', model: 'opus', effort: 'high', permission: 'plan' };

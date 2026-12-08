@@ -75,7 +75,7 @@ func (s *Server) previewTool(req *protocol.Request) (protocol.ToolPreview, error
 		return protocol.ToolPreview{Command: tool.Command}, nil
 	}
 	if req.ToolType == "" || req.ToolType == plugin.Custom {
-		if req.Model != "" || req.Effort != "" || req.Permission != "" {
+		if req.Model != "" || req.Effort != "" || req.Permission != "" || len(req.Inputs) > 0 {
 			return protocol.ToolPreview{Error: history.ErrToolOptions.Error()}, nil
 		}
 		if err := plugin.ValidateCommand(req.Base); err != nil {
@@ -106,7 +106,13 @@ func (s *Server) previewTool(req *protocol.Request) (protocol.ToolPreview, error
 	if err := plugin.ValidateChoices(m, req.Model, req.Effort, req.Permission); err != nil {
 		return protocol.ToolPreview{Command: base, Error: err.Error()}, nil
 	}
-	command := plugin.BuildCommand(m, base, req.Model, req.Effort, req.Permission)
+	// A draft can lack the value of an input until its start, so the preview shows the
+	// command with the values that it has.
+	inputs := plugin.FilledInputs(req.Inputs)
+	if err := plugin.ValidateInputs(m, inputs, false); err != nil {
+		return protocol.ToolPreview{Command: base, Error: err.Error()}, nil
+	}
+	command := plugin.WithInputs(m, plugin.BuildCommand(m, base, req.Model, req.Effort, req.Permission), inputs)
 	if err := plugin.ValidateCommand(command); err != nil {
 		return protocol.ToolPreview{Command: command, Error: err.Error()}, nil
 	}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -189,7 +190,7 @@ func TestProjectDraftSurvivesRestartAndBecomesSession(t *testing.T) {
 	}
 	var restored history.Session
 	rpc(protocol.Request{Operation: "session-config", Session: original.ID}, &restored)
-	if restored.ID != original.ID || restored.Title != original.Title || *restored.Preparation != *original.Preparation {
+	if restored.ID != original.ID || restored.Title != original.Title || !reflect.DeepEqual(restored.Preparation, original.Preparation) {
 		t.Fatal("lost draft settings", restored)
 	}
 	var composer protocol.Composer

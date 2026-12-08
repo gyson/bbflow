@@ -123,7 +123,8 @@ func (s *Server) prepareContinue(request *protocol.Request) (history.Session, *a
 	if _, err = agent.Canonical(session.Workspace); err != nil {
 		return session, nil, fmt.Errorf("the session workspace is not available: %w", err)
 	}
-	tool, command, err := s.continueTool(request.Tool, request.Model, request.Effort, request.Permission, session.Workspace)
+	inputs := plugin.FilledInputs(request.Inputs)
+	tool, command, err := s.continueTool(request.Tool, request.Model, request.Effort, request.Permission, inputs, session.Workspace)
 	if err != nil {
 		return session, nil, err
 	}
@@ -134,23 +135,24 @@ func (s *Server) prepareContinue(request *protocol.Request) (history.Session, *a
 	if err = s.writeHandoff(session); err != nil {
 		return session, nil, fmt.Errorf("write the handoff folder: %w", err)
 	}
-	run.Tool, run.ToolID, run.Continues, run.Handoff = tool, request.Tool, session.Run.ID, s.handoff(session).Folder
+	run.Tool, run.ToolID, run.Inputs, run.Continues, run.Handoff = tool, request.Tool, inputs, session.Run.ID, s.handoff(session).Folder
 	return session, run, nil
 }
 
 // continueTool returns the tool name and its startup command, with the options of the
-// model, the effort, and the permission mode. An empty value selects the default of the
-// CLI, as in a draft. The view sends the choices of the default profile of the tool,
-// unless the user changes them. In a managed worktree, an Antigravity command also
-// trusts the workspace. See trustWorktree.
-func (s *Server) continueTool(id, model, effort, permission string, workspace string) (name, command string, err error) {
+// model, the effort, the permission mode, and the launch inputs. An empty value selects
+// the default of the CLI, as in a draft. Each input needs a value, as at a start. The
+// view sends the choices of the default profile of the tool, unless the user changes
+// them, and the inputs of the latest terminal of the tool. In a managed worktree, an
+// Antigravity command also trusts the workspace. See trustWorktree.
+func (s *Server) continueTool(id, model, effort, permission string, inputs map[plugin.InputID]string, workspace string) (name, command string, err error) {
 	reg, settings, err := s.registry()
 	if err != nil {
 		return "", "", err
 	}
 	if id == "" {
-		if model != "" || effort != "" || permission != "" {
-			return "", "", errors.New("Shell has no model, effort, or permissions")
+		if model != "" || effort != "" || permission != "" || len(inputs) > 0 {
+			return "", "", errors.New("Shell has no model, effort, permissions, or inputs")
 		}
 		return "Shell", "", shellChoice(settings)
 	}
@@ -159,7 +161,7 @@ func (s *Server) continueTool(id, model, effort, permission string, workspace st
 		return "", "", err
 	}
 	if tool.Type == "" || tool.Type == plugin.Custom {
-		if model != "" || effort != "" || permission != "" {
+		if model != "" || effort != "" || permission != "" || len(inputs) > 0 {
 			return "", "", history.ErrToolOptions
 		}
 		return tool.Name, tool.Command, nil
@@ -172,7 +174,10 @@ func (s *Server) continueTool(id, model, effort, permission string, workspace st
 	if err = plugin.ValidateChoices(m, model, effort, permission); err != nil {
 		return "", "", err
 	}
-	cmd := plugin.BuildCommand(m, tool.Command, model, effort, permission)
+	if err = plugin.ValidateInputs(m, inputs, true); err != nil {
+		return "", "", err
+	}
+	cmd := plugin.WithInputs(m, plugin.BuildCommand(m, tool.Command, model, effort, permission), inputs)
 	return tool.Name, s.trustWorktree(plug, cmd, workspace), nil
 }
 

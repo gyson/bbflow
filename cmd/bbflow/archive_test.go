@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -62,7 +63,7 @@ func TestIndependentDraftsArchiveAndRestoreAcrossRestart(t *testing.T) {
 	}
 	var restored history.Session
 	rpc(protocol.Request{Operation: "session-config", Session: first.ID}, &restored)
-	if !restored.Archived || restored.Title != first.Title || restored.Run != nil || *restored.Preparation != *first.Preparation {
+	if !restored.Archived || restored.Title != first.Title || restored.Run != nil || !reflect.DeepEqual(restored.Preparation, first.Preparation) {
 		t.Fatal("lost archived preparation", restored)
 	}
 	var composer protocol.Composer

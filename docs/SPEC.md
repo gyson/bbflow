@@ -63,7 +63,7 @@ The Web client section has these features:
 | [Pinned sessions](#pinned-sessions) | The Pinned group at the top of the sidebar, and the pin rules. |
 | [Archive](#archive) | Archive and restore of drafts and ended sessions. |
 | [Projects and launches](#projects-and-launches) | Projects, the project menu, Start session, the shell, the terminal view, and reconnection. |
-| [Session preparation, settings, and worktrees](#session-preparation-settings-and-worktrees) | The Settings page, the profiles of the tools, built-in tools, CLI plugins, tool types, model lists, permission modes, the message at the start, the launch preparation of a session, and managed worktrees. |
+| [Session preparation, settings, and worktrees](#session-preparation-settings-and-worktrees) | The Settings page, the profiles of the tools, built-in tools, CLI plugins, tool types, model lists, permission modes, launch inputs, the message at the start, the launch preparation of a session, and managed worktrees. |
 | [Usage limits](#usage-limits) | The Usage dialog, the check of each agent CLI, and the cache of the server. |
 | [Session status](#session-status) | The four statuses, the sidebar icon, the session toolbar, and the More actions menu. |
 | [Session titles](#session-titles) | User titles, derived titles, and the title tools. |
@@ -124,6 +124,7 @@ executable embeds the web UI, so the deployed binary needs no other files.
   | `protocol.UpdateState` | The state of an update offer. |
   | `plugin.ID`, `plugin.Origin` | The identifier (`codex`, `namespace/name`) and origin (`builtin`, `external`, `custom`) of a CLI plugin or tool. |
   | `plugin.ModelSource`, `plugin.EffortStyle`, `plugin.MessageArgStyle` | The model list source, the thinking effort style, and the style of a message argument (`firstMessage`, `title.prompt`) of a CLI plugin. |
+  | `plugin.InputID` | The ID of a [launch input](#launch-inputs) of a CLI plugin. |
 
 - The compiler rejects one of these types in the place of another. Their values in
   SQLite and in JSON are plain strings.
@@ -1690,9 +1691,10 @@ paths. Requests cannot override the shell or environment.
 
 A selected tool supplies an optional startup command to submit through that shell. For
 a tool with a type other than Custom, the launch adds the options of the chosen model,
-effort, and permission mode to the end of the command. In a managed worktree, an
-Antigravity launch also adds an option that trusts the workspace. A start can also add
-the first message of the user. See [Tool types and models](#tool-types-and-models),
+effort, and permission mode, and of its [launch inputs](#launch-inputs), to the end of
+the command. In a managed worktree, an Antigravity launch also adds an option that
+trusts the workspace. A start can also add the first message of the user. See
+[Tool types and models](#tool-types-and-models),
 [Permission modes](#permission-modes), and
 [Message at the start](#message-at-the-start). The
 server inherits its startup environment and sets `TERM=xterm-256color`. The launch
@@ -1891,9 +1893,10 @@ This section has three related parts:
   the updates, the session defaults, the tools with their startup commands and types,
   the profiles of the tools, the saved prompts, the server port, and remote access.
 - A **preparation** holds the launch choices of a session that did not start: the
-  project, the tool with its model, thinking effort, and permission mode, and the
-  worktree choices. The message draft saves separately. A start passes it to the agent
-  or keeps it in the editor. See [Message at the start](#message-at-the-start).
+  project, the tool with its model, thinking effort, permission mode, and
+  [launch inputs](#launch-inputs), and the worktree choices. The message draft saves
+  separately. A start passes it to the agent or keeps it in the editor. See
+  [Message at the start](#message-at-the-start).
 - A **managed worktree** gives a session its own checkout and branch. bbflow creates it
   at Start from a base commit.
 
@@ -2315,7 +2318,7 @@ must declare `session`, `title`, or both:
 | `id` | `<namespace>/<name>`. The namespace has 1 to 32 characters and the name 1 to 60, of `a` to `z`, `0` to `9`, and `-`. Each starts with a letter or a digit. So `plugin-<id>` fits the 100-byte tool ID limit. The namespaces `bbflow` and `builtin` are reserved. |
 | `name` | A display name of 1 to 200 characters, without control characters, and without a space at the start or the end. The other names of a manifest have the same rule. |
 | `program` | The default program: a name on the PATH, or a path that starts with `/` or `~/`. It follows the [CLI path](#tool-program) rules. |
-| `session` | Optional `{ presetArgs, permissions, firstMessage }`. It gives the plugin sessions and a plugin tool in `settings.tools`. `presetArgs` is an argument list. `permissions` is a list of `{ value, label, args }`. `value` is a lowercase ASCII slug of 1 to 50 bytes, `label` follows the rules of `name`, and `args` is an argument list. `firstMessage` is `{ style, flag }`. Its `style` is `positional-after-dash`, without `flag`, or `flag-equals`, with a `flag` such as `--prompt-interactive`. |
+| `session` | Optional `{ presetArgs, permissions, firstMessage, inputs }`. It gives the plugin sessions and a plugin tool in `settings.tools`. `presetArgs` is an argument list. `permissions` is a list of `{ value, label, args }`. `value` is a lowercase ASCII slug of 1 to 50 bytes, `label` follows the rules of `name`, and `args` is an argument list. `firstMessage` is `{ style, flag }`. Its `style` is `positional-after-dash`, without `flag`, or `flag-equals`, with a `flag` such as `--prompt-interactive`. `inputs` is a list of at most 8 [launch inputs](#launch-inputs), `{ id, label, flag }`. `id` has the rules of a permission `value` and is unique in the list, `label` follows the rules of `name`, and `flag` is an argument list with `{value}` once. |
 | `title` | Optional `{ name, argsPrefix, argsSuffix, prompt, defaultModel, defaultEffort }`. It gives the plugin automatic titles. The server sends the request on standard input and reads a line that starts with `bbflow-title:`. `argsPrefix` and `argsSuffix` are argument lists, and the options of `models` go between them. `prompt` has the form and the styles of `firstMessage`. With `prompt`, the command ends with `FLAG="$(cat)"` or `-- "$(cat)"`, so the CLI gets the request as an argument. Use it for a CLI that reads a headless prompt only from an argument. `defaultModel` and `defaultEffort` need `models`. |
 | `models` | Optional `{ source, command, format, flag, items, effort }`, for sessions and automatic titles. `source` is `static` or `command`. A `static` list needs `items`, a list of `{ id, name, efforts, default }` with the fields of the [model list format](#output-of-plugin-commands). Unlike a list command, each item needs a `name`, and a second item with the same `id` is an error. A repeated effort in an item or in `defaultChoices` is an error too. A `command` list needs `command`, and it can name the output `format` of the command. `flag` is an argument list with `{model}` once. `effort` is `{ style, flag, defaultChoices }`. Its `style` is `separate`, with a `flag` that has `{effort}` once, or `model-suffix`, without `flag`, which adds `-<effort>` to the model ID. |
 | `usage` | Optional `{ command, format }`, with `session` only. `command` prints the usage report, and `format` can name its output format. |
@@ -2662,6 +2665,40 @@ the value of the table. The launch adds the options after the model and effort o
   Access**, **Bypass Permissions**, and **Skip permissions** skip its
   approval or confirmation prompts.
 
+#### Launch inputs
+
+A plugin can declare launch inputs in `session.inputs`, such as the issue that its CLI
+works on. A launch input is a text value that each start of the plugin tool needs. The
+draft and the **Continue in new terminal** dialog show a field for each input of the
+selected tool. See [Plugin manifests](#plugin-manifests) for the manifest rules.
+
+- Each input is required. **Start session** and **Start new terminal** stay off until
+  each field has a value. The server checks this again at `session-start` and
+  `session-continue`, so a client cannot skip it. A draft saves without a value.
+- A value has the rules of a [model name](#tool-types-and-models), so the shell reads
+  it without quotes. The view removes the spaces at the ends of a value. An empty value
+  is the same as no value.
+- The launch adds the `flag` of each input after the options of the
+  [permission mode](#permission-modes), in the order of the manifest, with `{value}`
+  replaced. **bbflow submits** shows the command with the values that the form has.
+- A draft saves its values in its preparation. A plugin update can remove an input. The
+  draft then keeps the value, but it cannot start with it.
+- The start event records the values in `inputs`. **Continue in new terminal** fills
+  them in. See [Continue in a new terminal](#continue-in-a-new-terminal). A new draft, a
+  sub-session, and a fork start with empty fields.
+- Shell and custom tools have no inputs. A profile holds no input values. The title,
+  model list, and usage commands get no input values.
+
+#### Limits of launch inputs
+
+- A plugin has at most 8 inputs. A manifest cannot declare an optional input.
+- bbflow checks only the form of a value. The CLI checks whether the value exists, and
+  it shows its error in the terminal.
+- A value cannot have a space, a quote, or another shell character. A CLI that needs
+  such a value needs a wrapper.
+- A value is in the startup command, in the recording, and in the start event, as the
+  other options are. An input is not for a secret.
+
 #### Message at the start
 
 A start can pass the message of the message editor to the agent, as its first message.
@@ -2790,8 +2827,8 @@ The draft has two boxes above the message editor. Each box has its owner in its 
 and the options of that owner inside:
 
 - The tool box has the tool menu in its border. Inside are the
-  [Profile row](#profile-row), **Model**, **Thinking effort**, **Permissions**, and the
-  **bbflow submits** line.
+  [Profile row](#profile-row), **Model**, **Thinking effort**, **Permissions**, a field
+  for each [launch input](#launch-inputs), and the **bbflow submits** line.
 - The workspace box has **Use worktree** in its border. Inside are **Starting branch
   or commit** and **New branch**, then a line about the repository. A sub-session draft
   has **Workspace** in the border, and its two workspace choices inside. See
@@ -4162,8 +4199,9 @@ are hidden for Shell and for a Custom tool.
 The dialog selects the tool of the latest terminal, the last choice of the user. If that
 tool is no longer a choice, it selects the tool that the session started with, then the
 default tool, then Shell. The menus get the choices of the default profile of that
-tool. For an `interrupted` run, the dialog warns that an agent from a crashed server can
-still run in the workspace.
+tool. The fields of its [launch inputs](#launch-inputs) get the values of the latest
+terminal when that terminal used the same tool. For an `interrupted` run, the dialog
+warns that an agent from a crashed server can still run in the workspace.
 
 If the session changes while the dialog opens, an error toast explains why continuation
 is unavailable. If the latest run changes or continuation becomes unavailable while the
@@ -4183,12 +4221,15 @@ launch lock and rejects the request in these conditions:
 - The selected tool no longer exists.
 - The model, the effort, or the permission mode is not valid for the tool
   type. The rules are those of a draft. Shell and a Custom tool take none of them.
+- A [launch input](#launch-inputs) of the tool has no value, or a value is not valid.
+  The rules are those of a start.
 
 A rejected request writes no files and starts no process. Otherwise the server writes
 the handoff folder, then starts `$SHELL -i` in the session's recorded workspace. The
 session keeps its ID, title, project, worktree, message draft, and history. The new run
 gets the same `BBFLOW_SESSION`. Its start event records the tool name, the tool ID
-(`toolId`), the previous run ID (`continues`), and the handoff folder.
+(`toolId`), the values of the launch inputs (`inputs`), the previous run ID
+(`continues`), and the handoff folder.
 
 #### Handoff folder
 
@@ -7220,6 +7261,12 @@ Server fixtures verify:
   shared CLI path, and the guard of `title-tool-set` against changes during the test.
 - Start of a draft: the refusal of a missing plugin and of a choice that the plugin no
   longer has, and the options of the current manifest.
+- Launch inputs: the manifest rules, the place of the flags in the command, a value
+  that reaches a stand-in CLI through a real shell, and the values in the start event
+  and in the terminal list. A start and a new terminal without a value or with an
+  unsafe value fail on the server. A draft saves without a value, refuses an input of
+  another plugin and an input for Shell, and keeps a value of an input that an update
+  removed. The preview shows only the values that the form has.
 - The built-in model lists and usage checks with fake CLIs: the run of the program, the
   input of Codex that stays open, and the message of a missing CLI.
 
@@ -7247,7 +7294,9 @@ Web fixtures verify:
 - The draft form: a missing or title-only plugin that blocks Start, the reason of a
   failed start that a preview keeps, and the same choices for the preview and the save.
   A saved permission mode that the plugin lost shows, stays in a save of another field,
-  and keeps Start off until the user selects **CLI default**.
+  and keeps Start off until the user selects **CLI default**. A field for each launch
+  input keeps Start off until it has a value, and the save and the preview send the
+  value without the spaces at its ends.
 - The **Continue in new terminal** dialog and the title panel, which show the error of a
   preview.
 - Settings: the categories and **Manage prompts**, the groups and marks of the tool

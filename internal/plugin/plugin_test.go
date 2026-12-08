@@ -271,6 +271,92 @@ func TestTitlePrompt(t *testing.T) {
 	}
 }
 
+func TestInputs(t *testing.T) {
+	manifest := func(inputs string) string {
+		return `{"apiVersion":1,"id":"acme/ticket","name":"Ticket","program":"ticket","session":{` +
+			`"permissions":[{"value":"auto","label":"Auto","args":["--auto"]}],` +
+			`"firstMessage":{"style":"positional-after-dash"},"inputs":` + inputs + `},` +
+			`"models":{"source":"static","flag":["--model","{model}"],"items":[{"id":"m1","name":"M1"}]}}`
+	}
+	m, err := ParseManifest([]byte(manifest(`[{"id":"issue","label":"Issue","flag":["--issue","{value}"]},{"id":"env","label":"Target","flag":["--target={value}"]}]`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := map[InputID]string{"issue": "XYZABCD-123", "env": "stage.eu"}
+	command := WithInputs(m, BuildCommand(m, "ticket", "m1", "", "auto"), values)
+	if want := "ticket --model m1 --auto --issue XYZABCD-123 --target=stage.eu"; command != want {
+		t.Fatalf("WithInputs = %q, want %q", command, want)
+	}
+	if got := WithMessage(m, command, "'/tmp/msg.txt'"); got != command+` -- "$(cat '/tmp/msg.txt')"` {
+		t.Fatalf("WithMessage after the inputs = %q", got)
+	}
+	if got := WithInputs(m, "ticket ", map[InputID]string{"env": "prod"}); got != "ticket --target=prod" {
+		t.Fatalf("an input without a value added a flag: %q", got)
+	}
+	if got := WithInputs(m, "ticket", nil); got != "ticket" {
+		t.Fatalf("WithInputs without values = %q", got)
+	}
+	d := Describe(NewExternal(m))
+	if !reflect.DeepEqual(d.Inputs, []InputDescriptor{{ID: "issue", Label: "Issue"}, {ID: "env", Label: "Target"}}) {
+		t.Fatalf("descriptor inputs = %+v", d.Inputs)
+	}
+	if data, _ := json.Marshal(d); strings.Contains(string(data), "{value}") {
+		t.Fatal("the descriptor shows the flag of an input", string(data))
+	}
+	if positional, err := ParseManifest([]byte(manifest(`[{"id":"issue","label":"Issue","flag":["{value}"]}]`))); err != nil {
+		t.Fatal(err)
+	} else if got := WithInputs(positional, "ticket", map[InputID]string{"issue": "XYZABCD-1"}); got != "ticket XYZABCD-1" {
+		t.Fatalf("positional input = %q", got)
+	}
+
+	if err := ValidateInputs(m, values, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateInputs(m, map[InputID]string{"issue": "XYZABCD-123"}, false); err != nil {
+		t.Fatal("a draft can save without each input:", err)
+	}
+	for name, c := range map[string]struct {
+		values   map[InputID]string
+		complete bool
+		want     string
+	}{
+		"missing":      {map[InputID]string{"issue": "XYZABCD-123"}, true, "enter Target before you start Ticket"},
+		"empty":        {map[InputID]string{"issue": "XYZABCD-123", "env": ""}, true, "enter Target"},
+		"unknown":      {map[InputID]string{"other": "x"}, false, `Ticket has no input "other"`},
+		"space":        {map[InputID]string{"issue": "XYZ 1"}, false, "Issue has at most 200"},
+		"shell":        {map[InputID]string{"issue": "$(id)"}, false, "Issue has at most 200"},
+		"leading dash": {map[InputID]string{"issue": "-rf"}, false, "Issue has at most 200"},
+		"quote":        {map[InputID]string{"issue": "a'b"}, false, "Issue has at most 200"},
+		"too long":     {map[InputID]string{"issue": strings.Repeat("a", 201)}, false, "Issue has at most 200"},
+		"no session":   {map[InputID]string{"issue": "x"}, false, "has no input"},
+	} {
+		target := m
+		if name == "no session" {
+			target.Session = nil
+		}
+		if err := ValidateInputs(target, c.values, c.complete); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: error %v, want one with %q", name, err, c.want)
+		}
+	}
+
+	for name, c := range map[string]struct{ inputs, want string }{
+		"bad id":         {`[{"id":"Issue","label":"Issue","flag":["--issue","{value}"]}]`, `invalid input id "Issue"`},
+		"duplicate":      {`[{"id":"issue","label":"Issue","flag":["{value}"]},{"id":"issue","label":"Other","flag":["{value}"]}]`, `duplicate input id "issue"`},
+		"no label":       {`[{"id":"issue","label":"","flag":["{value}"]}]`, `input "issue" label`},
+		"no flag":        {`[{"id":"issue","label":"Issue"}]`, `input "issue" flag is required`},
+		"no placeholder": {`[{"id":"issue","label":"Issue","flag":["--issue"]}]`, `input "issue" flag must contain {value} exactly once`},
+		"two values":     {`[{"id":"issue","label":"Issue","flag":["{value}","{value}"]}]`, `exactly once`},
+		"quote in flag":  {`[{"id":"issue","label":"Issue","flag":["--issue='{value}'"]}]`, "single quotes"},
+		"unknown field":  {`[{"id":"issue","label":"Issue","flag":["{value}"],"required":true}]`, `unknown field "required"`},
+		"too many":       {`[` + strings.TrimSuffix(strings.Repeat(`{"id":"a","label":"A","flag":["{value}"]},`, MaxInputs+1), ",") + `]`, "at most 8 inputs"},
+	} {
+		_, err := ParseManifest([]byte(manifest(c.inputs)))
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: error %v, want one with %q", name, err, c.want)
+		}
+	}
+}
+
 type stubRunner struct {
 	exec  func(ctx context.Context, command string, extraEnv []string, timeout time.Duration, limit int) (string, error)
 	until func(command, input string, done func([]byte) bool, extraEnv []string) (string, error)
