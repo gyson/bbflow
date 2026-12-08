@@ -510,6 +510,39 @@ test('with the plugin installed, a save drops the value of an input that an upda
   assert.deepEqual(prepared.at(-1).inputs, { issue: 'QA-177' });
 });
 
+test('after a save dropped a removed input, a save while the plugin is missing sends the saved values', async t => {
+  const { editor, reads, hold, prepared, name, nodes } = fixture(t);
+  const ticket = { id: 'acme/ticket', name: 'Ticket', origin: 'external', program: 'ticket', hasSession: true, inputs: [{ id: 'issue', label: 'Issue' }] };
+  hold.plugins = [...defaultPlugins, ticket];
+  hold.tools = [{ id: 'plugin-acme/ticket', name: 'Ticket', command: 'ticket', type: 'acme/ticket', origin: 'external', profiles: [], defaultProfile: '', enabled: true, path: '', firstMessage: 'manual' }];
+  hold.saved = { toolType: 'acme/ticket', toolName: 'Ticket', command: 'ticket' };
+  const session = draft('a', 'Fix');
+  Object.assign(session.preparation, { toolId: 'plugin-acme/ticket', toolType: 'acme/ticket', toolName: 'Ticket', command: 'ticket', inputs: { issue: 'QA-177', env: 'prod' } });
+  const opened = editor.open(session);
+  await settle();
+  reads.shift()();
+  await opened;
+  await settle();
+  // 1. An update removed env. A rename drops it, as the server does.
+  name.value = 'Renamed';
+  name.oninput();
+  await editor.flush();
+  assert.deepEqual(prepared.at(-1).inputs, { issue: 'QA-177' });
+  // 2. The plugin goes away. A rename sends the values that the server saved, so that the
+  // server takes its path for an unchanged save.
+  await applyPluginsRevision({}, 2, async () => ({ revision: 2, plugins: defaultPlugins }));
+  await settle();
+  assert.equal(nodes['launch-inputs'].hidden, true);
+  name.value = 'Renamed again';
+  name.oninput();
+  await editor.flush();
+  assert.deepEqual(prepared.at(-1).inputs, { issue: 'QA-177' });
+  // 3. The plugin comes back. The field shows the saved value.
+  await applyPluginsRevision({}, 3, async () => ({ revision: 3, plugins: [...defaultPlugins, ticket] }));
+  await settle();
+  assert.equal(nodes['launch-inputs'].children[0].children[1].value, 'QA-177');
+});
+
 test('a draft shows its saved input values when it opens', async t => {
   const { editor, reads, hold, nodes } = fixture(t);
   hold.plugins = [...defaultPlugins, { id: 'acme/ticket', name: 'Ticket', origin: 'external', program: 'ticket', hasSession: true, inputs: [{ id: 'issue', label: 'Issue' }] }];

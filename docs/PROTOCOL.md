@@ -1076,8 +1076,9 @@ toolName, toolType, command, and state are not writable configuration fields.
   so the client sends the choices of the default profile of a newly selected tool. An
   omitted model, effort, or permission is empty.
 - The server rejects a model, an effort, or a permission mode that the plugin does not
-  accept. A save that keeps the tool and its choices passes, also when the plugin is no
-  longer installed or no longer accepts a choice.
+  accept. A save that keeps the tool, its choices, and its `inputs` passes, also when
+  the plugin is no longer installed or no longer accepts a choice. Thus a client sends
+  the saved `inputs` back in a save of another field while the plugin is missing.
 - `inputs` maps the ID of each [launch input](PLUGIN.md#launch-inputs) to its value. A
   save drops empty values, and it accepts a draft without a value. It rejects an ID that
   the plugin does not declare, an unsafe value, and an input for Shell or a Custom tool.

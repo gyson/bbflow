@@ -6,9 +6,6 @@ import type { InputDescriptor, InputValues } from './protocol.js';
 export class InputFields {
   private inputs: InputDescriptor[] = [];
   private fields: HTMLInputElement[] = [];
-  // The values of inputs that the plugin does not declare now, for example while the
-  // plugin is missing. A draft keeps them, so that a later install shows them again.
-  private hidden: InputValues = {};
   private off = false;
 
   constructor(private readonly box: HTMLElement, private readonly prefix: string, private readonly changed: () => void) {}
@@ -18,9 +15,6 @@ export class InputFields {
   // value of Object.
   set(inputs: readonly InputDescriptor[] | undefined, values?: InputValues): void {
     this.inputs = [...(inputs ?? [])];
-    const declared = new Set(this.inputs.map(input => input.id));
-    this.hidden = {};
-    for (const [id, value] of Object.entries(values ?? {})) if (!declared.has(id) && value) this.hidden[id] = value;
     this.fields = this.inputs.map(input => {
       const field = document.createElement('input');
       field.id = `${this.prefix}-input-${input.id}`;
@@ -52,10 +46,6 @@ export class InputFields {
     });
     return values;
   }
-
-  // The values of the fields and the values of the inputs that have no field. A save of
-  // a draft sends them all while its plugin is missing.
-  get allValues(): InputValues { return { ...this.hidden, ...this.values }; }
 
   // True when an input has no value, so that a start cannot happen yet.
   get missing(): boolean {

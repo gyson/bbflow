@@ -105,7 +105,8 @@ export class PreparationEditor {
     window.addEventListener('beforeunload', event => { if (this.unsaved) event.preventDefault(); });
     onPluginsChanged(() => {
       if (!this.visible) return;
-      this.inputs.set(getPlugin(this.toolType())?.inputs, this.inputs.allValues);
+      // A reinstall of a missing plugin shows the saved values of the draft again.
+      this.inputs.set(getPlugin(this.toolType())?.inputs, { ...this.savedValues(), ...this.inputs.values });
       this.preview();
       this.showProfiles();
       this.host.controls();
@@ -282,12 +283,19 @@ export class PreparationEditor {
     return this.tools.find(tool => tool.id === this.tool.value);
   }
 
-  // The input values that a save sends. While the plugin of the tool is missing or has no
-  // sessions, a save keeps the values of the inputs without a field, so that a later
-  // install shows them again. With the plugin, a save sends only the values of its
-  // fields. It thus drops the value of an input that an update removed.
+  // The input values that a save sends. With the plugin of the tool, a save sends only the
+  // values of its fields. It thus drops the value of an input that an update removed.
+  // While the plugin is missing or has no sessions, the form has no fields, and a save
+  // sends the saved values of the draft again, so that the server keeps the draft.
   private savedInputs(): InputValues {
-    return getPlugin(this.toolType())?.hasSession ? this.inputs.values : this.inputs.allValues;
+    return getPlugin(this.toolType())?.hasSession ? this.inputs.values : this.savedValues();
+  }
+
+  // The input values that the server saved for the draft, while the menu shows the tool of
+  // the draft. They belong to no other tool.
+  private savedValues(): InputValues {
+    const p = this.session?.preparation;
+    return p && this.tool.value === p.toolId ? { ...(p.inputs ?? {}) } : {};
   }
 
   // The type of the tool of the menu. The tool of the draft can be a removed tool, which

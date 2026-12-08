@@ -31,17 +31,3 @@ test('a field gets only an own value of the map', t => {
   inputs.set([{ id: 'constructor', label: 'Build' }], { constructor: 'release' });
   assert.equal(field(0).value, 'release');
 });
-
-test('a value of an input without a field stays for a save, and a field shows it again', t => {
-  const { box, inputs, field } = fields(t);
-  inputs.set(undefined, { issue: 'QA-177' });
-  assert.equal(box.hidden, true);
-  assert.deepEqual(inputs.values, {});
-  assert.deepEqual(inputs.allValues, { issue: 'QA-177' });
-  inputs.set([{ id: 'issue', label: 'Issue' }], inputs.allValues);
-  assert.equal(field(0).value, 'QA-177');
-  assert.deepEqual(inputs.values, { issue: 'QA-177' });
-  // A change of the tool brings empty fields and drops the kept values.
-  inputs.set([{ id: 'issue', label: 'Issue' }]);
-  assert.deepEqual(inputs.allValues, {});
-});
