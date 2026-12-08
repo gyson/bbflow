@@ -300,13 +300,13 @@ manual checks. Identify gaps and unverified behavior.>
 
 ## Publish a release
 
-A release has three parts: build and check the archives, publish them for a tag, and
+A release has three parts: build and check the archive, publish it for a tag, and
 check the installer. Publish with the Release workflow. Publish manually only when
 hosted Actions is unavailable.
 
-### Build and check the archives
+### Build and check the archive
 
-Install the locked frontend dependencies. Then run the checks and create the archives.
+Install the locked frontend dependencies. Then run the checks and create the archive.
 Replace `X.Y.Z` with the release version:
 
 ```sh
@@ -321,11 +321,11 @@ make release-assets VERSION=X.Y.Z
 ```
 
 - `make release` without `VERSION` reports `dev`.
-- `make release-assets` requires a full version and builds macOS `arm64` and `amd64`
-  with `CGO_ENABLED=0`.
-- It writes two archives, `install.sh`, and SHA-256 `checksums.txt` to
+- `make release-assets` requires a full version and builds macOS `arm64` with
+  `CGO_ENABLED=0`.
+- It writes one archive, `install.sh`, and SHA-256 `checksums.txt` to
   `bin/releases/vX.Y.Z/`. The output directory must not already exist. Git ignores it.
-- Each archive includes the executable, `LICENSE`, and `THIRD_PARTY_NOTICES.txt`.
+- The archive includes the executable, `LICENSE`, and `THIRD_PARTY_NOTICES.txt`.
 - Use the patched Go version that `go.mod` requires.
 
 The smoke check uses a temporary instance. Its server adds a menu bar icon until the
@@ -340,8 +340,8 @@ To publish with the Release workflow, do these steps:
 2. Commit the source.
 3. Push an annotated `vX.Y.Z` tag at that commit.
 
-The workflow runs the checks and a native smoke check on Apple Silicon and Intel macOS
-runners. Only after both pass does it package and publish the release with those notes.
+The workflow runs the checks and a native smoke check on a `macos-latest` runner. Only
+after they pass does it package and publish the release with those notes.
 The workflow uses the GitHub token of the repository. It does not change repository
 visibility.
 

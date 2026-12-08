@@ -11,17 +11,15 @@ output=bin/releases/v$version
 # Require a fresh output directory so stale assets cannot enter a release.
 mkdir -p bin/releases
 mkdir "$output"
-for arch in arm64 amd64; do
-    stage=$(mktemp -d "$output/.stage.XXXXXX")
-    trap 'rm -rf "$stage"' EXIT
-    CGO_ENABLED=0 GOOS=darwin GOARCH=$arch go build -trimpath \
-        -ldflags "-X main.instanceDirName=.bbflow -X main.version=$version" \
-        -o "$stage/bbflow" ./cmd/bbflow
-    cp LICENSE "$stage/LICENSE"
-    cp internal/webui/dist/assets/licenses.txt "$stage/THIRD_PARTY_NOTICES.txt"
-    COPYFILE_DISABLE=1 tar -czf "$output/bbflow_${version}_darwin_${arch}.tar.gz" -C "$stage" bbflow LICENSE THIRD_PARTY_NOTICES.txt
-    rm -rf "$stage"
-done
+stage=$(mktemp -d "$output/.stage.XXXXXX")
+trap 'rm -rf "$stage"' EXIT
+CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath \
+    -ldflags "-X main.instanceDirName=.bbflow -X main.version=$version" \
+    -o "$stage/bbflow" ./cmd/bbflow
+cp LICENSE "$stage/LICENSE"
+cp internal/webui/dist/assets/licenses.txt "$stage/THIRD_PARTY_NOTICES.txt"
+COPYFILE_DISABLE=1 tar -czf "$output/bbflow_${version}_darwin_arm64.tar.gz" -C "$stage" bbflow LICENSE THIRD_PARTY_NOTICES.txt
+rm -rf "$stage"
 cp internal/install/install.sh "$output/install.sh"
 (cd "$output" && shasum -a 256 ./*.tar.gz install.sh | sed 's|  ./|  |' > checksums.txt)
 printf 'Release assets: %s\n' "$output"

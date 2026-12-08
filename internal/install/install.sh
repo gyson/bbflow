@@ -80,11 +80,7 @@ main() {
         valid_version "$requested" || fail "version must have the form 0.0.1"
     fi
     [ "$(uname -s)" = Darwin ] || fail "this release supports macOS only"
-    case "$(uname -m)" in
-        arm64) arch=arm64 ;;
-        x86_64) arch=amd64 ;;
-        *) fail "unsupported macOS architecture" ;;
-    esac
+    [ "$(uname -m)" = arm64 ] || fail "this release supports Apple Silicon only"
     for tool in curl plutil tar shasum; do
         command -v "$tool" >/dev/null 2>&1 || fail "required macOS tool is missing: $tool"
     done
@@ -148,7 +144,7 @@ main() {
         equal) printf 'bbflow %s is already up to date.\n' "$installed"; return ;;
         older) printf 'bbflow %s is newer than the latest release (%s); leaving it installed.\n' "$installed" "$selected"; return ;;
     esac
-    asset=bbflow_${selected}_darwin_${arch}.tar.gz
+    asset=bbflow_${selected}_darwin_arm64.tar.gz
     download_asset "$asset"
     download_asset checksums.txt
     expected=$(awk -v name="$asset" '$2 == name { print $1 }' "$temporary/checksums.txt")
