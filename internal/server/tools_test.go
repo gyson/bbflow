@@ -156,7 +156,7 @@ func TestBuiltinToolPathIsTheProgram(t *testing.T) {
 		return err
 	}
 	// Without a path, each built-in plugin has its default program.
-	if want := map[string]string{"codex": "codex", "claude": "claude", "agy": "agy", "apple": "/usr/bin/fm"}; !maps.Equal(s.programs(), want) {
+	if want := map[string]string{"codex": "codex", "claude": "claude", "agy": "agy", "pi": "pi", "apple": "/usr/bin/fm"}; !maps.Equal(s.programs(), want) {
 		t.Fatalf("programs %v", s.programs())
 	}
 	for _, invalid := range []string{"/a b/codex", "$HOME/codex", "codex; id"} {
@@ -179,7 +179,7 @@ func TestBuiltinToolPathIsTheProgram(t *testing.T) {
 	}
 	// The check finds a path of an executable file. The other names are not programs of
 	// this test.
-	programs["claude"], programs["agy"], programs["apple"] = "bbflow-absent-claude", dir+"/absent", dir+"/absent-fm"
+	programs["claude"], programs["agy"], programs["pi"], programs["apple"] = "bbflow-absent-claude", dir+"/absent", dir+"/absent-pi", dir+"/absent-fm"
 	installed, err := InstalledTools(context.Background(), programs)
 	if err != nil || !maps.Equal(installed, map[string]bool{"codex": true}) {
 		t.Fatalf("installed %v %v", installed, err)

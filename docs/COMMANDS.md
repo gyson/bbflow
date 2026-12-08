@@ -574,8 +574,8 @@ bbflow tool enable Codex
 bbflow settings set default-tool Codex
 ```
 
-Each instance has a [built-in tool](SPEC.md#built-in-tools) for Codex, Claude Code, and
-Antigravity. Each installed external [CLI plugin](PLUGIN.md) with sessions
+Each instance has a [built-in tool](SPEC.md#built-in-tools) for Codex, Claude Code,
+Antigravity, and Pi. Each installed external [CLI plugin](PLUGIN.md) with sessions
 also has a plugin tool. Title-only plugins (such as Apple) appear
 in `plugin list` and `title-tool list`, not in `tool list`. A script uses tool names,
 such as `Codex`. To add a tool, such as `codex --search`, install a CLI plugin with
@@ -743,7 +743,7 @@ bbflow title-tool set none
 ```
 
 The title tool makes automatic session titles. `TOOL` is `none`, `codex`, `claude`,
-`apple`, or any installed external plugin ID that declares `title` (such as
+`pi`, `apple`, or any installed external plugin ID that declares `title` (such as
 `community/fast-titler`). `apple` is a built-in title-only plugin using the
 on-device model of macOS 27. `none` turns automatic titles off. A new installation starts
 with `none`. The upgrade to SQLite format 10, which added automatic titles, also set

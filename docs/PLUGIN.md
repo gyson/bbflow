@@ -96,7 +96,8 @@ must declare `session`, `title`, or both:
 The built-in manifests are examples of the format:
 [codex.json](../internal/plugin/builtin/codex.json),
 [claude.json](../internal/plugin/builtin/claude.json),
-[agy.json](../internal/plugin/builtin/agy.json), and
+[agy.json](../internal/plugin/builtin/agy.json),
+[pi.json](../internal/plugin/builtin/pi.json), and
 [apple.json](../internal/plugin/builtin/apple.json).
 
 ## Commands that bbflow builds
@@ -183,6 +184,7 @@ manifests use these formats, and an external manifest can use them too:
 | --- | --- | --- |
 | `codex-models` | `models` | `codex debug models`. See [Model lists](SPEC.md#model-lists). |
 | `agy-models` | `models` | `agy models`. See [Model lists](SPEC.md#model-lists). |
+| `pi-models` | `models` | `pi --list-models`. See [Model lists](SPEC.md#model-lists). |
 | `codex-usage` | `usage` | A JSON-RPC session with `codex app-server`. See [Checks of each CLI](SPEC.md#checks-of-each-cli). |
 | `claude-usage` | `usage` | `claude -p /usage --no-session-persistence`. See [Checks of each CLI](SPEC.md#checks-of-each-cli). |
 | `agy-usage` | `usage` | `agy -p /usage --output-format json`. See [Checks of each CLI](SPEC.md#checks-of-each-cli). |

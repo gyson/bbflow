@@ -30,9 +30,10 @@ Claude Code.
 2. Sign in to the agent in a terminal, as you do without bbflow.
 3. In bbflow, click **Settings** at the bottom of the sidebar, then **Sessions**.
 4. Find the agent in **Tools**. bbflow has built-in session tools for **Codex**, **Claude
-   Code**, and **Antigravity**. At its first start, bbflow turns on the tools whose CLI
-   it finds. **Apple** (`/usr/bin/fm`) is in the **Title only** group, because it makes
-   only [automatic titles](#set-up-automatic-titles).
+   Code**, **Antigravity**, and **Pi**. At its first start, bbflow turns on the tools
+   whose CLI it finds. After an upgrade, a new built-in tool starts off. **Apple**
+   (`/usr/bin/fm`) is in the **Title only** group, because it makes only
+   [automatic titles](#set-up-automatic-titles).
 5. To use an agent, turn its switch on. To hide an agent that you do not have, turn
    its switch off. A tool that is off is not a choice for new sessions. **NOT
    FOUND** tells that bbflow cannot find the CLI.
@@ -62,7 +63,9 @@ each CLI, for example **Approve for me** of Codex or **Accept edits** of Claude 
 **New sessions submit** in the profile editor shows the options that bbflow adds.
 bbflow adds only these options. The CLI decides what each mode does. The help of each
 CLI says that **Full Access**, **Bypass Permissions**, and **Skip permissions** skip its
-approval or confirmation prompts.
+approval or confirmation prompts. Pi has no approval prompts. Its **Read only** mode
+gives Pi only the tools `read`, `grep`, `find`, and `ls`, and the tools of its MCP
+servers.
 
 To start each new Codex session in **Approve for me**, make a Codex profile with
 **Approve for me** in **Permissions**, and select it in **Default profile**. The help of
@@ -83,6 +86,11 @@ you did not trust the project folder in Antigravity. Antigravity can then read, 
 and run the files of the worktree without a question. Use a worktree with Antigravity
 only for a repository whose files you trust. See
 [Tool types and models](SPEC.md#tool-types-and-models).
+
+Pi asks **Trust project folder?** when the folder or a parent folder has project files
+of Pi, such as `.agents/skills`. A managed worktree is a new folder, so Pi can ask in
+each new worktree. bbflow does not answer for Pi. **Trust parent folder** in Pi trusts
+the worktree folder of the instance, and with it each later worktree of every project.
 
 **Shell** is a built-in tool too. It starts the shell without a command. Turn it off if
 you do not want it in the menus of new sessions.
@@ -355,11 +363,11 @@ see how much of each limit is left, do these steps:
 3. To ask the agents again, click **Check now**.
 
 bbflow shows each plugin tool that is on and has a usage check, such as Codex, Claude
-Code, and Antigravity. It hides **Usage** when none of them is on. It asks each CLI for
-the limits of your account. Checking sends no prompt, so it does not use your limits. A
-limit with less than 20% left is amber, and an empty limit is red. If a section shows an
-error, sign in to the agent in a terminal, or set its **CLI path** in Settings. See
-[Usage limits](SPEC.md#usage-limits) for the rules.
+Code, and Antigravity. Pi has no usage check. It hides **Usage** when none of them is
+on. It asks each CLI for the limits of your account. Checking sends no prompt, so it
+does not use your limits. A limit with less than 20% left is amber, and an empty limit
+is red. If a section shows an error, sign in to the agent in a terminal, or set its
+**CLI path** in Settings. See [Usage limits](SPEC.md#usage-limits) for the rules.
 
 ## Continue with a different agent
 

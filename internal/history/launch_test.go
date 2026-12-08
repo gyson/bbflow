@@ -23,9 +23,9 @@ func TestSettingsPersistAndRejectStaleEdits(t *testing.T) {
 	}
 	settings, err := store.Settings()
 	// A new database selects Use worktree, the update check, and the automatic port.
-	// Upgrades keep the saved worktree choice. It has the three built-in tools, off until
+	// Upgrades keep the saved worktree choice. It has the four built-in tools, off until
 	// the tool check of the server.
-	if err != nil || len(settings.Tools) != 3 || !settings.CheckTools || !settings.Worktree || settings.Base != "HEAD" || settings.Appearance != "system" || !settings.UpdateCheck || settings.Port != 0 {
+	if err != nil || len(settings.Tools) != 4 || !settings.CheckTools || !settings.Worktree || settings.Base != "HEAD" || settings.Appearance != "system" || !settings.UpdateCheck || settings.Port != 0 {
 		t.Fatal(settings, err)
 	}
 	settings.Tools[0].Enabled, settings.Tools[0].Path = true, "/opt/bin/codex"
@@ -494,7 +494,7 @@ func TestBuiltinToolsStayAndTurnOn(t *testing.T) {
 	// A save without the built-in tools keeps them. A save cannot add a tool.
 	settings.Tools = []Tool{}
 	settings, err = store.SaveSettings(settings)
-	if err != nil || len(settings.Tools) != 3 || settings.Tools[0].ID != "builtin-codex" {
+	if err != nil || len(settings.Tools) != 4 || settings.Tools[0].ID != "builtin-codex" {
 		t.Fatal("built-in tools did not stay", settings.Tools, err)
 	}
 	added := settings
@@ -529,7 +529,7 @@ func TestBuiltinToolsStayAndTurnOn(t *testing.T) {
 	for _, tool := range checked.Tools {
 		on[tool.ID] = tool.Enabled
 	}
-	if want := map[string]bool{"builtin-codex": true, "builtin-claude": true, "builtin-agy": false}; !maps.Equal(on, want) {
+	if want := map[string]bool{"builtin-codex": true, "builtin-claude": true, "builtin-agy": false, "builtin-pi": false}; !maps.Equal(on, want) {
 		t.Fatal("wrong tools after the check", on)
 	}
 	// The name, the type, and the command of a built-in tool stay. The CLI path sets the

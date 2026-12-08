@@ -1,6 +1,6 @@
 // Package builtin provides the built-in CLI plugins of bbflow: Codex, Claude Code,
-// Antigravity, and Apple Foundation Models. Each one is a manifest file in the format of
-// an external plugin. The managed-worktree trust option of Antigravity is the only
+// Antigravity, Pi, and Apple Foundation Models. Each one is a manifest file in the format
+// of an external plugin. The managed-worktree trust option of Antigravity is the only
 // built-in behavior outside a manifest.
 package builtin
 
@@ -17,6 +17,7 @@ const (
 	CodexID  plugin.ID = "codex"
 	ClaudeID plugin.ID = "claude"
 	AgyID    plugin.ID = "agy"
+	PiID     plugin.ID = "pi"
 	AppleID  plugin.ID = "apple"
 )
 
@@ -24,7 +25,7 @@ const (
 var files embed.FS
 
 // manifests are the built-in manifests in registration order.
-var manifests = load(CodexID, ClaudeID, AgyID, AppleID)
+var manifests = load(CodexID, ClaudeID, AgyID, PiID, AppleID)
 
 // load reads and validates the manifest file of each ID. It panics for an invalid file.
 func load(ids ...plugin.ID) []plugin.Manifest {

@@ -210,9 +210,9 @@ func (d *demo) addTools() (demoAgent, detailAgent, busyAgent string) {
 		}
 	}
 	settings := call[history.Settings](d.target, protocol.Request{Operation: "settings-get"})
-	// The built-in Claude Code and Codex tools are on, and Antigravity is off, whatever
-	// CLIs this computer has. Claude Code and Codex have profiles, and Daily is the default
-	// profile of Claude Code. The simulated tools follow the built-in tools.
+	// The built-in Claude Code and Codex tools are on, and Antigravity and Pi are off,
+	// whatever CLIs this computer has. Claude Code and Codex have profiles, and Daily is
+	// the default profile of Claude Code. The simulated tools follow the built-in tools.
 	for i := range settings.Tools {
 		tool := &settings.Tools[i]
 		if tool.Origin == plugin.OriginBuiltin {

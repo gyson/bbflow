@@ -133,7 +133,7 @@ func TestPluginListAndToolPreview(t *testing.T) {
 			apple = d
 		}
 	}
-	wantIDs := []plugin.ID{builtin.CodexID, builtin.ClaudeID, builtin.AgyID, builtin.AppleID}
+	wantIDs := []plugin.ID{builtin.CodexID, builtin.ClaudeID, builtin.AgyID, builtin.PiID, builtin.AppleID}
 	if !slices.Equal(ids, wantIDs) {
 		t.Fatalf("plugin IDs = %v, want %v", ids, wantIDs)
 	}
