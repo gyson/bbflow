@@ -248,4 +248,12 @@ test('ModelPicker hides controls per capability and refreshes open pickers on pl
   const values = nodes['p-model'].children.map(o => o.value);
   assert.ok(values.includes('fresh-v2'), `expected fresh-v2 in ${JSON.stringify(values)}`);
   assert.ok(!values.includes('stale-v1'), `stale-v1 leaked into picker: ${JSON.stringify(values)}`);
+
+  // A render with the same choices keeps the options, so that an open menu stays where
+  // the user scrolled it. A change of the choices replaces them.
+  const shown = nodes['p-model'].children;
+  picker.disabled = false;
+  assert.equal(nodes['p-model'].children, shown);
+  picker.set('acme/minimal', 'm1', '', '');
+  assert.notEqual(nodes['p-model'].children, shown);
 });

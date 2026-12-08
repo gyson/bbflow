@@ -129,6 +129,20 @@ function loadList(server: ServerInfo, type: string, refresh: boolean, send: type
   return list;
 }
 
+// The choices that each menu of a picker shows.
+const shownChoices = new WeakMap<HTMLSelectElement, string>();
+
+// fillMenu shows choices and selects value. It replaces the options only when the choices
+// change, because a replacement resets a menu that the user has open.
+function fillMenu(select: HTMLSelectElement, choices: Choice[], value: string): void {
+  const key = JSON.stringify(choices.map(choice => [choice.value, choice.label]));
+  if (shownChoices.get(select) !== key) {
+    select.replaceChildren(...choices.map(choice => new Option(choice.label, choice.value)));
+    shownChoices.set(select, key);
+  }
+  if (select.value !== value) select.value = value;
+}
+
 // ModelPicker shows model, thinking effort, and (for launch pickers) permission controls
 // driven strictly by the active plugin descriptor. Each control group is hidden unless
 // the plugin declares that capability. changed runs after each change by the user.
@@ -284,8 +298,7 @@ export class ModelPicker {
     if (showModels) {
       const value = this.other ? otherModel : this.chosen;
       const choices = modelChoices(this.list, this.other ? '' : this.chosen);
-      this.modelSelect.replaceChildren(...choices.map(choice => new Option(choice.label, choice.value)));
-      this.modelSelect.value = value;
+      fillMenu(this.modelSelect, choices, value);
       this.otherInput.hidden = !this.other;
       if (this.other) this.otherInput.value = this.otherInput.value || this.chosen;
       this.refresh.hidden = !hasDynamicModels(plugin) || this.loading;
@@ -304,8 +317,7 @@ export class ModelPicker {
     if (showEfforts) {
       const efforts = effortChoices(plugin, this.list, this.chosen, this.chosenEffort, this.other);
       this.effortSelect.hidden = !efforts.show;
-      this.effortSelect.replaceChildren(...efforts.choices.map(choice => new Option(choice.label, choice.value)));
-      this.effortSelect.value = this.chosenEffort;
+      fillMenu(this.effortSelect, efforts.choices, this.chosenEffort);
       this.effortHelp.textContent = quiet ? '' : efforts.note;
       this.effortHelp.hidden = !this.effortHelp.textContent;
       if (effortField && !efforts.show && !this.effortHelp.textContent) effortField.hidden = true;
@@ -317,8 +329,7 @@ export class ModelPicker {
       const permField = select.parentElement;
       if (permField) permField.hidden = !showPermissions;
       if (showPermissions) {
-        select.replaceChildren(...permissionChoices(plugin, this.chosenPermission).map(choice => new Option(choice.label, choice.value)));
-        select.value = this.chosenPermission;
+        fillMenu(select, permissionChoices(plugin, this.chosenPermission), this.chosenPermission);
         select.disabled = this.locked;
       }
     }
