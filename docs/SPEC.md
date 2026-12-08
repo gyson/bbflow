@@ -1737,9 +1737,11 @@ a finger drag. Thus the page handles a finger drag in the session terminal and i
 
 - A vertical drag with one finger scrolls the terminal with the finger. A finger that
   moves down shows earlier rows. xterm.js shows only whole rows, so the page shifts
-  the rows by the part of a row that the finger moved. The terminal clips the shifted
-  rows at its top and bottom edges. At the first and the last row of the history, the
-  rows have no shift.
+  the rows by the part of a row that the finger moved. The rows do not shift past the
+  first or the last row of the history.
+- The terminal clips the shifted rows at its top and bottom edges. xterm.js draws only
+  the rows of the view. Thus the edge that the rows move away from shows an empty band
+  of up to one row, and the next row shows whole at the next row step.
 - At the end of a drag or a glide, the rows move to the nearest whole row in a short
   animation. The animation does not run when the system asks for reduced motion.
   Typed input removes the shift at once.

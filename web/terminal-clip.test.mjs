@@ -26,15 +26,33 @@ test('a container that shows all rows does not scroll', () => {
   assert.equal(clipTop({ contentHeight: 100, height: 200, cursorTop: 0, cursorBottom: 20 }), 0);
 });
 
-// A terminal of 30 rows with cells of 20 pixels, in a view of 200 pixels.
+// A terminal of 30 rows with cells of 20 pixels, in a view of 200 pixels. shift is the
+// transform of a finger drag on the screen.
 function clipped(cursorY) {
+  const screen = {
+    clientHeight: 600, offsetTop: 0, shift: 0,
+    offsetParent: { getBoundingClientRect: () => ({ top: 100 - container.scrollTop }) },
+    getBoundingClientRect: () => ({ top: 100 - container.scrollTop + screen.shift }),
+  };
   const container = {
     scrollTop: 0, scrollHeight: 600, clientHeight: 200,
     getBoundingClientRect() { return { top: 100 }; },
-    querySelector: () => ({ clientHeight: 600, getBoundingClientRect: () => ({ top: 100 - container.scrollTop }) }),
+    querySelector: () => screen,
   };
-  return { container, view: { rows: 30, buffer: { active: { cursorY, viewportY: 100 } } } };
+  return { container, screen, view: { rows: 30, buffer: { active: { cursorY, viewportY: 100 } } } };
 }
+
+test('the shift of a finger drag does not move the shown part', () => {
+  // The cursor is on the first of the last rows that the container shows.
+  const { container, screen, view } = clipped(20);
+  showCursor(container, view);
+  assert.equal(container.scrollTop, 400);
+  for (const shift of [-16, 16]) {
+    screen.shift = shift;
+    followCursor(container, view);
+    assert.equal(container.scrollTop, 400, `shift ${shift}`);
+  }
+});
 
 test('a frame and a cursor movement show the cursor row again', () => {
   const { container, view } = clipped(29);

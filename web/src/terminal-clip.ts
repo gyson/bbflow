@@ -20,10 +20,13 @@ const positions = new WeakMap<HTMLElement, number>();
 // showCursor scrolls a container that is lower than its terminal to the part with the
 // cursor row. It has no effect on a container that shows all rows.
 export function showCursor(container: HTMLElement, view: Terminal): void {
-  const screen = container.querySelector('.xterm-screen');
-  if (!screen || container.scrollHeight <= container.clientHeight) return;
+  const screen = container.querySelector<HTMLElement>('.xterm-screen');
+  // A finger drag shifts the screen with a transform. See terminal-touch.ts. The offset
+  // parent has no shift, and offsetTop does not include a transform.
+  const frame = screen?.offsetParent;
+  if (!screen || !frame || container.scrollHeight <= container.clientHeight) return;
   const cell = screen.clientHeight / view.rows;
-  const top = screen.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop;
+  const top = frame.getBoundingClientRect().top + screen.offsetTop - container.getBoundingClientRect().top + container.scrollTop;
   const cursorTop = top + view.buffer.active.cursorY * cell;
   container.scrollTop = clipTop({ cursorTop, cursorBottom: cursorTop + cell, contentHeight: container.scrollHeight, height: container.clientHeight });
   positions.set(container, container.scrollTop);
