@@ -7,7 +7,7 @@ import { ProfileRow } from './profile-row.js';
 import { call, errorMessage } from './protocol.js';
 import { defaultProfileChoices } from './settings-model.js';
 import { fillToolMenu } from './tool-menu.js';
-import type { PreparedSession, ServerInfo, Tool } from './protocol.js';
+import type { InputValues, PreparedSession, ServerInfo, Tool } from './protocol.js';
 
 export class PreparationEditor {
   private readonly panel = element('preparation', HTMLElement);
@@ -282,6 +282,14 @@ export class PreparationEditor {
     return this.tools.find(tool => tool.id === this.tool.value);
   }
 
+  // The input values that a save sends. While the plugin of the tool is missing or has no
+  // sessions, a save keeps the values of the inputs without a field, so that a later
+  // install shows them again. With the plugin, a save sends only the values of its
+  // fields. It thus drops the value of an input that an update removed.
+  private savedInputs(): InputValues {
+    return getPlugin(this.toolType())?.hasSession ? this.inputs.values : this.inputs.allValues;
+  }
+
   // The type of the tool of the menu. The tool of the draft can be a removed tool, which
   // has only the snapshot of the draft.
   private toolType(): string {
@@ -376,7 +384,7 @@ export class PreparationEditor {
         const version = this.edits;
         // The save sends the choices of the preview.
         const preparation = { revision: session.preparation!.revision, toolId: this.tool.value,
-          ...this.models.options, inputs: this.inputs.allValues, worktree: this.worktree.checked, base: this.base.value, branch: this.branch.value };
+          ...this.models.options, inputs: this.savedInputs(), worktree: this.worktree.checked, base: this.base.value, branch: this.branch.value };
         const updated = await call(server, { operation: 'session-config', session: session.id,
           preparation, name: this.name.value });
         if (!updated.preparation) throw new Error("Session preparation is missing.");

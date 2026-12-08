@@ -6156,8 +6156,8 @@ loads them. The embedded files stay as released.
   without that field.
 - Format 33 can also hold `session.inputs` in a saved plugin manifest and `inputs` in a
   preparation, for [launch inputs](PLUGIN.md#launch-inputs). These fields came without
-  a new format. bbflow 0.0.35 and earlier open such a database, and they drop these
-  fields when they save the settings or a draft. See
+  a new format. bbflow 0.0.35 opens such a database, and it drops these fields when it
+  saves the settings or a draft. bbflow 0.0.34 and earlier reject format 33. See
   [Database migrations](DEVELOPMENT.md#database-migrations).
 - Format 33 opens without running scripts or rewriting history, settings, or metadata.
 
@@ -7158,8 +7158,8 @@ Server fixtures verify:
   that reaches a stand-in CLI through a real shell, and the values in the start event
   and in the terminal list. A start and a new terminal without a value or with an
   unsafe value fail on the server. A draft saves without a value, refuses an input of
-  another plugin and an input for Shell, and keeps a value of an input that an update
-  removed. The preview shows only the values that the form has.
+  another plugin and an input for Shell, and keeps an unchanged value of an input that
+  the plugin no longer has. The preview shows only the values that the form has.
 - The built-in model lists and usage checks with fake CLIs: the run of the program, the
   input of Codex that stays open, and the message of a missing CLI.
 
@@ -7189,7 +7189,9 @@ Web fixtures verify:
   A saved permission mode that the plugin lost shows, stays in a save of another field,
   and keeps Start off until the user selects **CLI default**. A field for each launch
   input keeps Start off until it has a value, and the save and the preview send the
-  value without the spaces at its ends.
+  value without the spaces at its ends. A draft whose plugin is missing keeps its input
+  values in a save and shows them after a reinstall. With the plugin installed, a save
+  drops the value of an input that an update removed.
 - The **Continue in new terminal** dialog and the title panel, which show the error of a
   preview.
 - Settings: the categories and **Manage prompts**, the groups and marks of the tool

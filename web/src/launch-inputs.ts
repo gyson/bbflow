@@ -54,7 +54,7 @@ export class InputFields {
   }
 
   // The values of the fields and the values of the inputs that have no field. A save of
-  // a draft sends them all.
+  // a draft sends them all while its plugin is missing.
   get allValues(): InputValues { return { ...this.hidden, ...this.values }; }
 
   // True when an input has no value, so that a start cannot happen yet.

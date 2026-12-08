@@ -201,8 +201,10 @@ selected tool. See [Manifest reference](#manifest-reference) for the manifest ru
   removes the spaces at the ends of a value. An empty value is the same as no value.
 - The [startup command](#startup-command) has the `flag` of each input with `{value}`
   replaced. **bbflow submits** shows the command with the values that the form has.
-- A draft saves its values in its preparation. A plugin update can remove an input. The
-  draft then keeps the value, but it cannot start with it.
+- A draft saves its values in its preparation. While the plugin is missing, a save of
+  another field keeps the values, and a later install shows them again.
+- A plugin update can remove an input. The draft keeps the value until its next save,
+  and a start before that save fails.
 - The start event records the values in `inputs`. **Continue in new terminal** fills
   them in. See [Continue in a new terminal](SPEC.md#continue-in-a-new-terminal). A new
   draft, a sub-session, and a fork start with empty fields.

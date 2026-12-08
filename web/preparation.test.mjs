@@ -488,6 +488,28 @@ test('a draft of a plugin with inputs starts only with a value in each field, an
   assert.equal(editor.canStart, false);
 });
 
+test('with the plugin installed, a save drops the value of an input that an update removed', async t => {
+  const { editor, reads, hold, prepared, previews, name, nodes } = fixture(t);
+  // The update removed the input env. The draft still has its value.
+  hold.plugins = [...defaultPlugins, { id: 'acme/ticket', name: 'Ticket', origin: 'external', program: 'ticket', hasSession: true, inputs: [{ id: 'issue', label: 'Issue' }] }];
+  hold.tools = [{ id: 'plugin-acme/ticket', name: 'Ticket', command: 'ticket', type: 'acme/ticket', origin: 'external', profiles: [], defaultProfile: '', enabled: true, path: '', firstMessage: 'manual' }];
+  hold.saved = { toolType: 'acme/ticket', toolName: 'Ticket', command: 'ticket' };
+  const session = draft('a', 'Fix');
+  Object.assign(session.preparation, { toolId: 'plugin-acme/ticket', toolType: 'acme/ticket', toolName: 'Ticket', command: 'ticket', inputs: { issue: 'QA-177', env: 'prod' } });
+  const opened = editor.open(session);
+  await settle();
+  reads.shift()();
+  await opened;
+  await settle();
+  assert.equal(nodes['launch-inputs'].children.length, 1);
+  assert.deepEqual(previews.at(-1).inputs, { issue: 'QA-177' });
+  // A save of another field sends the same values as the preview, so the server drops env.
+  name.value = 'Renamed';
+  name.oninput();
+  await editor.flush();
+  assert.deepEqual(prepared.at(-1).inputs, { issue: 'QA-177' });
+});
+
 test('a draft shows its saved input values when it opens', async t => {
   const { editor, reads, hold, nodes } = fixture(t);
   hold.plugins = [...defaultPlugins, { id: 'acme/ticket', name: 'Ticket', origin: 'external', program: 'ticket', hasSession: true, inputs: [{ id: 'issue', label: 'Issue' }] }];
