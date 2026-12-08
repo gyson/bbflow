@@ -4730,12 +4730,15 @@ the pane width.
 
 #### Pane width
 
-A session keeps a width of at least 360 pixels. Home and Settings keep at least 740
-pixels. The pane keeps at least 420 pixels. That gives a file view about 50 characters
-and the side terminal about 50 columns. When the window becomes narrower, the pane
-becomes narrower first. When the window becomes wider again, the pane goes back to the
-width that the user set. A drag cannot make the pane wider than the page allows.
+A started session keeps a width of at least 360 pixels. Home, Settings, and a draft keep
+at least 740 pixels, because the launch form of a draft needs that width. The pane keeps
+at least 420 pixels. That gives a file view about 50 characters and the side terminal
+about 50 columns. When the window becomes narrower, the pane becomes narrower first.
+When the window becomes wider again, the pane goes back to the width that the user set.
+A drag cannot make the pane wider than the page allows.
 
+- Before a drag, the pane takes 46% of the row, but it leaves at least 740 pixels to
+  the page. Only a drag makes a session narrower than 740 pixels.
 - A change of the pane width does not resize the session terminal. A terminal that is
   wider than its view scrolls sideways. See [Terminal size](#terminal-size).
 - A new terminal starts with the size of its view. Thus a terminal that starts in a
