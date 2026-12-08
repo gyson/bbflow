@@ -32,7 +32,7 @@ interface MessagesView { select(session: string): void; setShown(shown: boolean)
 // The CSS keeps the minimum widths of the page and the pane. A narrower window makes the
 // pane narrower first, and a wider window gives back the preferred width.
 //
-// When the main area cannot hold both minimum widths, the CSS shows the view switch below
+// When the main area is narrower than 1187 pixels, the CSS shows the view switch below
 // the toolbar of a session. The switch replaces the close buttons and the icons, except
 // the icon of Search. It has one button for the session and one for each other view.
 // The open pane then takes the place of the page.
@@ -117,7 +117,7 @@ export class WorkspacePane {
   // Whether the open pane takes the place of the page.
   covers(): boolean { return !this.pane.hidden && this.narrow(); }
 
-  // Whether the main area cannot hold the page and the pane. The open pane then takes the
+  // Whether the main area is too narrow for the page and the pane. The open pane takes the
   // place of the page. The CSS sets --narrow on the pane in that case.
   private narrow(): boolean { return getComputedStyle(this.pane).getPropertyValue('--narrow').trim() === '1'; }
 
