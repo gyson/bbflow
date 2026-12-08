@@ -20,12 +20,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: macos-15
-            targets: test check
-          - runner: ubuntu-latest
-            targets: race web-check skill-check
-    runs-on: ${{ matrix.runner }}
+        targets: [test, race, check web-check skill-check]
+    runs-on: macos-latest
     # A test that stops must not use the default limit of six hours.
     timeout-minutes: 30
     steps:
