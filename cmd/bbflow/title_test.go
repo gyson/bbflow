@@ -13,13 +13,12 @@ import (
 
 func TestTitleToolCommandTestsBeforeItSaves(t *testing.T) {
 	directory := t.TempDir()
-	// Synthetic title CLIs on the PATH of the server. Claude passes the title test,
-	// Codex fails it, and my-llm is a custom command that reads standard input.
+	// Synthetic title CLIs on the PATH of the server. Claude passes the title test, and
+	// Codex fails it.
 	bin := t.TempDir()
 	for name, script := range map[string]string{
 		"claude": "cat >/dev/null; echo 'bbflow-title: Fix login redirect'",
 		"codex":  "cat >/dev/null; echo 'not signed in' >&2; exit 1",
-		"my-llm": "grep -q 'login page' && echo 'bbflow-title: Custom login title'",
 	} {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil {
 			t.Fatal(err)
@@ -94,12 +93,11 @@ func TestTitleToolCommandTestsBeforeItSaves(t *testing.T) {
 
 	// A failed test, a wrong argument, and an unknown tool save nothing.
 	fails("bbflow: Codex is not configured. The title tool is still Claude. The test failed: the command ended with exit status 1: not signed in", "set", "codex")
-	fails("only the custom title tool takes a command", "set", "codex", "codex exec -")
-	fails("no custom command is saved; use bbflow title-tool set custom COMMAND", "set", "custom")
-	fails("enter a command for the custom title tool", "set", "custom", " ")
+	fails("after TOOL, give --model MODEL", "set", "codex", "codex exec -")
+	fails("title tool must be one of none, codex, claude, apple", "set", "custom")
 	// An empty tool is an error. Only none turns automatic titles off.
 	fails("provide one title tool", "set", " ")
-	fails("title tool must be one of none, codex, claude, apple, custom", "set", "claude -p")
+	fails("title tool must be one of none, codex, claude, apple", "set", "claude -p")
 	fails("provide one title tool", "set")
 	fails("title-tool list takes no arguments", "list", "all")
 	fails("unknown title-tool command", "use", "codex")
@@ -107,39 +105,20 @@ func TestTitleToolCommandTestsBeforeItSaves(t *testing.T) {
 		t.Fatalf("a rejected change saved settings: %+v", after)
 	}
 
-	// Custom saves its command after its test. test runs the saved tool and saves nothing.
-	stdout, stderr = passes("set", "custom", "my-llm --fast")
-	if !strings.Contains(stderr, "Testing Custom with this command:\n  my-llm --fast\n") ||
-		stdout != "Custom is configured. Its test made the title \"Custom login title\" from a sample message.\n" {
-		t.Fatalf("set custom:\n%s%s", stdout, stderr)
-	}
-	if stdout, _ = passes("show"); stdout != "Title tool: Custom\nCommand: my-llm --fast\nThis is your own command. bbflow does not limit what it can do.\n" {
+	// test runs the saved tool and saves nothing.
+	if stdout, _ = passes("test"); stdout != "Test passed. Claude made the title \"Fix login redirect\" from a sample message.\n" {
 		t.Fatal(stdout)
 	}
-	custom := saved()
-	if stdout, _ = passes("test"); stdout != "Test passed. Custom made the title \"Custom login title\" from a sample message.\n" {
-		t.Fatal(stdout)
-	}
-	if after := saved(); after.Revision != custom.Revision || after.TitleTool != "custom" || after.TitleCommand != "my-llm --fast" {
+	if after := saved(); after.Revision != before.Revision || after.TitleTool != "claude" {
 		t.Fatalf("test changed settings: %+v", after)
 	}
 
-	// An empty COMMAND does not run the saved custom command again.
-	fails("enter a command for the custom title tool", "set", "custom", "")
-	if after := saved(); after.Revision != custom.Revision || after.TitleCommand != "my-llm --fast" {
-		t.Fatalf("an empty custom command changed settings: %+v", after)
-	}
-
-	// None saves without a test and keeps the custom command. Custom without a command
-	// then tests the saved command again.
+	// None saves without a test.
 	if stdout, stderr = passes("set", "none"); stdout != "Automatic titles are off.\n" || stderr != "" {
 		t.Fatalf("set none:\n%s%s", stdout, stderr)
 	}
-	if stdout, _ = passes("show"); stdout != "Title tool: None. Automatic titles are off.\nSaved custom command: my-llm --fast\n" {
+	if stdout, _ = passes("show"); stdout != "Title tool: None. Automatic titles are off.\n" {
 		t.Fatal(stdout)
 	}
 	fails("the title tool is None, so there is nothing to test", "test")
-	if stdout, stderr = passes("set", "custom"); !strings.HasPrefix(stdout, "Custom is configured.") || !strings.Contains(stderr, "  my-llm --fast\n") || saved().TitleTool != "custom" {
-		t.Fatalf("set custom:\n%s%s", stdout, stderr)
-	}
 }

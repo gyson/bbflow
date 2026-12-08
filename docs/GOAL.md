@@ -116,8 +116,9 @@ these principles.
   history read has an explicit scope.
 - **Keep durable data safe.** Upgrades preserve existing history, settings, and drafts,
   and backup and recovery preserve stable identities and history boundaries.
-- **Keep bbflow small.** Keep the CLI small, the web client thin, and the release
-  binary self-contained.
+- **Keep bbflow small.** Prefer fewer features and fewer dependencies. Keep the CLI
+  small, the web client thin, and the release binary self-contained. See
+  [Less is more](../AGENTS.md#less-is-more).
 
 ## Later interface goals
 

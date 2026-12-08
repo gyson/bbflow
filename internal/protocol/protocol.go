@@ -13,7 +13,7 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-const Version = "bbflow/62"
+const Version = "bbflow/63"
 const Path = "/ws"
 const maxMessage = 16 << 20
 
@@ -457,8 +457,7 @@ type TitleTool struct {
 	Effort  string        `json:"effort,omitempty"`
 }
 
-// TitleTools lists the built-in title tools. Sample is the message that a title test
-// sends. The custom title tool is not in the list, because its command is in Settings.
+// TitleTools lists the title tools. Sample is the message that a title test sends.
 type TitleTools struct {
 	Tools  []TitleTool `json:"tools"`
 	Sample string      `json:"sample"`

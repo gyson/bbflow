@@ -152,19 +152,13 @@ func (s *Server) continueTool(id, model, effort, permission string, inputs map[p
 	}
 	if id == "" {
 		if model != "" || effort != "" || permission != "" || len(inputs) > 0 {
-			return "", "", errors.New("Shell has no model, effort, permissions, or inputs")
+			return "", "", history.ErrToolOptions
 		}
 		return "Shell", "", shellChoice(settings)
 	}
 	tool, err := enabledTool(settings, id)
 	if err != nil {
 		return "", "", err
-	}
-	if tool.Type == "" || tool.Type == plugin.Custom {
-		if model != "" || effort != "" || permission != "" || len(inputs) > 0 {
-			return "", "", history.ErrToolOptions
-		}
-		return tool.Name, tool.Command, nil
 	}
 	plug, err := history.SessionPlugin(reg, tool.Type)
 	if err != nil {

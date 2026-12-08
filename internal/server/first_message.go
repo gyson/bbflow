@@ -38,7 +38,7 @@ type firstMessage struct {
 // latest draft of the session, so that the start sends what the view shows. Only a
 // tool type with a prompt argument takes a first message, and only when Settings does
 // not keep the message of its tool in the message editor. m is the manifest of the
-// plugin of the draft, or the zero manifest for Shell or a custom tool. A draft keeps a
+// plugin of the draft, or the zero manifest for Shell. A draft keeps a
 // tool that Settings removed. Such a tool has the default of its type.
 func (s *Server) firstMessage(session history.Session, m plugin.Manifest, settings history.Settings, revision int64) (*firstMessage, error) {
 	p := session.Preparation

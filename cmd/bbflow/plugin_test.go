@@ -160,27 +160,25 @@ func TestPluginLifecycleAgainstLiveServer(t *testing.T) {
 	cli("plugin", "validate", largePath)
 	cli("plugin", "add", largePath)
 	cli("plugin", "remove", "acme/large")
-	fails("bbflow plugin remove acme/minimal", "tool", "remove", "Acme Minimal")
 	fails("built-in plugin \"codex\" cannot be removed; turn its tool off instead", "plugin", "remove", "codex")
 	fails("built-in plugin \"apple\" cannot be removed", "plugin", "remove", "apple")
 	fails("plugin \"foo\" is not installed", "plugin", "remove", "foo")
 
-	// After a name collision, the hint names the tool of the plugin.
-	cli("tool", "add", "Acme Collide", "echo collide")
-	if err := os.WriteFile(manifestPath, []byte(`{"apiVersion":1,"id":"acme/collide","name":"Acme Collide","program":"acme-co","session":{}}`), 0o600); err != nil {
+	// After a name collision with a built-in tool, the hint names the tool of the plugin.
+	if err := os.WriteFile(manifestPath, []byte(`{"apiVersion":1,"id":"acme/collide","name":"Codex","program":"acme-co","session":{}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if out = cli("plugin", "add", manifestPath); !strings.Contains(out, `bbflow tool enable "Acme Collide (plugin)"`) {
+	if out = cli("plugin", "add", manifestPath); !strings.Contains(out, `bbflow tool enable "Codex (plugin)"`) {
 		t.Fatalf("hint after a name collision: %q", out)
 	}
-	cli("tool", "enable", "Acme Collide (plugin)")
+	cli("tool", "enable", "Codex (plugin)")
 	// An update without session support removes a tool that is on only with the reset.
-	if err := os.WriteFile(manifestPath, []byte(`{"apiVersion":1,"id":"acme/collide","name":"Acme Collide","program":"acme-co","title":{}}`), 0o600); err != nil {
+	if err := os.WriteFile(manifestPath, []byte(`{"apiVersion":1,"id":"acme/collide","name":"Codex","program":"acme-co","title":{}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	fails("pass --reset-invalid-defaults to remove its session tool", "plugin", "add", manifestPath)
 	cli("plugin", "add", "--reset-invalid-defaults", manifestPath)
-	if got := cli("tool", "list"); strings.Contains(got, "Acme Collide (plugin)") {
+	if got := cli("tool", "list"); strings.Contains(got, "Codex (plugin)") {
 		t.Fatalf("the reset kept the session tool:\n%s", got)
 	}
 	cli("plugin", "remove", "acme/collide")

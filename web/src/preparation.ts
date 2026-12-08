@@ -134,7 +134,7 @@ export class PreparationEditor {
 
   // What the start does with the message of the editor. Settings has this choice for
   // each plugin tool that supports firstMessage: pass it in the startup command, or keep
-  // it in the editor. A custom tool, Shell, and plugins without firstMessage stay manual.
+  // it in the editor. Shell and plugins without firstMessage stay manual.
   get delivery(): 'argument' | 'manual' {
     if (!this.tool.value) return 'manual';
     const tool = this.settingsTools.find(tool => tool.id === this.tool.value);
@@ -190,8 +190,7 @@ export class PreparationEditor {
     this.error.hidden = true;
     const p = session.preparation;
     this.name.value = session.title;
-    // A tool that is off is not a choice. A draft that chose it before keeps its copy. The
-    // plugin tools come first, then a line, then the custom tools.
+    // A tool that is off is not a choice. A draft that chose it before keeps its copy.
     const tools = settings.tools.filter(tool => tool.enabled);
     fillToolMenu(this.tool, settings.tools, !settings.shellOff);
     if (p.toolId && !tools.some(tool => tool.id === p.toolId)) {
@@ -318,7 +317,7 @@ export class PreparationEditor {
       type = tool?.type ?? '';
       base = tool?.command ?? '';
     }
-    if (!type || type === 'custom') {
+    if (!type) {
       this.previewReq.cancel();
       this.command.textContent = base || '(no startup command)';
       this.setPreviewProblem('');

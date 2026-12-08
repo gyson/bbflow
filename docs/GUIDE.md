@@ -45,14 +45,11 @@ bbflow keeps the name and the command of a built-in or plugin tool. If **NOT FOU
 shows for a CLI that you have, click **Edit** and enter its full path in **CLI path**,
 for example `/opt/homebrew/bin/codex`. bbflow then uses this path for sessions, the
 model list, the [usage check](#check-your-usage-limits), and automatic titles when that
-plugin provides them. For other options, such as `codex --search`, add a custom tool.
+plugin provides them.
 
-Your own tools are custom tools. To add one, such as a script or a Codex command with
-other options, click **＋ Add tool** at the top of **Tools**. In **Custom tool**, enter a
-name and a startup command. bbflow submits the command unchanged, so put all options in
-it. Check the command in **New sessions submit**, then click **Add tool**. The tool goes
-to the **Custom tools** group of the table. To keep a tool but hide it for a time, turn
-its switch off.
+For a command with other options, such as `codex --search`, [add a CLI
+plugin](#add-a-cli-plugin) with these options in `session.presetArgs`. To run a
+command one time, start a session with **Shell** and type the command in its terminal.
 
 For plugin tools that declare models, thinking effort, or permission modes, bbflow adds
 those options at the end of the command. bbflow gets dynamic model lists from the CLI,
@@ -74,12 +71,11 @@ Codex says that this mode routes approval requests through an automatic review. 
 potentially unsafe." See [Permission modes](SPEC.md#permission-modes) for the options
 of each mode.
 
-**First message of a session** chooses what **Start session** does with the message
-that you wrote in the editor. **Pass in the startup command** gives the message to the
-agent when it starts. **Keep in the message editor** starts the agent without the
-message, and you click **Send** when the agent is ready. A custom tool always keeps the
-message in the editor. See [Message at the start](SPEC.md#message-at-the-start) for
-the command and the limits.
+**First message of a session** chooses what **Start session** does with the message that
+you wrote in the editor. **Pass in the startup command** gives the message to the agent
+when it starts. **Keep in the message editor** starts the agent without the message, and
+you click **Send** when the agent is ready. See [Message at the
+start](SPEC.md#message-at-the-start) for the command and the limits.
 
 In a worktree, bbflow also tells Antigravity to trust the session folder for that
 session. Thus Antigravity does not ask about each new worktree. It does this also when
@@ -121,7 +117,7 @@ manifest. It can support sessions, automatic titles, or both. See
 [PLUGIN.md](PLUGIN.md) for the fields, the commands that bbflow builds, and an example.
 
 1. Click **Settings**, then **Sessions**.
-2. In **Tools**, click **＋ Add tool**, then **CLI plugin**.
+2. In **Tools**, click **＋ Add tool**.
 3. Paste the manifest, or click **Open a file…** and choose its JSON file.
 4. Read the list below the field. It tells what the plugin supports and which commands
    bbflow runs for it. Add only a plugin from a source that you trust.
@@ -153,14 +149,15 @@ the title. A title that you set has priority.
 3. Read the note below the list. It tells what the tool needs and where it sends your
    message. The note shows before bbflow runs the tool.
 4. For a tool with a model choice, such as Claude or Codex, select the **Model** and the
-   **Thinking effort**. For **Custom**, enter the command that makes the title.
+   **Thinking effort**.
 5. Click **Save and test**, and wait for the result. bbflow saves the title tool only
    after the tool makes a title from a sample message. The test can take up to 90
    seconds.
 
 **Cancel** shows the saved title tool again. **Test** tries the saved title tool again.
 **None** turns automatic titles off. See [Session titles](SPEC.md#session-titles) for
-the rules.
+the rules. To make titles with another command, [add a CLI plugin](#add-a-cli-plugin)
+with `title`.
 
 ## Add a project
 
@@ -208,9 +205,9 @@ See [Project menu](SPEC.md#project-menu) for the rules.
 8. Click **Start session** in the message editor, or press Command+Enter.
 
 A tool that declares a startup prompt option gets the message when it starts. To change
-this, see **First message of a session** in [Add your tools](#add-your-tools). For a
-custom tool, Shell, or a plugin without a startup prompt option, the message stays in the
-editor. Click **Send** after the agent is ready.
+this, see **First message of a session** in [Add your tools](#add-your-tools). For Shell
+or a plugin without a startup prompt option, the message stays in the editor. Click
+**Send** after the agent is ready.
 
 ## Work in a session
 
@@ -412,11 +409,10 @@ another approach in a different folder. The first session can be live.
 7. Click **Start session**. bbflow writes a read-only handoff folder with the terminals
    and the messages of the first session up to the fork. Then it starts the tool.
 
-A plugin tool that takes a first message, such as Codex, gets the prompt when it
-starts. To change this, see
-**First message of a session** in [Add your tools](#add-your-tools). With
-**Keep in the message editor**, and for a custom tool or Shell, the prompt stays in the
-message editor. Wait until the agent is ready, then click **Send**.
+A plugin tool that takes a first message, such as Codex, gets the prompt when it starts.
+To change this, see **First message of a session** in [Add your tools](#add-your-tools).
+With **Keep in the message editor**, and for Shell, the prompt stays in the message
+editor. Wait until the agent is ready, then click **Send**.
 
 The fork has the history of the first session only up to the time of step 2. Later work
 of the first session is not part of the fork. The prompt gives the new agent a record of
@@ -492,8 +488,8 @@ See [Update from the web UI](SPEC.md#update-from-the-web-ui) for the rules, and
   then omits the oldest rows. The original recording keeps them. See the limits of
   [Continue in a new terminal](SPEC.md#continue-in-a-new-terminal).
 - **Share a tool set.** To share a tool set with a team, write a setup script with
-  `bbflow tool add` and `bbflow settings set`. See
-  [Manage tools](COMMANDS.md#manage-tools).
+  `bbflow plugin add` and `bbflow settings set`. See
+  [Manage plugins](COMMANDS.md#manage-plugins).
 
 ## Your data
 

@@ -7,7 +7,7 @@ import type { SearchPage } from './history-search.js';
 import { DiffPane } from './diff-pane.js';
 import { SideTerminal } from './side-terminal.js';
 import { WorkspacePane } from './workspace-pane.js';
-import { fillToolMenu, toolGroups } from './tool-menu.js';
+import { fillToolMenu, toolChoices } from './tool-menu.js';
 import { UsageDialog, usageTools } from './usage.js';
 import { continueAction, continueDialogError, continueDialogProblem, defaultContinueTool, previewDialogError } from './continue.js';
 import { endReasonText, exitReason, forkShows, hasTerminal, listStatus, listStatusLabel, listStatusText, live, statusIcon, statusText, stopAsks, stopMembers, stopShows, stopText, terminalsChanged, workspacePathShows } from './session-status.js';
@@ -1814,8 +1814,7 @@ function refreshContinueTools(settings: Settings): void {
   const chosen = menu.value;
   fillToolMenu(menu, settings.tools, !settings.shellOff);
   continueTools = settings.tools.filter(tool => tool.enabled);
-  const groups = toolGroups(settings.tools, !settings.shellOff);
-  const choices = [...groups.builtin, ...groups.custom].filter(choice => choice.id);
+  const choices = toolChoices(settings.tools, !settings.shellOff).filter(choice => choice.id);
   const kept = defaultContinueTool(choices, [chosen, settings.defaultTool], !settings.shellOff);
   menu.value = kept;
   if (kept !== chosen) return selectContinueTool();
@@ -1830,7 +1829,7 @@ function previewContinue(): void {
   continueProfiles.show(tool, continueModels.options);
   const base = tool?.command ?? '';
   $('continue-command').textContent = base || '(no startup command)';
-  if (!type || type === 'custom') {
+  if (!type) {
     continuePreviewReq.cancel();
     setContinuePreviewProblem('');
     return;
@@ -1878,11 +1877,9 @@ async function showContinue(restore?: { tool: string; model: string; effort: str
     showWorkspace(selected.workspace, selected.worktree);
     throw new Error(problem);
   }
-  // A tool that is off is not a choice for a new terminal. The menu has the built-in
-  // tools, a line, then the custom tools.
+  // A tool that is off is not a choice for a new terminal.
   fillToolMenu($('continue-tool') as HTMLSelectElement, settings.tools, !settings.shellOff);
-  const groups = toolGroups(settings.tools, !settings.shellOff);
-  const choices = [...groups.builtin, ...groups.custom].filter(choice => choice.id);
+  const choices = toolChoices(settings.tools, !settings.shellOff).filter(choice => choice.id);
   // The dialog selects the tool of the latest terminal, the last choice of the user. Its
   // model, effort, and permission mode are the choices of the default profile of the
   // tool, as for a new choice in a draft.

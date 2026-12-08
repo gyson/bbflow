@@ -196,6 +196,9 @@ func TestDemo(t *testing.T) {
 	expect("SELECT count(*) FROM events WHERE kind='draft' AND CAST(data AS TEXT)->>'text'='List the changes since the last release.'", "[[1]]")
 	expect("SELECT group_concat(value->>'name', ','), data->>'$.defaultTool'=data->>'$.tools[3].id', data->>'$.worktree' FROM settings, json_each(data, '$.tools')",
 		"[[Codex,Claude Code,Antigravity,Demo agent,Detail agent,Busy agent 1 1]]")
+	// The simulated tools are external plugin tools.
+	expect("SELECT group_concat(value->>'type' || ':' || (value->>'origin'), ',') FROM settings, json_each(data, '$.tools') WHERE value->>'origin'='external'",
+		"[[demo/agent:external,demo/detail:external,demo/busy:external]]")
 	// Claude Code and Codex are on, whatever CLIs this computer has.
 	expect("SELECT group_concat(value->>'name', ',') FROM settings, json_each(data, '$.tools') WHERE value->>'enabled'",
 		"[[Codex,Claude Code,Demo agent,Detail agent,Busy agent]]")
@@ -240,7 +243,7 @@ func TestDemo(t *testing.T) {
 	if err := os.Remove(notes); err != nil {
 		t.Fatal(err)
 	}
-	pass("bbflow", other, "tool", "add", "Saved", "saved-tool")
+	pass("bbflow", other, "settings", "set", "appearance", "dark")
 	refused("saved settings", "bbflow-demo", other, "seed")
 	// restart ends live terminals, so it refuses an instance without the marker. The
 	// server keeps its PID.
@@ -255,7 +258,7 @@ func TestDemo(t *testing.T) {
 	if exists(filepath.Join(other, "demo")) {
 		t.Fatal("a refused seed wrote demo files")
 	}
-	if tools := pass("bbflow", other, "tool", "list"); !strings.Contains(tools, "saved-tool") || strings.Contains(tools, "Demo agent") {
+	if tools := pass("bbflow", other, "tool", "list"); strings.Contains(tools, "Demo agent") || strings.TrimSpace(pass("bbflow", other, "settings", "get", "appearance")) != "dark" {
 		t.Fatalf("a refused seed changed the tools: %s", tools)
 	}
 	refused("is not a demo instance", "bbflow-demo", other, "clean", "--force")

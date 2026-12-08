@@ -28,8 +28,8 @@ func TestSettingsPersistAndRejectStaleEdits(t *testing.T) {
 	if err != nil || len(settings.Tools) != 3 || !settings.CheckTools || !settings.Worktree || settings.Base != "HEAD" || settings.Appearance != "system" || !settings.UpdateCheck || settings.Port != 0 {
 		t.Fatal(settings, err)
 	}
-	settings.Tools = []Tool{{ID: "astra", Name: "Codex 6 Astra", Command: "codex --model=gpt-6-astra"}, {ID: "default", Name: "Codex", Command: "codex"}}
-	settings.DefaultTool = "astra"
+	settings.Tools[0].Enabled, settings.Tools[0].Path = true, "/opt/bin/codex"
+	settings.DefaultTool = "builtin-codex"
 	settings.Worktree = false
 	settings.UpdateCheck = false
 	settings.Appearance = "invalid"
@@ -85,7 +85,7 @@ func TestSettingsPersistAndRejectStaleEdits(t *testing.T) {
 	}
 	defer store.Close()
 	got, err := store.Settings()
-	if err != nil || got.Revision != saved.Revision || got.Tools[3].Command != "codex --model=gpt-6-astra" || got.Worktree || got.Appearance != "dark" || got.UpdateCheck || got.Port != 6001 {
+	if err != nil || got.Revision != saved.Revision || got.DefaultTool != "builtin-codex" || got.Tools[0].Command != "/opt/bin/codex --no-alt-screen" || got.Worktree || got.Appearance != "dark" || got.UpdateCheck || got.Port != 6001 {
 		t.Fatal(got, err)
 	}
 	restored, err := store.Session(session.ID)
@@ -95,8 +95,7 @@ func TestSettingsPersistAndRejectStaleEdits(t *testing.T) {
 	if restored, err = store.Session(agent.ID); err != nil || restored.Preparation.Permission != "approve-for-me" {
 		t.Fatal("the permission mode of a draft changed on reopen", restored.Preparation, err)
 	}
-	// The default tool is the first tool after the three built-in tools.
-	got.Tools = slices.Delete(slices.Clone(got.Tools), 3, 4)
+	got.DefaultTool = "missing"
 	if _, err = store.SaveSettings(got); err == nil {
 		t.Fatal("accepted absent default tool")
 	}
@@ -412,8 +411,6 @@ func TestToolTypesAndProfiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A tool that the user adds is a Custom tool, also when its command starts an agent.
-	settings.Tools = append(settings.Tools, Tool{ID: "search", Name: "Codex search", Command: "codex --search"}, Tool{ID: "script", Name: "Script", Command: "./run.sh"})
 	settings.Tools[0].Profiles = []Profile{{ID: "review", Name: "Review", Permission: "approve-for-me"}}
 	settings.Tools[1].Profiles = []Profile{
 		{ID: "deep", Name: " Deep work ", Model: "opus", Effort: "high", Permission: "accept-edits"},
@@ -423,7 +420,7 @@ func TestToolTypesAndProfiles(t *testing.T) {
 	if settings, err = store.SaveSettings(settings); err != nil {
 		t.Fatal(err)
 	}
-	if got := []string{settings.Tools[0].Type, settings.Tools[1].Type, settings.Tools[3].Type, settings.Tools[4].Type}; !slices.Equal(got, []string{"codex", "claude", "custom", "custom"}) {
+	if got := []string{settings.Tools[0].Type, settings.Tools[1].Type, settings.Tools[2].Type}; !slices.Equal(got, []string{"codex", "claude", "agy"}) {
 		t.Fatal("wrong types", got)
 	}
 	saved, err := store.Settings()
@@ -434,14 +431,18 @@ func TestToolTypesAndProfiles(t *testing.T) {
 	if !reflect.DeepEqual(saved.Tools[1].Profiles, want) || saved.Tools[1].DefaultProfile != "deep" || saved.Tools[1].Default().Name != "Deep work" {
 		t.Fatal("the built-in tool lost its profiles", saved.Tools[1])
 	}
-	if saved.Tools[0].Profiles[0].Permission != "approve-for-me" || saved.Tools[0].Default() != nil || len(saved.Tools[2].Profiles) != 0 || saved.Tools[3].Profiles == nil {
+	if saved.Tools[0].Profiles[0].Permission != "approve-for-me" || saved.Tools[0].Default() != nil || len(saved.Tools[2].Profiles) != 0 {
 		t.Fatal("wrong profiles of the other tools", saved.Tools)
 	}
 	for _, change := range []func(*Settings){
-		func(s *Settings) { s.Tools[3].Type = "codex" },
-		// A Custom tool has no profiles. Its command has the options.
-		func(s *Settings) { s.Tools[3].Profiles = []Profile{{ID: "p", Name: "Profile", Model: "gpt-6-luna"}} },
-		func(s *Settings) { s.Tools[3].DefaultProfile = "p" },
+		func(s *Settings) { s.Tools[2].Type = "codex" },
+		// A save cannot add a tool, also with a plugin type.
+		func(s *Settings) {
+			s.Tools = append(s.Tools, Tool{ID: "search", Name: "Codex search", Command: "codex --search"})
+		},
+		func(s *Settings) {
+			s.Tools = append(s.Tools, Tool{ID: "mine", Name: "Mine", Type: "codex", Origin: plugin.OriginBuiltin})
+		},
 		func(s *Settings) { s.Tools[0].Profiles[0].Model = "gpt 6" },
 		// Antigravity names the effort in the model ID, so an effort needs a model.
 		func(s *Settings) { s.Tools[2].Profiles = []Profile{{ID: "p", Name: "Profile", Effort: "high"}} },
@@ -490,12 +491,16 @@ func TestBuiltinToolsStayAndTurnOn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A save without the built-in tools keeps them, and they come first. A client cannot
-	// make its own tool a built-in tool. A new tool starts on, also without the value.
-	settings.Tools = []Tool{{ID: "mine", Name: "Mine", Command: "./mine.sh", Origin: plugin.OriginBuiltin}}
+	// A save without the built-in tools keeps them. A save cannot add a tool.
+	settings.Tools = []Tool{}
 	settings, err = store.SaveSettings(settings)
-	if err != nil || len(settings.Tools) != 4 || settings.Tools[3].ID != "mine" || settings.Tools[3].Origin != plugin.OriginCustom || !settings.Tools[3].Enabled || settings.Tools[0].ID != "builtin-codex" {
+	if err != nil || len(settings.Tools) != 3 || settings.Tools[0].ID != "builtin-codex" {
 		t.Fatal("built-in tools did not stay", settings.Tools, err)
+	}
+	added := settings
+	added.Tools = append(slices.Clone(settings.Tools), Tool{ID: "mine", Name: "Mine", Command: "./mine.sh", Origin: plugin.OriginBuiltin})
+	if _, err = store.SaveSettings(added); err == nil || !strings.Contains(err.Error(), "cannot add a tool") {
+		t.Fatal("a save added a tool", err)
 	}
 	if !settings.CheckTools {
 		t.Fatal("a save ended the tool check")
@@ -524,13 +529,8 @@ func TestBuiltinToolsStayAndTurnOn(t *testing.T) {
 	for _, tool := range checked.Tools {
 		on[tool.ID] = tool.Enabled
 	}
-	if want := map[string]bool{"mine": true, "builtin-codex": true, "builtin-claude": true, "builtin-agy": false}; !maps.Equal(on, want) {
+	if want := map[string]bool{"builtin-codex": true, "builtin-claude": true, "builtin-agy": false}; !maps.Equal(on, want) {
 		t.Fatal("wrong tools after the check", on)
-	}
-	// A saved tool of the user turns off and on like a built-in tool.
-	checked.Tools[3].Enabled = false
-	if checked, err = store.SaveSettings(checked); err != nil || checked.Tools[3].Enabled {
-		t.Fatal("a tool of the user did not turn off", checked.Tools, err)
 	}
 	// The name, the type, and the command of a built-in tool stay. The CLI path sets the
 	// program of the command.
@@ -539,10 +539,6 @@ func TestBuiltinToolsStayAndTurnOn(t *testing.T) {
 	changed.Tools[0].Name, changed.Tools[0].Command, changed.Tools[0].Path = "Renamed", "codex --search", "/opt/bin/codex"
 	if changed, err = store.SaveSettings(changed); err != nil || changed.Tools[0].Name != "Codex" || changed.Tools[0].Command != "/opt/bin/codex --no-alt-screen" {
 		t.Fatal("a save changed the name or the command of a built-in tool", changed.Tools[0], err)
-	}
-	changed.Tools[3].Path = "/opt/bin/mine"
-	if _, err = store.SaveSettings(changed); err == nil || !strings.Contains(err.Error(), "only a plugin tool has a CLI path") {
-		t.Fatal("a tool of the user got a CLI path", err)
 	}
 	again, err := store.FinishToolCheck(func(string) bool { return true })
 	if err != nil || again.Revision != changed.Revision {
@@ -565,19 +561,19 @@ func TestShellTurnsOffAndIsNoDefault(t *testing.T) {
 		t.Fatal("Shell that is off stayed the default tool", err)
 	}
 	// The fallback skips Shell that is off, and a tool that is off.
-	settings.Tools = append(settings.Tools, Tool{ID: "mine", Name: "Mine", Command: "./mine.sh", Enabled: true})
-	if id, ok := FallbackTool(settings, ""); !ok || id != "mine" {
+	settings.Tools[1].Enabled = true
+	if id, ok := FallbackTool(settings, ""); !ok || id != "builtin-claude" {
 		t.Fatal("fallback", id, ok)
 	}
-	settings.DefaultTool = "mine"
+	settings.DefaultTool = "builtin-claude"
 	if settings, err = store.SaveSettings(settings); err != nil || !settings.ShellOff {
 		t.Fatal(settings, err)
 	}
-	if _, ok := FallbackTool(settings, "mine"); ok {
+	if _, ok := FallbackTool(settings, "builtin-claude"); ok {
 		t.Fatal("found a fallback without a tool that is on")
 	}
 	settings.ShellOff = false
-	if id, ok := FallbackTool(settings, "mine"); !ok || id != "" {
+	if id, ok := FallbackTool(settings, "builtin-claude"); !ok || id != "" {
 		t.Fatal("Shell is not the fallback", id, ok)
 	}
 }
@@ -610,7 +606,7 @@ func TestTitleSaveNeedsTheTestedCLIPath(t *testing.T) {
 }
 
 // Each tool has the delivery of the first message of a session. A built-in tool can
-// take the message in its startup command or after a wait. A Custom tool always waits.
+// take the message in its startup command or after a wait.
 func TestToolFirstMessage(t *testing.T) {
 	store, err := Open(filepath.Join(t.TempDir(), "history.sqlite"))
 	if err != nil {
@@ -627,23 +623,17 @@ func TestToolFirstMessage(t *testing.T) {
 		}
 	}
 	// A save without a value gives the default of the type.
-	settings.Tools = append(settings.Tools, Tool{ID: "script", Name: "Script", Command: "./run.sh"})
 	settings.Tools[0].FirstMessage, settings.Tools[1].FirstMessage = "manual", ""
 	if settings, err = store.SaveSettings(settings); err != nil {
 		t.Fatal(err)
 	}
-	if got := []string{settings.Tools[0].FirstMessage, settings.Tools[1].FirstMessage, settings.Tools[3].FirstMessage}; !slices.Equal(got, []string{"manual", "argument", "manual"}) {
+	if got := []string{settings.Tools[0].FirstMessage, settings.Tools[1].FirstMessage}; !slices.Equal(got, []string{"manual", "argument"}) {
 		t.Fatalf("the saved choices: %v", got)
 	}
-	if saved, err := store.Settings(); err != nil || saved.Tools[0].FirstMessage != "manual" || saved.Tools[3].FirstMessage != "manual" {
+	if saved, err := store.Settings(); err != nil || saved.Tools[0].FirstMessage != "manual" {
 		t.Fatalf("the choices after a read: %+v, %v", saved.Tools, err)
 	}
-	// A Custom tool has no known prompt argument.
-	settings.Tools[3].FirstMessage = "argument"
-	if _, err = store.SaveSettings(settings); err == nil || !strings.Contains(err.Error(), "only a plugin tool") {
-		t.Fatalf("a Custom tool with the startup command: %v", err)
-	}
-	settings.Tools[3].FirstMessage, settings.Tools[0].FirstMessage = "manual", "later"
+	settings.Tools[0].FirstMessage = "later"
 	if _, err = store.SaveSettings(settings); err == nil {
 		t.Fatal("accepted an unknown choice")
 	}
@@ -1120,16 +1110,11 @@ func TestPluginToolsStayValid(t *testing.T) {
 		return m
 	}
 	long := strings.Repeat("n", 195)
-	settings, err := store.Settings()
-	if err != nil {
-		t.Fatal(err)
-	}
-	settings.Tools = append(settings.Tools, Tool{ID: "mine", Name: long, Command: "echo mine", Enabled: true})
-	if settings, err = store.SaveSettings(settings); err != nil {
+	if _, _, err = store.AddPlugin(parse(`{"apiVersion":1,"id":"acme/first","name":"`+long+`","program":"first","session":{}}`), false, false); err != nil {
 		t.Fatal(err)
 	}
 	// A name collision shortens the name, so that it stays within 200 characters.
-	settings, _, err = store.AddPlugin(parse(`{"apiVersion":1,"id":"acme/long","name":"`+long+`","program":"acme","session":{}}`), false, false)
+	settings, _, err := store.AddPlugin(parse(`{"apiVersion":1,"id":"acme/long","name":"`+long+`","program":"acme","session":{}}`), false, false)
 	if err != nil {
 		t.Fatal(err)
 	}

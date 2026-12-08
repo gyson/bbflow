@@ -16,12 +16,11 @@ import (
 	"bbflow/internal/plugin/builtin"
 )
 
-// Tool is a named startup command. Origin is plugin.OriginBuiltin for a bundled CLI
-// plugin, plugin.OriginExternal for an installed external CLI plugin, or
-// plugin.OriginCustom for a user-authored command preset.
+// Tool is the session tool of a CLI plugin. Origin is plugin.OriginBuiltin for a bundled
+// CLI plugin or plugin.OriginExternal for an installed external CLI plugin.
 //
-// For plugin tools (OriginBuiltin or OriginExternal), Type is the plugin.ID. Profiles
-// are the named choices of the tool, in the order of the Profile row of a draft.
+// Type is the plugin.ID. Profiles are the named choices of the tool, in the order of the
+// Profile row of a draft.
 // DefaultProfile is the ID of the profile that new drafts and new terminals of the tool
 // start with, or empty for the defaults of the CLI. The server owns Origin, Name, Type,
 // and builds Command from Path via plugin.BaseCommand. Enabled turns a tool on or off; a
@@ -107,11 +106,6 @@ func validProfiles(tool Tool, m plugin.Manifest) ([]Profile, error) {
 	return result, nil
 }
 
-// IsPlugin reports whether the tool is backed by a built-in or external CLI plugin.
-func (t Tool) IsPlugin() bool {
-	return t.Origin == plugin.OriginBuiltin || t.Origin == plugin.OriginExternal
-}
-
 // Prompt is a saved prompt. The ＋ menu of the message editor puts its text at the cursor
 // of the draft. It never sends the text. The prompts are global: every session shows the
 // same list, in the saved order. The client gives each new prompt its ID. Group is the
@@ -147,12 +141,8 @@ type Settings struct {
 	// RemovePlugin change this list. SaveSettings keeps the saved value.
 	Plugins []plugin.Manifest `json:"plugins"`
 	// TitleTool selects the CLI that makes automatic session titles: the ID of a plugin
-	// with title support (see TitleToolsFor), "none" to turn automatic titles off, or
-	// "custom" to run TitleCommand.
+	// with title support (see TitleToolsFor), or "none" to turn automatic titles off.
 	TitleTool string `json:"titleTool"`
-	// TitleCommand is the command of the custom title tool. It stays saved when another
-	// title tool is selected. The server owns the commands of the other title tools.
-	TitleCommand string `json:"titleCommand"`
 	// TitleModel and TitleEffort are the model and the thinking effort of a title tool of
 	// an agent CLI. An empty value adds no option. SetTitleTool sets them. A plugin update
 	// with resetInvalidDefaults and a plugin removal reset them.
@@ -189,9 +179,6 @@ func (s Settings) RemoteAccess() bool { return s.RemoteOn && s.RemoteHost != "" 
 func (s Settings) Registry() (*plugin.Registry, error) {
 	return builtin.Registry(s.Plugins)
 }
-
-// maxCustomTools is the most custom tools that the user can add.
-const maxCustomTools = 100
 
 // maxPrompts is the most saved prompts. maxPromptText is the byte limit of the text of
 // one prompt. The message limit of the editor is 64 KiB, so a prompt leaves room for
@@ -275,14 +262,14 @@ const MinPort = 1024
 // the "bad ports" of the port blocking section of the Fetch Standard.
 var blockedPorts = []int{1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080}
 
-// TitleToolsFor returns all valid values of Settings.TitleTool for reg: none, every
-// built-in and external plugin that declares Title, and custom.
+// TitleToolsFor returns all valid values of Settings.TitleTool for reg: none, and every
+// built-in and external plugin that declares Title.
 func TitleToolsFor(reg *plugin.Registry) []string {
 	tools := []string{"none"}
 	for _, p := range reg.TitlePlugins() {
 		tools = append(tools, string(p.Manifest().ID))
 	}
-	return append(tools, "custom")
+	return tools
 }
 
 // TitlePlugin returns the plugin of reg that provides the named automatic title tool, or
@@ -294,11 +281,11 @@ func TitlePlugin(reg *plugin.Registry, id string) *plugin.Plugin {
 	return nil
 }
 
-// Preparation stores a snapshot of the selected tool. ToolType is the plugin ID,
-// "custom", or empty for Shell. Model, Effort, and Permission are the choices of the
-// draft. Inputs holds the values of the launch inputs of the plugin. The launch adds the
-// options of the choices and the inputs to Command with the manifest of the plugin at
-// that time.
+// Preparation stores a snapshot of the selected tool. ToolType is the plugin ID, or empty
+// for Shell. A preparation of a session that started before format 34 can have the type
+// "custom". Model, Effort, and Permission are the choices of the draft. Inputs holds the
+// values of the launch inputs of the plugin. The launch adds the options of the choices
+// and the inputs to Command with the manifest of the plugin at that time.
 type Preparation struct {
 	Revision   int64                     `json:"revision"`
 	State      PreparationState          `json:"state"`
@@ -340,8 +327,8 @@ func FallbackTool(settings Settings, leaving string) (string, bool) {
 }
 
 // ErrToolOptions is the error of a model, an effort, a permission mode, or an input for
-// Shell or a custom tool.
-var ErrToolOptions = errors.New("a custom tool or Shell has no model, effort, permissions, or inputs; put them in its command")
+// Shell.
+var ErrToolOptions = errors.New("Shell has no model, effort, permissions, or inputs")
 
 // SessionPlugin returns the plugin of reg that starts the sessions of a tool type.
 func SessionPlugin(reg *plugin.Registry, toolType string) (*plugin.Plugin, error) {
@@ -364,7 +351,7 @@ func checkPreparation(reg *plugin.Registry, p *Preparation, existing *Preparatio
 	if err := plugin.ValidateCommand(p.Command); err != nil {
 		return err
 	}
-	if p.ToolType == "" || p.ToolType == plugin.Custom {
+	if p.ToolType == "" {
 		if p.Model != "" || p.Effort != "" || p.Permission != "" || len(p.Inputs) > 0 {
 			return ErrToolOptions
 		}
@@ -422,26 +409,21 @@ func scanSettings(row *sql.Row) (Settings, error) {
 	return settings, err
 }
 
-func originTier(o plugin.Origin) int {
-	switch o {
-	case plugin.OriginBuiltin:
-		return 0
-	case plugin.OriginExternal:
-		return 1
-	case plugin.OriginCustom:
-		return 2
-	}
-	return 2
-}
-
+// sortToolsByOrigin puts the built-in plugin tools before the external plugin tools.
 func sortToolsByOrigin(tools []Tool) {
 	slices.SortStableFunc(tools, func(a, b Tool) int {
-		return originTier(a.Origin) - originTier(b.Origin)
+		switch {
+		case a.Origin == b.Origin:
+			return 0
+		case a.Origin == plugin.OriginBuiltin:
+			return -1
+		}
+		return 1
 	})
 }
 
 // SaveSettings saves the settings from their current revision. It preserves TitleTool,
-// TitleCommand, TitleModel, TitleEffort, CheckTools, and Plugins; only SetTitleTool,
+// TitleModel, TitleEffort, CheckTools, and Plugins; only SetTitleTool,
 // FinishToolCheck, AddPlugin, and RemovePlugin change those fields.
 func (s *Store) SaveSettings(settings Settings) (Settings, error) {
 	switch settings.Appearance {
@@ -459,91 +441,49 @@ func (s *Store) SaveSettings(settings Settings) (Settings, error) {
 	if err != nil {
 		return settings, err
 	}
-	protected, known := map[string]Tool{}, map[string]bool{}
+	savedTools := map[string]Tool{}
 	for _, tool := range saved.Tools {
-		known[tool.ID] = true
-		if tool.IsPlugin() {
-			protected[tool.ID] = tool
-		}
-	}
-	// The limit counts custom tools only. Plugin tools do not count against it.
-	custom := 0
-	for _, tool := range settings.Tools {
-		if _, isProtected := protected[tool.ID]; !isProtected {
-			custom++
-		}
-	}
-	if custom > maxCustomTools {
-		return settings, fmt.Errorf("at most %d custom tools are supported", maxCustomTools)
+		savedTools[tool.ID] = tool
 	}
 	seen := map[string]bool{"": true}
 	for i := range settings.Tools {
 		tool := &settings.Tools[i]
-		var err error
-		tool.Name, err = validName(tool.Name)
-		if err != nil {
-			return settings, err
+		original, ok := savedTools[tool.ID]
+		if !ok {
+			return settings, errors.New("a settings save cannot add a tool; add a CLI plugin instead")
 		}
-		if tool.ID == "" || len(tool.ID) > 100 || seen[tool.ID] {
+		if seen[tool.ID] {
 			return settings, errors.New("tools need unique IDs")
 		}
 		seen[tool.ID] = true
-		original, isProtected := protected[tool.ID]
-		if isProtected {
-			if tool.Type != "" && tool.Type != original.Type {
-				return settings, fmt.Errorf("the type of the plugin tool %q cannot change", original.Name)
-			}
-			if err = plugin.ValidPath(tool.Path); err != nil {
-				return settings, err
-			}
-			var plug *plugin.Plugin
-			if plug, err = SessionPlugin(reg, original.Type); err != nil {
-				return settings, err
-			}
-			m := plug.Manifest()
-			tool.Origin = original.Origin
-			tool.Name, tool.Type = original.Name, original.Type
-			tool.Command = plugin.BaseCommand(m, tool.Path)
-			if tool.Profiles, err = validProfiles(*tool, m); err != nil {
-				return settings, err
-			}
-			if tool.FirstMessage, err = plugin.ValidateFirstMessage(m, tool.FirstMessage); err != nil {
-				return settings, err
-			}
-		} else {
-			switch {
-			case tool.Path != "":
-				return settings, errors.New("only a plugin tool has a CLI path; put the path in the startup command")
-			case tool.Type != "" && tool.Type != plugin.Custom:
-				return settings, errors.New("only a plugin tool has a plugin type; a tool that you add is a Custom tool")
-			case len(tool.Profiles) > 0 || tool.DefaultProfile != "":
-				return settings, errors.New("a custom tool has no profiles; put the model, the effort, and the permissions in its command")
-			case tool.FirstMessage != "" && tool.FirstMessage != plugin.FirstManual:
-				if tool.FirstMessage == plugin.FirstArgument {
-					return settings, errors.New("only a plugin tool takes the first message in its startup command")
-				}
-				return settings, errors.New("the first message is argument or manual")
-			}
-			tool.Origin = plugin.OriginCustom
-			tool.Type = plugin.Custom
-			tool.FirstMessage = plugin.FirstManual
-			tool.Profiles = []Profile{}
+		if tool.Type != "" && tool.Type != original.Type {
+			return settings, fmt.Errorf("the type of the plugin tool %q cannot change", original.Name)
 		}
-		if strings.TrimSpace(tool.Command) == "" {
-			return settings, errors.New("tool command is required; use Shell for an empty command")
+		if err = plugin.ValidPath(tool.Path); err != nil {
+			return settings, err
+		}
+		var plug *plugin.Plugin
+		if plug, err = SessionPlugin(reg, original.Type); err != nil {
+			return settings, err
+		}
+		m := plug.Manifest()
+		tool.Origin = original.Origin
+		tool.Name, tool.Type = original.Name, original.Type
+		tool.Command = plugin.BaseCommand(m, tool.Path)
+		if tool.Profiles, err = validProfiles(*tool, m); err != nil {
+			return settings, err
+		}
+		if tool.FirstMessage, err = plugin.ValidateFirstMessage(m, tool.FirstMessage); err != nil {
+			return settings, err
 		}
 		if err = plugin.ValidateCommand(tool.Command); err != nil {
 			return settings, err
 		}
-		// A new custom tool starts on, also from a client that sends no enabled value.
-		if !known[tool.ID] {
-			tool.Enabled = true
-		}
 	}
-	// A save cannot remove a built-in or external plugin tool; only RemovePlugin removes an
-	// external plugin. Keep any omitted protected tools.
+	// A save cannot remove a tool; only RemovePlugin removes an external plugin. Keep any
+	// omitted tools.
 	for _, tool := range saved.Tools {
-		if tool.IsPlugin() && !seen[tool.ID] {
+		if !seen[tool.ID] {
 			settings.Tools = append(settings.Tools, tool)
 			seen[tool.ID] = true
 		}
@@ -589,7 +529,7 @@ func (s *Store) SaveSettings(settings Settings) (Settings, error) {
 	}
 	// Preserve server-owned fields not writable through settings-save.
 	settings.Plugins = saved.Plugins
-	settings.TitleTool, settings.TitleCommand, settings.CheckTools = saved.TitleTool, saved.TitleCommand, saved.CheckTools
+	settings.TitleTool, settings.CheckTools = saved.TitleTool, saved.CheckTools
 	settings.TitleModel, settings.TitleEffort = saved.TitleModel, saved.TitleEffort
 	data, err := json.Marshal(settings)
 	if err != nil {
@@ -999,15 +939,12 @@ func validRemoteLogin(login string) (string, error) {
 	return login, nil
 }
 
-// TitleChoice is a selected title tool, the saved custom command, and the model and the
-// effort. Command is empty for a change to a plugin tool or none, because such a change
-// keeps the saved custom command.
+// TitleChoice is a selected title tool, and its model and effort.
 //
 // Path is the CLI path of the plugin tool that a test ran, and
 // TestedCommand is the exact command that passed the test (empty for direct store calls).
 type TitleChoice struct {
 	Tool          string
-	Command       string
 	Model         string
 	Effort        string
 	Path          string
@@ -1017,27 +954,26 @@ type TitleChoice struct {
 // PluginPath returns the CLI path of any plugin tool (built-in or external), or empty.
 func (s Settings) PluginPath(id plugin.ID) string {
 	for _, tool := range s.Tools {
-		if tool.IsPlugin() && plugin.ID(tool.Type) == id {
+		if plugin.ID(tool.Type) == id {
 			return tool.Path
 		}
 	}
 	return ""
 }
 
-// Choice returns the title tool, the custom command, and the model and effort of the
-// settings.
+// Choice returns the title tool, and the model and effort of the settings.
 func (s Settings) Choice() TitleChoice {
-	return TitleChoice{Tool: s.TitleTool, Command: s.TitleCommand, Model: s.TitleModel, Effort: s.TitleEffort}
+	return TitleChoice{Tool: s.TitleTool, Model: s.TitleModel, Effort: s.TitleEffort}
 }
 
-// ErrTitleChanged reports that another change of the title tool, custom command, CLI
-// path, or plugin manifest saved first. SetTitleTool then saves nothing.
+// ErrTitleChanged reports that another change of the title tool, model, effort, CLI path,
+// or plugin manifest saved first. SetTitleTool then saves nothing.
 var ErrTitleChanged = errors.New("the title tool changed during the test")
 
 // SetTitleTool saves next, with a new revision, and returns the saved settings. It saves
-// only while the settings still have the title tool, custom command, model, and effort of
-// from. For a plugin title tool, it also verifies that any session CLI path (next.Path)
-// and resolved title command (next.TestedCommand, when set) did not change during the test.
+// only while the settings still have the title tool, model, and effort of from. For a
+// plugin title tool, it also verifies that any session CLI path (next.Path) and resolved
+// title command (next.TestedCommand, when set) did not change during the test.
 func (s *Store) SetTitleTool(next, from TitleChoice) (Settings, error) {
 	return s.updateSettings(func(settings *Settings) error {
 		reg, err := settings.Registry()
@@ -1060,13 +996,6 @@ func (s *Store) SetTitleTool(next, from TitleChoice) (Settings, error) {
 		} else if next.Model != "" || next.Effort != "" {
 			return errors.New("only title tools with model support take a model and an effort")
 		}
-		if next.Tool == "custom" {
-			if err := ValidateTitleCommand(next.Command); err != nil {
-				return err
-			}
-		} else if next.Command != "" {
-			return errors.New("only the custom title tool takes a command")
-		}
 		if settings.Choice() != from {
 			return ErrTitleChanged
 		}
@@ -1080,23 +1009,8 @@ func (s *Store) SetTitleTool(next, from TitleChoice) (Settings, error) {
 			}
 		}
 		settings.TitleTool, settings.TitleModel, settings.TitleEffort = next.Tool, next.Model, next.Effort
-		if next.Tool == "custom" {
-			settings.TitleCommand = next.Command
-		}
 		return nil
 	})
-}
-
-// ValidateTitleCommand checks a custom title command. It follows the rules of a tool
-// startup command, and it cannot be empty.
-func ValidateTitleCommand(command string) error {
-	if strings.TrimSpace(command) == "" {
-		return errors.New("enter a command for the custom title tool")
-	}
-	if len(command) > 1000 || !utf8.ValidString(command) || strings.IndexFunc(command, unicode.IsControl) >= 0 {
-		return errors.New("the custom title command must be one line, at most 1000 bytes, without control characters")
-	}
-	return nil
 }
 
 func revisionChanged(result sql.Result, err error) error {

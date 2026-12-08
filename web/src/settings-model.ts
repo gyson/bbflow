@@ -2,21 +2,13 @@ import type { Profile, Prompt, PromptGroup, Settings, TitleTool, Tool } from './
 
 // A tool edit applies only the fields that the user changed. The profiles of the tool
 // have their own changes, so a tool edit keeps the profiles of the settings.
-export function mergeToolEdit(tools: Tool[], edited: Tool, original?: Tool): Tool[] {
+export function mergeToolEdit(tools: Tool[], edited: Tool, original: Tool): Tool[] {
   const index = tools.findIndex(tool => tool.id === edited.id);
-  if (!original) return index < 0 ? [...tools, edited] : tools;
   const current = tools[index];
   if (!current) throw new Error('This tool was removed in another view.');
   const updated = [...tools];
-  const field = <K extends 'name' | 'command' | 'type' | 'path' | 'firstMessage'>(key: K) => edited[key] === original[key] ? current[key] : edited[key];
-  updated[index] = {
-    ...current,
-    name: field('name'),
-    command: field('command'),
-    type: field('type'),
-    path: field('path'),
-    firstMessage: field('firstMessage'),
-  };
+  const field = <K extends 'path' | 'firstMessage'>(key: K) => edited[key] === original[key] ? current[key] : edited[key];
+  updated[index] = { ...current, path: field('path'), firstMessage: field('firstMessage') };
   return updated;
 }
 
@@ -40,23 +32,9 @@ export function statusText(saving: boolean, unsaved: string[]): string {
   return unsaved.length ? `Not saved: ${unsaved.join(', ')}` : 'All settings saved';
 }
 
-// duplicateName tells if a tool other than id has the name. The CLI selects a tool by
-// its name, so the Settings view does not add a second tool with the same name.
-export function duplicateName(tools: Tool[], name: string, id: string): boolean {
-  return tools.some(tool => tool.id !== id && tool.name === name);
-}
-
-export const duplicateNameError = 'Another tool has this name. Enter a different name.';
-
-// toolEdit is the change that adds a tool, or that saves an edit of original. It checks
-// the name against the settings of each attempt, because another client can add the
-// name before a save after a conflict. An edit that keeps its name can save, also when
-// an earlier save made two tools with one name.
-export function toolEdit(edited: Tool, original?: Tool): SettingsChange {
-  return settings => {
-    if (edited.name !== original?.name && duplicateName(settings.tools, edited.name, edited.id)) throw new Error(duplicateNameError);
-    return { ...settings, tools: mergeToolEdit(settings.tools, edited, original) };
-  };
+// toolEdit is the change that saves an edit of original.
+export function toolEdit(edited: Tool, original: Tool): SettingsChange {
+  return settings => ({ ...settings, tools: mergeToolEdit(settings.tools, edited, original) });
 }
 
 // fallbackTool is the default tool after the default tool turns off or leaves the list:
@@ -88,26 +66,6 @@ export function toolSwitch(id: string, enabled: boolean): SettingsChange {
     const tools = [...settings.tools];
     tools[index] = { ...tools[index]!, enabled };
     return { ...settings, tools, defaultTool };
-  };
-}
-
-// toolRemoval is the change that removes a tool. A removal of the default tool makes
-// Shell the default tool. warned tells that the user confirmed this result. Another
-// client can make the tool the default tool after the user confirmed. The change then
-// keeps the settings, and reconfirm() tells the view to ask again with the warning.
-export function toolRemoval(id: string, warned: boolean): { change: SettingsChange; reconfirm: () => boolean } {
-  let reconfirm = false;
-  return {
-    change: settings => {
-      reconfirm = settings.defaultTool === id && !warned;
-      if (reconfirm) return settings;
-      return {
-        ...settings,
-        defaultTool: nextDefault(settings, id),
-        tools: settings.tools.filter(tool => tool.id !== id),
-      };
-    },
-    reconfirm: () => reconfirm,
   };
 }
 
@@ -309,8 +267,7 @@ export function matchingProfile(profiles: readonly Profile[], choices: ProfileCh
 }
 
 // defaultProfileChoices are the choices of the default profile of a tool. A tool without a
-// default profile, a custom tool, and Shell get no choices, so the CLI uses its own
-// defaults.
+// default profile and Shell get no choices, so the CLI uses its own defaults.
 export function defaultProfileChoices(tool: Pick<Tool, 'profiles' | 'defaultProfile'> | undefined): ProfileChoices {
   const profile = tool?.defaultProfile ? tool.profiles.find(candidate => candidate.id === tool.defaultProfile) : undefined;
   return profile ? { model: profile.model, effort: profile.effort, permission: profile.permission } : { ...noChoices };
@@ -576,29 +533,18 @@ export class SettingsSaves {
   }
 }
 
-// The saved title tool and custom command.
-export type TitleChoice = Pick<Settings, 'titleTool' | 'titleCommand'>;
-
-// failedTitleChange returns the state of the Settings view after a failed title tool
-// change. tool is the tool of the change. before is the saved choice at the start of the
-// change, and after is the saved choice after it, or null when the read failed.
-// customOpen keeps Custom in the list only when Custom is not saved. A failed new
-// command for a saved Custom then stays in the field as an edit. detail tells what to do.
-// When another change of the title tool saved meanwhile, the tool or the command can
-// have no fault, so detail tells about that change.
-export function failedTitleChange(tool: string, before: TitleChoice, after: TitleChoice | null): { customOpen: boolean; detail: string } {
-  const saved = after ?? before;
-  const changed = !!after && (after.titleTool !== before.titleTool || after.titleCommand !== before.titleCommand);
-  let detail = '';
-  if (changed) detail = 'Another change of the title tool saved during the test.';
-  else if (tool === 'custom') detail = 'Fix the command, then click Save and test again.';
-  else if (tool !== 'none') detail = 'Fix the problem, then click Save and test again.';
-  return { customOpen: tool === 'custom' && saved.titleTool !== 'custom', detail };
+// failedTitleChange tells what to do after a failed title tool change. tool is the tool
+// of the change. before is the saved title tool at the start of the change, and after is
+// the saved title tool after it, or null when the read failed. When another change of the
+// title tool saved meanwhile, the tool can have no fault, so the text tells about that
+// change.
+export function failedTitleChange(tool: string, before: string, after: string | null): string {
+  if (after !== null && after !== before) return 'Another change of the title tool saved during the test.';
+  return tool !== 'none' ? 'Fix the problem, then click Save and test again.' : '';
 }
 
 // The revision tracks saves. The other fields determine if a save is necessary. A
-// settings save keeps the saved title tool and custom title command, so they are not
-// among them.
+// settings save keeps the saved title tool, so it is not among them.
 export function sameSettings(a: Settings, b: Settings): boolean {
   return a.appearance === b.appearance && a.defaultTool === b.defaultTool && !!a.shellOff === !!b.shellOff &&
     a.worktree === b.worktree && a.base === b.base &&
@@ -696,22 +642,17 @@ export function sameTools(a: Tool[], b: Tool[]): boolean {
 }
 
 // The state of the title tool controls. shown is the tool in the list, and saved is the
-// saved tool. busy reports a running title test or title tool change. edited reports an
-// edit in the custom command field. command is the exact command of a built-in tool.
-// custom shows the custom command field. Test needs the saved tool, other than none, and
-// no busy state. For Custom, Test also needs a field without edits, because Test runs
-// the saved command. testShown shows Test. None has nothing to test, and a Custom that
-// is not saved or has an edit shows only Save and test. A save of another setting does
+// saved tool. busy reports a running title test or title tool change. command is the
+// exact command of the tool. Test needs the saved tool, other than none, and no busy
+// state. testShown shows Test. None has nothing to test. A save of another setting does
 // not change this state.
-export function titleControls(tools: TitleTool[], shown: string, saved: string, busy: boolean, edited = false):
-  { command: string; custom: boolean; test: boolean; testShown: boolean; select: boolean } {
+export function titleControls(tools: TitleTool[], shown: string, saved: string, busy: boolean):
+  { command: string; test: boolean; testShown: boolean; select: boolean } {
   const tool = tools.find(tool => tool.id === shown);
-  const unsavedCustom = shown === 'custom' && (saved !== 'custom' || edited);
   return {
     command: tool?.command ?? '',
-    custom: shown === 'custom',
-    test: shown !== 'none' && shown === saved && !busy && !unsavedCustom,
-    testShown: shown !== 'none' && !unsavedCustom,
+    test: shown !== 'none' && shown === saved && !busy,
+    testShown: shown !== 'none',
     select: !busy,
   };
 }

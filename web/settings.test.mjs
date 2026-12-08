@@ -2,10 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { defaultProfileChoices, defaultProfileChange, duplicateProfileError, matchingProfile, maxProfiles, profileEdit, profileMove, profileProblem, profileRemoval } from './dist/settings-model.js';
-import { fallbackTool, toolSwitch, defaultLabels, duplicateGroupError, duplicateName, duplicateNameError, duplicatePromptError, groupEdit, groupMove, groupProblem, groupRemoval, maxPromptGroups, failedTitleChange, maxPrompts, mergeToolEdit, NewestSettings, parsePort, FieldEdit, portStatus, portText, promptEdit, promptMove, promptProblem, promptRemoval, RemoteChanged, remoteStatus, remoteValue, sameSettings, SettingsSaves, statusText, titleControls, toolEdit, toolRemoval } from './dist/settings-model.js';
+import { fallbackTool, toolSwitch, defaultLabels, duplicateGroupError, duplicatePromptError, groupEdit, groupMove, groupProblem, groupRemoval, maxPromptGroups, failedTitleChange, maxPrompts, mergeToolEdit, NewestSettings, parsePort, FieldEdit, portStatus, portText, promptEdit, promptMove, promptProblem, promptRemoval, RemoteChanged, remoteStatus, remoteValue, sameSettings, SettingsSaves, statusText, titleControls, toolEdit } from './dist/settings-model.js';
 
-const agent = { id: 'a', name: 'Agent', command: 'agent', type: 'custom', origin: 'custom', profiles: [], defaultProfile: '', path: '', enabled: true, firstMessage: 'manual' };
-const other = { id: 'b', name: 'Other', command: 'other', type: 'custom', origin: 'custom', profiles: [], defaultProfile: '', path: '', enabled: true, firstMessage: 'manual' };
+const agent = { id: 'a', name: 'Agent', command: 'agent', type: 'codex', origin: 'builtin', profiles: [], defaultProfile: '', path: '', enabled: true, firstMessage: 'manual' };
+const other = { id: 'b', name: 'Other', command: 'other', type: 'claude', origin: 'builtin', profiles: [], defaultProfile: '', path: '', enabled: true, firstMessage: 'manual' };
 const settings = { revision: 4, appearance: 'system', defaultTool: 'a', worktree: false, base: 'HEAD', tools: [agent, other] };
 
 test('an unchanged tool or defaults do not need another save', () => {
@@ -15,13 +15,11 @@ test('an unchanged tool or defaults do not need another save', () => {
 });
 
 test('a saved edit applies its changed fields to the latest tool', () => {
-  const renamed = { ...agent, name: 'Renamed' };
+  const edited = { ...agent, path: '/opt/agent' };
+  // The server rebuilt the command after another edit. The edit keeps the latest command.
   const latest = { ...agent, command: 'agent --new' };
-  assert.deepEqual(mergeToolEdit([other, latest], renamed, agent), [
-    other,
-    { id: 'a', name: 'Renamed', command: 'agent --new', type: 'custom', origin: 'custom', profiles: [], defaultProfile: '', path: '', enabled: true, firstMessage: 'manual' },
-  ]);
-  assert.throws(() => mergeToolEdit([other], renamed, agent), /removed/);
+  assert.deepEqual(mergeToolEdit([other, latest], edited, agent), [other, { ...latest, path: '/opt/agent' }]);
+  assert.throws(() => mergeToolEdit([other], edited, agent), /removed/);
 });
 
 test('a tool edit keeps the profiles and the default profile of the latest tool', () => {
@@ -44,53 +42,24 @@ test('an edit of the first message saves only that choice, and another edit keep
   assert.ok(!sameSettings(settings, { ...settings, tools: [{ ...agent, firstMessage: 'argument' }, other] }));
 });
 
-test('adding the same tool twice keeps one copy', () => {
-  const tools = mergeToolEdit([other], agent);
-  assert.deepEqual(tools, [other, agent]);
-  assert.deepEqual(mergeToolEdit(tools, agent), tools);
-});
-
 test('a running title test or title tool change keeps the title controls disabled', () => {
   const tools = [{ id: 'claude', name: 'Claude', command: 'claude -p' }];
-  assert.deepEqual(titleControls(tools, 'claude', 'claude', false), { command: 'claude -p', custom: false, test: true, testShown: true, select: true });
+  assert.deepEqual(titleControls(tools, 'claude', 'claude', false), { command: 'claude -p', test: true, testShown: true, select: true });
   // A save of another setting renders again during the test. The controls stay disabled.
-  assert.deepEqual(titleControls(tools, 'claude', 'claude', true), { command: 'claude -p', custom: false, test: false, testShown: true, select: false });
+  assert.deepEqual(titleControls(tools, 'claude', 'claude', true), { command: 'claude -p', test: false, testShown: true, select: false });
   // None has nothing to test, so Test does not show.
-  assert.deepEqual(titleControls(tools, 'none', 'none', false), { command: '', custom: false, test: false, testShown: false, select: true });
-});
-
-test('Custom shows its command field, and Test runs only the saved tool', () => {
-  const tools = [{ id: 'claude', name: 'Claude', command: 'claude -p' }];
-  // Custom has no built-in command. Its field shows, also before it saves.
-  // Only Save and test shows for a Custom that is not saved.
-  assert.deepEqual(titleControls(tools, 'custom', 'none', false), { command: '', custom: true, test: false, testShown: false, select: true });
-  assert.deepEqual(titleControls(tools, 'custom', 'custom', false), { command: '', custom: true, test: true, testShown: true, select: true });
+  assert.deepEqual(titleControls(tools, 'none', 'none', false), { command: '', test: false, testShown: false, select: true });
   // During a change, the list shows the new tool. Test shows, and it waits for the save.
   assert.equal(titleControls(tools, 'claude', 'none', true).test, false);
   assert.equal(titleControls(tools, 'claude', 'none', true).testShown, true);
-  assert.equal(titleControls(tools, 'claude', 'custom', false).test, false);
-  // Test runs the saved custom command. An edit in the field must save first, so Test
-  // does not show.
-  assert.equal(titleControls(tools, 'custom', 'custom', false, true).test, false);
-  assert.equal(titleControls(tools, 'custom', 'custom', false, true).testShown, false);
-  assert.equal(titleControls(tools, 'custom', 'custom', false, true).select, true);
-  assert.equal(titleControls(tools, 'claude', 'claude', false, true).test, true);
 });
 
 test('the status names each entry that is not saved', () => {
   assert.equal(statusText(false, []), 'All settings saved');
   assert.equal(statusText(false, ['Port']), 'Not saved: Port');
-  assert.equal(statusText(false, [defaultLabels.base, 'New tool']), 'Not saved: Starting branch or commit, New tool');
+  assert.equal(statusText(false, [defaultLabels.base, 'New plugin']), 'Not saved: Starting branch or commit, New plugin');
   // A running save has priority, because its entries are about to save.
   assert.equal(statusText(true, ['Port']), 'Saving…');
-});
-
-test('a tool name that another tool has is a duplicate', () => {
-  assert.ok(duplicateName([agent, other], 'Other', 'new'));
-  assert.ok(duplicateName([agent, other], 'Other', 'a'));
-  // The tool of the entry can keep its own name. Names match exactly, as in the CLI.
-  assert.ok(!duplicateName([agent, other], 'Other', 'b'));
-  assert.ok(!duplicateName([agent, other], 'other', 'new'));
 });
 
 // A save service whose first save conflicts. The read then gives latest.
@@ -108,50 +77,14 @@ function conflictOnce(latest) {
   };
 }
 
-test('a tool name from another client stops the add after a revision conflict', async () => {
-  // The CLI added a tool with the name New after this view read the settings.
-  const latest = { ...settings, revision: 5, tools: [agent, other, { id: 'cli', name: 'New', command: 'new' }], port: 0 };
-  const server = conflictOnce(latest);
+test('an edit saves after a revision conflict, with the latest tools', async () => {
+  // The CLI turned another tool off after this view read the settings.
+  const server = conflictOnce({ ...settings, revision: 5, tools: [agent, { ...other, enabled: false }], port: 0 });
   const saves = new SettingsSaves(server, () => {}, () => {});
   saves.saved = { ...settings, port: 0 };
-  await assert.rejects(saves.save(toolEdit({ id: 'page', name: 'New', command: 'page' })), new RegExp(duplicateNameError));
-  assert.equal(server.sent.length, 1, 'the second attempt sent a duplicate name');
-  assert.deepEqual(saves.saved.tools.map(tool => tool.name), ['Agent', 'Other', 'New']);
-});
-
-test('an edit that keeps its name saves, also when another tool has that name', async () => {
-  const copy = { id: 'copy', name: 'Agent', command: 'copy' };
-  const server = conflictOnce({ ...settings, revision: 5, tools: [agent, other, copy], port: 0 });
-  const saves = new SettingsSaves(server, () => {}, () => {});
-  saves.saved = { ...settings, port: 0 };
-  await saves.save(toolEdit({ ...agent, command: 'agent --new' }, agent));
-  assert.deepEqual(saves.saved.tools[0], { ...agent, command: 'agent --new' });
-  // A rename to the name of another tool does not save.
-  await assert.rejects(saves.save(toolEdit({ ...other, name: 'Agent' }, other)), new RegExp(duplicateNameError));
-});
-
-test('a removal asks again when the tool became the default tool after the warning', async () => {
-  // The dialog opened for a tool that was not the default. The CLI then made it the default.
-  const server = conflictOnce({ ...settings, revision: 5, defaultTool: 'b', port: 0 });
-  const saves = new SettingsSaves(server, () => {}, () => {});
-  saves.saved = { ...settings, port: 0 };
-  const removal = toolRemoval('b', false);
-  await saves.save(removal.change);
-  assert.ok(removal.reconfirm());
-  assert.equal(server.sent.length, 1, 'the removal saved without the warning');
-  assert.equal(saves.saved.defaultTool, 'b');
-  assert.equal(saves.saved.tools.length, 2);
-  // The user confirms the warning. The removal saves and selects Shell.
-  const warned = toolRemoval('b', true);
-  await saves.save(warned.change);
-  assert.ok(!warned.reconfirm());
-  assert.equal(saves.saved.defaultTool, '');
-  assert.deepEqual(saves.saved.tools, [agent]);
-  // A removal of a tool that is not the default needs no warning.
-  const plain = toolRemoval('a', false);
-  await saves.save(plain.change);
-  assert.ok(!plain.reconfirm());
-  assert.deepEqual(saves.saved.tools, []);
+  await saves.save(toolEdit({ ...agent, path: '/opt/agent' }, agent));
+  assert.equal(server.sent.length, 2);
+  assert.deepEqual(saves.saved.tools, [{ ...agent, path: '/opt/agent' }, { ...other, enabled: false }]);
 });
 
 test('the Settings page has categories, one tool table, one editor dialog, and asks before a removal', () => {
@@ -167,8 +100,9 @@ test('the Settings page has categories, one tool table, one editor dialog, and a
   assert.match(html, /<th scope="col">On<\/th><th scope="col">Name<\/th><th scope="col">Command<\/th><th scope="col"><span class="sr-only">Actions/);
   assert.doesNotMatch(html, /<th scope="col">Type<\/th>/);
   assert.match(html, /<button id="tool-add" type="button">＋ Add tool<\/button>/);
-  // Add tool has a tab for a custom tool and a tab for a CLI plugin, each with a form.
-  assert.match(html, /<dialog id="tool-editor-dialog" class="tool-editor-dialog" aria-labelledby="tool-editor-title">\s*<div class="dialog-heading">.*<\/div>\s*<div id="tool-tabs" class="dialog-tabs" role="tablist" aria-label="Kind of tool" hidden>/);
+  // Add tool shows the manifest form. Edit shows the form of a tool.
+  assert.match(html, /<dialog id="tool-editor-dialog" class="tool-editor-dialog" aria-labelledby="tool-editor-title">/);
+  assert.doesNotMatch(html, /id="tool-tabs"|Custom/);
   assert.match(html, /<form id="tool-editor" class="tool-editor">/);
   assert.match(html, /<form id="plugin-editor" class="tool-editor" hidden novalidate>/);
   assert.match(html, /<button id="plugin-submit" type="submit" class="primary" disabled>Install plugin<\/button>/);
@@ -185,10 +119,10 @@ test('the Settings page has categories, one tool table, one editor dialog, and a
   assert.match(html, /<button id="title-test" type="button" hidden disabled>/);
 });
 
-test('a settings save does not save the title tool or the custom command', () => {
-  // The title tool saves alone, after its test. A settings save keeps the saved values.
-  const titled = { ...settings, titleTool: 'none', titleCommand: '' };
-  assert.ok(sameSettings(titled, { ...titled, titleTool: 'custom', titleCommand: 'my-llm' }));
+test('a settings save does not save the title tool', () => {
+  // The title tool saves alone, after its test. A settings save keeps the saved value.
+  const titled = { ...settings, titleTool: 'none' };
+  assert.ok(sameSettings(titled, { ...titled, titleTool: 'codex' }));
 });
 
 test('settings from a title tool change apply only when they are newer', () => {
@@ -205,27 +139,16 @@ test('settings from a title tool change apply only when they are newer', () => {
   assert.equal(changes, 1);
 });
 
-test('a failed title change keeps Custom in the list only when Custom is not saved', () => {
-  const none = { titleTool: 'none', titleCommand: '' };
-  const custom = { titleTool: 'custom', titleCommand: 'title-pass' };
-  // A failed first custom command keeps Custom in the list, so that it can be fixed.
-  assert.deepEqual(failedTitleChange('custom', none, none), { customOpen: true, detail: 'Fix the command, then click Save and test again.' });
-  // With a saved Custom, the list shows the saved Custom. The failed command is an edit.
-  assert.deepEqual(failedTitleChange('custom', custom, custom), { customOpen: false, detail: 'Fix the command, then click Save and test again.' });
+test('a failed title change tells what to do', () => {
+  assert.equal(failedTitleChange('codex', 'none', 'none'), 'Fix the problem, then click Save and test again.');
   // When the settings read fails, the choice from the start decides.
-  assert.equal(failedTitleChange('custom', custom, null).customOpen, false);
-  assert.deepEqual(failedTitleChange('codex', none, none), { customOpen: false, detail: 'Fix the problem, then click Save and test again.' });
-  assert.deepEqual(failedTitleChange('none', none, null), { customOpen: false, detail: '' });
+  assert.equal(failedTitleChange('codex', 'none', null), 'Fix the problem, then click Save and test again.');
+  assert.equal(failedTitleChange('none', 'codex', null), '');
 });
 
 test('a title change that another change replaced does not ask for a fix', () => {
-  const custom = { titleTool: 'custom', titleCommand: 'title-pass' };
-  const none = { titleTool: 'none', titleCommand: 'title-pass' };
-  // Another client selected None during a test of Custom. The command has no fault.
-  assert.deepEqual(failedTitleChange('custom', custom, none), { customOpen: true, detail: 'Another change of the title tool saved during the test.' });
-  assert.equal(failedTitleChange('codex', custom, none).detail, 'Another change of the title tool saved during the test.');
-  // A new custom command from another client is also another change.
-  assert.equal(failedTitleChange('claude', custom, { ...custom, titleCommand: 'title-slow' }).detail, 'Another change of the title tool saved during the test.');
+  // Another client selected None during a test of Codex. Codex has no fault.
+  assert.equal(failedTitleChange('codex', 'claude', 'none'), 'Another change of the title tool saved during the test.');
 });
 
 test('a delayed settings read after a conflict does not undo a title tool change', async () => {
@@ -603,7 +526,6 @@ test('turning off the default tool or Shell selects Shell or the first other too
   // The last tool that is on cannot turn off while it is the default tool.
   const last = { ...shellOff, tools: [agent, { ...other, enabled: false }] };
   assert.throws(() => toolSwitch('a', false)(last), /only tool that is on/);
-  assert.throws(() => toolRemoval('a', true).change(last), /only tool that is on/);
   assert.equal(fallbackTool(last, 'a'), null);
 });
 

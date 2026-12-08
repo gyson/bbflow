@@ -61,6 +61,18 @@ tradeoff. Keep the text short and specific.
 - bbflow was named BonBon. Use the BonBon name only in released migrations, frozen
   fixtures, and earlier release notes.
 
+## Less is more
+
+Prefer fewer features, fewer options, and fewer dependencies. A small product is easier
+to maintain, test, and extend.
+
+- Treat each new feature, option, or dependency as a cost. Add one only when a current
+  need requires it and no existing feature meets that need.
+- Prefer to remove code. When a feature has a simpler replacement, propose its removal
+  to the user.
+- Use the standard library or existing code before you add a dependency.
+- When two designs meet the need, choose the design with less code and fewer concepts.
+
 ## Documents
 
 Give each fact one owner document. Link to that document from the others. Do not copy
@@ -280,7 +292,8 @@ and cloud backup. See [docs/PLAN.md](docs/PLAN.md).
   success state.
 - Implement what the user explicitly asked for. An addition is a behavior, option,
   command, UI element, or data change that the user did not explicitly ask for.
-  Implement an addition only if you think that it is necessary.
+  Implement an addition only if it is necessary. Apply [Less is more](#less-is-more)
+  to that decision.
 - A user approval of a whole plan does not make each item in it a request. An item that
   only you proposed stays an addition.
 - State each addition explicitly, with the reason that it is necessary. Tell the user in

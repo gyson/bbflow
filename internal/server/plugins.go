@@ -51,14 +51,8 @@ func (s *Server) listPlugins() (protocol.PluginList, error) {
 // are returned in ToolPreview.Error so forms can show them inline.
 func (s *Server) previewTool(req *protocol.Request) (protocol.ToolPreview, error) {
 	if req.TitleTool != "" {
-		switch req.TitleTool {
-		case "none":
+		if req.TitleTool == "none" {
 			return protocol.ToolPreview{}, nil
-		case "custom":
-			if err := history.ValidateTitleCommand(req.Base); err != nil {
-				return protocol.ToolPreview{Command: req.Base, Error: err.Error()}, nil
-			}
-			return protocol.ToolPreview{Command: req.Base}, nil
 		}
 		reg, settings, err := s.registry()
 		if err != nil {
@@ -73,15 +67,6 @@ func (s *Server) previewTool(req *protocol.Request) (protocol.ToolPreview, error
 			return protocol.ToolPreview{Error: err.Error()}, nil
 		}
 		return protocol.ToolPreview{Command: tool.Command}, nil
-	}
-	if req.ToolType == "" || req.ToolType == plugin.Custom {
-		if req.Model != "" || req.Effort != "" || req.Permission != "" || len(req.Inputs) > 0 {
-			return protocol.ToolPreview{Error: history.ErrToolOptions.Error()}, nil
-		}
-		if err := plugin.ValidateCommand(req.Base); err != nil {
-			return protocol.ToolPreview{Command: req.Base, Error: err.Error()}, nil
-		}
-		return protocol.ToolPreview{Command: req.Base}, nil
 	}
 	reg, _, err := s.registry()
 	if err != nil {

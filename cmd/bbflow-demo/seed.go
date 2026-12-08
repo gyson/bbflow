@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"bbflow/internal/history"
+	"bbflow/internal/plugin"
 	"bbflow/internal/protocol"
 )
 
@@ -175,31 +176,54 @@ var demoProfiles = map[string][]history.Profile{
 // demoPromptGroups are the groups of the saved prompts, in the order of the ＋ menu.
 var demoPromptGroups = []string{"Reviews", "Checks", "Docs"}
 
-// addTools saves the tools, the prompts, and their groups in Settings and returns the IDs of the
-// simulated tools. The built-in Claude Code and Codex tools run the real CLIs of the
-// user. The seed never starts them.
+// demoPlugins are the external plugins of the simulated tools, with the arguments of the
+// Demo agent script.
+var demoPlugins = []struct {
+	id   plugin.ID
+	name string
+	args []string
+}{
+	{"demo/agent", "Demo agent", nil},
+	{"demo/detail", "Detail agent", []string{"--detail"}},
+	{"demo/busy", "Busy agent", []string{"--busy"}},
+}
+
+// addTools installs the plugins of the simulated tools, saves the tools, the prompts, and
+// their groups in Settings, and returns the IDs of the simulated tools. The built-in
+// Claude Code and Codex tools run the real CLIs of the user. The seed never starts them.
 func (d *demo) addTools() (demoAgent, detailAgent, busyAgent string) {
 	check(os.MkdirAll(filepath.Dir(d.agent), 0o755))
 	// The copy keeps the tools usable after a checkout of a different commit.
 	check(os.WriteFile(d.agent, demoAgentScript, 0o644))
-	command := "sh " + shellQuote(d.agent)
-	agent := history.Tool{ID: history.ID(), Name: "Demo agent", Command: command}
-	detail := history.Tool{ID: history.ID(), Name: "Detail agent", Command: command + " --detail"}
-	busy := history.Tool{ID: history.ID(), Name: "Busy agent", Command: command + " --busy"}
+	ids := make([]string, len(demoPlugins))
+	for i, p := range demoPlugins {
+		manifest, err := json.Marshal(map[string]any{
+			"apiVersion": plugin.CurrentAPIVersion, "id": p.id, "name": p.name, "program": "sh",
+			"session": map[string]any{"presetArgs": append([]string{d.agent}, p.args...)},
+		})
+		check(err)
+		added := call[protocol.PluginAddResult](d.target, protocol.Request{Operation: "plugin-add", Plugin: manifest, Enable: true})
+		for _, tool := range added.Settings.Tools {
+			if tool.Type == string(p.id) {
+				ids[i] = tool.ID
+			}
+		}
+	}
 	settings := call[history.Settings](d.target, protocol.Request{Operation: "settings-get"})
 	// The built-in Claude Code and Codex tools are on, and Antigravity is off, whatever
 	// CLIs this computer has. Claude Code and Codex have profiles, and Daily is the default
 	// profile of Claude Code. The simulated tools follow the built-in tools.
 	for i := range settings.Tools {
 		tool := &settings.Tools[i]
-		tool.Enabled = tool.Type == "claude" || tool.Type == "codex"
+		if tool.Origin == plugin.OriginBuiltin {
+			tool.Enabled = tool.Type == "claude" || tool.Type == "codex"
+		}
 		tool.Profiles = demoProfiles[tool.Type]
 		if tool.Type == "claude" {
 			tool.DefaultProfile = "daily"
 		}
 	}
-	settings.Tools = append(settings.Tools, agent, detail, busy)
-	settings.DefaultTool = agent.ID
+	settings.DefaultTool = ids[0]
 	// New drafts in Git folders select Use worktree.
 	settings.Worktree = true
 	groups := map[string]string{}
@@ -212,7 +236,7 @@ func (d *demo) addTools() (demoAgent, detailAgent, busyAgent string) {
 		settings.Prompts = append(settings.Prompts, prompt)
 	}
 	call[json.RawMessage](d.target, protocol.Request{Operation: "settings-save", Settings: &settings})
-	return agent.ID, detail.ID, busy.ID
+	return ids[0], ids[1], ids[2]
 }
 
 // draft creates a draft session and saves its launch choices. tool is a tool ID, or
@@ -279,10 +303,6 @@ func (d *demo) runShell(t *terminal) {
 	t.input("exit\r")
 	t.wait()
 	t.close()
-}
-
-func shellQuote(text string) string {
-	return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'"
 }
 
 // --- Simulated repositories ---

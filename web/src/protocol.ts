@@ -2,7 +2,7 @@ import { replaces, restartedMessage, serverReplaced } from './restart.js';
 
 // The browser and Go CLI use the same protocol. A stream uses a connection of its own.
 // The other calls of a page share one connection. See SharedCalls.
-export const VERSION = 'bbflow/62';
+export const VERSION = 'bbflow/63';
 
 // After a lost connection, a view tries again with increasing delays up to this limit.
 // A short limit lets open tabs find a restarted server soon.
@@ -39,7 +39,7 @@ export interface Release { version: string; canUpdate?: boolean; checking?: bool
 
 export interface Project { id: string; name: string; workspace: string; created: string }
 
-export type PluginOrigin = 'builtin' | 'external' | 'custom';
+export type PluginOrigin = 'builtin' | 'external';
 
 export interface EffortDescriptor { style: 'separate' | 'model-suffix'; defaultChoices?: string[] }
 export interface ModelDescriptor { source: 'static' | 'command'; effort?: EffortDescriptor }
@@ -72,13 +72,8 @@ export interface PluginCheck { plugin: PluginDescriptor; update?: boolean; sessi
 export interface PluginAddResult { settings: Settings; added: boolean; pluginsRevision: number }
 export interface PluginRemoveResult { settings: Settings; name: string; titleReset?: boolean; pluginsRevision: number }
 
-// isPluginTool reports whether a tool is backed by a built-in or external CLI plugin.
-export function isPluginTool(tool: Pick<Tool, 'origin'>): boolean {
-  return tool.origin === 'builtin' || tool.origin === 'external';
-}
-
-// type is a plugin ID (built-in or namespace/name) or custom. origin marks built-in
-// plugins, external plugins, or custom tools.
+// type is a plugin ID (built-in or namespace/name). origin marks built-in or external
+// plugins.
 // enabled is false for a tool that is off. A tool that is off is not a choice for new
 // sessions. path is the optional CLI path of a plugin tool. An empty path selects the
 // default program of the plugin.
@@ -93,8 +88,7 @@ export interface PromptGroup { id: string; name: string }
 export interface Profile { id: string; name: string; model: string; effort: string; permission: string }
 // profiles are the profiles of a plugin tool, in the order of the Profile row of a draft.
 // defaultProfile is the ID of the profile that new drafts and new terminals of the tool
-// start with, or empty for the defaults of the CLI. A custom tool and Shell have no
-// profiles.
+// start with, or empty for the defaults of the CLI. Shell has no profiles.
 // firstMessage tells what a session start does with the message of the message editor.
 // argument passes it in the startup command of the tool. manual keeps it in the editor,
 // and the user sends it.
@@ -118,19 +112,18 @@ export interface ToolUsage { type: string; plan?: string; groups: UsageGroup[]; 
 // port 0 selects the automatic port. A saved port applies at the next server start.
 // remoteOn is the switch of remote access. Remote access works only while it is on and
 // remoteHost and remoteLogin are both set.
-// titleCommand is the command of the custom title tool. It stays saved when another title
-// tool is selected.
 // shellOff turns off the built-in Shell, the tool with the empty ID.
-export interface Settings { revision: number; appearance: string; defaultTool: string; shellOff: boolean; worktree: boolean; base: string; tools: Tool[]; plugins?: PluginManifest[]; titleTool: string; titleCommand: string; titleModel: string; titleEffort: string; updateCheck: boolean; port: number; remoteOn: boolean; remoteHost: string; remoteLogin: string; prompts: Prompt[]; promptGroups: PromptGroup[] }
+export interface Settings { revision: number; appearance: string; defaultTool: string; shellOff: boolean; worktree: boolean; base: string; tools: Tool[]; plugins?: PluginManifest[]; titleTool: string; titleModel: string; titleEffort: string; updateCheck: boolean; port: number; remoteOn: boolean; remoteHost: string; remoteLogin: string; prompts: Prompt[]; promptGroups: PromptGroup[] }
 // The server owns the command of each built-in or external plugin title tool.
-// Settings.titleTool is none, a plugin ID with title support, or custom. command is the
+// Settings.titleTool is none or a plugin ID with title support. command is the
 // command with the default model and effort. type is set for title tools that accept
 // model and effort options.
 export interface TitleTool { id: string; name: string; origin?: PluginOrigin; command: string; type?: string; model?: string; effort?: string }
 // sample is the message that a title test sends to the title tool.
 export interface TitleTools { tools: TitleTool[]; sample: string }
-// toolType is empty for Shell. The launch adds the options of model, effort, and
-// permission to the end of command.
+// toolType is empty for Shell. A session that started before SQLite format 34 can have
+// the type custom. The launch adds the options of model, effort, and permission to the
+// end of command.
 export interface Preparation { revision: number; state: string; toolId: string; toolName: string; toolType: string; command: string; model: string; effort: string; permission: string; inputs?: InputValues; worktree: boolean; base: string; branch: string }
 export interface Worktree { path: string; repository: string; base: string; commit: string; branch: string; state: string }
 export interface Run { id: string; status: string }
@@ -267,10 +260,8 @@ type ProjectAddRequest = { operation: 'project-add'; name: string; workspace: st
 type RenameRequest = { operation: 'project-rename'; project: string; name: string } | { operation: 'session-rename'; session: string; name: string };
 type ProjectRemoveRequest = { operation: 'project-remove'; project: string };
 type SettingsRequest = { operation: 'settings-get' } | { operation: 'settings-save'; settings: Settings };
-// The title tool of a test or a change. Only custom takes titleCommand, and it needs
-// one. The server does not use the saved custom command in its place. The client sends
-// the custom command that it shows.
-type TitleChoice = Pick<Settings, 'titleTool'> & Partial<Pick<Settings, 'titleCommand' | 'titleModel' | 'titleEffort'>>;
+// The title tool of a test or a change.
+type TitleChoice = Pick<Settings, 'titleTool'> & Partial<Pick<Settings, 'titleModel' | 'titleEffort'>>;
 // title-test runs a title tool once with the sample message and saves nothing.
 type TitleTestRequest = { operation: 'title-test'; settings: TitleChoice };
 // title-tool-set saves a title tool after it passes the same test. None has no test.

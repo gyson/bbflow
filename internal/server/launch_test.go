@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"bbflow/internal/history"
+	"bbflow/internal/plugin"
 	"bbflow/internal/protocol"
 )
 
@@ -20,10 +21,10 @@ func TestProjectDraftsAreIndependentAndCommandsComeFromSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	settings, err := s.store.SaveSettings(history.Settings{DefaultTool: "agent", Tools: []history.Tool{
-		{ID: "agent", Name: "Agent", Command: "echo configured"},
-		{ID: "other", Name: "Other", Command: "echo other"},
-	}})
+	_, other := installTool(t, s.store, "Other", "echo", "other")
+	settings, agent := installTool(t, s.store, "Agent", "echo", "configured")
+	settings.DefaultTool = agent
+	settings, err = s.store.SaveSettings(settings)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,13 +54,13 @@ func TestProjectDraftsAreIndependentAndCommandsComeFromSettings(t *testing.T) {
 	if id == "" {
 		t.Fatal("no project draft")
 	}
-	settings.Tools[0].Command = "echo changed later"
+	setToolPath(settings, agent, "/bin/echo")
 	if _, err = s.store.SaveSettings(settings); err != nil {
 		t.Fatal(err)
 	}
 	// A client cannot replace the command or the owning project/workspace.
 	var request protocol.Request
-	if err = json.Unmarshal([]byte(`{"name":"Keep my draft","preparation":{"revision":1,"toolId":"agent","command":"echo injected","toolName":"Injected"},"workspace":"/other","project":"other"}`), &request); err != nil {
+	if err = json.Unmarshal([]byte(`{"name":"Keep my draft","preparation":{"revision":1,"toolId":"`+agent+`","command":"echo injected","toolName":"Injected"},"workspace":"/other","project":"other"}`), &request); err != nil {
 		t.Fatal(err)
 	}
 	request.Session = id
@@ -67,7 +68,7 @@ func TestProjectDraftsAreIndependentAndCommandsComeFromSettings(t *testing.T) {
 	if err != nil || saved.Preparation.Command != "echo configured" || saved.Preparation.ToolName != "Agent" || saved.ProjectID != project.ID || saved.Workspace != project.Workspace {
 		t.Fatalf("client rewrote snapshot: %+v %v", saved, err)
 	}
-	for _, tool := range []string{"other", ""} {
+	for _, tool := range []string{other, ""} {
 		request.Preparation.Revision = saved.Preparation.Revision
 		request.Preparation.ToolID = tool
 		saved, err = s.savePreparation(&request)
@@ -107,6 +108,46 @@ func TestProjectDraftsAreIndependentAndCommandsComeFromSettings(t *testing.T) {
 	}
 }
 
+// installTool installs an external plugin with sessions, turns its tool on, and returns
+// the settings and the ID of the tool. The startup command of the tool is program with
+// args.
+func installTool(t *testing.T, store *history.Store, name, program string, args ...string) (history.Settings, string) {
+	t.Helper()
+	session := map[string]any{}
+	if len(args) > 0 {
+		session["presetArgs"] = args
+	}
+	data, err := json.Marshal(map[string]any{"apiVersion": 1, "id": "test/" + strings.ReplaceAll(strings.ToLower(name), " ", "-"), "name": name, "program": program, "session": session})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := plugin.ParseManifest(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, _, err := store.AddPlugin(m, true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range settings.Tools {
+		if tool.Type == string(m.ID) {
+			return settings, tool.ID
+		}
+	}
+	t.Fatal("the plugin has no tool", m.ID)
+	return settings, ""
+}
+
+// setToolPath sets the CLI path of the tool with the ID id. A save then changes its
+// command.
+func setToolPath(settings history.Settings, id, path string) {
+	for i := range settings.Tools {
+		if settings.Tools[i].ID == id {
+			settings.Tools[i].Path = path
+		}
+	}
+}
+
 func fixtureRepository(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -136,7 +177,9 @@ func TestPreparedSessionDefaultsAndWorktreeLifecycle(t *testing.T) {
 	ctx := context.Background()
 	repo := fixtureRepository(t)
 	source := filepath.Join(repo, "sub")
-	settings, err := s.store.SaveSettings(history.Settings{DefaultTool: "fixture", Worktree: true, Base: "HEAD", Tools: []history.Tool{{ID: "fixture", Name: "Fixture model", Command: "printf 'hello\\n'"}}})
+	settings, fixture := installTool(t, s.store, "Fixture model", "echo", "hello")
+	settings.DefaultTool, settings.Worktree, settings.Base = fixture, true, "HEAD"
+	settings, err := s.store.SaveSettings(settings)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +191,7 @@ func TestPreparedSessionDefaultsAndWorktreeLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if session.Run != nil || !session.Preparation.Worktree || session.Preparation.Command != "printf 'hello\\n'" {
+	if session.Run != nil || !session.Preparation.Worktree || session.Preparation.Command != "echo hello" {
 		t.Fatalf("preparation: %+v", session)
 	}
 	if _, err = os.Stat(filepath.Join(s.info.DataDir, "worktrees")); !os.IsNotExist(err) {
@@ -158,7 +201,7 @@ func TestPreparedSessionDefaultsAndWorktreeLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	settings.Tools[0].Command = "printf 'changed\\n'"
+	setToolPath(settings, fixture, "/bin/echo")
 	if _, err = s.store.SaveSettings(settings); err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +223,7 @@ func TestPreparedSessionDefaultsAndWorktreeLifecycle(t *testing.T) {
 		t.Fatalf("launch titles: %+v, run title %q, %v", stored, run.Title, err)
 	}
 	w := launched.Worktree
-	if w == nil || !regexp.MustCompile(`/worktrees/\d{8}-\d{6}-[a-f0-9]{8}$`).MatchString(w.Path) || run.Workspace != filepath.Join(w.Path, "sub") || run.Command != "printf 'hello\\n'" {
+	if w == nil || !regexp.MustCompile(`/worktrees/\d{8}-\d{6}-[a-f0-9]{8}$`).MatchString(w.Path) || run.Workspace != filepath.Join(w.Path, "sub") || run.Command != "echo hello" {
 		t.Fatalf("launch: %+v %+v", launched, run)
 	}
 	data, err := os.ReadFile(filepath.Join(run.Workspace, "tracked.txt"))

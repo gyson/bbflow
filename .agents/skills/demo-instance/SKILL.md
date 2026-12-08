@@ -96,7 +96,7 @@ The simulated data has these parts:
 | --- | --- |
 | Project **Orbit API** | A repository with three commits. Its working files have two modified, one deleted, one renamed, and two untracked files for the Changes pane. One modified file is six folders deep and has a long name, for the width of the file list. Image samples in `docs/` are for the image view: a modified PNG file, a modified SVG file with only a `viewBox`, an added PNG file of about 1.8 MiB, and an added SVG file `unsafe.svg` with a script, an `onload` attribute, and an external image. The image view must not run that script or load that image. Two more untracked files are `reports/test-report.html` and its style sheet, for **Open in browser**. The script of the report shows that it ran, and it shows the page origin. |
 | Project **Tide Web** | A repository with clean working files and a second branch, `feature/tide-chart`. |
-| Tool **Demo agent** | The default tool. It prints a fixed reply to each message. The simulated tools follow the built-in tools in the list. |
+| Tool **Demo agent** | The default tool. It prints a fixed reply to each message. The simulated tools are external plugin tools, `demo/agent`, `demo/detail`, and `demo/busy`. They follow the built-in tools in the list. |
 | Tool **Detail agent** | The Demo agent with a reply of 38 lines to each message, so that a reply is longer than one screen. |
 | Tool **Busy agent** | It prints one line each second until it stops. |
 | Tool **Codex** | The built-in tool. It runs the real `codex --no-alt-screen` CLI of the user. It is on. |
@@ -105,7 +105,7 @@ The simulated data has these parts:
 | Setting **Profiles** | **Claude Code** has **Daily** (opus · High · Auto), **Deep work** (opus · Max · Auto), **Plan first** (opus · High · Plan), and **Quick fix** (sonnet · Low · Accept edits). **Daily** is its default profile. **Codex** has **Review** (High · Read Only) and **Full access** (Full Access), and no default profile. The seed never starts these tools. |
 | Setting **Prompts** | Six saved prompts for the ＋ menu of the message editor. **Summarize the branch** is at the top level and has two paragraphs. The group **Reviews** has **Review PR** and **Review for security**. The group **Checks** has **Run all checks** and **Run the race detector**. The group **Docs** has **Update SPEC.md**. |
 | Setting **Use worktree** | On. New drafts in Git folders select a managed worktree. The draft **Plan release notes** also has it. |
-| Setting **Title tool** | None. Each built-in title tool runs a real agent CLI, which calls a model. Custom runs a command that the user enters. |
+| Setting **Title tool** | None. Each built-in title tool runs a real agent CLI, which calls a model. |
 
 The seed never selects a title tool. To try automatic titles, select one in Settings of
 the demo. The tool then uses the installation, authentication, and account of the user.

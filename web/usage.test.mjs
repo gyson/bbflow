@@ -19,7 +19,7 @@ test('only enabled plugin tools whose plugin declares usage get a check', () => 
     tool('apple', 'Apple Foundation Models'),
     tool('acme/metered', 'Acme Metered', 'external'),
     tool('acme/minimal', 'Acme Minimal', 'external'),
-    tool('custom', 'codex wrapper', 'custom'), tool('', 'Shell'),
+    tool('', 'Shell'),
   ];
   assert.deepEqual(usageTools(tools).map(item => item.name), ['Acme Metered', 'Claude Code', 'Codex']);
   assert.deepEqual(usageTools([...tools, tool('agy', 'Antigravity')]).map(item => item.type), ['acme/metered', 'agy', 'claude', 'codex']);

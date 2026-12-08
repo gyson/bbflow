@@ -78,10 +78,10 @@ func (e usageEntry) reply(kind string) protocol.ToolUsage {
 	return reply
 }
 
-// pluginTool returns the protected tool row of a plugin ID.
+// pluginTool returns the tool row of a plugin ID.
 func pluginTool(settings history.Settings, kind string) (history.Tool, bool) {
 	for _, tool := range settings.Tools {
-		if tool.IsPlugin() && tool.Type == kind {
+		if tool.Type == kind {
 			return tool, true
 		}
 	}
@@ -106,9 +106,6 @@ func (s *Server) toolUsage(ctx context.Context, kind string, refresh bool) (prot
 	}
 	plug := reg.Get(plugin.ID(kind))
 	if plug == nil {
-		if kind == plugin.Custom {
-			return protocol.ToolUsage{}, errors.New("Custom has no usage check")
-		}
 		return protocol.ToolUsage{}, fmt.Errorf("%s has no usage check", kind)
 	}
 	m := plug.Manifest()

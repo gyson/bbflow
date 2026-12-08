@@ -42,7 +42,7 @@ var (
 )
 
 var (
-	reservedBareIDs    = []ID{Custom, "shell", "none"}
+	reservedBareIDs    = []ID{"custom", "shell", "none"}
 	reservedNamespaces = []string{"bbflow", "builtin"}
 )
 

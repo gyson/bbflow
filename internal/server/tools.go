@@ -30,7 +30,7 @@ func toolPrograms(settings history.Settings) map[string]string {
 		}
 	}
 	for _, tool := range settings.Tools {
-		if tool.IsPlugin() && tool.Path != "" {
+		if tool.Path != "" {
 			programs[tool.Type] = tool.Path
 		}
 	}

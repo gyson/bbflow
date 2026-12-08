@@ -12,9 +12,6 @@ import (
 // CurrentAPIVersion is the supported manifest schema version.
 const CurrentAPIVersion = 1
 
-// Custom is the tool type of user-authored custom shell commands.
-const Custom = "custom"
-
 // FirstMessage choices for a tool: pass the draft message in the startup command, or keep
 // it in the message editor for the user to send.
 const (
@@ -33,7 +30,6 @@ type Origin string
 const (
 	OriginBuiltin  Origin = "builtin"
 	OriginExternal Origin = "external"
-	OriginCustom   Origin = "custom"
 )
 
 // InputID identifies a launch input of a plugin, such as "issue". It is unique in its

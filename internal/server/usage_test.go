@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"bbflow/internal/plugin"
 	"bbflow/internal/plugin/builtin"
 )
 
@@ -23,15 +22,13 @@ func usageServer(t *testing.T, programs map[string]string, on ...string) *Server
 		t.Fatal(err)
 	}
 	for i := range settings.Tools {
-		if settings.Tools[i].IsPlugin() {
-			settings.Tools[i].Enabled = false
-			if path := programs[settings.Tools[i].Type]; path != "" {
-				settings.Tools[i].Path = path
-			}
-			for _, kind := range on {
-				if settings.Tools[i].Type == kind {
-					settings.Tools[i].Enabled = true
-				}
+		settings.Tools[i].Enabled = false
+		if path := programs[settings.Tools[i].Type]; path != "" {
+			settings.Tools[i].Path = path
+		}
+		for _, kind := range on {
+			if settings.Tools[i].Type == kind {
+				settings.Tools[i].Enabled = true
 			}
 		}
 	}
@@ -105,7 +102,7 @@ func TestToolUsageReusesARecentCheckUntilARefresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := range settings.Tools {
-		if settings.Tools[i].IsPlugin() && settings.Tools[i].Type == agyID {
+		if settings.Tools[i].Type == agyID {
 			settings.Tools[i].Path = otherAgy
 		}
 	}
@@ -159,7 +156,7 @@ func TestToolUsageNeedsAPluginToolThatIsOn(t *testing.T) {
 		string(builtin.CodexID): "Codex is off",
 		string(builtin.AgyID):   "Antigravity is off",
 		string(builtin.AppleID): "Apple Foundation Models has no usage check",
-		plugin.Custom:           "Custom has no usage check",
+		"custom":                "custom has no usage check",
 		"":                      "has no usage check",
 	} {
 		if _, err := s.toolUsage(context.Background(), kind, false); err == nil || !strings.Contains(err.Error(), message) {
