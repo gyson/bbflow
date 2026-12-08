@@ -1938,3 +1938,18 @@ func TestPiToolUpgrade(t *testing.T) {
 		t.Fatal("cannot turn the Pi tool on", saved.Tools, err)
 	}
 }
+
+// A blocked settings update rolls back migration 35 and keeps format 34.
+func TestPiToolUpgradeRollsBack(t *testing.T) {
+	path, db := oldDatabase(t, 34)
+	execSQL(t, db, "CREATE TRIGGER reject_settings_update BEFORE UPDATE ON settings BEGIN SELECT RAISE(ABORT, 'fixture'); END")
+	before := snapshotDatabase(t, db)
+	db.Close()
+	if store, err := Open(path); err == nil {
+		store.Close()
+		t.Fatal("accepted a blocked Pi tool update")
+	} else if !strings.Contains(err.Error(), "apply history migration 35") {
+		t.Fatal(err)
+	}
+	assertSnapshot(t, rawDatabase(t, path), before, true)
+}

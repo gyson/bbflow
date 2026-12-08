@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { SettingsView } from './dist/settings.js';
@@ -143,7 +144,7 @@ const ids = ['settings-view', 'settings-form', 'settings-appearance', 'settings-
   'tool-plugin-actions', 'tool-manifest', 'tool-plugin-remove', 'plugin-editor', 'plugin-json',
   'plugin-open', 'plugin-file', 'plugin-preview', 'plugin-reset-reason', 'plugin-reset-field', 'plugin-reset', 'plugin-enable-field', 'plugin-enable',
   'plugin-editor-error', 'plugin-cancel', 'plugin-submit', 'tool-remove-titles',
-  'title-panel', 'title-notes', 'title-note-codex', 'title-note-apple', 'title-note-external', 'title-note-arguments', 'title-cancel',
+  'title-panel', 'title-notes', 'title-note-codex', 'title-note-pi', 'title-note-apple', 'title-note-external', 'title-note-arguments', 'title-cancel',
   'tool-editor-title', 'tool-path', 'tool-path-help', 'tool-builtin-note',
   'tool-first-message-field', 'tool-first-message',
   'tool-preview', 'tool-submit', 'tool-cancel', 'tool-editor-error', 'tool-remove-dialog', 'tool-remove-form',
@@ -185,7 +186,7 @@ async function setup(titleTools = [{ id: 'codex', name: 'Codex', command: 'codex
   nodes['settings-view'].hidden = true;
   for (const [id, node] of Object.entries(nodes)) node.id = id;
   // The notes of the title tools are in one block, as in index.html.
-  nodes['title-notes'].append(...['codex', 'apple', 'external'].map(note => nodes[`title-note-${note}`]));
+  nodes['title-notes'].append(...['codex', 'pi', 'apple', 'external'].map(note => nodes[`title-note-${note}`]));
   for (const name of ['HTMLElement', 'HTMLFormElement', 'HTMLInputElement', 'HTMLSelectElement', 'HTMLButtonElement', 'HTMLDialogElement', 'HTMLTextAreaElement']) globalThis[name] = Node;
   globalThis.Option = class extends Node {
     constructor(text, value) { super('option'); this.text = text; this.value = value; }
@@ -853,6 +854,20 @@ test('a title tool without a model choice shows its note and waits for Save and 
   await tick();
   const set = pending.find(call => call.request.operation === 'title-tool-set');
   assert.deepEqual(set.request.settings, { titleTool: 'apple', titleModel: '', titleEffort: '' });
+});
+
+test('the Pi title tool shows its note', async () => {
+  const codex = { id: 'codex', name: 'Codex', origin: 'builtin', command: 'codex exec -', type: 'codex' };
+  const pi = { id: 'pi', name: 'Pi', origin: 'builtin', command: 'pi -p --no-session --no-tools', type: 'pi' };
+  const { nodes } = await setup([codex, pi]);
+  nodes['title-tool'].value = 'pi';
+  nodes['title-tool'].onchange();
+  await tick();
+  assert.deepEqual(nodes['title-notes'].children.filter(note => !note.hidden).map(note => note.id), ['title-note-pi']);
+  // The page has the note, with the other notes of the title tools.
+  const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
+  const notes = html.slice(html.indexOf('<div id="title-notes"'), html.indexOf('<p id="title-note-external"'));
+  assert.match(notes, /<p id="title-note-pi" class="form-help" hidden><strong>Pi<\/strong> .*provider of its model/);
 });
 
 test('a title model that the preview rejects shows the error and cannot save', async () => {

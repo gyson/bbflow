@@ -779,7 +779,8 @@ title tool to `none`. For another title command, install a title-only CLI plugin
 
 A test can take up to 90 seconds. The command waits 100 seconds for the reply. Press
 Ctrl-C to cancel a test. Then the tool does not save. Claude and Codex send
-the sample message to their provider and use your sign-in. Apple keeps it on the Mac.
+the sample message to their provider and use your sign-in. Pi sends it to the provider
+of its model with your sign-in, and it saves no session. Apple keeps it on the Mac.
 The test runs in the server environment, so the CLI must be on the PATH of the server.
 
 **Impact:** `set` saves the change in SQLite with a new settings revision after a passed

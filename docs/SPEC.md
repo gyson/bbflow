@@ -2447,9 +2447,9 @@ uses the alternate screen and draws each row at a cursor position, without line 
 Its output then does not reach the scrollback. In the regular mode, Pi writes its output
 as lines.
 
-Pi asks whether the user trusts a folder when the folder or a parent folder has project
-resources of Pi, such as `.agents/skills` or `.pi/settings.json`. bbflow adds no trust
-option for Pi. Thus Pi can ask in each new managed worktree.
+Pi asks whether the user trusts a folder when the folder has project resources of Pi,
+such as `.pi/settings.json`, or when the folder or a parent folder has `.agents/skills`.
+bbflow adds no trust option for Pi. Thus Pi can ask in each new managed worktree.
 
 #### Model lists
 
@@ -2524,7 +2524,8 @@ The **Thinking effort** menus follow the type and the chosen model:
   provider in the terminal. The list ignores the `enabledModels` setting and the
   `--models` option of Pi.
 - The list of Pi tells only whether a model thinks. Thus bbflow cannot tell which
-  efforts a model has, and each model that thinks lists all seven.
+  efforts a model has, and each model that thinks lists all seven. The help of Pi 1.8.0
+  says that it clamps `--thinking` to the capabilities of the model.
 - bbflow does not answer the trust question of Pi. A first message waits until the user
   answers it.
 - The Pi options were verified with Pi 1.8.0. Other versions can change the options or
@@ -3308,7 +3309,7 @@ The panel has these controls:
   test result does not repeat it. When the server rejects the chosen model or effort,
   its error shows under the command, and **Save and test** is off.
 - A note in the panel tells what the shown tool needs, or what bbflow cannot check.
-  Claude, Codex, and Apple each have a note about their installation and where the
+  Claude, Codex, Pi, and Apple each have a note about their installation and where the
   message goes. An external plugin has a note that bbflow cannot check that its title
   command turns off the tools of its CLI or its access to files. For a plugin with
   `title.prompt`, the note also tells that other programs on the Mac can read the
@@ -3523,9 +3524,10 @@ reads the session list again.
 
 #### Data that leaves bbflow
 
-Claude and Codex send the first message to their provider. They use the installation
-and authentication of the user. Claude can save each call in its own history. Codex
-saves none. Apple keeps the message on the Mac. `fm respond` saves a transcript only
+Claude and Codex send the first message to their provider. Pi sends it to the provider
+of its model. They use the installation and authentication of the user. Claude can save
+each call in its own history. Codex and Pi save none, because Pi gets `--no-session`.
+Apple keeps the message on the Mac. `fm respond` saves a transcript only
 with `--save-transcript`, and the command does not use it. The title command of an
 external plugin gets the same first message. Its manifest decides where the message
 goes.
@@ -6941,19 +6943,20 @@ path starts the check and the title commands again.
 
 Model fixtures cover the options of each tool type, the inferred type of a command, and
 the rejection of model and effort names that are not safe in a shell line. They parse
-synthetic output of `codex debug models` and `agy models`, including hidden Codex
-models, Antigravity efforts in model IDs, and progress
-lines. Server fixtures verify that a draft copies the defaults of its tool, saves its
-own model and effort, and launches with their options. They verify that a new terminal
-launches with the model and the effort of its request, and that it rejects the choices
-that a draft rejects and a model or an effort for Shell. They verify that a model list
-runs once until a refresh, that a failed list command keeps no list, and that a
-missing CLI says so. Web fixtures cover the model and effort menus of each type, a
-model without efforts, the efforts of a model of a static list, and the merge of a tool
-edit. Interface inspection of Codex 0.171.0, Claude Code 2.1.330, and
-Antigravity 1.5.15 found the list commands and the options. A
-live run of each list command confirmed the output formats. No fixture starts a real
-agent with a chosen model.
+synthetic output of `codex debug models`, `agy models`, and `pi --list-models`,
+including hidden Codex models, Antigravity efforts in model IDs, progress lines, and Pi
+tables with another column order or without rows. Server fixtures verify that a draft
+copies the defaults of its tool, saves its own model and effort, and launches with their
+options. They verify that a new terminal launches with the model and the effort of its
+request, and that it rejects the choices that a draft rejects and a model or an effort
+for Shell. They verify that a model list runs once until a refresh, that a failed list
+command keeps no list, and that a missing CLI says so. Web fixtures cover the model and
+effort menus of each type, a model without efforts, the efforts of a model of a static
+list, and the merge of a tool edit. Interface inspection of Codex 0.171.0, Claude Code
+2.1.330, Antigravity 1.5.15, and Pi 1.8.0 found the list commands and the options. A
+live run of each list command confirmed the output formats. A live run of
+`pi --list-models` through the server gave 41 models with an OpenAI sign-in. No fixture
+starts a real agent with a chosen model.
 
 Permission fixtures cover the options of each mode, the order of the options after the
 model and effort options, and the rejection of a mode of another type and of a mode for
@@ -7021,7 +7024,9 @@ had quotes, backticks, `$`, `\`, tabs, line breaks, and non-ASCII text. Each mes
 arrived unchanged, as one argument.
 
 A manual start of Codex 0.172.0 from a draft in a demo instance, in an interactive zsh,
-passed the message `"hello, world"` in the startup command. No live start of Claude Code
+passed the message `"hello, world"` in the startup command. A manual start of Pi 1.8.0
+from a draft in a demo instance passed a message with a model, an effort, and **Read
+only** in the startup command, and Pi answered the message. No live start of Claude Code
 or Antigravity with a message was run. Their prompt arguments come from the help text
 of Claude Code 2.1.336 and Antigravity 1.5.24. fish was not available for a check.
 
@@ -7087,13 +7092,15 @@ Fixtures in `internal/plugin` and `internal/plugin/builtin` verify:
 - Command building and quoting for `sh`, `bash`, `zsh`, and `fish`, including tokens
   with `~` or a leading `=`.
 - The commands of the built-in plugins, unchanged from the earlier Go code, and the
-  title commands of Codex, Claude Code, and Apple.
+  title commands of Codex, Claude Code, Pi, and Apple.
 - That each built-in manifest file is valid as an external manifest with a namespaced
   ID.
 - The parsers of each format with synthetic outputs: hidden Codex models, Antigravity
   efforts in model IDs, Codex errors and missing limits, Claude Code limit lines with a
   model, reset times in the next year and on December 31 seen on January 1, unknown
-  lines, Antigravity groups without limits, and a failed Antigravity status.
+  lines, Antigravity groups without limits, a failed Antigravity status, and Pi tables
+  with a repeated row, an unsafe model name, a short row, another column order, and the
+  warning of Pi without a signed-in provider.
 - The runners of model and usage commands: the variables, the output of a format, the
   input that the Codex usage format keeps open, and a failed command that printed a
   valid output. A usage window without a number in `used` is an error, and an explicit
@@ -8730,7 +8737,7 @@ The final display kept its recorded width. This check did not run a real agent C
 
 ### Checks of storage and upgrades
 
-- Frozen schemas from repository history test upgrades from formats 3–32 to format 33
+- Frozen schemas from repository history test upgrades from formats 3–34 to format 35
   and verify that reopen preserves the upgraded data. The format 16 fixture has Codex
   and Code Puppy tools, and the upgrade gives them their types. A blocked preparation
   update rolls back migration 17. The format 17 fixture has both values of remote
@@ -8780,8 +8787,14 @@ The final display kept its recorded width. This check did not run a real agent C
   default tool to the fallback default tool, and it turns Shell on when no tool is on.
   It makes a draft of a custom tool a Shell draft, and it keeps the other preparations
   and the events. A blocked settings or preparation update rolls back migration 34.
+  Migration 35 adds the built-in Pi tool, off, after the last built-in tool. A taken ID
+  gives it a random ID, and taken names give it the first free numbered name. A
+  finished tool check stays finished, a later save keeps the order, and the revision
+  stays. A blocked settings update rolls back migration 35. A manual upgrade of a demo
+  database of format 34 with an external plugin named **Pi** gave **Pi (built-in)**
+  and kept the other tables and settings.
   Four concurrent opens upgrade a format 19, 20, 21, 23, 24, 26, 27, 28, 29, 30, 31,
-  32, or 33 archive once.
+  32, 33, or 34 archive once.
 - Concurrent appends from several terminals keep the order of each terminal. A failed
   write in a shared transaction undoes only its own changes. A panic in a write fails
   only that write.
