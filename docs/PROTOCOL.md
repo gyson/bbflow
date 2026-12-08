@@ -881,7 +881,7 @@ current revision.
   and `permission`. An empty value adds no option, so the CLI uses its own default.
   `defaultProfile` is the `id` of the profile that new drafts and new terminals of the
   tool start with, or empty for the defaults of the CLI. See
-  [CLI plugins](SPEC.md#cli-plugins) and
+  [Startup command](PLUGIN.md#startup-command) and
   [Tool types and models](SPEC.md#tool-types-and-models) for the options that each plugin
   adds and for the accepted names. A save fails with a profile that breaks the
   [profile rules](SPEC.md#profiles), with a `defaultProfile` that is not a profile of
@@ -943,14 +943,14 @@ current revision.
 | `titleInArguments` | True when the title command of the plugin passes the request in its arguments, because its manifest has `title.prompt`. |
 | `models` | Optional `{ "source": "static" \| "command", "effort": { "style", "defaultChoices" } }`. |
 | `permissions` | Optional list of `{ "value", "label" }`. |
-| `inputs` | Optional list of `{ "id", "label" }`: the [launch inputs](SPEC.md#launch-inputs) of the plugin, in the order of the manifest. |
+| `inputs` | Optional list of `{ "id", "label" }`: the [launch inputs](PLUGIN.md#launch-inputs) of the plugin, in the order of the manifest. |
 | `firstMessage` | True when the plugin accepts the first draft message in its startup command. |
 | `hasUsage` | True when the plugin supports `tool-usage`. |
 
 The `plugin` field of `plugin-check` and `plugin-add` is a JSON object. The server
 parses it with the rules of a manifest file of `bbflow plugin add`: an unknown field,
 trailing data, and a manifest above 128 KiB are errors. See
-[CLI plugins](SPEC.md#cli-plugins).
+[Manifest reference](PLUGIN.md#manifest-reference).
 
 `plugin-check` runs the checks of `plugin-add` without `resetInvalidDefaults`, and it
 saves nothing. It runs no command of the manifest. Its reply has these fields:
@@ -1078,7 +1078,7 @@ toolName, toolType, command, and state are not writable configuration fields.
 - The server rejects a model, an effort, or a permission mode that the plugin does not
   accept. A save that keeps the tool and its choices passes, also when the plugin is no
   longer installed or no longer accepts a choice.
-- `inputs` maps the ID of each [launch input](SPEC.md#launch-inputs) to its value. A
+- `inputs` maps the ID of each [launch input](PLUGIN.md#launch-inputs) to its value. A
   save drops empty values, and it accepts a draft without a value. It rejects an ID that
   the plugin does not declare, an unsafe value, and an input for Shell or a Custom tool.
   An omitted `inputs` clears the values.
@@ -1162,7 +1162,7 @@ them with the rules of a draft. It rejects a model, an effort, or a permission m
 Shell and for a Custom tool. The web UI sends the defaults of the selected tool, unless
 the user changes them.
 
-`inputs` has the values of the [launch inputs](SPEC.md#launch-inputs) of the tool, with
+`inputs` has the values of the [launch inputs](PLUGIN.md#launch-inputs) of the tool, with
 the rules of a start: each input needs a value. The web UI sends the values of the
 latest terminal when it used the same tool, unless the user changes them.
 
@@ -1845,7 +1845,7 @@ versions.
 - Protocol 61 adds `titleInArguments` to each plugin descriptor of `plugin-list`. See
   [Plugins and command preview](#plugins-and-command-preview). SQLite format 33 allows
   `title.prompt` in the saved plugin manifests. It changes no data.
-- Protocol 62 adds [launch inputs](SPEC.md#launch-inputs): `inputs` in each plugin
+- Protocol 62 adds [launch inputs](PLUGIN.md#launch-inputs): `inputs` in each plugin
   descriptor of `plugin-list`, in the preparation and the configuration save of
   `session-config`, in `session-continue`, in `tool-preview`, and in each terminal of
   `session-terminals`. `session-start` and `session-continue` reject a missing value.

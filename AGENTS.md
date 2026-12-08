@@ -24,7 +24,7 @@ Follow these rules in all text:
   frozen fixtures unchanged during style edits.
 
 Reference text states rules, procedures, and behavior. It includes `README.md`, this
-file, `GUIDE.md`, `SPEC.md`, `PROTOCOL.md`, `COMMANDS.md`, `REMOTE.md`,
+file, `GUIDE.md`, `SPEC.md`, `PLUGIN.md`, `PROTOCOL.md`, `COMMANDS.md`, `REMOTE.md`,
 `DEVELOPMENT.md`, `cmd/bbflow/skill.md`, the project skills, UI text, and code comments.
 Follow these additional rules in reference text:
 
@@ -75,6 +75,7 @@ code.
 | [docs/GOAL.md](docs/GOAL.md) | Product intent. |
 | [docs/PLAN.md](docs/PLAN.md) | Planned work, at a high level. |
 | [docs/SPEC.md](docs/SPEC.md) | What is implemented now: behavior, architecture, rules, limits, and checks. |
+| [docs/PLUGIN.md](docs/PLUGIN.md) | The CLI plugin system: the problem that it solves, the manifest format, the commands that bbflow builds and runs from a manifest, and launch inputs. |
 | [docs/PROTOCOL.md](docs/PROTOCOL.md) | The WebSocket messages between the clients and the server. |
 | [docs/COMMANDS.md](docs/COMMANDS.md) | The `bbflow` commands, with their options, defaults, and effects. |
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | The build, check, migration, pull request, and release procedures. |

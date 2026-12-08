@@ -116,10 +116,9 @@ the rules and limits.
 
 A CLI plugin adds another agent CLI, with the same support as a built-in tool: sessions,
 automatic titles, models, permissions, the first message, and the usage check. A plugin
-can also declare fields that each start needs, such as an issue key. See
-[Launch inputs](SPEC.md#launch-inputs). A plugin is a JSON manifest. It can support
-sessions, automatic titles, or both. See [CLI plugins](SPEC.md#cli-plugins) for the
-fields and for the manifests of the built-in tools, which are examples.
+can also declare fields that each start needs, such as an issue key. A plugin is a JSON
+manifest. It can support sessions, automatic titles, or both. See
+[PLUGIN.md](PLUGIN.md) for the fields, the commands that bbflow builds, and an example.
 
 1. Click **Settings**, then **Sessions**.
 2. In **Tools**, click **＋ Add tool**, then **CLI plugin**.

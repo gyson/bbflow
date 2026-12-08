@@ -22,6 +22,8 @@ agent.
   one session, one project, or all sessions.
 - **Change agents during a task.** After a session ends, continue it in a new terminal
   with a different tool. A handoff prompt points the new agent to the earlier work.
+- **Add another agent CLI.** A [CLI plugin](docs/PLUGIN.md) describes the options of a
+  CLI in a JSON file, without a change to bbflow.
 - **Keep tasks apart.** Start a session in its own Git worktree.
 - **Work from your phone.** Open the web UI on another device through
   [Tailscale Serve](docs/REMOTE.md).

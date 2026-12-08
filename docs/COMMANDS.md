@@ -578,7 +578,7 @@ bbflow tool add 'Codex (fast)' 'codex --no-alt-screen --profile fast'
 ```
 
 Each instance has a [built-in tool](SPEC.md#built-in-tools) for Codex, Claude Code, and
-Antigravity. Each installed external [CLI plugin](SPEC.md#cli-plugins) with sessions
+Antigravity. Each installed external [CLI plugin](PLUGIN.md) with sessions
 also has a plugin tool. Title-only plugins (such as Apple) appear
 in `plugin list` and `title-tool list`, not in `tool list`. A script uses tool names,
 such as `Codex`.
@@ -638,7 +638,7 @@ bbflow plugin remove community/code-puppy
 ```
 
 Use `bbflow plugin` to list the built-in plugins, and to install, update, remove, or
-check external [CLI plugins](SPEC.md#cli-plugins). An install, an update, or a removal
+check external [CLI plugins](PLUGIN.md). An install, an update, or a removal
 applies while the server runs. Settings can also install, update, and remove a plugin.
 See [Add a CLI plugin](GUIDE.md#add-a-cli-plugin).
 
@@ -664,7 +664,7 @@ See [Add a CLI plugin](GUIDE.md#add-a-cli-plugin).
 
 See [Plugin install, update, and removal](SPEC.md#plugin-install-update-and-removal)
 for the effects of `add` and `remove` on the saved settings, and
-[Output of plugin commands](SPEC.md#output-of-plugin-commands) for the commands of a
+[Commands that bbflow runs](PLUGIN.md#commands-that-bbflow-runs) for the commands of a
 manifest.
 
 **Impact:** `add` and `remove` change the saved plugins and tools, and they notify open
