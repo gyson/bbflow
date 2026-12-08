@@ -16,11 +16,6 @@ concurrency:
 
 jobs:
   make:
-    name: make ${{ matrix.targets }}
-    strategy:
-      fail-fast: false
-      matrix:
-        targets: [test, race, check web-check skill-check]
     runs-on: macos-latest
     # A test that stops must not use the default limit of six hours.
     timeout-minutes: 30
@@ -30,19 +25,18 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      # The jobs build different results, so each job has a cache of its own.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ~/Library/Caches/go-build
             ~/go/pkg/mod
-          key: go-${{ runner.os }}-${{ runner.arch }}-${{ matrix.targets }}-${{ hashFiles('go.mod', 'go.sum', 'tools/go.mod', 'tools/go.sum') }}
-          restore-keys: go-${{ runner.os }}-${{ runner.arch }}-${{ matrix.targets }}-
+          key: go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', 'tools/go.mod', 'tools/go.sum') }}
+          restore-keys: go-${{ runner.os }}-${{ runner.arch }}-
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '22'
       - run: npm --prefix web ci --ignore-scripts
-      - run: make ${{ matrix.targets }}
+      - run: make -k test race check web-check skill-check
 
   # The "Protect main" ruleset requires this job. The job also runs after a failure,
   # because a skipped job would pass that rule.
