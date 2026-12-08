@@ -6154,6 +6154,11 @@ loads them. The embedded files stay as released.
   33, a saved plugin manifest can have `title.prompt`. A bbflow that supports only
   format 32 or earlier thus rejects the database before it can save the settings
   without that field.
+- Format 33 can also hold `session.inputs` in a saved plugin manifest and `inputs` in a
+  preparation, for [launch inputs](PLUGIN.md#launch-inputs). These fields came without
+  a new format. bbflow 0.0.35 and earlier open such a database, and they drop these
+  fields when they save the settings or a draft. See
+  [Database migrations](DEVELOPMENT.md#database-migrations).
 - Format 33 opens without running scripts or rewriting history, settings, or metadata.
 
 #### Preserved data

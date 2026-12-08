@@ -26,8 +26,10 @@ also need a value for each start, such as the issue key of a ticket.
 
 Without a plugin, each CLI needs code in bbflow. The only other way is a custom tool,
 which is a fixed startup command. A custom tool has no menus for the model, the effort,
-or the permission mode. It also has no profiles, no model list, no automatic titles, and
-no usage check.
+or the permission mode. It also has no profiles, no model list, and no usage check. A
+custom tool also does not become a title tool. Automatic titles use a plugin with
+`title`, or a custom title command in Settings. See
+[Title tool setting](SPEC.md#title-tool-setting).
 
 A plugin solves this with data. Its manifest declares the options of the CLI. bbflow
 builds each command from the manifest and the choices of the user. The built-in tools

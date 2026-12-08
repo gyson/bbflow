@@ -105,7 +105,7 @@ export class PreparationEditor {
     window.addEventListener('beforeunload', event => { if (this.unsaved) event.preventDefault(); });
     onPluginsChanged(() => {
       if (!this.visible) return;
-      this.inputs.set(getPlugin(this.toolType())?.inputs, this.inputs.values);
+      this.inputs.set(getPlugin(this.toolType())?.inputs, this.inputs.allValues);
       this.preview();
       this.showProfiles();
       this.host.controls();
@@ -376,7 +376,7 @@ export class PreparationEditor {
         const version = this.edits;
         // The save sends the choices of the preview.
         const preparation = { revision: session.preparation!.revision, toolId: this.tool.value,
-          ...this.models.options, inputs: this.inputs.values, worktree: this.worktree.checked, base: this.base.value, branch: this.branch.value };
+          ...this.models.options, inputs: this.inputs.allValues, worktree: this.worktree.checked, base: this.base.value, branch: this.branch.value };
         const updated = await call(server, { operation: 'session-config', session: session.id,
           preparation, name: this.name.value });
         if (!updated.preparation) throw new Error("Session preparation is missing.");

@@ -247,6 +247,10 @@ The saved settings hold durable data of the CLI plugins. Follow these rules for 
 - When you add a manifest field, add a migration, even one that changes no data. An
   earlier bbflow that opens the database drops an unknown field when it saves the
   settings. The new format makes it reject the database.
+- One exception has no migration: `session.inputs` in the saved manifests and `inputs`
+  in the preparations, for [launch inputs](PLUGIN.md#launch-inputs). The maintainer
+  decided this while the plugin system is new and has one user. See
+  [Formats](SPEC.md#formats) for the effect on an earlier bbflow.
 
 ## Pull requests
 

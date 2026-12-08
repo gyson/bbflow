@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { setPlugins } from './dist/plugins.js';
+import { applyPluginsRevision, setPlugins } from './dist/plugins.js';
 import { PreparationEditor } from './dist/preparation.js';
 import { VERSION } from './dist/protocol.js';
 
@@ -291,7 +291,7 @@ test('a draft with a missing plugin cannot start, and the preview keeps the reas
   ];
   // 1. Missing plugin disables Start and shows an error while keeping the draft open.
   const missing = draft('m', 'Missing plugin draft');
-  Object.assign(missing.preparation, { toolId: 'plugin-acme/gone', toolName: 'Gone', toolType: 'acme/gone', command: 'gone', permission: 'plan' });
+  Object.assign(missing.preparation, { toolId: 'plugin-acme/gone', toolName: 'Gone', toolType: 'acme/gone', command: 'gone', permission: 'plan', inputs: { issue: 'QA-177' } });
   let opened = editor.open(missing);
   await settle();
   reads.shift()();
@@ -300,11 +300,22 @@ test('a draft with a missing plugin cannot start, and the preview keeps the reas
   assert.equal(editor.visible, true);
   assert.equal(editor.canStart, false);
   assert.match(error.textContent, /not installed/);
-  // A save of another field keeps the choices of the missing plugin, so the server keeps the draft.
+  // A save of another field keeps the choices and the input values of the missing
+  // plugin, so the server keeps the draft. The reply of the save has the snapshot of the
+  // tool, as the server sends it.
+  hold.saved = { toolType: 'acme/gone', toolName: 'Gone', command: 'gone' };
   name.value = 'Renamed draft';
   name.oninput();
   await editor.flush();
   assert.equal(prepared.at(-1).permission, 'plan');
+  assert.deepEqual(prepared.at(-1).inputs, { issue: 'QA-177' });
+  // The plugin comes back while the draft is open. Its Issue field shows the saved value,
+  // and the preview sends it.
+  const back = [...hold.plugins, { id: 'acme/gone', name: 'Gone', origin: 'external', program: 'gone', hasSession: true, permissions: [{ value: 'plan', label: 'Plan' }], inputs: [{ id: 'issue', label: 'Issue' }] }];
+  await applyPluginsRevision({}, 2, async () => ({ revision: 2, plugins: back }));
+  await settle();
+  assert.equal(nodes['launch-inputs'].children[0].children[1].value, 'QA-177');
+  assert.deepEqual(previews.at(-1).inputs, { issue: 'QA-177' });
 
   // 2. The app shows the reason of a failed start after it opens the draft again. The reply
   // of the preview of the open does not hide it.

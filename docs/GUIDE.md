@@ -375,8 +375,8 @@ limits](#check-your-usage-limits).
 2. If that agent reached its usage limit, select another **Tool**.
 3. Optional: click another profile, or change **Model**, **Thinking effort**, and
    **Permissions**, as in a new session.
-4. If the tool has a field such as **Issue**, check its value. The dialog fills in the
-   value of the latest terminal of the same tool.
+4. If the tool has a field such as **Issue**, check its value. When the latest terminal
+   used the selected tool, the dialog fills in the value of that terminal.
 5. Click **Start new terminal**. bbflow writes a read-only handoff folder with the
    earlier terminals and messages. Then it starts the tool.
 6. Wait until the new agent is ready.

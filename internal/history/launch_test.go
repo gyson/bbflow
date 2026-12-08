@@ -1005,6 +1005,26 @@ func TestPreparationInputs(t *testing.T) {
 	if got := sqlRows(t, store.db, "SELECT json_type(data, '$.inputs') FROM preparations WHERE session_id='"+string(draft.ID)+"'"); got[0][0] != nil {
 		t.Fatal("a draft without inputs stores the key", got)
 	}
+
+	// After a removal of the plugin, a save that keeps the value passes, so the user can
+	// rename the draft. A reinstall then shows the value again.
+	if _, _, err := store.AddPlugin(manifest(`[{"id":"issue","label":"Issue","flag":["--issue","{value}"]}]`), false, false); err != nil {
+		t.Fatal(err)
+	}
+	valued := *kept.Preparation
+	valued.Revision = kept.Preparation.Revision + 1
+	valued.Inputs = map[plugin.InputID]string{"issue": "QA-177"}
+	withValue, err := store.SavePreparation(draft.ID, "Renamed", valued)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := store.RemovePlugin("acme/ticket"); err != nil {
+		t.Fatal(err)
+	}
+	renamed, err := store.SavePreparation(draft.ID, "Renamed while missing", *withValue.Preparation)
+	if err != nil || renamed.Title != "Renamed while missing" || renamed.Preparation.Inputs["issue"] != "QA-177" {
+		t.Fatalf("a rename lost the value while the plugin is missing: %+v, %v", renamed.Preparation, err)
+	}
 }
 
 func TestRunInputs(t *testing.T) {
