@@ -34,7 +34,7 @@ agent.
 curl -fsSL https://github.com/gyson/bbflow/releases/latest/download/install.sh | sh
 ```
 
-The installer puts `bbflow` in `~/.local/bin`. It supports Apple Silicon and Intel, and
+The installer puts `bbflow` in `~/.local/bin`. It supports Apple Silicon Macs only, and
 it needs no other tools. If that directory is not on your PATH, add
 `export PATH="$HOME/.local/bin:$PATH"` to your shell configuration.
 

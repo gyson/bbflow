@@ -217,10 +217,10 @@ arguments or a file.
 
 #### Version and location
 
-The POSIX shell installer supports macOS `arm64` and `x86_64`. It resolves the latest
-published full release once, then downloads the architecture archive and checksum file
-from that fixed tag. `--version X.Y.Z` selects a specific release. Other version formats
-are rejected. It installs into `~/.local/bin` by default.
+The POSIX shell installer supports macOS on Apple Silicon (`arm64`) only. It resolves
+the latest published full release once, then downloads the `arm64` archive and checksum
+file from that fixed tag. `--version X.Y.Z` selects a specific release. Other version
+formats are rejected. It installs into `~/.local/bin` by default.
 
 `BBFLOW_INSTALL_DIR` overrides this default. Installer `--dir` overrides both. Each
 override must be an absolute path.
@@ -243,7 +243,7 @@ installed files and downloads no binaries. Development versions cannot be compar
 
 #### Release workflow
 
-The tag-triggered Release workflow tests Apple Silicon and Intel macOS runners before
+The tag-triggered Release workflow tests on an Apple Silicon macOS runner before
 publishing assets. Release notes are stored in `docs/releases/`. Linux and Windows
 packages, Homebrew packaging, and Apple Developer ID signing/notarization are absent.
 The installer and release smoke checks use temporary directories. Installer fixtures use

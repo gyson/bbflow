@@ -22,7 +22,7 @@ func TestUpdateInvokedExecutable(t *testing.T) {
 		t.Run(map[bool]string{false: "direct", true: "symlink"}[alias], func(t *testing.T) {
 			f := newFixture(t)
 			f.existing("0.9.0")
-			f.release("0.10.0", "arm64", "0.10.0")
+			f.release("0.10.0", "0.10.0")
 			executable := f.destination
 			if alias {
 				executable = filepath.Join(f.root, "alias")

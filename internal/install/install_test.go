@@ -80,7 +80,7 @@ else
 fi
 `)
 
-	f.release("0.0.1", "arm64", "0.0.1")
+	f.release("0.0.1", "0.0.1")
 	return f
 }
 
@@ -91,9 +91,9 @@ func (f *fixture) write(path, data string) {
 	}
 }
 
-func (f *fixture) release(version, arch, binaryVersion string) {
+func (f *fixture) release(version, binaryVersion string) {
 	f.t.Helper()
-	asset := "bbflow_" + version + "_darwin_" + arch + ".tar.gz"
+	asset := "bbflow_" + version + "_darwin_arm64.tar.gz"
 	path := filepath.Join(f.assets, asset)
 	file, err := os.Create(path)
 	if err != nil {
@@ -159,46 +159,38 @@ func (f *fixture) existing(version string) {
 }
 
 func TestInstallAndReplace(t *testing.T) {
-	for _, arch := range []string{"arm64", "amd64"} {
-		t.Run(arch, func(t *testing.T) {
-			f := newFixture(t)
-			machine := "arm64"
-			if arch == "amd64" {
-				machine = "x86_64"
-			}
-			f.release("0.0.1", arch, "0.0.1")
-			f.existing("0.0.0")
-			// Keep the previous inode open. Replacement must rename the file. It must not
-			// truncate it.
-			previous, err := os.Open(f.destination)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer previous.Close()
-			output, err := f.run([]string{"TEST_ARCH=" + machine})
-			if err != nil || !strings.Contains(output, "Installed bbflow 0.0.1") {
-				t.Fatalf("%s: %v", output, err)
-			}
-			oldData := make([]byte, 200)
-			n, err := previous.Read(oldData)
-			if err != nil || !strings.Contains(string(oldData[:n]), "0.0.0") {
-				t.Fatal("overwrote old inode", err)
-			}
-			data, err := exec.Command(f.destination, "--version").Output()
-			if err != nil || string(data) != "bbflow 0.0.1\n" {
-				t.Fatalf("installed: %q %v", data, err)
-			}
-			entries, err := os.ReadDir(filepath.Dir(f.destination))
-			if err != nil || len(entries) != 1 {
-				t.Fatal("staging files remain", entries, err)
-			}
-		})
+	f := newFixture(t)
+	f.release("0.0.1", "0.0.1")
+	f.existing("0.0.0")
+	// Keep the previous inode open. Replacement must rename the file. It must not
+	// truncate it.
+	previous, err := os.Open(f.destination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer previous.Close()
+	output, err := f.run(nil)
+	if err != nil || !strings.Contains(output, "Installed bbflow 0.0.1") {
+		t.Fatalf("%s: %v", output, err)
+	}
+	oldData := make([]byte, 200)
+	n, err := previous.Read(oldData)
+	if err != nil || !strings.Contains(string(oldData[:n]), "0.0.0") {
+		t.Fatal("overwrote old inode", err)
+	}
+	data, err := exec.Command(f.destination, "--version").Output()
+	if err != nil || string(data) != "bbflow 0.0.1\n" {
+		t.Fatalf("installed: %q %v", data, err)
+	}
+	entries, err := os.ReadDir(filepath.Dir(f.destination))
+	if err != nil || len(entries) != 1 {
+		t.Fatal("staging files remain", entries, err)
 	}
 }
 
 func TestPinnedVersion(t *testing.T) {
 	f := newFixture(t)
-	f.release("0.0.2", "arm64", "0.0.2")
+	f.release("0.0.2", "0.0.2")
 	output, err := f.run([]string{"TEST_TAG=v9.0.0"}, "--version", "v0.0.2")
 	if err != nil || !strings.Contains(output, "Installed bbflow 0.0.2") {
 		t.Fatalf("%s: %v", output, err)
@@ -226,10 +218,10 @@ func TestFailedInstallPreservesExisting(t *testing.T) {
 			data, _ := os.ReadFile(p)
 			f.write(p, string(data)+string(data))
 		}, message: "duplicate checksum"},
-		{name: "wrong executable version", setup: func(f *fixture) { f.release("0.0.1", "arm64", "0.0.2") }, message: "wrong version"},
+		{name: "wrong executable version", setup: func(f *fixture) { f.release("0.0.1", "0.0.2") }, message: "wrong version"},
 		{name: "authentication", env: []string{"TEST_AUTH_FAIL=1"}, message: "cannot read release"},
 		{name: "platform", env: []string{"TEST_OS=Linux"}, message: "macOS only"},
-		{name: "architecture", env: []string{"TEST_ARCH=unknown"}, message: "unsupported macOS architecture"},
+		{name: "Intel", env: []string{"TEST_ARCH=x86_64"}, message: "Apple Silicon only"},
 		{name: "invalid tag", env: []string{"TEST_TAG=v1/../../escape"}, message: "unsupported release tag"},
 		{name: "invalid version", args: []string{"--version", "0.01.0"}, message: "version must have"},
 		{name: "missing argument", args: []string{"--dir"}, message: "requires a value"},
