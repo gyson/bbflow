@@ -799,12 +799,15 @@ button.primary.danger-action:hover:not(:disabled) { background: var(--danger); b
 .search-help { flex: none; margin: 0; padding: 8px 14px; border-top: 1px solid var(--divider); color: var(--text-muted); font-size: 11px; }
 /* The page row holds the page, which is Home, a session, or Settings, and the workspace
    pane with its views. The page keeps its minimum width. The pane becomes narrower first.
-   --pane-width is the preferred width from a drag. A session terminal that is wider than
-   its view scrolls sideways. Home scrolls inside the row, as Settings does, so that the
-   pane stays. */
+   A session can become narrower than the other pages. Its terminal then scrolls sideways.
+   A draft keeps the width of its launch form. :where keeps the specificity of the draft
+   rule, so that the narrow layout below can override it.
+   --pane-width is the preferred width from a drag. Without it, the pane leaves 740 px to
+   the page: 740 px + 1 px of divider + 26 px of pane margin = 767 px. Home scrolls inside
+   the row, as Settings does, so that the pane stays. */
 #page-row { flex: 1; min-height: 480px; display: flex; min-width: 0; }
-#page-row > :is(#home, #settings-view) { min-width: 740px; }
 #page-row > #session-view { min-width: 360px; }
+#page-row > :is(#home, #settings-view), #page-row > #session-view:has(> :where(#preparation:not([hidden]))) { min-width: 740px; }
 #page-row > #home { margin-right: auto; overflow-y: auto; }
 .toolbar-icon[aria-controls="workspace-pane"][aria-pressed="true"] { background: var(--selected); border-color: var(--selected-border); }
 #workspace-divider { flex: 0 0 9px; margin: 20px -4px 18px; position: relative; z-index: 1; cursor: col-resize; touch-action: none; user-select: none; }
@@ -812,7 +815,7 @@ button.primary.danger-action:hover:not(:disabled) { background: var(--danger); b
 #workspace-divider:hover::after, #workspace-divider:focus-visible::after, .resizing-diff #workspace-divider::after { background: var(--accent); }
 #workspace-divider:focus-visible { outline: none; }
 body.resizing-diff, body.resizing-diff * { cursor: col-resize !important; user-select: none !important; }
-#workspace-pane { flex: 0 1 var(--pane-width, 46%); min-width: 420px; display: flex; flex-direction: column; margin: 20px 26px 18px 0; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); overflow: hidden; }
+#workspace-pane { flex: 0 1 var(--pane-width, min(46%, 100% - 767px)); min-width: 420px; display: flex; flex-direction: column; margin: 20px 26px 18px 0; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); overflow: hidden; }
 #workspace-pane[hidden], #workspace-divider[hidden], #search-pane[hidden], #diff-pane[hidden], #side-terminal[hidden], #messages-pane[hidden] { display: none; }
 .pane-title { flex: none; color: var(--text-muted); font-size: 10px; letter-spacing: 1px; text-transform: uppercase; }
 #diff-controls { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
