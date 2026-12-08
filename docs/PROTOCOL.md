@@ -1847,8 +1847,9 @@ versions.
 - Protocol 63 removes the custom tools and the custom title tool. A tool `origin` is
   `builtin` or `external`, and a `settings-save` with another tool fails. Settings lose
   `titleCommand`, and `title-test`, `title-tool-set`, and `tool-preview` no longer take
-  the `custom` title tool. A preparation `toolType` is a plugin ID, or empty for Shell.
-  SQLite format 34 removes the saved custom tools, the custom title tool, and
+  the `custom` title tool. A draft `toolType` is a plugin ID, or empty for Shell. A
+  preparation of a session that started before the upgrade can keep the `toolType`
+  `custom`. SQLite format 34 removes the saved custom tools, the custom title tool, and
   `titleCommand`. See [Formats](SPEC.md#formats).
 
 ## Source files

@@ -282,10 +282,10 @@ func TitlePlugin(reg *plugin.Registry, id string) *plugin.Plugin {
 }
 
 // Preparation stores a snapshot of the selected tool. ToolType is the plugin ID, or empty
-// for Shell. Model, Effort, and Permission are the choices of the
-// draft. Inputs holds the values of the launch inputs of the plugin. The launch adds the
-// options of the choices and the inputs to Command with the manifest of the plugin at
-// that time.
+// for Shell. A preparation of a session that started before format 34 can have the type
+// "custom". Model, Effort, and Permission are the choices of the draft. Inputs holds the
+// values of the launch inputs of the plugin. The launch adds the options of the choices
+// and the inputs to Command with the manifest of the plugin at that time.
 type Preparation struct {
 	Revision   int64                     `json:"revision"`
 	State      PreparationState          `json:"state"`
@@ -971,8 +971,9 @@ func (s Settings) Choice() TitleChoice {
 var ErrTitleChanged = errors.New("the title tool changed during the test")
 
 // SetTitleTool saves next, with a new revision, and returns the saved settings. It saves
-// only while the settings still have the title tool, model, and effort of from. For a plugin title tool, it also verifies that any session CLI path (next.Path)
-// and resolved title command (next.TestedCommand, when set) did not change during the test.
+// only while the settings still have the title tool, model, and effort of from. For a
+// plugin title tool, it also verifies that any session CLI path (next.Path) and resolved
+// title command (next.TestedCommand, when set) did not change during the test.
 func (s *Store) SetTitleTool(next, from TitleChoice) (Settings, error) {
 	return s.updateSettings(func(settings *Settings) error {
 		reg, err := settings.Registry()

@@ -594,9 +594,8 @@ that is on becomes the default tool. The command prints the new default tool. To
 Shell on or off, use `settings set shell`. To choose a model, a thinking effort, or
 permissions, make a profile of a plugin tool in Settings.
 
-Names match exactly after bbflow removes leading and trailing spaces. If two tools have
-the same name, the command fails. For a name that starts with `-`, put `--` before it,
-for example `bbflow tool enable -- -name`.
+Names match exactly after bbflow removes leading and trailing spaces. For a name that
+starts with `-`, put `--` before it, for example `bbflow tool enable -- -name`.
 
 **Impact:** saves the change in SQLite with a new settings revision. Open Settings pages
 show the change when they open again. The command starts no session and does not change
@@ -744,7 +743,7 @@ bbflow title-tool set none
 ```
 
 The title tool makes automatic session titles. `TOOL` is `none`, `codex`, `claude`,
-`apple`, any installed external plugin ID that declares `title` (such as
+`apple`, or any installed external plugin ID that declares `title` (such as
 `community/fast-titler`). `apple` is a built-in title-only plugin using the
 on-device model of macOS 27. `none` turns automatic titles off. A new installation starts
 with `none`. The upgrade to SQLite format 10, which added automatic titles, also set

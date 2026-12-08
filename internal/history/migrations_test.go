@@ -1801,7 +1801,7 @@ INSERT INTO preparations VALUES
 func TestCustomToolsUpgradeMovesTheDefaultTool(t *testing.T) {
 	for _, test := range []struct {
 		name         string
-		codexOn      bool
+		claudeOn     bool
 		wantDefault  string
 		wantShellOff bool
 	}{
@@ -1811,7 +1811,7 @@ func TestCustomToolsUpgradeMovesTheDefaultTool(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			path, db := oldDatabase(t, 33)
 			execSQL(t, db, `UPDATE settings SET data=json_set(data,'$.shellOff',json('true'),'$.tools[0].enabled',json('false')) WHERE id=1`)
-			if !test.codexOn {
+			if !test.claudeOn {
 				execSQL(t, db, `UPDATE settings SET data=json_set(data,'$.tools[1].enabled',json('false')) WHERE id=1`)
 			}
 			db.Close()

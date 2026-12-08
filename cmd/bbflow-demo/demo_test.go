@@ -196,6 +196,9 @@ func TestDemo(t *testing.T) {
 	expect("SELECT count(*) FROM events WHERE kind='draft' AND CAST(data AS TEXT)->>'text'='List the changes since the last release.'", "[[1]]")
 	expect("SELECT group_concat(value->>'name', ','), data->>'$.defaultTool'=data->>'$.tools[3].id', data->>'$.worktree' FROM settings, json_each(data, '$.tools')",
 		"[[Codex,Claude Code,Antigravity,Demo agent,Detail agent,Busy agent 1 1]]")
+	// The simulated tools are external plugin tools.
+	expect("SELECT group_concat(value->>'type' || ':' || (value->>'origin'), ',') FROM settings, json_each(data, '$.tools') WHERE value->>'origin'='external'",
+		"[[demo/agent:external,demo/detail:external,demo/busy:external]]")
 	// Claude Code and Codex are on, whatever CLIs this computer has.
 	expect("SELECT group_concat(value->>'name', ',') FROM settings, json_each(data, '$.tools') WHERE value->>'enabled'",
 		"[[Codex,Claude Code,Demo agent,Detail agent,Busy agent]]")

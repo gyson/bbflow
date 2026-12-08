@@ -121,8 +121,9 @@ export interface Settings { revision: number; appearance: string; defaultTool: s
 export interface TitleTool { id: string; name: string; origin?: PluginOrigin; command: string; type?: string; model?: string; effort?: string }
 // sample is the message that a title test sends to the title tool.
 export interface TitleTools { tools: TitleTool[]; sample: string }
-// toolType is empty for Shell. The launch adds the options of model, effort, and
-// permission to the end of command.
+// toolType is empty for Shell. A session that started before SQLite format 34 can have
+// the type custom. The launch adds the options of model, effort, and permission to the
+// end of command.
 export interface Preparation { revision: number; state: string; toolId: string; toolName: string; toolType: string; command: string; model: string; effort: string; permission: string; inputs?: InputValues; worktree: boolean; base: string; branch: string }
 export interface Worktree { path: string; repository: string; base: string; commit: string; branch: string; state: string }
 export interface Run { id: string; status: string }

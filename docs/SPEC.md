@@ -6869,7 +6869,7 @@ rejects a default tool that is off. They verify that the tool check turns on onl
 installed tools, once, and keeps the revision. Server fixtures verify the check at
 start, a failed check, and that a draft and a new terminal cannot choose a tool that is
 off, while a draft keeps a tool that turned off later. CLI fixtures cover `tool enable`,
-`tool disable`, the `on` and `off` column of `tool list`. Their server finds no CLI, so
+`tool disable`, and the `on` and `off` column of `tool list`. Their server finds no CLI, so
 the result does not depend on the computer. Web fixtures cover the tool table and its
 columns, the switch of each tool, the **NOT FOUND** mark, and the **Default tool** menu
 without tools that are off.
