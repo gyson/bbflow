@@ -22,6 +22,7 @@ Follow these rules when you change this file:
 | [Cloud backup](#cloud-backup) | Planned |
 | [Upgrade to xterm.js 6.1.0](#upgrade-to-xtermjs-610) | Planned |
 | [Turn ends in the session order](#turn-ends-in-the-session-order) | Planned |
+| [Code Mode of Claude Code](#code-mode-of-claude-code) | Planned |
 
 ## Fork from an earlier point
 
@@ -116,3 +117,26 @@ Still open:
   launch, so bbflow would change its global hook file.
 - Whether a permission prompt also moves a session up.
 - Whether the archive keeps the final reply text that a hook receives.
+
+## Code Mode of Claude Code
+
+Status: planned. Let the user start Claude Code in its experimental Code Mode from a
+draft, a profile, or **Continue in new terminal**, without a change to the settings of
+Claude Code. Claude Code turns Code Mode on only through the environment variable
+`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE`. It has no command option for it.
+
+- bbflow had this choice for the built-in Claude Code tool in v0.0.28, and removed it
+  in v0.0.31. This plan brings it back as a manifest feature, so that it is not a rule
+  of one built-in tool.
+- A choice from a fixed list in the manifest, as a permission mode is, adds an
+  environment value before the program, such as `NAME=1 claude`. The command shows the
+  value, and the start event records it.
+- The title, model list, and usage commands do not get the value, because Code Mode is
+  only for interactive sessions.
+
+Still open:
+
+- The form of the manifest field, and whether profiles hold the choice.
+- Whether the choice also has **Off**. A `0` in any source keeps Code Mode off, so
+  **Off** is reliable. **On** loses to a `0` in the settings of the user, and bbflow
+  cannot see that.

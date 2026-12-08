@@ -36,6 +36,10 @@ const (
 	OriginCustom   Origin = "custom"
 )
 
+// InputID identifies a launch input of a plugin, such as "issue". It is unique in its
+// manifest.
+type InputID string
+
 // ModelSource tells how a plugin supplies its model list.
 type ModelSource string
 
@@ -167,6 +171,16 @@ type SessionSpec struct {
 	PresetArgs   []string        `json:"presetArgs,omitempty"`
 	Permissions  []Permission    `json:"permissions,omitempty"`
 	FirstMessage *MessageArgSpec `json:"firstMessage,omitempty"`
+	Inputs       []Input         `json:"inputs,omitempty"`
+}
+
+// Input is a text value that each start of the plugin needs, such as the issue that the
+// CLI works on. A draft and Continue in new terminal cannot start without it. Flag is an
+// argument list with {value} once.
+type Input struct {
+	ID    InputID  `json:"id"`
+	Label string   `json:"label"`
+	Flag  []string `json:"flag"`
 }
 
 // TitleSpec describes an automatic session title command for a plugin. The server sends
@@ -239,6 +253,12 @@ type PermissionDescriptor struct {
 	Label string `json:"label"`
 }
 
+// InputDescriptor is the client-facing view of Input (omitting Flag).
+type InputDescriptor struct {
+	ID    InputID `json:"id"`
+	Label string  `json:"label"`
+}
+
 // Descriptor is the client-facing capability summary of an active plugin. Clients use it
 // to render menus and controls without hardcoding CLI names or building shell commands.
 type Descriptor struct {
@@ -252,6 +272,7 @@ type Descriptor struct {
 	TitleInArguments bool                   `json:"titleInArguments,omitempty"`
 	Models           *ModelDescriptor       `json:"models,omitempty"`
 	Permissions      []PermissionDescriptor `json:"permissions,omitempty"`
+	Inputs           []InputDescriptor      `json:"inputs,omitempty"`
 	FirstMessage     bool                   `json:"firstMessage,omitempty"`
 	HasUsage         bool                   `json:"hasUsage,omitempty"`
 }
@@ -285,6 +306,12 @@ func Describe(p *Plugin) Descriptor {
 		d.Permissions = make([]PermissionDescriptor, len(m.Session.Permissions))
 		for i, perm := range m.Session.Permissions {
 			d.Permissions[i] = PermissionDescriptor{Value: perm.Value, Label: perm.Label}
+		}
+	}
+	if m.Session != nil && len(m.Session.Inputs) > 0 {
+		d.Inputs = make([]InputDescriptor, len(m.Session.Inputs))
+		for i, input := range m.Session.Inputs {
+			d.Inputs[i] = InputDescriptor{ID: input.ID, Label: input.Label}
 		}
 	}
 	return d

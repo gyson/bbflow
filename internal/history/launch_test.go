@@ -925,6 +925,119 @@ func TestPreparationStaysEditableWhenItsPluginIsRemoved(t *testing.T) {
 	}
 }
 
+// A draft saves the values of the launch inputs of its plugin. A draft can save without
+// a value. An input of another plugin, a value that is not safe in the command, and an
+// input of Shell fail.
+func TestPreparationInputs(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "history.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	proj, err := store.CreateProject("App", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := func(inputs string) plugin.Manifest {
+		m, err := plugin.ParseManifest([]byte(`{"apiVersion":1,"id":"acme/ticket","name":"Ticket","program":"ticket","session":{"inputs":` + inputs + `}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	if _, _, err := store.AddPlugin(manifest(`[{"id":"issue","label":"Issue","flag":["--issue","{value}"]}]`), true, false); err != nil {
+		t.Fatal(err)
+	}
+	draft, err := store.CreatePreparation("Fix", proj.Workspace, proj.ID, Preparation{
+		ToolID: "plugin-acme/ticket", ToolName: "Ticket", ToolType: "acme/ticket", Command: "ticket", Base: "HEAD",
+	})
+	if err != nil || draft.Preparation == nil || draft.Preparation.Inputs != nil {
+		t.Fatalf("a new draft has inputs: %+v err=%v", draft.Preparation, err)
+	}
+	p := *draft.Preparation
+	p.Inputs = map[plugin.InputID]string{"issue": "XYZABCD-123"}
+	saved, err := store.SavePreparation(draft.ID, "Fix", p)
+	if err != nil || !reflect.DeepEqual(saved.Preparation.Inputs, p.Inputs) {
+		t.Fatalf("draft lost its input: %+v err=%v", saved.Preparation, err)
+	}
+	if got := sqlRows(t, store.db, "SELECT json_extract(data, '$.inputs.issue') FROM preparations WHERE session_id='"+string(draft.ID)+"'"); got[0][0] != "XYZABCD-123" {
+		t.Fatal("the stored draft lost its input", got)
+	}
+	for name, c := range map[string]struct {
+		inputs map[plugin.InputID]string
+		want   string
+	}{
+		"unknown": {map[plugin.InputID]string{"other": "x"}, `Ticket has no input "other"`},
+		"space":   {map[plugin.InputID]string{"issue": "XYZ 1"}, "Issue has at most 200"},
+		"shell":   {map[plugin.InputID]string{"issue": "$(id)"}, "Issue has at most 200"},
+	} {
+		next := *saved.Preparation
+		next.Inputs = c.inputs
+		if _, err := store.SavePreparation(draft.ID, "Fix", next); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: error %v, want one with %q", name, err, c.want)
+		}
+	}
+	shell := *saved.Preparation
+	shell.ToolID, shell.ToolName, shell.ToolType, shell.Command = "", "Shell", "", ""
+	if _, err := store.SavePreparation(draft.ID, "Fix", shell); !errors.Is(err, ErrToolOptions) {
+		t.Fatalf("saved an input for Shell: %v", err)
+	}
+
+	// After an update removes the input, a save that keeps the value passes, so the user
+	// can edit the other fields. A new value fails. Start checks the inputs again.
+	if _, _, err := store.AddPlugin(manifest(`[]`), false, false); err != nil {
+		t.Fatal(err)
+	}
+	kept, err := store.SavePreparation(draft.ID, "Renamed", *saved.Preparation)
+	if err != nil || kept.Title != "Renamed" {
+		t.Fatalf("draft not editable after the update: %+v err=%v", kept, err)
+	}
+	changed := *kept.Preparation
+	changed.Inputs = map[plugin.InputID]string{"issue": "XYZABCD-124"}
+	if _, err := store.SavePreparation(draft.ID, "Renamed", changed); err == nil || !strings.Contains(err.Error(), `has no input "issue"`) {
+		t.Fatalf("saved a value of a removed input: %v", err)
+	}
+	cleared := *kept.Preparation
+	cleared.Inputs = nil
+	if _, err := store.SavePreparation(draft.ID, "Renamed", cleared); err != nil {
+		t.Fatal(err)
+	}
+	if got := sqlRows(t, store.db, "SELECT json_type(data, '$.inputs') FROM preparations WHERE session_id='"+string(draft.ID)+"'"); got[0][0] != nil {
+		t.Fatal("a draft without inputs stores the key", got)
+	}
+
+	// After a removal of the plugin, a save that keeps the value passes, so the user can
+	// rename the draft. A reinstall then shows the value again.
+	if _, _, err := store.AddPlugin(manifest(`[{"id":"issue","label":"Issue","flag":["--issue","{value}"]}]`), false, false); err != nil {
+		t.Fatal(err)
+	}
+	valued := *kept.Preparation
+	valued.Revision = kept.Preparation.Revision + 1
+	valued.Inputs = map[plugin.InputID]string{"issue": "QA-177"}
+	withValue, err := store.SavePreparation(draft.ID, "Renamed", valued)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := store.RemovePlugin("acme/ticket"); err != nil {
+		t.Fatal(err)
+	}
+	renamed, err := store.SavePreparation(draft.ID, "Renamed while missing", *withValue.Preparation)
+	if err != nil || renamed.Title != "Renamed while missing" || renamed.Preparation.Inputs["issue"] != "QA-177" {
+		t.Fatalf("a rename lost the value while the plugin is missing: %+v, %v", renamed.Preparation, err)
+	}
+}
+
+func TestRunInputs(t *testing.T) {
+	if got := RunInputs([]byte(`{"toolId":"plugin-acme/ticket","inputs":{"issue":"XYZABCD-123"}}`)); !reflect.DeepEqual(got, map[plugin.InputID]string{"issue": "XYZABCD-123"}) {
+		t.Fatal("wrong inputs", got)
+	}
+	for _, start := range []string{"", `{"toolId":""}`, `not json`} {
+		if got := RunInputs([]byte(start)); got != nil {
+			t.Fatalf("RunInputs(%q) = %v", start, got)
+		}
+	}
+}
+
 func TestPluginUpdateReportsEachSettingThatItMakesInvalid(t *testing.T) {
 	store, err := Open(filepath.Join(t.TempDir(), "history.sqlite"))
 	if err != nil {

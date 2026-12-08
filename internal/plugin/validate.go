@@ -26,6 +26,8 @@ const (
 	MaxCommandBytes = 1000
 	// MaxNameRunes is the limit of a display name, such as the name of a tool.
 	MaxNameRunes = 200
+	// MaxInputs limits the launch inputs of one plugin.
+	MaxInputs = 8
 )
 
 var (
@@ -35,6 +37,7 @@ var (
 	modelPattern      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$`)
 	effortPattern     = regexp.MustCompile(`^[a-z]{1,20}$`)
 	permissionPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,49}$`)
+	inputIDPattern    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,49}$`)
 	flagNamePattern   = regexp.MustCompile(`^-[A-Za-z0-9_-]+$`)
 )
 
@@ -196,6 +199,9 @@ func ValidateManifest(m Manifest, origin Origin) error {
 			return fmt.Errorf("base command: %w", err)
 		}
 		if err := validatePermissions(m.Session.Permissions); err != nil {
+			return err
+		}
+		if err := validateInputs(m.Session.Inputs); err != nil {
 			return err
 		}
 		if m.Session.FirstMessage != nil {
@@ -373,6 +379,29 @@ func validatePermissions(perms []Permission) error {
 	return nil
 }
 
+func validateInputs(inputs []Input) error {
+	if len(inputs) > MaxInputs {
+		return fmt.Errorf("session.inputs has at most %d inputs", MaxInputs)
+	}
+	seen := map[InputID]bool{}
+	for _, input := range inputs {
+		if !inputIDPattern.MatchString(string(input.ID)) {
+			return fmt.Errorf("invalid input id %q", input.ID)
+		}
+		if seen[input.ID] {
+			return fmt.Errorf("duplicate input id %q", input.ID)
+		}
+		seen[input.ID] = true
+		if err := validManifestName(input.Label); err != nil {
+			return fmt.Errorf("input %q label: %w", input.ID, err)
+		}
+		if err := validateTemplateFlag(fmt.Sprintf("input %q flag", input.ID), input.Flag, "{value}"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // validateMessageArgSpec checks the manifest field with the name field.
 func validateMessageArgSpec(field string, spec *MessageArgSpec) error {
 	switch spec.Style {
@@ -418,6 +447,64 @@ func ValidateChoices(m Manifest, model, effort, permission string) error {
 		}
 	}
 	return nil
+}
+
+// ValidInputValue checks the value of a launch input. It has the rules of a model name,
+// so that the value is safe in a shell line without quotes.
+func ValidInputValue(value string) bool {
+	return modelPattern.MatchString(value)
+}
+
+// FilledInputs returns the values that are not empty, or nil when no value is left. An
+// empty value is the same as no value.
+func FilledInputs(values map[InputID]string) map[InputID]string {
+	var filled map[InputID]string
+	for id, value := range values {
+		if value == "" {
+			continue
+		}
+		if filled == nil {
+			filled = map[InputID]string{}
+		}
+		filled[id] = value
+	}
+	return filled
+}
+
+// ValidateInputs checks the values of the launch inputs of a plugin. Each key must name
+// an input of the manifest, and each value must pass ValidInputValue. An empty value is
+// the same as no value. With complete, each input must have a value, as a start needs.
+func ValidateInputs(m Manifest, values map[InputID]string, complete bool) error {
+	var inputs []Input
+	if m.Session != nil {
+		inputs = m.Session.Inputs
+	}
+	for id, value := range values {
+		input, ok := findInput(inputs, id)
+		if !ok {
+			return fmt.Errorf("%s has no input %q", m.Name, id)
+		}
+		if value != "" && !ValidInputValue(value) {
+			return fmt.Errorf("%s has at most 200 letters, digits, and the characters . _ : / @ + -, and it starts with a letter or a digit", input.Label)
+		}
+	}
+	if complete {
+		for _, input := range inputs {
+			if values[input.ID] == "" {
+				return fmt.Errorf("enter %s before you start %s", input.Label, m.Name)
+			}
+		}
+	}
+	return nil
+}
+
+func findInput(inputs []Input, id InputID) (Input, bool) {
+	for _, input := range inputs {
+		if input.ID == id {
+			return input, true
+		}
+	}
+	return Input{}, false
 }
 
 // ValidateFirstMessage normalizes and checks the firstMessage setting of a plugin.

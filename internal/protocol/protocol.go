@@ -13,7 +13,7 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-const Version = "bbflow/61"
+const Version = "bbflow/62"
 const Path = "/ws"
 const maxMessage = 16 << 20
 
@@ -52,16 +52,17 @@ type Run struct {
 
 // The server owns command and workspace snapshots. Forms cannot supply these fields.
 // Model, Effort, and Permission are the choices of the draft. An empty value selects
-// the default of the CLI.
+// the default of the CLI. Inputs holds the values of the launch inputs of the plugin.
 type PreparationConfig struct {
-	Revision   int64  `json:"revision"`
-	ToolID     string `json:"toolId"`
-	Model      string `json:"model"`
-	Effort     string `json:"effort"`
-	Permission string `json:"permission"`
-	Worktree   bool   `json:"worktree"`
-	Base       string `json:"base"`
-	Branch     string `json:"branch"`
+	Revision   int64                     `json:"revision"`
+	ToolID     string                    `json:"toolId"`
+	Model      string                    `json:"model"`
+	Effort     string                    `json:"effort"`
+	Permission string                    `json:"permission"`
+	Inputs     map[plugin.InputID]string `json:"inputs,omitempty"`
+	Worktree   bool                      `json:"worktree"`
+	Base       string                    `json:"base"`
+	Branch     string                    `json:"branch"`
 }
 
 type Request struct {
@@ -93,10 +94,12 @@ type Request struct {
 	Shell     string              `json:"shell,omitempty"`     // A side terminal shell. Empty selects the live shell.
 	Tool      string              `json:"tool,omitempty"`      // A tool ID from Settings. Empty selects Shell.
 	// Model, Effort, and Permission are the choices of session-continue and tool-preview.
-	// An empty value selects the default of the CLI, as in a draft.
-	Model      string `json:"model,omitempty"`
-	Effort     string `json:"effort,omitempty"`
-	Permission string `json:"permission,omitempty"`
+	// An empty value selects the default of the CLI, as in a draft. Inputs holds the values
+	// of the launch inputs of the plugin.
+	Model      string                    `json:"model,omitempty"`
+	Effort     string                    `json:"effort,omitempty"`
+	Permission string                    `json:"permission,omitempty"`
+	Inputs     map[plugin.InputID]string `json:"inputs,omitempty"`
 	// Base, Path, and TitleTool select what tool-preview builds. Base previews a draft's
 	// snapshot command, Path previews a plugin tool with a CLI path override, and
 	// TitleTool previews a built-in title tool command.
@@ -330,14 +333,16 @@ type Handoff struct {
 // in start order. A new terminal has no run ID until its process starts. Tool is empty
 // when the start event of an older run has no tool. ToolID is the tool ID of Settings,
 // and empty for Shell. It is nil when the start event of an older run has no tool ID.
+// Inputs holds the values of the launch inputs that the start event recorded.
 type Terminal struct {
-	Number  int               `json:"number"`
-	Run     history.RunID     `json:"run"`
-	Tool    string            `json:"tool"`
-	ToolID  *string           `json:"toolId,omitempty"`
-	Status  history.RunStatus `json:"status"`
-	Started string            `json:"started"`
-	Ended   string            `json:"ended"`
+	Number  int                       `json:"number"`
+	Run     history.RunID             `json:"run"`
+	Tool    string                    `json:"tool"`
+	ToolID  *string                   `json:"toolId,omitempty"`
+	Inputs  map[plugin.InputID]string `json:"inputs,omitempty"`
+	Status  history.RunStatus         `json:"status"`
+	Started string                    `json:"started"`
+	Ended   string                    `json:"ended"`
 }
 
 // SessionDetail is a session with its Status.

@@ -114,6 +114,28 @@ func BuildCommand(m Manifest, base, model, effort, permission string) string {
 	return strings.TrimRight(base, " ") + " " + options
 }
 
+// WithInputs appends the flags of the launch inputs to command, in the order of the
+// manifest. An input without a value adds nothing.
+func WithInputs(m Manifest, command string, values map[InputID]string) string {
+	if m.Session == nil {
+		return command
+	}
+	var parts []string
+	for _, input := range m.Session.Inputs {
+		if value := values[input.ID]; value != "" {
+			parts = append(parts, formatTemplate(input.Flag, "{value}", value))
+		}
+	}
+	if len(parts) == 0 {
+		return command
+	}
+	base := strings.TrimRight(command, " ")
+	if base == "" {
+		return strings.Join(parts, " ")
+	}
+	return base + " " + strings.Join(parts, " ")
+}
+
 // WithMessage appends the first draft message to the end of the startup command of a
 // plugin with Session.FirstMessage. quotedFile is the shell-quoted path of a private
 // file holding the message.

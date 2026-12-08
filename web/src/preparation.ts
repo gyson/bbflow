@@ -1,12 +1,13 @@
 import { previewDialogError } from './continue.js';
 import { element } from './dom.js';
+import { InputFields } from './launch-inputs.js';
 import { ModelPicker } from './model-choice.js';
 import { getPlugin, loadPlugins, onPluginsChanged, PreviewRequester } from './plugins.js';
 import { ProfileRow } from './profile-row.js';
 import { call, errorMessage } from './protocol.js';
 import { defaultProfileChoices } from './settings-model.js';
 import { fillToolMenu } from './tool-menu.js';
-import type { PreparedSession, ServerInfo, Tool } from './protocol.js';
+import type { InputValues, PreparedSession, ServerInfo, Tool } from './protocol.js';
 
 export class PreparationEditor {
   private readonly panel = element('preparation', HTMLElement);
@@ -34,6 +35,7 @@ export class PreparationEditor {
   private readonly command = element('launch-command', HTMLElement);
   private readonly models: ModelPicker;
   private readonly profiles: ProfileRow;
+  private readonly inputs: InputFields;
   private readonly previewReq = new PreviewRequester();
   // The tools of Settings that are on, when the draft opened.
   private tools: Tool[] = [];
@@ -79,6 +81,9 @@ export class PreparationEditor {
       },
       manage: tool => this.host.manage(tool.id),
     });
+    // The input event of the form saves an edit of an input field. A start waits for a
+    // value in each field.
+    this.inputs = new InputFields(element('launch-inputs', HTMLElement), 'launch', () => this.host.controls());
     this.form.oninput = this.name.oninput = () => this.changed();
     // Enter in the name completes the edit. It does not start the session.
     this.name.onkeydown = event => { if (event.key === 'Enter' && !event.isComposing) this.name.blur(); };
@@ -100,8 +105,11 @@ export class PreparationEditor {
     window.addEventListener('beforeunload', event => { if (this.unsaved) event.preventDefault(); });
     onPluginsChanged(() => {
       if (!this.visible) return;
+      // A reinstall of a missing plugin shows the saved values of the draft again.
+      this.inputs.set(getPlugin(this.toolType())?.inputs, { ...this.savedValues(), ...this.inputs.values });
       this.preview();
       this.showProfiles();
+      this.host.controls();
     });
   }
 
@@ -113,7 +121,7 @@ export class PreparationEditor {
   // True when the choices of the form allow a start. An action of the view does not
   // count, because the start is such an action.
   private get startable(): boolean {
-    return !this.archived && !this.checking && !this.previewProblem && !!this.session &&
+    return !this.archived && !this.checking && !this.previewProblem && !!this.session && !this.inputs.missing &&
       !(this.worktree.checked && !this.available) &&
       !(!!this.session.parentId && !this.worktree.checked && !this.parentReady);
   }
@@ -199,11 +207,14 @@ export class PreparationEditor {
     this.tools = tools;
     this.settingsTools = settings.tools;
     this.models.set(p.toolType, p.model, p.effort, p.permission);
-    // A newly selected tool brings the choices of its default profile.
+    this.inputs.set(getPlugin(p.toolType)?.inputs, p.inputs);
+    // A newly selected tool brings the choices of its default profile, and empty input
+    // fields.
     this.tool.onchange = () => {
       const tool = this.selectedTool();
       const choices = defaultProfileChoices(tool);
       this.models.set(tool?.type ?? '', choices.model, choices.effort, choices.permission);
+      this.inputs.set(getPlugin(tool?.type ?? '')?.inputs);
       this.changed();
     };
     this.worktree.checked = p.worktree;
@@ -242,7 +253,7 @@ export class PreparationEditor {
     this.blocked = blocked;
     this.archived = archived;
     for (const field of this.form.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input,select')) field.disabled = blocked;
-    this.models.disabled = this.name.disabled = blocked;
+    this.models.disabled = this.name.disabled = this.inputs.disabled = blocked;
     this.showProfiles();
     this.worktree.disabled = this.placeWorktree.disabled = blocked || !this.available;
     this.placeParent.disabled = blocked || !this.parentReady;
@@ -270,6 +281,29 @@ export class PreparationEditor {
   // The tool of the tool menu. A removed tool has only the snapshot of the draft.
   private selectedTool(): Tool | undefined {
     return this.tools.find(tool => tool.id === this.tool.value);
+  }
+
+  // The input values that a save sends. With the plugin of the tool, a save sends only the
+  // values of its fields. It thus drops the value of an input that an update removed.
+  // While the plugin is missing or has no sessions, the form has no fields, and a save
+  // sends the saved values of the draft again, so that the server keeps the draft.
+  private savedInputs(): InputValues {
+    return getPlugin(this.toolType())?.hasSession ? this.inputs.values : this.savedValues();
+  }
+
+  // The input values that the server saved for the draft, while the menu shows the tool of
+  // the draft. They belong to no other tool.
+  private savedValues(): InputValues {
+    const p = this.session?.preparation;
+    return p && this.tool.value === p.toolId ? { ...(p.inputs ?? {}) } : {};
+  }
+
+  // The type of the tool of the menu. The tool of the draft can be a removed tool, which
+  // has only the snapshot of the draft.
+  private toolType(): string {
+    const p = this.session?.preparation;
+    if (p && this.tool.value === p.toolId) return p.toolType;
+    return this.selectedTool()?.type ?? '';
   }
 
   // preview asks the server's tool-preview RPC for the exact command that the launch
@@ -302,7 +336,7 @@ export class PreparationEditor {
     this.command.textContent = base || '(no startup command)';
     this.previewReq.request(
       this.host.server(),
-      { toolType: type, base, ...this.models.options },
+      { toolType: type, base, ...this.models.options, inputs: this.inputs.values },
       reply => {
         if (!this.session?.preparation) return;
         if (reply.command) this.command.textContent = reply.command;
@@ -358,7 +392,7 @@ export class PreparationEditor {
         const version = this.edits;
         // The save sends the choices of the preview.
         const preparation = { revision: session.preparation!.revision, toolId: this.tool.value,
-          ...this.models.options, worktree: this.worktree.checked, base: this.base.value, branch: this.branch.value };
+          ...this.models.options, inputs: this.savedInputs(), worktree: this.worktree.checked, base: this.base.value, branch: this.branch.value };
         const updated = await call(server, { operation: 'session-config', session: session.id,
           preparation, name: this.name.value });
         if (!updated.preparation) throw new Error("Session preparation is missing.");

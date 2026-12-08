@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { setPlugins } from './dist/plugins.js';
+import { applyPluginsRevision, setPlugins } from './dist/plugins.js';
 import { PreparationEditor } from './dist/preparation.js';
 import { VERSION } from './dist/protocol.js';
 
@@ -291,7 +291,7 @@ test('a draft with a missing plugin cannot start, and the preview keeps the reas
   ];
   // 1. Missing plugin disables Start and shows an error while keeping the draft open.
   const missing = draft('m', 'Missing plugin draft');
-  Object.assign(missing.preparation, { toolId: 'plugin-acme/gone', toolName: 'Gone', toolType: 'acme/gone', command: 'gone', permission: 'plan' });
+  Object.assign(missing.preparation, { toolId: 'plugin-acme/gone', toolName: 'Gone', toolType: 'acme/gone', command: 'gone', permission: 'plan', inputs: { issue: 'QA-177' } });
   let opened = editor.open(missing);
   await settle();
   reads.shift()();
@@ -300,11 +300,22 @@ test('a draft with a missing plugin cannot start, and the preview keeps the reas
   assert.equal(editor.visible, true);
   assert.equal(editor.canStart, false);
   assert.match(error.textContent, /not installed/);
-  // A save of another field keeps the choices of the missing plugin, so the server keeps the draft.
+  // A save of another field keeps the choices and the input values of the missing
+  // plugin, so the server keeps the draft. The reply of the save has the snapshot of the
+  // tool, as the server sends it.
+  hold.saved = { toolType: 'acme/gone', toolName: 'Gone', command: 'gone' };
   name.value = 'Renamed draft';
   name.oninput();
   await editor.flush();
   assert.equal(prepared.at(-1).permission, 'plan');
+  assert.deepEqual(prepared.at(-1).inputs, { issue: 'QA-177' });
+  // The plugin comes back while the draft is open. Its Issue field shows the saved value,
+  // and the preview sends it.
+  const back = [...hold.plugins, { id: 'acme/gone', name: 'Gone', origin: 'external', program: 'gone', hasSession: true, permissions: [{ value: 'plan', label: 'Plan' }], inputs: [{ id: 'issue', label: 'Issue' }] }];
+  await applyPluginsRevision({}, 2, async () => ({ revision: 2, plugins: back }));
+  await settle();
+  assert.equal(nodes['launch-inputs'].children[0].children[1].value, 'QA-177');
+  assert.deepEqual(previews.at(-1).inputs, { issue: 'QA-177' });
 
   // 2. The app shows the reason of a failed start after it opens the draft again. The reply
   // of the preview of the open does not hide it.
@@ -431,6 +442,120 @@ test('the Profile row shows the profiles of the tool, applies one, and follows t
   nodes['launch-tool'].onchange();
   editor.controls(true);
   assert.ok(nodes['launch-profile-chips'].children.every(chip => chip.disabled));
+});
+
+test('a draft of a plugin with inputs starts only with a value in each field, and saves the values', async t => {
+  const { editor, reads, hold, prepared, previews, nodes } = fixture(t);
+  hold.plugins = [...defaultPlugins, { id: 'acme/ticket', name: 'Ticket', origin: 'external', program: 'ticket', hasSession: true, inputs: [{ id: 'issue', label: 'Issue' }] }];
+  const tool = (id, type) => ({ id, name: id, command: id, type, origin: type === 'custom' ? 'custom' : 'external', profiles: [], defaultProfile: '', enabled: true, path: '', firstMessage: 'manual' });
+  hold.tools = [tool('plugin-acme/ticket', 'acme/ticket'), tool('script', 'custom')];
+  const session = draft('a', 'Fix');
+  Object.assign(session.preparation, { toolId: 'plugin-acme/ticket', toolType: 'acme/ticket', toolName: 'Ticket', command: 'ticket' });
+  const opened = editor.open(session);
+  await settle();
+  reads.shift()();
+  await opened;
+  await settle();
+  const box = nodes['launch-inputs'];
+  const field = () => box.children[0].children[1];
+  assert.equal(box.hidden, false);
+  assert.equal(box.children[0].children[0].textContent, 'Issue');
+  assert.deepEqual([field().value, field().required, field().placeholder], ['', true, 'Required']);
+  assert.equal(editor.canStart, false);
+  // The save and the preview send the value without the spaces at its ends.
+  field().value = ' XYZABCD-123 ';
+  field().oninput();
+  nodes['launch-form'].oninput();
+  assert.equal(editor.canStart, true);
+  await editor.flush();
+  assert.deepEqual(prepared.at(-1).inputs, { issue: 'XYZABCD-123' });
+  assert.deepEqual(previews.at(-1).inputs, { issue: 'XYZABCD-123' });
+  // The field waits while the draft cannot change, as the other fields do.
+  editor.controls(true);
+  assert.equal(field().disabled, true);
+  editor.controls(false);
+  assert.equal(field().disabled, false);
+  // Another tool has no input. A return to the plugin brings an empty field.
+  nodes['launch-tool'].value = 'script';
+  nodes['launch-tool'].onchange();
+  assert.equal(box.hidden, true);
+  assert.equal(editor.canStart, true);
+  await editor.flush();
+  assert.deepEqual(prepared.at(-1).inputs, {});
+  nodes['launch-tool'].value = 'plugin-acme/ticket';
+  nodes['launch-tool'].onchange();
+  assert.equal(field().value, '');
+  assert.equal(editor.canStart, false);
+});
+
+test('with the plugin installed, a save drops the value of an input that an update removed', async t => {
+  const { editor, reads, hold, prepared, previews, name, nodes } = fixture(t);
+  // The update removed the input env. The draft still has its value.
+  hold.plugins = [...defaultPlugins, { id: 'acme/ticket', name: 'Ticket', origin: 'external', program: 'ticket', hasSession: true, inputs: [{ id: 'issue', label: 'Issue' }] }];
+  hold.tools = [{ id: 'plugin-acme/ticket', name: 'Ticket', command: 'ticket', type: 'acme/ticket', origin: 'external', profiles: [], defaultProfile: '', enabled: true, path: '', firstMessage: 'manual' }];
+  hold.saved = { toolType: 'acme/ticket', toolName: 'Ticket', command: 'ticket' };
+  const session = draft('a', 'Fix');
+  Object.assign(session.preparation, { toolId: 'plugin-acme/ticket', toolType: 'acme/ticket', toolName: 'Ticket', command: 'ticket', inputs: { issue: 'QA-177', env: 'prod' } });
+  const opened = editor.open(session);
+  await settle();
+  reads.shift()();
+  await opened;
+  await settle();
+  assert.equal(nodes['launch-inputs'].children.length, 1);
+  assert.deepEqual(previews.at(-1).inputs, { issue: 'QA-177' });
+  // A save of another field sends the same values as the preview, so the server drops env.
+  name.value = 'Renamed';
+  name.oninput();
+  await editor.flush();
+  assert.deepEqual(prepared.at(-1).inputs, { issue: 'QA-177' });
+});
+
+test('after a save dropped a removed input, a save while the plugin is missing sends the saved values', async t => {
+  const { editor, reads, hold, prepared, name, nodes } = fixture(t);
+  const ticket = { id: 'acme/ticket', name: 'Ticket', origin: 'external', program: 'ticket', hasSession: true, inputs: [{ id: 'issue', label: 'Issue' }] };
+  hold.plugins = [...defaultPlugins, ticket];
+  hold.tools = [{ id: 'plugin-acme/ticket', name: 'Ticket', command: 'ticket', type: 'acme/ticket', origin: 'external', profiles: [], defaultProfile: '', enabled: true, path: '', firstMessage: 'manual' }];
+  hold.saved = { toolType: 'acme/ticket', toolName: 'Ticket', command: 'ticket' };
+  const session = draft('a', 'Fix');
+  Object.assign(session.preparation, { toolId: 'plugin-acme/ticket', toolType: 'acme/ticket', toolName: 'Ticket', command: 'ticket', inputs: { issue: 'QA-177', env: 'prod' } });
+  const opened = editor.open(session);
+  await settle();
+  reads.shift()();
+  await opened;
+  await settle();
+  // 1. An update removed env. A rename drops it, as the server does.
+  name.value = 'Renamed';
+  name.oninput();
+  await editor.flush();
+  assert.deepEqual(prepared.at(-1).inputs, { issue: 'QA-177' });
+  // 2. The plugin goes away. A rename sends the values that the server saved, so that the
+  // server takes its path for an unchanged save.
+  await applyPluginsRevision({}, 2, async () => ({ revision: 2, plugins: defaultPlugins }));
+  await settle();
+  assert.equal(nodes['launch-inputs'].hidden, true);
+  name.value = 'Renamed again';
+  name.oninput();
+  await editor.flush();
+  assert.deepEqual(prepared.at(-1).inputs, { issue: 'QA-177' });
+  // 3. The plugin comes back. The field shows the saved value.
+  await applyPluginsRevision({}, 3, async () => ({ revision: 3, plugins: [...defaultPlugins, ticket] }));
+  await settle();
+  assert.equal(nodes['launch-inputs'].children[0].children[1].value, 'QA-177');
+});
+
+test('a draft shows its saved input values when it opens', async t => {
+  const { editor, reads, hold, nodes } = fixture(t);
+  hold.plugins = [...defaultPlugins, { id: 'acme/ticket', name: 'Ticket', origin: 'external', program: 'ticket', hasSession: true, inputs: [{ id: 'issue', label: 'Issue' }] }];
+  hold.tools = [{ id: 'plugin-acme/ticket', name: 'Ticket', command: 'ticket', type: 'acme/ticket', origin: 'external', profiles: [], defaultProfile: '', enabled: true, path: '', firstMessage: 'manual' }];
+  const session = draft('a', 'Fix');
+  Object.assign(session.preparation, { toolId: 'plugin-acme/ticket', toolType: 'acme/ticket', toolName: 'Ticket', command: 'ticket', inputs: { issue: 'XYZABCD-7' } });
+  const opened = editor.open(session);
+  await settle();
+  reads.shift()();
+  await opened;
+  await settle();
+  assert.equal(nodes['launch-inputs'].children[0].children[1].value, 'XYZABCD-7');
+  assert.equal(editor.canStart, true);
 });
 
 test('a draft keeps the Profile row of its tool after the tool turned off', async t => {

@@ -81,6 +81,7 @@
               <div class="model-field"><label for="launch-effort">Thinking effort</label><select id="launch-effort"></select><p id="launch-effort-help" class="model-help"></p></div>
               <div class="model-field"><label for="launch-permission">Permissions</label><select id="launch-permission"></select></div>
             </div>
+            <div id="launch-inputs" class="input-fields" hidden></div>
             <p class="form-help launch-command">bbflow submits <code id="launch-command"></code></p>
           </fieldset>
           <fieldset id="launch-workspace" class="launch-box">
@@ -468,6 +469,7 @@
           <div class="model-field"><label for="continue-effort">Thinking effort</label><select id="continue-effort"></select><p id="continue-effort-help" class="model-help"></p></div>
           <div class="model-field"><label for="continue-permission">Permissions</label><select id="continue-permission"></select></div>
         </div>
+        <div id="continue-inputs" class="input-fields" hidden></div>
         <p class="form-help launch-command">bbflow submits <code id="continue-command"></code></p>
       </fieldset>
       <p id="continue-warning" class="form-warning" role="alert" hidden>The latest terminal was interrupted. If the server stopped unexpectedly, its agent can still run and change files in this workspace. Check this before you continue.</p>

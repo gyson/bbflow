@@ -17,6 +17,7 @@ import (
 
 	"bbflow/internal/guard"
 	"bbflow/internal/history"
+	"bbflow/internal/plugin"
 	"bbflow/internal/protocol"
 	"github.com/creack/pty"
 	"golang.org/x/sys/unix"
@@ -28,16 +29,17 @@ type Control struct {
 	Ack func(error)
 }
 
-// Launch adds server-owned shell settings to a session request. Tool, ToolID,
+// Launch adds server-owned shell settings to a session request. Tool, ToolID, Inputs,
 // Continues, and Handoff describe the run in its start event.
 type Launch struct {
 	protocol.Run
 	Shell     string
 	Env       []string
-	Tool      string        // The tool name, or Shell.
-	ToolID    string        // The tool ID of Settings, or empty for Shell.
-	Continues history.RunID // The previous run of the same session, for a new terminal.
-	Handoff   string        // The handoff folder that bbflow wrote for a new terminal.
+	Tool      string                    // The tool name, or Shell.
+	ToolID    string                    // The tool ID of Settings, or empty for Shell.
+	Inputs    map[plugin.InputID]string // The values of the launch inputs of the plugin.
+	Continues history.RunID             // The previous run of the same session, for a new terminal.
+	Handoff   string                    // The handoff folder that bbflow wrote for a new terminal.
 	// Before runs after the run starts and before the startup command goes to the PTY. An
 	// error stops the launch, and the command does not go out. After runs after the write
 	// of the command, with its error. Both can be nil. The server uses them to record a
@@ -84,7 +86,7 @@ func Side(ctx context.Context, dataDir string, session history.Session, request 
 		save: func(*history.Run) error { return nil },
 	}
 	request.Command, request.Tool, request.ToolID, request.Continues, request.Handoff = "", "", "", "", ""
-	request.Before, request.After = nil, nil
+	request.Inputs, request.Before, request.After = nil, nil, nil
 	return runPTY(ctx, record, &history.Run{SessionID: session.ID}, dataDir, session, request, controls, publish)
 }
 
@@ -188,8 +190,11 @@ func runPTY(ctx context.Context, record recording, run *history.Run, dataDir str
 		}
 	}
 	// The empty tool ID is Shell, so the event always has the key. A new terminal selects
-	// the tool of the latest terminal by this ID.
+	// the tool of the latest terminal by this ID, and the values of its inputs.
 	start["toolId"] = request.ToolID
+	if len(request.Inputs) > 0 {
+		start["inputs"] = request.Inputs
+	}
 	metadata, _ := json.Marshal(start)
 	if err := appendEvent(history.EventStart, metadata, "", false); err != nil {
 		run.Status, run.Ended, run.Detail = history.RunFailed, history.Now(), err.Error()

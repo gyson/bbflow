@@ -178,6 +178,7 @@ func (s *Server) savePreparation(request *protocol.Request) (history.Session, er
 	}
 	p.Revision, p.Worktree, p.Base, p.Branch = edit.Revision, edit.Worktree, edit.Base, edit.Branch
 	p.Model, p.Effort, p.Permission = edit.Model, edit.Effort, edit.Permission
+	p.Inputs = plugin.FilledInputs(edit.Inputs)
 	return s.store.SavePreparation(session.ID, request.Name, p)
 }
 
@@ -250,7 +251,10 @@ func (s *Server) launchPrepared(ctx context.Context, id history.SessionID, revis
 		if err = plugin.ValidateChoices(m, p.Model, p.Effort, p.Permission); err != nil {
 			return session, nil, fmt.Errorf("the launch options of this draft are no longer valid for %s: %w; choose them again before starting", m.Name, err)
 		}
-		command = plugin.BuildCommand(m, p.Command, p.Model, p.Effort, p.Permission)
+		if err = plugin.ValidateInputs(m, p.Inputs, true); err != nil {
+			return session, nil, err
+		}
+		command = plugin.WithInputs(m, plugin.BuildCommand(m, p.Command, p.Model, p.Effort, p.Permission), p.Inputs)
 	}
 	// Check the message and the length of its command before the claim. A failure then
 	// keeps the draft.
@@ -324,7 +328,7 @@ func (s *Server) launchPrepared(ctx context.Context, id history.SessionID, revis
 	if run.Title == "" {
 		run.Title = autoTitle
 	}
-	run.Tool, run.ToolID = p.ToolName, p.ToolID
+	run.Tool, run.ToolID, run.Inputs = p.ToolName, p.ToolID, p.Inputs
 	if err = s.store.SetLaunchWorkspace(id, autoTitle, run.Workspace); err != nil {
 		return session, nil, err
 	}

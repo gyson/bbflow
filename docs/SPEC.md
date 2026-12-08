@@ -124,6 +124,7 @@ executable embeds the web UI, so the deployed binary needs no other files.
   | `protocol.UpdateState` | The state of an update offer. |
   | `plugin.ID`, `plugin.Origin` | The identifier (`codex`, `namespace/name`) and origin (`builtin`, `external`, `custom`) of a CLI plugin or tool. |
   | `plugin.ModelSource`, `plugin.EffortStyle`, `plugin.MessageArgStyle` | The model list source, the thinking effort style, and the style of a message argument (`firstMessage`, `title.prompt`) of a CLI plugin. |
+  | `plugin.InputID` | The ID of a [launch input](PLUGIN.md#launch-inputs) of a CLI plugin. |
 
 - The compiler rejects one of these types in the place of another. Their values in
   SQLite and in JSON are plain strings.
@@ -1688,16 +1689,16 @@ The server resolves its `$SHELL` and starts it with `-i`, using `/bin/sh` when u
 The server rejects a nonempty relative shell path. It accepts names on PATH and absolute
 paths. Requests cannot override the shell or environment.
 
-A selected tool supplies an optional startup command to submit through that shell. For
-a tool with a type other than Custom, the launch adds the options of the chosen model,
-effort, and permission mode to the end of the command. In a managed worktree, an
-Antigravity launch also adds an option that trusts the workspace. A start can also add
-the first message of the user. See [Tool types and models](#tool-types-and-models),
-[Permission modes](#permission-modes), and
-[Message at the start](#message-at-the-start). The
-server inherits its startup environment and sets `TERM=xterm-256color`. The launch
-stores the tool name and workspace basename as the derived title, even when the user set
-a title.
+A selected tool supplies an optional startup command to submit through that shell. For a
+tool with a type other than Custom, the launch adds the options of the chosen model,
+effort, and permission mode, and of its [launch inputs](PLUGIN.md#launch-inputs), to the
+end of the command. See [Startup command](PLUGIN.md#startup-command). In a managed
+worktree, an Antigravity launch also adds an option that trusts the workspace. A start
+can also add the first message of the user. See [Tool types and
+models](#tool-types-and-models), [Permission modes](#permission-modes), and [Message at
+the start](#message-at-the-start). The server inherits its startup environment and sets
+`TERM=xterm-256color`. The launch stores the tool name and workspace basename as the
+derived title, even when the user set a title.
 
 Workspaces accept absolute paths, `~`, and `~/path`. Home expansion uses the server's
 `HOME` from startup, before canonicalization. Other relative paths, `~user`, and
@@ -1891,9 +1892,10 @@ This section has three related parts:
   the updates, the session defaults, the tools with their startup commands and types,
   the profiles of the tools, the saved prompts, the server port, and remote access.
 - A **preparation** holds the launch choices of a session that did not start: the
-  project, the tool with its model, thinking effort, and permission mode, and the
-  worktree choices. The message draft saves separately. A start passes it to the agent
-  or keeps it in the editor. See [Message at the start](#message-at-the-start).
+  project, the tool with its model, thinking effort, permission mode, and [launch
+  inputs](PLUGIN.md#launch-inputs), and the worktree choices. The message draft saves
+  separately. A start passes it to the agent or keeps it in the editor. See [Message at
+  the start](#message-at-the-start).
 - A **managed worktree** gives a session its own checkout and branch. bbflow creates it
   at Start from a base commit.
 
@@ -2290,87 +2292,16 @@ migrations](DEVELOPMENT.md#database-migrations).
 
 #### CLI plugins
 
+A CLI plugin is a JSON manifest that tells bbflow how to start an agent CLI and how to
+use its options. [PLUGIN.md](PLUGIN.md) has the purpose of the plugin system, the
+manifest format, the commands that bbflow builds and runs from a manifest, and launch
+inputs. This section and the next one have the server rules.
+
 Each built-in agent CLI (`codex`, `claude`, `agy`, and title-only `apple`) and each
 external CLI plugin is a JSON manifest in the same format. The bbflow binary includes the
-built-in manifests [codex.json](../internal/plugin/builtin/codex.json),
-[claude.json](../internal/plugin/builtin/claude.json),
-[agy.json](../internal/plugin/builtin/agy.json), and
-[apple.json](../internal/plugin/builtin/apple.json). They are examples of external
-manifests. External manifests are stored in SQLite in `settings.plugins`.
-[`bbflow plugin`](COMMANDS.md#manage-plugins) and the manifest editor of Settings manage
-them while the server runs.
-
-A plugin has sessions, automatic titles, or both. Built-in and external plugins have the
-same capabilities, except one: only the built-in `agy` plugin gets the managed-worktree
-folder trust option. A manifest cannot declare a trust option.
-
-#### Plugin manifests
-
-An external manifest is one JSON object of at most 128 KiB, with no unknown fields. It
-must declare `session`, `title`, or both:
-
-| Field | Rule |
-| --- | --- |
-| `apiVersion` | Must be `1`. |
-| `id` | `<namespace>/<name>`. The namespace has 1 to 32 characters and the name 1 to 60, of `a` to `z`, `0` to `9`, and `-`. Each starts with a letter or a digit. So `plugin-<id>` fits the 100-byte tool ID limit. The namespaces `bbflow` and `builtin` are reserved. |
-| `name` | A display name of 1 to 200 characters, without control characters, and without a space at the start or the end. The other names of a manifest have the same rule. |
-| `program` | The default program: a name on the PATH, or a path that starts with `/` or `~/`. It follows the [CLI path](#tool-program) rules. |
-| `session` | Optional `{ presetArgs, permissions, firstMessage }`. It gives the plugin sessions and a plugin tool in `settings.tools`. `presetArgs` is an argument list. `permissions` is a list of `{ value, label, args }`. `value` is a lowercase ASCII slug of 1 to 50 bytes, `label` follows the rules of `name`, and `args` is an argument list. `firstMessage` is `{ style, flag }`. Its `style` is `positional-after-dash`, without `flag`, or `flag-equals`, with a `flag` such as `--prompt-interactive`. |
-| `title` | Optional `{ name, argsPrefix, argsSuffix, prompt, defaultModel, defaultEffort }`. It gives the plugin automatic titles. The server sends the request on standard input and reads a line that starts with `bbflow-title:`. `argsPrefix` and `argsSuffix` are argument lists, and the options of `models` go between them. `prompt` has the form and the styles of `firstMessage`. With `prompt`, the command ends with `FLAG="$(cat)"` or `-- "$(cat)"`, so the CLI gets the request as an argument. Use it for a CLI that reads a headless prompt only from an argument. `defaultModel` and `defaultEffort` need `models`. |
-| `models` | Optional `{ source, command, format, flag, items, effort }`, for sessions and automatic titles. `source` is `static` or `command`. A `static` list needs `items`, a list of `{ id, name, efforts, default }` with the fields of the [model list format](#output-of-plugin-commands). Unlike a list command, each item needs a `name`, and a second item with the same `id` is an error. A repeated effort in an item or in `defaultChoices` is an error too. A `command` list needs `command`, and it can name the output `format` of the command. `flag` is an argument list with `{model}` once. `effort` is `{ style, flag, defaultChoices }`. Its `style` is `separate`, with a `flag` that has `{effort}` once, or `model-suffix`, without `flag`, which adds `-<effort>` to the model ID. |
-| `usage` | Optional `{ command, format }`, with `session` only. `command` prints the usage report, and `format` can name its output format. |
-
-- An argument list is a list of tokens. A token is valid UTF-8 without control
-  characters, single quotes (`'`), or backslashes (`\`).
-- `models.command`, `usage.command`, the startup command, and the title command are each
-  one line of at most 1,000 bytes. The limit also applies after bbflow adds the CLI
-  path, the model, and the effort. A title tool with a model that makes its command
-  longer fails in the preview, in the test, and in each run.
-- A model name has at most 200 letters, digits, and the characters `. _ : / @ + -`, and
-  it starts with a letter or a digit. An effort name is one lowercase word.
-
-#### Output of plugin commands
-
-Without `format`, `models.command` prints a model list as JSON, `{ models, efforts }`:
-
-- `models` is a list of at least one `{ id, name, efforts, default }`. `id` is a model
-  name. `name` is the display name, and it defaults to `id`. `efforts` lists the efforts
-  of the model. `default` is the effort of the CLI without an effort option, and it is
-  one of `efforts`. A second model with the same `id` is ignored.
-- `efforts` lists the efforts of any model. Without it, the server uses
-  `models.effort.defaultChoices`.
-
-Without `format`, `usage.command` prints a usage report as JSON,
-`{ plan, groups: [{ name, windows: [{ label, model, used, resets }] }] }`. `used` is a
-required finite percentage from 0 to 100, and bbflow rounds it to one decimal. A missing
-`used`, `null`, or a value outside that range is an error. `resets` is an optional time in RFC 3339 format.
-
-A `format` names the output of a built-in CLI, and the server reads it. The built-in
-manifests use these formats, and an external manifest can use them too:
-
-| `format` | Field | Output |
-| --- | --- | --- |
-| `codex-models` | `models` | `codex debug models`. See [Model lists](#model-lists). |
-| `agy-models` | `models` | `agy models`. See [Model lists](#model-lists). |
-| `codex-usage` | `usage` | A JSON-RPC session with `codex app-server`. See [Checks of each CLI](#checks-of-each-cli). |
-| `claude-usage` | `usage` | `claude -p /usage --no-session-persistence`. See [Checks of each CLI](#checks-of-each-cli). |
-| `agy-usage` | `usage` | `agy -p /usage --output-format json`. See [Checks of each CLI](#checks-of-each-cli). |
-
-The server runs `models.command` and `usage.command` with `/bin/sh -c`, also when
-`$SHELL` is another shell. Thus a manifest uses the syntax of `/bin/sh` for each user.
-The commands run in the server environment, in an empty temporary folder. They get these
-variables:
-
-| Variable | Value |
-| --- | --- |
-| `BBFLOW_PLUGIN_API` | `1`. |
-| `BBFLOW_PLUGIN_ID` | The ID of the plugin. |
-| `BBFLOW_PROGRAM` | The [program](#tool-program) of the plugin, with a leading `~/` expanded. |
-| `BBFLOW_NOW` | For `usage.command` only: the time of the check, in UTC RFC 3339 format. |
-
-A model list command has 30 seconds and 4 MiB of output. A usage command has 20 seconds
-and 1 MiB. A command that ends with an error fails, also after it printed a valid
-output.
+built-in manifests in `internal/plugin/builtin/`. External manifests are stored in SQLite
+in `settings.plugins`. [`bbflow plugin`](COMMANDS.md#manage-plugins) and the manifest
+editor of Settings manage them while the server runs.
 
 #### Plugin install, update, and removal
 
@@ -2430,10 +2361,8 @@ output.
 #### Plugin commands and Start
 
 - One Go command builder (`internal/plugin/command.go`) builds every startup and title
-  command. Clients call `tool-preview` and build no shell line. The builder puts single
-  quotes around a token with whitespace, a shell metacharacter, `~`, or a leading `=`.
-  Tokens reject `'` and `\`. So `sh`, `bash`, `zsh`, and `fish` parse the same
-  arguments.
+  command. Clients call `tool-preview` and build no shell line. See
+  [Commands that bbflow builds](PLUGIN.md#commands-that-bbflow-builds).
 - At Start, the server checks that the plugin of a draft is installed, has sessions, and
   accepts the choices of the draft. Start builds the options from the manifest at that
   time. A draft that fails the check stays editable.
@@ -2441,15 +2370,10 @@ output.
 #### Limits of CLI plugins
 
 - An instance holds at most 50 external plugins.
-- External plugins have no managed-worktree trust option.
-- `usage` requires `session`, because usage checks run only for plugin tools that are on.
 - One saved external manifest that fails the rules stops the plugin features of the
   instance. A release that makes the manifest rules stricter must migrate
   `settings.plugins`. See [Database migrations](DEVELOPMENT.md#database-migrations).
-- The commands of a manifest run with the environment of the server. bbflow cannot check
-  that the `title` command of an external plugin turns off the tools of its CLI or its
-  file access. Install manifests only from sources that you trust. Check them with
-  `bbflow plugin validate`, or in the manifest editor of Settings.
+- See [Limits](PLUGIN.md#limits) in PLUGIN.md for the limits of a manifest.
 
 #### Tool program
 
@@ -2459,10 +2383,11 @@ program when the path is empty or the plugin is title-only (`codex`, `claude`, `
 `/usr/bin/fm`, or the external plugin's `program`). bbflow runs the program in up to five
 places, depending on the plugin's capabilities:
 
-- The sessions of a plugin tool. Its base command is the program followed
-  by its `session.presetArgs` (for example `--no-alt-screen` for Codex). The launch adds
-  any model, effort, and permission options. In a managed worktree, it also adds the
-  trust option of Antigravity. See [Tool types and models](#tool-types-and-models).
+- The sessions of a plugin tool. Its base command is the program followed by its
+  `session.presetArgs` (for example `--no-alt-screen` for Codex). The launch adds any
+  model, effort, permission, and launch input options. In a managed worktree, it also
+  adds the trust option of Antigravity. See [Tool types and
+  models](#tool-types-and-models).
 
 - The [model list](#model-lists) of plugins with a dynamic list command. The command gets
   the program as `BBFLOW_PROGRAM`, for example `/opt/homebrew/bin/codex` in
@@ -2508,7 +2433,7 @@ agent call:
 | Codex | `--model MODEL` | `-c model_reasoning_effort=EFFORT` |
 | Claude Code | `--model MODEL` | `--effort EFFORT` |
 | Antigravity | `--model MODEL-EFFORT`, or `--model MODEL` without an effort | Part of the model ID |
-| External plugin | Manifest `models.flag` with `{model}` replaced (when `models` is set) | Manifest `models.effort.flag` with `{effort}` replaced (when `effort` is set) |
+| External plugin | Manifest `models.flag`. See [Startup command](PLUGIN.md#startup-command). | Manifest `models.effort.flag` |
 | Custom | None | None |
 
 The options of the [permission mode](#permission-modes) follow these options.
@@ -2552,7 +2477,7 @@ folder:
 | Codex | `codex debug models`, with the format `codex-models` | The models with `visibility` `list`, with the efforts of each model and its default effort. |
 | Antigravity | `agy models`, with the format `agy-models` | Lines of an ID, a tab, and a name. IDs such as `gemini-4-neon-high` join to the model `gemini-4-neon` with its efforts. |
 | Claude Code | None | A built-in static list of the aliases `fable`, `opus`, `sonnet`, and `haiku`, and full model names, each with five efforts. |
-| External plugin | `models.command` of the manifest | The [model list format](#output-of-plugin-commands), or the output of its `format`. A `static` list has `models.items` and runs no command. |
+| External plugin | `models.command` of the manifest | The [model list format](PLUGIN.md#output-formats), or the output of its `format`. A `static` list has `models.items` and runs no command. |
 
 The server keeps each list in memory until **Refresh list**, a change of the program, a
 plugin change, or a server restart. A failed command keeps no list, and its error shows
@@ -2790,8 +2715,8 @@ The draft has two boxes above the message editor. Each box has its owner in its 
 and the options of that owner inside:
 
 - The tool box has the tool menu in its border. Inside are the
-  [Profile row](#profile-row), **Model**, **Thinking effort**, **Permissions**, and the
-  **bbflow submits** line.
+  [Profile row](#profile-row), **Model**, **Thinking effort**, **Permissions**, a field
+  for each [launch input](PLUGIN.md#launch-inputs), and the **bbflow submits** line.
 - The workspace box has **Use worktree** in its border. Inside are **Starting branch
   or commit** and **New branch**, then a line about the repository. A sub-session draft
   has **Workspace** in the border, and its two workspace choices inside. See
@@ -2992,7 +2917,7 @@ temporary folder. The command runs the [program](#tool-program) of the plugin to
 | Codex | `codex app-server`, with the format `codex-usage`. Standard input gets the JSON-RPC requests `initialize`, `initialized`, and `account/rateLimits/read`. | The JSON reply of `account/rateLimits/read`: the used percent, the length, and the reset time of each window, and the plan. |
 | Claude Code | `claude -p /usage --no-session-persistence`, with the format `claude-usage` | Text. bbflow reads the lines that start with `Current session` and `Current week`. |
 | Antigravity | `agy -p /usage --output-format json`, with the format `agy-usage` | JSON: the model groups, and the remaining part and the reset time of each limit. |
-| External plugin | `usage.command` of the manifest | The [usage report format](#output-of-plugin-commands), or the output of its `format`. |
+| External plugin | `usage.command` of the manifest | The [usage report format](PLUGIN.md#output-formats), or the output of its `format`. |
 
 - Codex exits at the end of its input without the answer of a pending request. Thus
   standard input stays open until the reply line arrives. Then bbflow closes standard
@@ -4161,9 +4086,10 @@ are hidden for Shell and for a Custom tool.
 
 The dialog selects the tool of the latest terminal, the last choice of the user. If that
 tool is no longer a choice, it selects the tool that the session started with, then the
-default tool, then Shell. The menus get the choices of the default profile of that
-tool. For an `interrupted` run, the dialog warns that an agent from a crashed server can
-still run in the workspace.
+default tool, then Shell. The menus get the choices of the default profile of that tool.
+The fields of its [launch inputs](PLUGIN.md#launch-inputs) get the values of the latest
+terminal when that terminal used the same tool. For an `interrupted` run, the dialog
+warns that an agent from a crashed server can still run in the workspace.
 
 If the session changes while the dialog opens, an error toast explains why continuation
 is unavailable. If the latest run changes or continuation becomes unavailable while the
@@ -4183,12 +4109,15 @@ launch lock and rejects the request in these conditions:
 - The selected tool no longer exists.
 - The model, the effort, or the permission mode is not valid for the tool
   type. The rules are those of a draft. Shell and a Custom tool take none of them.
+- A [launch input](PLUGIN.md#launch-inputs) of the tool has no value, or a value is not
+  valid. The rules are those of a start.
 
 A rejected request writes no files and starts no process. Otherwise the server writes
 the handoff folder, then starts `$SHELL -i` in the session's recorded workspace. The
 session keeps its ID, title, project, worktree, message draft, and history. The new run
 gets the same `BBFLOW_SESSION`. Its start event records the tool name, the tool ID
-(`toolId`), the previous run ID (`continues`), and the handoff folder.
+(`toolId`), the values of the launch inputs (`inputs`), the previous run ID
+(`continues`), and the handoff folder.
 
 #### Handoff folder
 
@@ -6225,6 +6154,11 @@ loads them. The embedded files stay as released.
   33, a saved plugin manifest can have `title.prompt`. A bbflow that supports only
   format 32 or earlier thus rejects the database before it can save the settings
   without that field.
+- Format 33 can also hold `session.inputs` in a saved plugin manifest and `inputs` in a
+  preparation, for [launch inputs](PLUGIN.md#launch-inputs). These fields came without
+  a new format. bbflow 0.0.35 opens such a database, and it drops these fields when it
+  saves the settings or a draft. bbflow 0.0.34 and earlier reject format 33. See
+  [Database migrations](DEVELOPMENT.md#database-migrations).
 - Format 33 opens without running scripts or rewriting history, settings, or metadata.
 
 #### Preserved data
@@ -7220,6 +7154,12 @@ Server fixtures verify:
   shared CLI path, and the guard of `title-tool-set` against changes during the test.
 - Start of a draft: the refusal of a missing plugin and of a choice that the plugin no
   longer has, and the options of the current manifest.
+- Launch inputs: the manifest rules, the place of the flags in the command, a value
+  that reaches a stand-in CLI through a real shell, and the values in the start event
+  and in the terminal list. A start and a new terminal without a value or with an
+  unsafe value fail on the server. A draft saves without a value, refuses an input of
+  another plugin and an input for Shell, and keeps an unchanged value of an input that
+  the plugin no longer has. The preview shows only the values that the form has.
 - The built-in model lists and usage checks with fake CLIs: the run of the program, the
   input of Codex that stays open, and the message of a missing CLI.
 
@@ -7247,7 +7187,11 @@ Web fixtures verify:
 - The draft form: a missing or title-only plugin that blocks Start, the reason of a
   failed start that a preview keeps, and the same choices for the preview and the save.
   A saved permission mode that the plugin lost shows, stays in a save of another field,
-  and keeps Start off until the user selects **CLI default**.
+  and keeps Start off until the user selects **CLI default**. A field for each launch
+  input keeps Start off until it has a value, and the save and the preview send the
+  value without the spaces at its ends. A draft whose plugin is missing keeps its input
+  values in a save and shows them after a reinstall. With the plugin installed, a save
+  drops the value of an input that an update removed.
 - The **Continue in new terminal** dialog and the title panel, which show the error of a
   preview.
 - Settings: the categories and **Manage prompts**, the groups and marks of the tool

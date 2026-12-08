@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"bbflow/internal/plugin"
 )
 
 // ListedSession is a session in a sidebar page. Context is true for a top-level session
@@ -540,6 +542,18 @@ func RunTool(start []byte, first bool, preparation *Preparation) string {
 		return preparation.ToolName
 	}
 	return event.Tool
+}
+
+// RunInputs reads the values of the launch inputs that the start event of a run
+// recorded, or nil.
+func RunInputs(start []byte) map[plugin.InputID]string {
+	var event struct {
+		Inputs map[plugin.InputID]string `json:"inputs"`
+	}
+	if len(start) > 0 {
+		json.Unmarshal(start, &event)
+	}
+	return event.Inputs
 }
 
 // RunToolID reads the recorded tool ID of a run. Shell has the empty ID. Start events

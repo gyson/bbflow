@@ -1,5 +1,5 @@
 import { call, errorMessage, sessionTitle, VERSION } from './protocol.js';
-import type { Handoff, PreparedSession, Project, Preparation, Run, Settings, TerminalInfo, Tool, Worktree, ServerInfo, SessionInfo, Size, StreamRequest } from './protocol.js';
+import type { Handoff, InputValues, PreparedSession, Project, Preparation, Run, Settings, TerminalInfo, Tool, Worktree, ServerInfo, SessionInfo, Size, StreamRequest } from './protocol.js';
 import { HandoffPrompt } from './handoff-prompt.js';
 import { ComposerMenu } from './composer-menu.js';
 import { HistorySearch } from './history-search.js';
@@ -38,7 +38,8 @@ import type { Family } from './projects.js';
 import { SessionConnection } from './session-connection.js';
 import { PreparationEditor } from './preparation.js';
 import { ModelPicker } from './model-choice.js';
-import { applyPluginsRevision, loadPlugins, PreviewRequester } from './plugins.js';
+import { InputFields } from './launch-inputs.js';
+import { applyPluginsRevision, getPlugin, loadPlugins, PreviewRequester } from './plugins.js';
 import { ProfileRow } from './profile-row.js';
 import { SettingsView } from './settings.js';
 import { defaultProfileChoices, NewestSettings } from './settings-model.js';
@@ -134,6 +135,7 @@ const elements = {
   'continue-model-other': element('continue-model-other', HTMLInputElement),
   'continue-effort': element('continue-effort', HTMLSelectElement),
   'continue-permission': element('continue-permission', HTMLSelectElement),
+  'continue-inputs': element('continue-inputs', HTMLElement),
   'continue-command': element('continue-command', HTMLElement),
   'continue-prompt': element('continue-prompt', HTMLTextAreaElement),
   'continue-warning': element('continue-warning', HTMLElement),
@@ -183,7 +185,7 @@ interface SessionView {
 
 // start claims a prepared draft. continue starts a new terminal in an ended session.
 // message names the draft revision that the startup command passes to the agent, or zero.
-type Launch = { kind: 'start'; message: number } | { kind: 'continue'; tool: string; name: string; model: string; effort: string; permission: string };
+type Launch = { kind: 'start'; message: number } | { kind: 'continue'; tool: string; name: string; model: string; effort: string; permission: string; inputs: InputValues };
 
 let server: ServerInfo | null = null;
 let connection: SessionConnection | null = null;
@@ -540,11 +542,15 @@ function failed(what: string, session?: { title: string; autoTitle?: string } | 
   return session ? `Could not ${what} “${sessionTitle(session) || 'Untitled session'}”.` : `Could not ${what}.`;
 }
 
+// The launch inputs of the tool of the Continue dialog, such as Issue. The new terminal
+// starts only with a value in each field.
+const continueInputs = new InputFields($('continue-inputs'), 'continue', () => { previewContinue(); controls(); });
+
 // These dialogs keep their text only until submission. A reload would discard it.
 const dialogEdits = new DialogEdits([
   { dialog: $('project-dialog'), fields: [$('project-name'), $('project-workspace')] },
   { dialog: $('rename-dialog'), fields: [$('rename-name')] },
-  { dialog: $('continue-dialog'), fields: [$('continue-tool'), $('continue-model'), $('continue-model-other'), $('continue-effort'), $('continue-permission')] },
+  { dialog: $('continue-dialog'), fields: [$('continue-tool'), $('continue-model'), $('continue-model-other'), $('continue-effort'), $('continue-permission'), continueInputs] },
 ]);
 const dialogErrors = new Map([
   [$('project-dialog'), $('project-error')],
@@ -689,7 +695,7 @@ function controls() {
   continueControl.hidden = !continuable || mobile;
   $('menu-continue').hidden = !continuable || !mobile;
   $('continue-session').disabled = $('menu-continue').disabled = busy || !!continuation.problem;
-  $('continue-submit').disabled = busy || !!continuation.problem || !!continuePreviewProblem;
+  $('continue-submit').disabled = busy || !!continuation.problem || !!continuePreviewProblem || continueInputs.missing;
   $('continue-unavailable').textContent = $('menu-continue-problem').textContent = continuation.problem;
   $('menu-continue-problem').hidden = $('menu-continue').hidden || !continuation.problem;
   if (continuation.problem) {
@@ -1607,7 +1613,7 @@ async function showSession(session: SessionView, open: number, launch?: Launch, 
   if (launch?.kind === 'start' && session.id && session.preparation) {
     request = { operation: 'session-start', session: session.id, revision: session.preparation.revision, size: size(view), ...(launch.message ? { message: launch.message } : {}) };
   } else if (launch?.kind === 'continue' && session.id && session.run) {
-    request = { operation: 'session-continue', session: session.id, latestRun: session.run.id, tool: launch.tool, model: launch.model, effort: launch.effort, permission: launch.permission, size: size(view) };
+    request = { operation: 'session-continue', session: session.id, latestRun: session.run.id, tool: launch.tool, model: launch.model, effort: launch.effort, permission: launch.permission, inputs: launch.inputs, size: size(view) };
   } else if (session.id) {
     request = { operation: 'session-resume', session: session.id, size: size(view), ...(run ? { run } : {}) };
   } else {
@@ -1764,7 +1770,10 @@ const continueModels = new ModelPicker('continue', { server: () => server, chang
 // The tool and the choices of the Continue dialog when its Manage… opened Settings. Done
 // opens the dialog of the session again with them. Another way out of Settings forgets
 // them.
-let continueReturn: { session: string; tool: string; model: string; effort: string; permission: string } | null = null;
+let continueReturn: { session: string; tool: string; model: string; effort: string; permission: string; inputs: InputValues } | null = null;
+// The tool and the input values of the latest terminal of the session of the Continue
+// dialog. The dialog fills in these values when it selects that tool.
+let continueLast: { tool: string | undefined; inputs: InputValues | undefined } = { tool: undefined, inputs: undefined };
 const continueProfiles = new ProfileRow('continue', {
   apply: profile => {
     continueModels.set(continueTool()?.type ?? '', profile.model, profile.effort, profile.permission);
@@ -1772,7 +1781,7 @@ const continueProfiles = new ProfileRow('continue', {
   },
   manage: tool => void action(async () => {
     if (!selected?.id) return;
-    const back = { session: selected.id, tool: $('continue-tool').value, ...continueModels.options };
+    const back = { session: selected.id, tool: $('continue-tool').value, ...continueModels.options, inputs: continueInputs.values };
     $('continue-dialog').close();
     await showSettings();
     continueReturn = back;
@@ -1785,12 +1794,15 @@ function continueTool(): Tool | undefined {
   return continueTools.find(tool => tool.id === $('continue-tool').value);
 }
 
-// A newly selected tool brings the choices of its default profile, as in a draft.
+// A newly selected tool brings the choices of its default profile, as in a draft. Its
+// input fields get the values of the latest terminal when that terminal used the tool.
 function selectContinueTool(): void {
   const tool = continueTool();
   const choices = defaultProfileChoices(tool);
   continueModels.set(tool?.type ?? '', choices.model, choices.effort, choices.permission);
+  continueInputs.set(getPlugin(tool?.type ?? '')?.inputs, tool && tool.id === continueLast.tool ? continueLast.inputs : undefined);
   previewContinue();
+  controls();
 }
 
 // After a plugin change, the Continue dialog reads the tools again. It keeps the
@@ -1806,8 +1818,10 @@ function refreshContinueTools(settings: Settings): void {
   const choices = [...groups.builtin, ...groups.custom].filter(choice => choice.id);
   const kept = defaultContinueTool(choices, [chosen, settings.defaultTool], !settings.shellOff);
   menu.value = kept;
-  if (kept === chosen) previewContinue();
-  else selectContinueTool();
+  if (kept !== chosen) return selectContinueTool();
+  continueInputs.set(getPlugin(continueTool()?.type ?? '')?.inputs, continueInputs.values);
+  previewContinue();
+  controls();
 }
 
 // Show the command that the new terminal submits, and the profile of the choices.
@@ -1823,7 +1837,7 @@ function previewContinue(): void {
   }
   continuePreviewReq.request(
     server,
-    { toolType: type, base, ...continueModels.options },
+    { toolType: type, base, ...continueModels.options, inputs: continueInputs.values },
     preview => {
       $('continue-command').textContent = preview.command || '(no startup command)';
       setContinuePreviewProblem(preview.error ?? '');
@@ -1845,7 +1859,7 @@ function setContinuePreviewProblem(problem: string): void {
 
 // showContinue opens the Continue dialog. restore gives the tool and the choices that the
 // dialog had before its Manage… opened Settings.
-async function showContinue(restore?: { tool: string; model: string; effort: string; permission: string }): Promise<void> {
+async function showContinue(restore?: { tool: string; model: string; effort: string; permission: string; inputs: InputValues }): Promise<void> {
   if (!server || !selected?.id) return;
   await composer.flush();
   const id = selected.id;
@@ -1873,13 +1887,17 @@ async function showContinue(restore?: { tool: string; model: string; effort: str
   // model, effort, and permission mode are the choices of the default profile of the
   // tool, as for a new choice in a draft.
   continueTools = settings.tools.filter(tool => tool.enabled);
-  $('continue-tool').value = defaultContinueTool(choices, [terminals[terminals.length - 1]?.toolId, selected.preparation?.toolId, settings.defaultTool], !settings.shellOff);
+  const latest = terminals[terminals.length - 1];
+  continueLast = { tool: latest?.toolId, inputs: latest?.inputs };
+  $('continue-tool').value = defaultContinueTool(choices, [latest?.toolId, selected.preparation?.toolId, settings.defaultTool], !settings.shellOff);
   selectContinueTool();
   // The tool of restore can be off now. The dialog then keeps its first choice.
   if (restore && defaultContinueTool(choices, [restore.tool], !settings.shellOff) === restore.tool) {
     $('continue-tool').value = restore.tool;
     continueModels.set(continueTool()?.type ?? '', restore.model, restore.effort, restore.permission);
+    continueInputs.set(getPlugin(continueTool()?.type ?? '')?.inputs, restore.inputs);
     previewContinue();
+    controls();
   }
   $('continue-prompt').value = handoff.prompt;
   $('continue-workspace').textContent = selected.worktree ? `⑂ ${selected.worktree.branch} · ${selected.workspace}` : selected.workspace;
@@ -2463,8 +2481,9 @@ async function initialize() {
       const tool = $('continue-tool').value;
       const name = continueTool()?.name ?? 'Shell';
       const { model, effort, permission } = continueModels.options;
+      const inputs = continueInputs.values;
       $('continue-dialog').close();
-      await openSession(selected, { kind: 'continue', tool, name, model, effort, permission });
+      await openSession(selected, { kind: 'continue', tool, name, model, effort, permission, inputs });
     }, failed('start a new terminal in', selected));
   };
   $('fit-terminal').onclick = () => { void fitToView(); };

@@ -116,9 +116,9 @@ the rules and limits.
 
 A CLI plugin adds another agent CLI, with the same support as a built-in tool: sessions,
 automatic titles, models, permissions, the first message, and the usage check. A plugin
-is a JSON manifest. It can support sessions, automatic titles, or both. See
-[CLI plugins](SPEC.md#cli-plugins) for the fields and for the manifests of the built-in
-tools, which are examples.
+can also declare fields that each start needs, such as an issue key. A plugin is a JSON
+manifest. It can support sessions, automatic titles, or both. See
+[PLUGIN.md](PLUGIN.md) for the fields, the commands that bbflow builds, and an example.
 
 1. Click **Settings**, then **Sessions**.
 2. In **Tools**, click **＋ Add tool**, then **CLI plugin**.
@@ -201,9 +201,11 @@ See [Project menu](SPEC.md#project-menu) for the rules.
    **Thinking effort**, or **Permissions** for this session. **bbflow submits** shows
    the command that starts the agent. To add or change the profiles of the tool, click
    **Manage…**. **Done** in Settings returns to the draft.
-5. To give the session independent files, select **Use worktree** in the second box.
-6. Optional: click the name in the toolbar and type a name for the session.
-7. Click **Start session** in the message editor, or press Command+Enter.
+5. If the first box has a field of the tool, such as **Issue**, enter its value, for
+   example `XYZABCD-123`. **Start session** stays off until each such field has a value.
+6. To give the session independent files, select **Use worktree** in the second box.
+7. Optional: click the name in the toolbar and type a name for the session.
+8. Click **Start session** in the message editor, or press Command+Enter.
 
 A tool that declares a startup prompt option gets the message when it starts. To change
 this, see **First message of a session** in [Add your tools](#add-your-tools). For a
@@ -373,12 +375,14 @@ limits](#check-your-usage-limits).
 2. If that agent reached its usage limit, select another **Tool**.
 3. Optional: click another profile, or change **Model**, **Thinking effort**, and
    **Permissions**, as in a new session.
-4. Click **Start new terminal**. bbflow writes a read-only handoff folder with the
+4. If the tool has a field such as **Issue**, check its value. When the latest terminal
+   used the selected tool, the dialog fills in the value of that terminal.
+5. Click **Start new terminal**. bbflow writes a read-only handoff folder with the
    earlier terminals and messages. Then it starts the tool.
-5. Wait until the new agent is ready.
-6. Click **＋** in the message editor, then **Handoff prompt…**.
-7. Click **Insert in message**.
-8. Click **Send**.
+6. Wait until the new agent is ready.
+7. Click **＋** in the message editor, then **Handoff prompt…**.
+8. Click **Insert in message**.
+9. Click **Send**.
 
 **Insert in message** puts the prompt at the cursor of the message editor. Text that is
 already in the editor stays. To paste the prompt somewhere else, click **Copy prompt**
