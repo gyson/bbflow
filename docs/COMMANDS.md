@@ -28,7 +28,7 @@ local builds, and [SPEC.md](SPEC.md) for implementation details and current limi
 | [`bbflow [--dir DIR] update [--yes]`](#update-bbflow) | Install the latest release and restart the server with it. | Asks first when a server runs. Replaces the invoked executable, then stops the server, which ends its sessions, and starts the new version. |
 | [`bbflow query SQL`](#query-sqlite) | Read sessions, events, and run details with SQL. | Reads the archive. SQL selects the scope. Returns JSON. |
 | [`bbflow storage [--redact]`](#storage-report) | See which projects, sessions, and event kinds use the most space. | Reads the archive. Prints a Markdown report. |
-| [`bbflow tool list\|add\|remove\|enable\|disable`](#manage-tools) | Show, add, update, remove, or turn on and off tools from a script. | Changes saved settings. Starts no session. |
+| [`bbflow tool list\|enable\|disable`](#manage-tools) | Show tools, or turn them on and off from a script. | Changes saved settings. Starts no session. |
 | [`bbflow plugin list\|add\|remove\|validate`](#manage-plugins) | List, install, update, remove, or validate CLI plugins. | `add` and `remove` change saved settings without restarting the server. `validate` checks a file offline. |
 | [`bbflow settings get\|set`](#manage-settings) | Show or change appearance, session defaults, the update check, the server port, and remote access. | Changes saved settings. Starts no session. |
 | [`bbflow title-tool list\|show\|set\|test`](#title-tool) | Show, select, or test the tool for automatic session titles. | `set` and `test` run the tool once with a sample message. `set` saves the tool only after the test passes. Starts no session. |
@@ -38,7 +38,7 @@ Each command accepts the global `--dir` option. See
 [Instance directory](#instance-directory) and [Exit codes](#exit-codes).
 
 Create, browse, reopen, and stop sessions in the web UI. The CLI has no session
-operations or interactive terminal client. `query` handles custom history reads. `ui`
+operations or interactive terminal client. `query` handles other history reads. `ui`
 accepts no workspace or session arguments. `tool`, `plugin`, `settings`, and `title-tool`
 change the same saved settings as the Settings page.
 
@@ -560,8 +560,6 @@ capture. A missing server is an error.
 
 ```text
 bbflow [--dir DIR] tool list
-bbflow [--dir DIR] tool add [--default] NAME COMMAND
-bbflow [--dir DIR] tool remove NAME
 bbflow [--dir DIR] tool enable NAME
 bbflow [--dir DIR] tool disable NAME
 ```
@@ -574,47 +572,31 @@ bbflow server start
 bbflow tool enable 'Claude Code'
 bbflow tool enable Codex
 bbflow settings set default-tool Codex
-bbflow tool add 'Codex (fast)' 'codex --no-alt-screen --profile fast'
 ```
 
 Each instance has a [built-in tool](SPEC.md#built-in-tools) for Codex, Claude Code, and
 Antigravity. Each installed external [CLI plugin](PLUGIN.md) with sessions
 also has a plugin tool. Title-only plugins (such as Apple) appear
 in `plugin list` and `title-tool list`, not in `tool list`. A script uses tool names,
-such as `Codex`.
+such as `Codex`. To add a tool, such as `codex --search`, install a CLI plugin with
+[`bbflow plugin add`](#manage-plugins).
 
 `tool list` prints one saved tool on each line, in the saved order: the name, the startup
 command, and `on` or `off`, divided by tabs. A name and a command contain no tab, so a
 script can divide each line at the tabs. The list does not align the commands in one
-column. Built-in and external plugin tools come first, followed by custom tools. For the
+column. Built-in plugin tools come first, followed by external plugin tools. For the
 tool IDs, use `settings get`, which prints JSON.
 
-`tool add` creates a Custom tool at the end of the list. bbflow submits its command
-unchanged. If a tool of the user has the same name, the command replaces its startup
-command and keeps its position and ID. bbflow keeps the command of a built-in or plugin
-tool, so `tool add` with its name fails. Set its CLI path in Settings. `--default` makes
-the tool the default for new drafts. To choose a model, a thinking effort, or
+`tool enable` and `tool disable` turn a tool on or off. A tool that is off stays saved,
+but it is not a choice for new drafts and new terminals. If `disable` turns off the
+default tool, Shell becomes the default tool. If Shell is off too, the first other tool
+that is on becomes the default tool. The command prints the new default tool. To turn
+Shell on or off, use `settings set shell`. To choose a model, a thinking effort, or
 permissions, make a profile of a plugin tool in Settings.
 
-`tool remove` removes the tool with this name. If it was the default tool, Shell becomes
-the default tool. Drafts and sessions keep their own copy of the command. Built-in and
-external plugin tools cannot be removed with `tool remove`. Turn a built-in tool off
-instead, or use [`bbflow plugin remove`](#manage-plugins) for an external plugin.
-
-`tool enable` and `tool disable` turn a tool on or off. A tool that is off stays saved,
-but it is not a choice for new drafts and new terminals. A new tool starts on. If
-`disable` turns off the default tool, Shell becomes the default tool. If Shell is off
-too, the first other tool that is on becomes the default tool. The command prints the
-new default tool. `tool add --default` also turns the tool on. To turn Shell on or off,
-use `settings set shell`.
-
 Names match exactly after bbflow removes leading and trailing spaces. If two tools have
-the same name, `add` and `remove` fail. Rename one of them in Settings. Put `--default`
-before `NAME`. After `NAME`, it is an error. For a name that starts with `-`, put `--`
-before it, for example `bbflow tool add -- --default true`. Quote a command that
-contains spaces. The
-[Settings rules](SPEC.md#session-preparation-settings-and-worktrees) for names and
-commands apply.
+the same name, the command fails. For a name that starts with `-`, put `--` before it,
+for example `bbflow tool enable -- -name`.
 
 **Impact:** saves the change in SQLite with a new settings revision. Open Settings pages
 show the change when they open again. The command starts no session and does not change
@@ -720,9 +702,10 @@ the command prints the result.
 | `remote-host` | The host name of this computer in Tailscale Serve, such as `my-mac.example.ts.net`, with an optional port. An empty value, `""`, removes it. The server saves the name in lower case. See [remote access](SPEC.md#remote-access). |
 | `remote-login` | The Tailscale login that can use remote access, such as `user@example.com`. An empty value, `""`, removes it. |
 
-**Impact:** the same as `tool add`. A rejected value changes nothing. A `port` change
-does not move the running server. After a changed port, the command tells you that the
-port applies at the next server start. A restart stops all sessions.
+**Impact:** the same as [`tool enable`](#manage-tools). A rejected value changes
+nothing. A `port` change does not move the running server. After a changed port, the
+command tells you that the port applies at the next server start. A restart stops all
+sessions.
 
 Remote access is on only while `remote` is `true` and `remote-host` and `remote-login`
 are both set. A save of `remote-host` or `remote-login` does not change `remote`. A new
@@ -750,25 +733,25 @@ key. `settings get title-tool` and `settings set title-tool` fail and name that 
 bbflow [--dir DIR] title-tool list
 bbflow [--dir DIR] title-tool show
 bbflow [--dir DIR] title-tool set TOOL [--model MODEL] [--effort EFFORT]
-bbflow [--dir DIR] title-tool set custom [COMMAND]
 bbflow [--dir DIR] title-tool test
 ```
 
 ```sh
 bbflow title-tool set apple
 bbflow title-tool set claude --model sonnet --effort low
-bbflow title-tool set custom 'my-llm --fast'
 bbflow title-tool test
 bbflow title-tool set none
 ```
 
 The title tool makes automatic session titles. `TOOL` is `none`, `codex`, `claude`,
 `apple`, any installed external plugin ID that declares `title` (such as
-`community/fast-titler`), or `custom`. `apple` is a built-in title-only plugin using the
+`community/fast-titler`). `apple` is a built-in title-only plugin using the
 on-device model of macOS 27. `none` turns automatic titles off. A new installation starts
 with `none`. The upgrade to SQLite format 10, which added automatic titles, also set
 `none`. Later upgrades keep the saved value, except format 27, which resets the removed
-`code-puppy` title tool to `none`.
+`code-puppy` title tool to `none`, and format 34, which resets the removed `custom`
+title tool to `none`. For another title command, install a title-only CLI plugin. See
+[Title command](PLUGIN.md#title-command).
 
 ### Subcommands
 
@@ -776,8 +759,7 @@ with `none`. The upgrade to SQLite format 10, which added automatic titles, also
   tool, one tool on each line. The commands come from the running server. A later release
   or plugin update can change them.
 - `show` prints the saved tool and the command that the server runs for it. For a plugin
-  title tool with model support, it also prints the model and the effort. It also prints
-  a saved custom command when another tool is selected.
+  title tool with model support, it also prints the model and the effort.
 - `set TOOL` runs the tool once with a fixed sample message, then saves it. Before the
   test, the command writes the tool name and its exact command to standard error. If the
   test passes, it prints that the tool is configured, with the title from the sample
@@ -791,10 +773,6 @@ with `none`. The upgrade to SQLite format 10, which added automatic titles, also
   which `list` shows in the command. An empty value adds no option, so the CLI uses its
   own default. The test runs with the chosen model, and the model saves only after a
   passed test. See [title models](SPEC.md#title-models).
-- `set custom COMMAND` tests `COMMAND` and saves it together with the Custom choice.
-  `set custom` without `COMMAND` tests the saved custom command again. It fails when no
-  custom command is saved. An empty `COMMAND` is an error, and it does not test the
-  saved command. Quote a command that contains spaces. Only `custom` takes a command.
 - `test` runs the saved tool once with the sample message and saves nothing. If the test
   fails, the command exits with code `1`. Use it after a sign-out or a CLI update.
 
@@ -805,17 +783,8 @@ Ctrl-C to cancel a test. Then the tool does not save. Claude and Codex send
 the sample message to their provider and use your sign-in. Apple keeps it on the Mac.
 The test runs in the server environment, so the CLI must be on the PATH of the server.
 
-### Custom command
-
-A custom command gets the request on standard input. It must print one line that starts
-with `bbflow-title:` and then the title. It must be one line of at most 1,000 bytes. A
-custom command does not get the limits of the built-in commands, such as turned-off
-tools, hooks, and MCP servers. Prefer standard input to `"$(cat)"`, because other
-programs can read the arguments of a command. See
-[session titles](SPEC.md#session-titles).
-
 **Impact:** `set` saves the change in SQLite with a new settings revision after a passed
-test. Another tool keeps the saved custom command. `list`, `show`, and `test` change
+test. `list`, `show`, and `test` change
 nothing. No command starts a session or changes the titles of existing sessions.
 
 ## Agent guide

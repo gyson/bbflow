@@ -214,8 +214,8 @@ func TestRunTitleCommandReportsFailures(t *testing.T) {
 }
 
 // titleChoice is the choice of a title tool with its default model and effort.
-func titleChoice(tool, command string) history.TitleChoice {
-	choice := history.TitleChoice{Tool: tool, Command: command}
+func titleChoice(tool string) history.TitleChoice {
+	choice := history.TitleChoice{Tool: tool}
 	if p := history.TitlePlugin(builtinRegistry(), tool); p != nil {
 		choice.Model, choice.Effort = p.Manifest().Title.DefaultModel, p.Manifest().Title.DefaultEffort
 	}
@@ -252,23 +252,20 @@ func TestTitleToolsMatchSettings(t *testing.T) {
 	}
 	var ids []string
 	for _, tool := range titleToolsFor(builtinRegistry(), nil) {
-		if found, err := findTitleTool(titleChoice(tool.ID, "")); err != nil || found != tool || tool.Name == "" || starts[tool.ID] == "" || !strings.HasPrefix(tool.Command, starts[tool.ID]) {
+		if found, err := findTitleTool(titleChoice(tool.ID)); err != nil || found != tool || tool.Name == "" || starts[tool.ID] == "" || !strings.HasPrefix(tool.Command, starts[tool.ID]) {
 			t.Errorf("title tool %+v: %v", tool, err)
 		}
 		ids = append(ids, tool.ID)
 	}
-	// The settings allow none, the built-in tools, and custom, in this order.
+	// The settings allow none and the built-in tools, in this order.
 	valid := history.TitleToolsFor(builtinRegistry())
-	if want := valid[1 : len(valid)-1]; !slices.Equal(ids, want) || valid[0] != "none" || valid[len(valid)-1] != "custom" {
+	if !slices.Equal(ids, valid[1:]) || valid[0] != "none" {
 		t.Fatalf("title tools %v, settings allow %v", ids, valid)
 	}
 	for _, tool := range []string{"none", "", "claude -p", "custom"} {
-		if _, err := findTitleTool(titleChoice(tool, "")); err == nil {
+		if _, err := findTitleTool(titleChoice(tool)); err == nil {
 			t.Errorf("title tool %q has a command", tool)
 		}
-	}
-	if tool, err := findTitleTool(titleChoice("custom", "my-llm")); err != nil || tool != (protocol.TitleTool{ID: "custom", Name: "Custom", Command: "my-llm"}) {
-		t.Fatalf("custom title tool: %+v %v", tool, err)
 	}
 }
 
@@ -305,13 +302,13 @@ func setClaudeTitle(t *testing.T, s *Server, command string) {
 }
 
 // pickTitleTool saves a title tool without a test.
-func pickTitleTool(t *testing.T, store *history.Store, tool, command string) history.Settings {
+func pickTitleTool(t *testing.T, store *history.Store, tool string) history.Settings {
 	t.Helper()
 	current, err := store.Settings()
 	if err != nil {
 		t.Fatal(err)
 	}
-	choice := titleChoice(tool, command)
+	choice := titleChoice(tool)
 	choice.Path = current.PluginPath(plugin.ID(tool))
 	saved, err := store.SetTitleTool(choice, current.Choice())
 	if err != nil {
@@ -345,7 +342,7 @@ func titleServer(t *testing.T, command string) (*Server, history.Session) {
 	if _, err = store.SaveSettings(settings); err != nil {
 		t.Fatal(err)
 	}
-	pickTitleTool(t, store, "claude", "")
+	pickTitleTool(t, store, "claude")
 	session, err := store.CreateSession("", t.TempDir(), "")
 	if err != nil {
 		t.Fatal(err)
@@ -576,9 +573,9 @@ func TestFirstSendCountsWhileTitlesAreOff(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh")
 	command, dir := writeTitleScript(t, "echo bbflow-title: Generated")
 	s, session := titleServer(t, command)
-	pickTitleTool(t, s.store, "none", "")
+	pickTitleTool(t, s.store, "none")
 	submit(t, s, session.ID, "First message", true)
-	pickTitleTool(t, s.store, "claude", "")
+	pickTitleTool(t, s.store, "claude")
 	submit(t, s, session.ID, "Second message", true)
 	if got := ranTitle(t, s, dir); got != "" {
 		t.Fatalf("a later send became the first message: %q", got)
@@ -655,7 +652,7 @@ func TestTitleToolSavesOnlyAfterItsTest(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh")
 	failing, _ := writeTitleScript(t, "echo 'not signed in' >&2; exit 1")
 	s, _ := titleServer(t, failing)
-	before := pickTitleTool(t, s.store, "none", "")
+	before := pickTitleTool(t, s.store, "none")
 	unchanged := func() {
 		t.Helper()
 		if after, err := s.store.Settings(); err != nil || after.Revision != before.Revision || after.TitleTool != "none" {
@@ -663,30 +660,24 @@ func TestTitleToolSavesOnlyAfterItsTest(t *testing.T) {
 		}
 	}
 
-	_, err := s.setTitleTool(context.Background(), titleChoice("claude", ""))
+	_, err := s.setTitleTool(context.Background(), titleChoice("claude"))
 	if err == nil || !strings.Contains(err.Error(), "Claude is not configured. The title tool is still None. The test failed: ") || !strings.Contains(err.Error(), "not signed in") {
 		t.Fatalf("failed test: %v", err)
 	}
 	unchanged()
-	if _, err = s.setTitleTool(context.Background(), titleChoice("claude -p", "")); err == nil || !strings.Contains(err.Error(), "title tool must be one of none, codex") {
+	if _, err = s.setTitleTool(context.Background(), titleChoice("claude -p")); err == nil || !strings.Contains(err.Error(), "title tool must be one of none, codex") {
 		t.Fatalf("unknown tool: %v", err)
 	}
 	// Only the ID none turns automatic titles off. An empty ID is an error.
-	if _, err = s.setTitleTool(context.Background(), titleChoice("", "")); err == nil || !strings.Contains(err.Error(), "choose a title tool") {
+	if _, err = s.setTitleTool(context.Background(), titleChoice("")); err == nil || !strings.Contains(err.Error(), "choose a title tool") {
 		t.Fatalf("empty tool: %v", err)
-	}
-	unchanged()
-	for _, tool := range []string{"claude", "none"} {
-		if _, err = s.setTitleTool(context.Background(), titleChoice(tool, "my-llm")); err == nil || !strings.Contains(err.Error(), "only the custom title tool takes a command") {
-			t.Fatalf("%s with a command: %v", tool, err)
-		}
 	}
 	unchanged()
 	slow, _ := writeTitleScript(t, "sleep 30 & wait")
 	setClaudeTitle(t, s, slow)
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
-	if _, err = s.setTitleTool(ctx, titleChoice("claude", "")); err == nil {
+	if _, err = s.setTitleTool(ctx, titleChoice("claude")); err == nil {
 		t.Fatal("a canceled test saved the tool")
 	}
 	unchanged()
@@ -694,11 +685,11 @@ func TestTitleToolSavesOnlyAfterItsTest(t *testing.T) {
 	passing, dir := writeTitleScript(t, "echo bbflow-title: Fix login redirect")
 	setClaudeTitle(t, s, passing)
 	// A test alone saves nothing.
-	if test, err := s.testTitleTool(context.Background(), titleChoice("claude", "")); err != nil || test.Title != "Fix login redirect" {
+	if test, err := s.testTitleTool(context.Background(), titleChoice("claude")); err != nil || test.Title != "Fix login redirect" {
 		t.Fatalf("test: %+v %v", test, err)
 	}
 	unchanged()
-	result, err := s.setTitleTool(context.Background(), titleChoice("claude", ""))
+	result, err := s.setTitleTool(context.Background(), titleChoice("claude"))
 	if err != nil || result.Title != "Fix login redirect" || result.Settings.TitleTool != "claude" || result.Settings.Revision != before.Revision+1 {
 		t.Fatalf("passed test: %+v %v", result, err)
 	}
@@ -711,67 +702,11 @@ func TestTitleToolSavesOnlyAfterItsTest(t *testing.T) {
 	if err = os.Remove(filepath.Join(dir, "input")); err != nil {
 		t.Fatal(err)
 	}
-	if result, err = s.setTitleTool(context.Background(), titleChoice("none", "")); err != nil || result.Title != "" || result.Settings.TitleTool != "none" {
+	if result, err = s.setTitleTool(context.Background(), titleChoice("none")); err != nil || result.Title != "" || result.Settings.TitleTool != "none" {
 		t.Fatalf("none: %+v %v", result, err)
 	}
 	if _, err = os.Stat(filepath.Join(dir, "input")); !os.IsNotExist(err) {
 		t.Fatal("none ran the title command", err)
-	}
-}
-
-// The custom title tool saves its command only after the command passes its test. The
-// command stays saved when another tool is selected. Custom needs the command in each
-// request, so the test runs the command that the client shows. The first send of a
-// session runs the saved custom command.
-func TestCustomTitleToolSavesItsCommandAfterItsTest(t *testing.T) {
-	t.Setenv("SHELL", "/bin/sh")
-	builtin, _ := writeTitleScript(t, "echo bbflow-title: Built-in title")
-	s, session := titleServer(t, builtin)
-	pickTitleTool(t, s.store, "none", "")
-	if _, err := s.setTitleTool(context.Background(), titleChoice("custom", "")); err == nil || !strings.Contains(err.Error(), "enter a command for the custom title tool") {
-		t.Fatalf("custom without a command: %v", err)
-	}
-	failing, _ := writeTitleScript(t, "echo 'model not found' >&2; exit 2")
-	if _, err := s.setTitleTool(context.Background(), titleChoice("custom", failing)); err == nil || !strings.Contains(err.Error(), "Custom is not configured. The title tool is still None. The test failed: ") || !strings.Contains(err.Error(), "model not found") {
-		t.Fatalf("failed custom test: %v", err)
-	}
-	if saved, err := s.store.Settings(); err != nil || saved.TitleTool != "none" || saved.TitleCommand != "" {
-		t.Fatalf("a failed custom test saved settings: %+v %v", saved, err)
-	}
-
-	custom, dir := writeTitleScript(t, "echo bbflow-title: Custom title")
-	result, err := s.setTitleTool(context.Background(), titleChoice("custom", custom))
-	if err != nil || result.Title != "Custom title" || result.Settings.TitleTool != "custom" || result.Settings.TitleCommand != custom {
-		t.Fatalf("custom set: %+v %v", result, err)
-	}
-	if input := ranTitle(t, s, dir); !strings.Contains(input, titleSample) {
-		t.Fatalf("custom test input: %q", input)
-	}
-	// A failed new custom command keeps the working one, and the error tells so.
-	if _, err = s.setTitleTool(context.Background(), titleChoice("custom", failing)); err == nil || !strings.Contains(err.Error(), "Custom is not configured with the new command. The title tool is still Custom, with its saved command. The test failed: ") {
-		t.Fatalf("failed new custom command: %v", err)
-	}
-	// Another tool keeps the custom command. A test and a change of Custom without a
-	// command are errors, also with a saved command.
-	if result, err = s.setTitleTool(context.Background(), titleChoice("claude", "")); err != nil || result.Settings.TitleCommand != custom {
-		t.Fatalf("switch to claude: %+v %v", result, err)
-	}
-	if _, err = s.testTitleTool(context.Background(), titleChoice("custom", "")); err == nil || !strings.Contains(err.Error(), "enter a command for the custom title tool") {
-		t.Fatalf("test of custom without a command: %v", err)
-	}
-	if test, err := s.testTitleTool(context.Background(), titleChoice("custom", custom)); err != nil || test.Title != "Custom title" {
-		t.Fatalf("test of the custom command: %+v %v", test, err)
-	}
-	if result, err = s.setTitleTool(context.Background(), titleChoice("custom", custom)); err != nil || result.Title != "Custom title" || result.Settings.TitleTool != "custom" {
-		t.Fatalf("custom with the saved command: %+v %v", result, err)
-	}
-	ranTitle(t, s, dir)
-	submit(t, s, session.ID, "Fix the login redirect", true)
-	if input := ranTitle(t, s, dir); !strings.Contains(input, "Fix the login redirect") {
-		t.Fatalf("the first send did not run the custom command: %q", input)
-	}
-	if got, err := s.store.Session(session.ID); err != nil || got.AutoTitle != "Custom title" {
-		t.Fatalf("session: %+v %v", got, err)
 	}
 }
 
@@ -794,11 +729,11 @@ func heldTitleScript(t *testing.T, answer string) (command string, started func(
 
 // setDuringTest starts a change of the title tool with a held command, runs during while
 // the command waits, and returns the result of the change.
-func setDuringTest(t *testing.T, s *Server, tool, command string, started func() bool, release func(), during func()) error {
+func setDuringTest(t *testing.T, s *Server, tool string, started func() bool, release func(), during func()) error {
 	t.Helper()
 	done := make(chan error, 1)
 	go func() {
-		_, err := s.setTitleTool(context.Background(), titleChoice(tool, command))
+		_, err := s.setTitleTool(context.Background(), titleChoice(tool))
 		done <- err
 	}()
 	for deadline := time.Now().Add(10 * time.Second); !started(); time.Sleep(20 * time.Millisecond) {
@@ -817,32 +752,32 @@ func setDuringTest(t *testing.T, s *Server, tool, command string, started func()
 func TestLateTitleTestKeepsALaterChange(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh")
 	s, _ := titleServer(t, "true")
-	pickTitleTool(t, s.store, "claude", "")
+	pickTitleTool(t, s.store, "none")
 
 	passing, started, release := heldTitleScript(t, "echo bbflow-title: Late title")
-	err := setDuringTest(t, s, "custom", passing, started, release, func() {
-		if _, err := s.setTitleTool(context.Background(), titleChoice("none", "")); err != nil {
-			t.Fatal(err)
-		}
-	})
-	if err == nil || !strings.Contains(err.Error(), "Custom did not save, because another change selected None during the test") {
+	setClaudeTitle(t, s, passing)
+	err := setDuringTest(t, s, "claude", started, release, func() { pickTitleTool(t, s.store, "apple") })
+	if err == nil || !strings.Contains(err.Error(), "Claude did not save, because another change selected Apple during the test") {
 		t.Fatalf("late passed test: %v", err)
 	}
-	if saved, err := s.store.Settings(); err != nil || saved.TitleTool != "none" || saved.TitleCommand != "" {
+	if saved, err := s.store.Settings(); err != nil || saved.TitleTool != "apple" {
 		t.Fatalf("a late test undid a later change: %+v %v", saved, err)
 	}
 
 	// The error of a late failed test names the tool that is saved after the test.
-	pickTitleTool(t, s.store, "claude", "")
+	pickTitleTool(t, s.store, "none")
 	failing, started, release := heldTitleScript(t, "echo 'model not found' >&2; exit 2")
-	err = setDuringTest(t, s, "custom", failing, started, release, func() { pickTitleTool(t, s.store, "none", "") })
-	if err == nil || !strings.Contains(err.Error(), "Custom is not configured. The title tool is still None. The test failed: ") {
+	setClaudeTitle(t, s, failing)
+	err = setDuringTest(t, s, "claude", started, release, func() { pickTitleTool(t, s.store, "apple") })
+	if err == nil || !strings.Contains(err.Error(), "Claude is not configured. The title tool is still Apple. The test failed: ") {
 		t.Fatalf("late failed test: %v", err)
 	}
 
 	// A change of another setting during the test does not block the save.
+	pickTitleTool(t, s.store, "none")
 	passing, started, release = heldTitleScript(t, "echo bbflow-title: Late title")
-	err = setDuringTest(t, s, "custom", passing, started, release, func() {
+	setClaudeTitle(t, s, passing)
+	err = setDuringTest(t, s, "claude", started, release, func() {
 		settings, err := s.store.Settings()
 		if err == nil {
 			settings.Appearance = "dark"
@@ -852,14 +787,14 @@ func TestLateTitleTestKeepsALaterChange(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	if saved, readErr := s.store.Settings(); err != nil || readErr != nil || saved.TitleTool != "custom" || saved.TitleCommand != passing || saved.Appearance != "dark" {
+	if saved, readErr := s.store.Settings(); err != nil || readErr != nil || saved.TitleTool != "claude" || saved.Appearance != "dark" {
 		t.Fatalf("test during another save: %+v %v %v", saved, err, readErr)
 	}
 
 	// A failed test of the saved tool tells that the tool stays selected.
 	setClaudeTitle(t, s, "exit 3")
-	pickTitleTool(t, s.store, "claude", "")
-	if _, err = s.setTitleTool(context.Background(), titleChoice("claude", "")); err == nil || !strings.Contains(err.Error(), "Claude is still the title tool, but its test failed: ") {
+	pickTitleTool(t, s.store, "claude")
+	if _, err = s.setTitleTool(context.Background(), titleChoice("claude")); err == nil || !strings.Contains(err.Error(), "Claude is still the title tool, but its test failed: ") {
 		t.Fatalf("failed test of the saved tool: %v", err)
 	}
 }
@@ -869,7 +804,7 @@ func TestTitleCommandsTakeTheChosenModel(t *testing.T) {
 	for id, want := range map[string]string{
 		"claude": `claude -p --model haiku --restricted --tools "" --strict-mcp-config`,
 	} {
-		if tool, err := findTitleTool(titleChoice(id, "")); err != nil || tool.Command != want {
+		if tool, err := findTitleTool(titleChoice(id)); err != nil || tool.Command != want {
 			t.Errorf("%s: %q %v", id, tool.Command, err)
 		}
 	}
@@ -883,7 +818,7 @@ func TestTitleCommandsTakeTheChosenModel(t *testing.T) {
 	}
 	for _, choice := range []history.TitleChoice{
 		{Tool: "apple", Model: "system"},
-		{Tool: "custom", Command: "my-llm", Model: "x"},
+		{Tool: "custom"},
 		{Tool: "claude", Model: "opus; id"},
 	} {
 		if _, err := findTitleTool(choice); err == nil {
@@ -895,7 +830,7 @@ func TestTitleCommandsTakeTheChosenModel(t *testing.T) {
 func TestTitleToolChangeSavesTheModel(t *testing.T) {
 	passing, _ := writeTitleScript(t, "echo 'bbflow-title: Fix login redirect'")
 	s, _ := titleServer(t, passing)
-	pickTitleTool(t, s.store, "none", "")
+	pickTitleTool(t, s.store, "none")
 	result, err := s.setTitleTool(context.Background(), history.TitleChoice{Tool: "claude", Model: "sonnet", Effort: "low"})
 	if err != nil || result.Settings.TitleModel != "sonnet" || result.Settings.TitleEffort != "low" {
 		t.Fatalf("model did not save: %+v %v", result.Settings, err)
@@ -914,7 +849,7 @@ func TestTitleToolChangeSavesTheModel(t *testing.T) {
 func TestTitleSaveStopsWhenTheCLIPathChangesDuringTheTest(t *testing.T) {
 	slow, dir := writeTitleScript(t, "sleep 1; echo 'bbflow-title: Fix login redirect'")
 	s, _ := titleServer(t, slow)
-	pickTitleTool(t, s.store, "none", "")
+	pickTitleTool(t, s.store, "none")
 	done := make(chan error, 1)
 	go func() {
 		_, err := s.setTitleTool(context.Background(), history.TitleChoice{Tool: "claude"})

@@ -236,7 +236,7 @@ func (s *Server) launchPrepared(ctx context.Context, id history.SessionID, revis
 	var plug *plugin.Plugin
 	var m plugin.Manifest
 	var settings history.Settings
-	if p.ToolType == "" || p.ToolType == plugin.Custom {
+	if p.ToolType == "" {
 		command = p.Command
 	} else {
 		var reg *plugin.Registry

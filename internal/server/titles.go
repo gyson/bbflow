@@ -71,13 +71,10 @@ func titleToolsFor(reg *plugin.Registry, programs map[string]string) []protocol.
 var pathMask = strings.NewReplacer("/", "\u2215", "~", "\u223c")
 var pathUnmask = strings.NewReplacer("\u2215", "/", "\u223c", "~")
 
-// customTitleTool is the name of the title tool that runs the custom command of the user.
-const customTitleTool = "Custom"
-
 // findTitleToolFor returns the title tool of a choice among the plugins of reg, with the
 // command of the chosen model and effort. programs holds the CLI path of each plugin.
 func findTitleToolFor(reg *plugin.Registry, choice history.TitleChoice, programs map[string]string) (protocol.TitleTool, error) {
-	id, command := choice.Tool, choice.Command
+	id := choice.Tool
 	plug := history.TitlePlugin(reg, id)
 	if plug != nil && plug.Manifest().Models != nil {
 		if err := plugin.ValidateChoices(plug.Manifest(), choice.Model, choice.Effort, ""); err != nil {
@@ -85,12 +82,6 @@ func findTitleToolFor(reg *plugin.Registry, choice history.TitleChoice, programs
 		}
 	} else if choice.Model != "" || choice.Effort != "" {
 		return protocol.TitleTool{}, errors.New("only title tools with model support take a model and an effort")
-	}
-	if id == "custom" {
-		if err := history.ValidateTitleCommand(command); err != nil {
-			return protocol.TitleTool{}, err
-		}
-		return protocol.TitleTool{ID: id, Name: customTitleTool, Command: command}, nil
 	}
 	if plug != nil {
 		tool := titleTool(plug, programs[id], choice.Model, choice.Effort)
@@ -111,24 +102,11 @@ func titleToolName(reg *plugin.Registry, id string) string {
 	switch id {
 	case "", "none":
 		return "None"
-	case "custom":
-		return customTitleTool
 	}
 	if p := history.TitlePlugin(reg, id); p != nil {
 		return p.Manifest().TitleDisplayName()
 	}
 	return id
-}
-
-// chosenTitleTool returns the title tool of a test or a change. Only custom takes a
-// command, and it needs one. The client sends the custom command, the model, and the
-// effort that it shows, so the test runs exactly that command, also after another client
-// saves other values.
-func chosenTitleTool(reg *plugin.Registry, choice history.TitleChoice, programs map[string]string) (protocol.TitleTool, error) {
-	if choice.Tool != "custom" && choice.Command != "" {
-		return protocol.TitleTool{}, errors.New("only the custom title tool takes a command")
-	}
-	return findTitleToolFor(reg, choice, programs)
 }
 
 // titleSample is the message of a title test. It is like a first message of a session.
@@ -150,7 +128,7 @@ func (s *Server) testTitleTool(ctx context.Context, choice history.TitleChoice) 
 	if err != nil {
 		return protocol.TitleTest{}, err
 	}
-	tool, err := chosenTitleTool(reg, choice, toolPrograms(settings))
+	tool, err := findTitleToolFor(reg, choice, toolPrograms(settings))
 	if err != nil {
 		return protocol.TitleTest{}, err
 	}
@@ -165,19 +143,15 @@ func (s *Server) testTitleTool(ctx context.Context, choice history.TitleChoice) 
 // saved during the test. A client that disconnects during the test cancels it, and the
 // tool does not save.
 func (s *Server) setTitleTool(ctx context.Context, choice history.TitleChoice) (protocol.TitleToolSet, error) {
-	id, command := choice.Tool, choice.Command
+	id := choice.Tool
 	var result protocol.TitleToolSet
 	reg, before, err := s.registry()
 	if err != nil {
 		return result, err
 	}
 	name := "None"
-	if id == "none" {
-		if command != "" {
-			return result, errors.New("only the custom title tool takes a command")
-		}
-	} else {
-		tool, err := chosenTitleTool(reg, choice, toolPrograms(before))
+	if id != "none" {
+		tool, err := findTitleToolFor(reg, choice, toolPrograms(before))
 		if err != nil {
 			return result, err
 		}
@@ -226,12 +200,10 @@ func (s *Server) notConfigured(tool protocol.TitleTool, err error) error {
 		saved = plugin.TitleCommand(plug.Manifest(), toolPrograms(current)[tool.ID], current.TitleModel, current.TitleEffort)
 	}
 	switch {
-	case current.TitleTool == tool.ID && tool.ID != "custom" && saved != tool.Command:
+	case current.TitleTool == tool.ID && saved != tool.Command:
 		return fmt.Errorf("%s is still the title tool, with its saved model. The test of the new model failed: %w", tool.Name, err)
-	case current.TitleTool == tool.ID && (tool.ID != "custom" || current.TitleCommand == tool.Command):
+	case current.TitleTool == tool.ID:
 		return fmt.Errorf("%s is still the title tool, but its test failed: %w", tool.Name, err)
-	case tool.ID == "custom" && current.TitleTool == "custom":
-		return fmt.Errorf("Custom is not configured with the new command. The title tool is still Custom, with its saved command. The test failed: %w", err)
 	default:
 		return fmt.Errorf("%s is not configured. The title tool is still %s. The test failed: %w", tool.Name, titleToolName(reg, current.TitleTool), err)
 	}

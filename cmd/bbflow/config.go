@@ -6,29 +6,24 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
 	"bbflow/internal/client"
 	"bbflow/internal/history"
-	"bbflow/internal/plugin"
 	"bbflow/internal/protocol"
 )
 
 const toolUsage = `Usage:
   bbflow [--dir DIR] tool list
-  bbflow [--dir DIR] tool add [--default] NAME COMMAND
-  bbflow [--dir DIR] tool remove NAME
   bbflow [--dir DIR] tool enable NAME
   bbflow [--dir DIR] tool disable NAME
 
 list prints one tool on each line: the name, the command, and on or off, divided by tabs.
-add creates a custom tool or replaces the command of the custom tool with this name. A
-built-in or external plugin tool keeps its command.
-Put --default before NAME. Quote a command that contains spaces.
 enable and disable turn a tool on or off. A tool that is off stays saved, but it is not
-a choice for new sessions. remove removes custom tools only; use bbflow plugin remove for
-an external plugin.`
+a choice for new sessions. Use bbflow plugin add and bbflow plugin remove to add and
+remove an external plugin tool.`
 
 const settingsUsage = `Usage:
   bbflow [--dir DIR] settings get [KEY]
@@ -82,85 +77,6 @@ func toolCommand(target client.Target, args []string) error {
 			fmt.Printf("%s\t%s\t%s\n", tool.Name, tool.Command, state)
 		}
 		return nil
-	case "add":
-		makeDefault := flags.Bool("default", false, "make this tool the default tool")
-		if err := flags.Parse(args[1:]); err != nil {
-			return err
-		}
-		if optionAfterArgument(flags, args[1:], "default") {
-			return errors.New("put --default before NAME, for example: bbflow tool add --default Codex \"codex --search\"")
-		}
-		if flags.NArg() != 2 {
-			return errors.New("provide a name and one quoted command, for example: bbflow tool add Codex \"codex --search\"")
-		}
-		name, command := strings.TrimSpace(flags.Arg(0)), flags.Arg(1)
-		added := false
-		_, err := changeSettings(target, func(settings *history.Settings) error {
-			index, err := findTool(settings.Tools, name)
-			if err != nil {
-				return err
-			}
-			added = index < 0
-			if !added && settings.Tools[index].IsPlugin() {
-				if settings.Tools[index].Origin == plugin.OriginExternal {
-					return fmt.Errorf("%q is a plugin tool, and bbflow keeps its command; update the plugin manifest or add a custom tool with another name", name)
-				}
-				return fmt.Errorf("%q is a built-in tool, and bbflow keeps its command; add a tool with another name for another command", name)
-			}
-			if added {
-				settings.Tools = append(settings.Tools, history.Tool{ID: history.ID(), Name: name})
-				index = len(settings.Tools) - 1
-			}
-			tool := &settings.Tools[index]
-			tool.Command = command
-			// The default tool must be on.
-			if *makeDefault {
-				settings.DefaultTool, tool.Enabled = tool.ID, true
-			}
-			return nil
-		})
-		if err == nil && added {
-			fmt.Printf("Added tool %q.\n", name)
-		} else if err == nil {
-			fmt.Printf("Updated tool %q.\n", name)
-		}
-		return err
-	case "remove":
-		if err := flags.Parse(args[1:]); err != nil {
-			return err
-		}
-		if flags.NArg() != 1 {
-			return errors.New("provide the name of one tool to remove")
-		}
-		name := strings.TrimSpace(flags.Arg(0))
-		_, err := changeSettings(target, func(settings *history.Settings) error {
-			index, err := findTool(settings.Tools, name)
-			if err != nil {
-				return err
-			}
-			if index < 0 {
-				return fmt.Errorf("tool %q does not exist", name)
-			}
-			if settings.Tools[index].IsPlugin() {
-				if settings.Tools[index].Origin == plugin.OriginExternal {
-					return fmt.Errorf("%q is a plugin tool; remove it with: bbflow plugin remove %s", name, settings.Tools[index].Type)
-				}
-				return fmt.Errorf("%q is a built-in tool; turn it off with: bbflow tool disable %q", name, name)
-			}
-			if settings.DefaultTool == settings.Tools[index].ID {
-				fallback, found := history.FallbackTool(*settings, settings.DefaultTool)
-				if !found {
-					return fmt.Errorf("%q is the only tool that is on; turn on another tool or Shell first", name)
-				}
-				settings.DefaultTool = fallback
-			}
-			settings.Tools = append(settings.Tools[:index], settings.Tools[index+1:]...)
-			return nil
-		})
-		if err == nil {
-			fmt.Printf("Removed tool %q.\n", name)
-		}
-		return err
 	case "enable", "disable":
 		if err := flags.Parse(args[1:]); err != nil {
 			return err
@@ -171,10 +87,7 @@ func toolCommand(target client.Target, args []string) error {
 		name, enabled := strings.TrimSpace(flags.Arg(0)), args[0] == "enable"
 		wasDefault, newDefault := false, ""
 		saved, err := changeSettings(target, func(settings *history.Settings) error {
-			index, err := findTool(settings.Tools, name)
-			if err != nil {
-				return err
-			}
+			index := findTool(settings.Tools, name)
 			if index < 0 {
 				return fmt.Errorf("tool %q does not exist", name)
 			}
@@ -245,10 +158,7 @@ func settingsCommand(target client.Target, args []string) error {
 					settings.DefaultTool = ""
 					return nil
 				}
-				index, err := findTool(settings.Tools, value)
-				if err != nil {
-					return err
-				}
+				index := findTool(settings.Tools, value)
 				if index < 0 {
 					return fmt.Errorf(`tool %q does not exist; use "" for the built-in Shell`, strings.TrimSpace(value))
 				}
@@ -336,8 +246,7 @@ func settingsCommand(target client.Target, args []string) error {
 }
 
 // settingValue returns the text of one setting, in the form that settings set accepts.
-// The built-in Shell is the empty default tool. A default tool whose name another tool
-// has is an error, because settings set cannot select it by that name. The title tool
+// The built-in Shell is the empty default tool. The title tool
 // has its own command, so its key is an error that names the title-tool subcommand to
 // use.
 func settingValue(settings history.Settings, key, titleTool string) (string, error) {
@@ -347,8 +256,7 @@ func settingValue(settings history.Settings, key, titleTool string) (string, err
 	case "default-tool":
 		for _, tool := range settings.Tools {
 			if tool.ID == settings.DefaultTool {
-				_, err := findTool(settings.Tools, tool.Name)
-				return tool.Name, err
+				return tool.Name, nil
 			}
 		}
 		return "", nil
@@ -398,21 +306,10 @@ func parseSwitch(key, value string) (bool, error) {
 	return false, fmt.Errorf("%s must be true or false", key)
 }
 
-// findTool returns -1 when no tool has the name. Names are not unique in Settings, so
-// a name that selects more than one tool is an error.
-func findTool(tools []history.Tool, name string) (int, error) {
+// findTool returns the index of the tool with the name, or -1 when no tool has it.
+func findTool(tools []history.Tool, name string) int {
 	name = strings.TrimSpace(name)
-	found := -1
-	for i, tool := range tools {
-		if tool.Name != name {
-			continue
-		}
-		if found >= 0 {
-			return 0, fmt.Errorf("more than one tool has the name %q; rename one in Settings", name)
-		}
-		found = i
-	}
-	return found, nil
+	return slices.IndexFunc(tools, func(tool history.Tool) bool { return tool.Name == name })
 }
 
 func loadSettings(target client.Target) (history.Settings, error) {

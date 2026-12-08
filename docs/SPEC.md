@@ -122,7 +122,7 @@ executable embeds the web UI, so the deployed binary needs no other files.
   | `history.EventKind` | The kind of an event. |
   | `protocol.SessionStatus` | The status of a session that the UI shows. |
   | `protocol.UpdateState` | The state of an update offer. |
-  | `plugin.ID`, `plugin.Origin` | The identifier (`codex`, `namespace/name`) and origin (`builtin`, `external`, `custom`) of a CLI plugin or tool. |
+  | `plugin.ID`, `plugin.Origin` | The identifier (`codex`, `namespace/name`) and origin (`builtin`, `external`) of a CLI plugin or tool. |
   | `plugin.ModelSource`, `plugin.EffortStyle`, `plugin.MessageArgStyle` | The model list source, the thinking effort style, and the style of a message argument (`firstMessage`, `title.prompt`) of a CLI plugin. |
   | `plugin.InputID` | The ID of a [launch input](PLUGIN.md#launch-inputs) of a CLI plugin. |
 
@@ -1690,8 +1690,8 @@ The server rejects a nonempty relative shell path. It accepts names on PATH and 
 paths. Requests cannot override the shell or environment.
 
 A selected tool supplies an optional startup command to submit through that shell. For a
-tool with a type other than Custom, the launch adds the options of the chosen model,
-effort, and permission mode, and of its [launch inputs](PLUGIN.md#launch-inputs), to the
+plugin tool, the launch adds the options of the chosen model, effort, and permission
+mode, and of its [launch inputs](PLUGIN.md#launch-inputs), to the
 end of the command. See [Startup command](PLUGIN.md#startup-command). In a managed
 worktree, an Antigravity launch also adds an option that trusts the workspace. A start
 can also add the first message of the user. See [Tool types and
@@ -1940,7 +1940,7 @@ way:
 | --- | --- |
 | Appearance, default tool, worktree default, update check | At once, on selection. **Set default** in the tool table saves the default tool at once too. |
 | Starting branch or commit, Port, Tailscale host name, Tailscale login | On Enter, or when the field loses focus. Escape restores the saved value. |
-| Tools | **Add tool** and **Save** in the tool editor. A switch and the move buttons save at once. **Remove** asks first. |
+| Tools | **Save** in the tool editor. A switch saves at once. |
 | CLI plugins | **Install plugin** or **Update plugin** in the manifest editor. **Remove** and **Remove plugin** ask first. See [CLI plugins in Settings](#cli-plugins-in-settings). |
 | Profiles | **Add profile** and **Save** in the profile editor. **Default profile** and the move buttons save at once. **Remove** asks first. |
 | Prompts | **Add prompt** and **Save** in the prompt editor. **Add group** and **Rename** in the group dialog. The move buttons save at once. **Remove** asks first. |
@@ -1949,9 +1949,9 @@ way:
 
 The status shows **Saving…** during a save. It shows **All settings saved** when each
 entry is saved. Otherwise it names each entry that is not saved, for example
-**Not saved: Port, New tool**. The names are **Starting branch or commit**, **Port**,
+**Not saved: Port, New plugin**. The names are **Starting branch or commit**, **Port**,
 **Tailscale host name**, **Tailscale login**, **Automatic titles**, **Title model**,
-**Custom title command**, **New tool**, **New plugin**, **New prompt**, **New group**,
+**New plugin**, **New prompt**, **New group**,
 **New profile for** with the tool name, **Edit of** with the tool, prompt, or profile
 name, **Manifest of** with the plugin name,
 **Rename of** with the group name, and the name of a default that failed to save.
@@ -2045,12 +2045,11 @@ name, **Manifest of** with the plugin name,
 #### Tools
 
 **Tools** shows all tools in one table. Its columns are **On**, **Name**, and
-**Command**, followed by the row actions. The rows come in three groups:
+**Command**, followed by the row actions. The rows come in two groups:
 
 | Group | Rows | Row actions |
 | --- | --- | --- |
 | First, without a name | The built-in and external plugin tools and Shell, sorted by name, as in the tool menus. | **Edit**. An external plugin tool also has **Remove**. Shell has no Edit. |
-| **Custom tools** | The tools that the user added, in their saved order. | **Edit**, **↑**, **↓**, **Remove** |
 | **Title only** | The plugins that make only automatic titles, such as Apple, sorted by name. | An external plugin has **Edit** and **Remove**. |
 
 - A row with the name of a group comes before the rows of that group. A group without
@@ -2066,13 +2065,10 @@ name, **Manifest of** with the plugin name,
   plugin of the saved title tool. **PLUGIN** marks an external plugin, which also shows
   its namespaced ID (`namespace/name`) below its name.
 - For Shell, **Command** shows **—**.
-- A built-in plugin tool keeps its place and cannot be removed. A custom tool moves only
-  among the custom tools.
+- A built-in plugin tool cannot be removed.
 - When Settings opens, the page asks the server which CLIs it finds. A plugin without
   its CLI gets a **NOT FOUND** mark. See [Tool program](#tool-program).
 - A narrow window scrolls the table sideways.
-- The settings hold at most 100 custom tools. Built-in and external plugin tools do not
-  count.
 
 Two quick actions in the rows link the tools to **Session defaults**. A device with a
 mouse shows them only for the row under the pointer or with the keyboard focus. Other
@@ -2088,51 +2084,26 @@ devices show them at all times:
 **＋ Add tool** at the top of the card and **Edit** in a row open the tool editor as a
 dialog, so a long tool list needs no scroll to reach it:
 
-- **＋ Add tool** opens it with the title **Add tool** and the tabs **Custom tool** and
-  **CLI plugin**. **Custom tool** shows first. **CLI plugin** shows the manifest editor.
-  See [CLI plugins in Settings](#cli-plugins-in-settings).
-- **Edit** opens it with the values of a saved tool and without the tabs. Its title is
-  **Edit of** with the tool name.
-- Each tool that the user adds in **Custom tool** is a Custom tool. Its editor has
-  **Name** and **Startup command**. bbflow submits the command unchanged, so it holds
-  all options of the tool.
-- For a built-in or external plugin tool, the editor has **CLI path** and, when its
-  plugin descriptor declares it, **First message of a session**, with a note that bbflow
+- **＋ Add tool** opens the manifest editor with the title **Add tool**. A new tool is
+  an external CLI plugin. See [CLI plugins in Settings](#cli-plugins-in-settings).
+- **Edit** opens it with the values of a saved tool. Its title is **Edit of** with the
+  tool name.
+- The editor of a plugin tool has **CLI path** and, when its plugin descriptor declares
+  it, **First message of a session**, with a note that bbflow
   keeps its name and command. The model, the thinking effort, and the permission mode
   are in the [profiles](#profiles) of the tool. The editor of an external plugin tool
   also has **Update manifest…** and **Remove plugin**. See [CLI plugins](#cli-plugins),
   [Tool program](#tool-program), and [Message at the start](#message-at-the-start).
 - **New sessions submit** shows the exact command built by the server through
-  `tool-preview`. For a plugin tool, it has the choices of the default profile.
-- **Add tool** or **Save** saves the tool and closes the dialog. **Cancel**, **✕**, and
+  `tool-preview`, with the choices of the default profile.
+- **Save** saves the tool and closes the dialog. **Cancel**, **✕**, and
   Escape discard the entry. An error keeps the dialog and its values. The dialog stays
   open while a save runs.
 - Focus goes to the first field when the dialog opens. While the dialog is open or a
   change saves, the buttons of the rows and **＋ Add tool** wait. The row of the edited
   tool is marked.
 
-The page does not add a tool with the name of another tool. It also does not rename a
-tool to such a name. The error shows in the row. The CLI selects a tool by its name, so
-two tools with one name stop `tool add` and `tool remove`. An edit that keeps its name
-saves, also when an earlier save made two tools with one name. The page checks the name
-again after a revision conflict, against the latest settings. Thus a name that another
-view or the CLI added meanwhile also stops the save.
-
-**Remove** of a custom tool opens a dialog that names the tool. The dialog tells that
-drafts and sessions keep their own copy of the command, and that a removal has no undo.
-For the default tool, it also names the tool that becomes the default tool. See
-[Built-in tools](#built-in-tools). **Remove tool** saves the removal. The move buttons
-save at once.
-
-Another view or the CLI can make the tool the default tool while the dialog is open.
-Then **Remove tool** saves nothing. The dialog opens again with the warning about the
-default tool, and the user confirms again.
-
-A move returns keyboard focus to its button if another move in that direction is
-available. Otherwise focus goes to **Edit** on the moved row. After a removal, focus
-goes to **Edit** on the nearest row. If no custom tool is left, focus goes to **＋ Add
-tool**. After a save or **Cancel**, focus goes to **Edit** of the tool, or to **＋ Add
-tool**.
+After a save or **Cancel**, focus goes to **Edit** of the tool, or to **＋ Add tool**.
 
 The page sends one settings save at a time. If another view or the CLI saved first,
 the page applies the requested change to the latest settings. An edit keeps the latest
@@ -2161,7 +2132,7 @@ select one in their [Profile row](#profile-row).
 ##### Limits of profiles
 
 - A tool has at most 50 profiles.
-- Shell and custom tools have no profiles. A custom tool has its options in its command.
+- Shell has no profiles.
 - A profile holds only the model, the thinking effort, and the permission mode.
 
 #### CLI plugins in Settings
@@ -2169,7 +2140,7 @@ select one in their [Profile row](#profile-row).
 The manifest editor installs and updates an external [CLI plugin](#cli-plugins), as
 `bbflow plugin add` does:
 
-- **CLI plugin** in **Add tool** shows an empty **Manifest** field. **Open a file…** puts
+- **Add tool** shows an empty **Manifest** field. **Open a file…** puts
   the text of a JSON file of at most 128 KiB in the field.
 - **Update manifest…** in the editor of an external plugin tool, and **Edit** in the row
   of a title-only external plugin, show its saved manifest. The title of the dialog is
@@ -2225,16 +2196,18 @@ the setting on. See [Release check](#release-check) and
 #### Session defaults and tool commands
 
 Settings also has a default tool, a title tool, a default worktree choice, a default Git
-base, and an ordered list of named commands. **Session defaults** comes before
+base, and the list of tools. **Session defaults** comes before
 **Tools** in **Sessions**. Its labels are **Default tool**, **Automatic titles**,
 **Start new Git sessions in a new worktree**, and **Starting branch or commit**.
 **Default tool** and **Automatic titles** share a row. The controls of the title tool
 are in a panel below the row. See [Title controls in Settings](#title-controls-in-settings).
-Shell is a [built-in tool](#built-in-tools) that sends no startup command.
-Users can add, edit, reorder, and remove other presets. A command is one line of shell
-syntax, at most 1,000 UTF-8 bytes, without control characters. bbflow does not install
-tools or check the other arguments of a command. Commands may contain secrets
-and are stored locally in the same unencrypted archive as terminal input.
+Shell is a [built-in tool](#built-in-tools) that sends no startup command. Each other
+tool comes from a built-in or external [CLI plugin](#cli-plugins). A settings save
+cannot add or remove a tool. A one-off command runs in Shell. A reusable variant of a
+CLI, such as `codex --search`, is an external plugin with `session.presetArgs`. bbflow
+does not install CLIs. A startup command is one line of shell syntax, at most 1,000
+UTF-8 bytes, without control characters. Commands may contain secrets and are stored
+locally in the same unencrypted archive as terminal input.
 
 #### Built-in tools
 
@@ -2252,11 +2225,10 @@ CLI:
 It appears in the **Title only** group of **Tools**, in **Automatic titles**, and in
 `bbflow plugin list`.
 
-Each tool is on or off, also a tool that the user added. A tool that is off stays
+Each tool is on or off. A tool that is off stays
 saved. It is not a choice in the **Tool** menu of a draft, the **Continue in new
 terminal** dialog, or **Default tool**. A draft that chose the tool before keeps it, as
-for a removed tool. A tool that is off cannot be the default tool. A custom tool that
-the user adds starts on.
+for a removed tool. A tool that is off cannot be the default tool.
 
 When the default tool turns off or leaves the list, Shell becomes the default tool. If
 Shell is off too, the first other tool that is on becomes the default tool. The last
@@ -2267,20 +2239,18 @@ no command, profiles, or path. The settings save Shell as
 `shellOff`. A draft that chose Shell before Shell turned off keeps it, and its menu shows
 **Shell (off)**.
 
-Each saved tool carries `origin`: `builtin` for a built-in plugin, `external` for an
-installed external plugin, or `custom` for a custom tool. bbflow keeps the name, the
+Each saved tool carries `origin`: `builtin` for a built-in plugin, or `external` for an
+installed external plugin. bbflow keeps the name, the
 type, the origin, and the command of every built-in and external plugin tool. The user
 sets only its [CLI path](#tool-program), its supported defaults, and whether it is on. A
 settings save cannot remove a built-in or external plugin tool, change its type or
-origin, or rename it. A settings save without a plugin tool keeps it. Only the server
-sets `origin` to `builtin` or `external`. The saved list puts built-in and external
-plugin tools first, then custom tools.
+origin, or rename it. A settings save without a plugin tool keeps it. A settings save
+with a tool that is not a saved plugin tool fails. The saved list puts built-in plugin
+tools first, then external plugin tools.
 
 The tool menus of a draft, of **Continue in new terminal**, and of **Default tool** show
-the built-in and external plugin tools that are on, Shell among them, sorted by name. A
-line follows, then the custom tools that are on, in their saved order. The **Tools**
-table in Settings sorts the plugin tools by name too. The custom tools keep the order of
-**↑** and **↓**.
+the tools that are on, Shell among them, sorted by name. The **Tools** table in Settings
+sorts the tools by name too.
 
 At its first start, the server checks which built-in CLIs it finds, with `command -v` in
 `/bin/sh`. See [Tool program](#tool-program). It turns on each built-in plugin tool
@@ -2420,10 +2390,9 @@ again.
 
 Each session tool has a type. A built-in session tool has its plugin ID (`codex`,
 `claude`, or `agy`). An external plugin tool has its namespaced plugin ID
-(`namespace/name`). Each tool that the user adds is **Custom**, saved as `custom`, also
-when its command starts an agent. A save of a tool of the user with another type fails. A
-plugin tool keeps defaults only for the capabilities that its manifest declares. An empty
-value selects the default of the CLI and adds no option.
+(`namespace/name`). Shell has no type. A plugin tool keeps defaults only for the
+capabilities that its manifest declares. An empty value selects the default of the CLI
+and adds no option.
 
 The launch adds the options at the end of the command, so the command must end with the
 agent call:
@@ -2434,14 +2403,13 @@ agent call:
 | Claude Code | `--model MODEL` | `--effort EFFORT` |
 | Antigravity | `--model MODEL-EFFORT`, or `--model MODEL` without an effort | Part of the model ID |
 | External plugin | Manifest `models.flag`. See [Startup command](PLUGIN.md#startup-command). | Manifest `models.effort.flag` |
-| Custom | None | None |
 
 The options of the [permission mode](#permission-modes) follow these options.
 
 A model name has at most 200 characters. It starts with a letter or a digit and has only
 letters, digits, and `. _ : / @ + -`. An effort is one lowercase word. These rules keep
 the names safe in a shell line without quotes. The server rejects a model, an effort, or
-a permission mode for a Custom tool, Shell, or a plugin that does not declare that
+a permission mode for Shell or for a plugin that does not declare that
 capability, and rejects an Antigravity effort without a model.
 
 Antigravity asks whether the user trusts each folder that its settings do not list.
@@ -2507,8 +2475,8 @@ The **Thinking effort** menus follow the type and the chosen model:
   Without a CLI path, the list needs the CLI on the PATH of the server.
 - A browser waits 35 seconds for a model list, a little longer than the 30-second limit
   of a list command on the server.
-- A built-in tool has no other options. A command with other options or a wrapper is a
-  Custom tool, which has no model choice. Its command holds its model option.
+- A built-in tool has no other options. A command with other options or a wrapper needs
+  an external plugin. See [CLI plugins](PLUGIN.md).
 - `codex debug models` is a debugging command of Codex 0.171.0. Other Codex versions
   can change its output.
 - The built-in list of Claude Code is fixed in the bbflow release.
@@ -2522,7 +2490,7 @@ The **Thinking effort** menus follow the type and the chosen model:
   question. These files are the committed files of the repository at the base. A remote
   base can bring commits that the user has not seen locally. See
   [Base and fetch](#base-and-fetch).
-- Only the built-in Antigravity tool gets the trust option. A Custom tool that runs
+- Only the built-in Antigravity tool gets the trust option. An external plugin that runs
   `agy`, and `agy` typed in Shell, still ask about the folder.
 - The launch leaves out the trust option when the option would make the command longer
   than 1000 bytes. Antigravity then asks about the folder.
@@ -2536,9 +2504,8 @@ The **Thinking effort** menus follow the type and the chosen model:
 
 The **Permissions** menu chooses how the agent asks before it acts. A plugin tool whose
 plugin declares `session.permissions` has it in the profile editor, in a draft, and in
-the **Continue in new terminal** dialog. Shell, a
-Custom tool, and plugins without `session.permissions` have no menu. A Custom tool keeps
-its options in its command.
+the **Continue in new terminal** dialog. Shell and plugins without
+`session.permissions` have no menu.
 
 The first choice is **CLI default**. It adds no option, so the CLI uses its own
 setting, for example `approval_policy` in `~/.codex/config.toml`. The other choices are
@@ -2566,7 +2533,7 @@ the value of the table. The launch adds the options after the model and effort o
   **Read Only** also select the user as the reviewer. Thus a saved `approvals_reviewer
   = "auto_review"` in the Codex configuration does not change them.
 - The server accepts only a mode of the type of the tool. It rejects a mode of another
-  type, and a mode for Shell or a Custom tool.
+  type, and a mode for Shell.
 - The permission menus show no note. The **New sessions submit** line of Settings and
   the **bbflow submits** line of a draft and of the **Continue in new terminal** dialog
   show the command with its options.
@@ -2598,7 +2565,7 @@ Each plugin tool that declares `firstMessage` has this choice in its tool editor
 | **Pass in the startup command** | `argument` | It adds the message to the startup command, as the prompt argument of the agent. This is the default for plugins that support it. |
 | **Keep in the message editor** | `manual` | It starts the session without the message. The message stays in the editor, and the user sends it with **Send**. |
 
-A Custom tool, Shell, and plugins without `session.firstMessage` have no such field, so
+Shell and plugins without `session.firstMessage` have no such field, so
 their message always stays in the editor. The choice applies also to a plugin tool that
 is off, which an earlier draft can keep. bbflow never sends the message by itself after
 the start, because it has no signal that an agent is ready for input. A startup question
@@ -2613,7 +2580,7 @@ command:
 | --- | --- |
 | Codex, Claude Code (`positional-after-dash`) | `-- "$(cat 'FILE')"` |
 | Antigravity (`flag-equals`, `--prompt-interactive`) | `--prompt-interactive="$(cat 'FILE')"` |
-| External plugin (`flag-equals`, custom `flag`) | `FLAG="$(cat 'FILE')"` |
+| External plugin (`flag-equals`, its own `flag`) | `FLAG="$(cat 'FILE')"` |
 
 ```sh
 claude --model opus -- "$(cat '/Users/me/.bbflow/start-message/SESSION.txt')"
@@ -2706,7 +2673,7 @@ the handoff prompt after the agent is ready.
 
 The server copies defaults when it creates a preparation. Non-Git folders do not enable
 the worktree default. A preparation stores its chosen tool name and command
-independently of later preset changes, including deletion. Startup commands are edited
+independently of later tool changes, including removal. Startup commands are edited
 only in Settings. When the user selects a different tool, the server copies its current
 name, type, and command. Shell clears the command. The view then selects the choices of
 the default profile of the tool. See [Profiles](#profiles).
@@ -2728,7 +2695,7 @@ and the options of that owner inside:
   above the editor.
 
 **Model**, **Thinking effort**, and **Permissions** show when the plugin of the selected
-tool has that capability. Shell and custom tools hide them. A plugin without a capability
+tool has that capability. Shell hides them. A plugin without a capability
 hides its control, unless the draft has a saved choice for it. Then the control shows
 that choice, so that the user can see it and select **CLI default**. A change of the
 model, the effort, or the permission mode applies only to the draft. The draft shows no
@@ -2870,9 +2837,9 @@ no history.
 
 - The dialog has one section for each plugin tool that has a check and is on: built-in
   **Codex**, **Claude Code**, and **Antigravity**, and each external plugin tool whose
-  plugin declares `usage`, sorted by name. Shell, custom tools, title-only
-  plugins (such as Apple), and plugins without a usage check have no section. Without
-  such a tool, the dialog tells the user to turn one on in Settings.
+  plugin declares `usage`, sorted by name. Shell, title-only plugins (such as Apple),
+  and plugins without a usage check have no section. Without such a tool, the dialog
+  tells the user to turn one on in Settings.
 - Without a tool that has a check, **Usage** is hidden. The page reads the settings
   when it loads. A read or a save of the settings in the tab, in Settings or in the
   dialog, shows or hides **Usage** again. If the read at load fails, **Usage** stays
@@ -2977,8 +2944,7 @@ temporary folder. The command runs the [program](#tool-program) of the plugin to
 - When Claude Code cannot read its limits, it can show the last values that it read in
   the past 60 minutes. The dialog then shows those values with the time of the bbflow
   check.
-- The dialog shows only built-in and external plugin tools that declare a usage check. A
-  custom tool that starts an agent CLI has no check.
+- The dialog shows only built-in and external plugin tools that declare a usage check.
 
 ### Session status
 
@@ -3210,39 +3176,28 @@ clears its title.
 
 #### Title tool setting
 
-**Automatic titles** in Settings selects the title tool: None, a plugin with titles, or
-Custom. The plugins with titles are Claude, Codex, Apple, and each external plugin with
-`title`. The settings JSON stores `titleTool` as `none`, the ID of the plugin, or
-`custom`. None turns automatic titles off. This is the default. `bbflow title-tool`
+**Automatic titles** in Settings selects the title tool: None or a plugin with titles.
+The plugins with titles are Claude, Codex, Apple, and each external plugin with
+`title`. The settings JSON stores `titleTool` as `none` or the ID of the plugin. None
+turns automatic titles off. This is the default. `bbflow title-tool`
 selects and tests the title tool from the CLI. See
 [title tool commands](COMMANDS.md#title-tool).
 
 For a plugin, the settings JSON stores the ID. For a plugin with `models`, it also
 stores `titleModel` and `titleEffort`. The manifest of the plugin gives the command. See
-[Title models](#title-models). Custom runs the command in `titleCommand`. This command
-stays saved when the user selects another tool, so a later selection of Custom can use
-it again. Only Custom has a saved command.
-
-#### Custom command
-
-A custom command follows the rules of a tool startup command: one line, at most 1,000
-bytes, and no control characters. It runs as a built-in command runs, with the same
-request on standard input. It must print a line that starts with `bbflow-title:`. The
-request asks the model for this line. A custom command does not get the limits of the
-built-in commands, such as turned-off tools, hooks, and MCP servers. The user is
-responsible for what it does. A command that reads the request with `"$(cat)"` puts the
-message in the command arguments, where other programs on the Mac can read it.
-Standard input does not do this.
+[Title models](#title-models). Another title command needs a title-only external
+plugin, with `program` and `title.argsPrefix`. A wrapper script as `program` can hold
+shell syntax. See [Title command](PLUGIN.md#title-command).
 
 #### Test before save
 
 A change to a title tool other than None saves only after the tool passes a title test.
 The server runs the tool once with the fixed sample message, as **Test** does. When the
-tool gives a title, the server saves the tool and returns the title. For Custom, the
-command saves together with the choice. A change to None saves at once, without a test.
-Only the ID `none` turns automatic titles off. An empty ID is an error. A change to the
-saved tool tests that tool again and saves it again. When the client disconnects during
-the test, the server stops the test and saves nothing.
+tool gives a title, the server saves the tool and returns the title. A change to None
+saves at once, without a test. Only the ID `none` turns automatic titles off. An empty
+ID is an error. A change to the saved tool tests that tool again and saves it again.
+When the client disconnects during the test, the server stops the test and saves
+nothing.
 
 When the test fails or times out, the server saves nothing. The error names the tool
 that is saved after the test, because another change can save during the test. It also
@@ -3252,21 +3207,14 @@ gives the reason:
   change to another tool.
 - `Codex is still the title tool, but its test failed: …` for a new test of the saved
   tool.
-- `Custom is not configured with the new command. The title tool is still Custom, with
-  its saved command. The test failed: …` for a new custom command that replaces a
-  saved one.
 
-A passed test saves only when the title tool, the custom command, the title model and
+A passed test saves only when the title tool, the title model and
 effort, the CLI path of the plugin, and its title command are the same as at the start
 of the test. Otherwise another change saved during the test.
 Then the server saves nothing, so a test that ends late cannot undo a later change, for
-example a change to None. The error is, for example, `Custom did not save, because
+example a change to None. The error is, for example, `Codex did not save, because
 another change selected None during the test`. A change of another setting during the
 test does not block the save.
-
-Each test and each change of Custom needs its command. The UI and the CLI send the
-custom command that they show. Thus a test runs the command that the user sees, even
-after another client saves another custom command.
 
 The test runs in the server environment, as the title runs of sessions do. Thus a CLI
 that works in a terminal of the user, but is not on the PATH of the server, fails the
@@ -3275,7 +3223,7 @@ does not prevent later failures, for example after a sign-out, a CLI update, or 
 update that needs a new `fm` license acceptance. These later failures go only to
 `server.log`. **Test** and `bbflow title-tool test` check the saved tool again.
 
-`title-tool-set` changes the title tool and the custom command. `plugin-remove`, and
+`title-tool-set` changes the title tool. `plugin-remove`, and
 `plugin-add` with `resetInvalidDefaults`, can also reset the title tool or its model and
 effort. See [Plugin install, update, and removal](#plugin-install-update-and-removal).
 `settings-save` keeps them. A title tool change gives the settings a new revision, so a
@@ -3293,19 +3241,19 @@ save from an earlier revision fails.
   way.
 - The list names an external plugin with its ID, such as **Acme Titler
   (acme/titler)**, so that it differs from a built-in tool of the same name.
-- **Cancel** shows while the panel has a selection, a model, or a custom command that
-  is not saved. It discards them and shows the saved title tool again.
+- **Cancel** shows while the panel has a selection or a model that is not saved. It
+  discards them and shows the saved title tool again.
 - A spinner shows after **Test** until the change ends. It also shows during a test
   that **Test** starts. The spinner does not turn when the system asks for reduced
   motion.
-- The list, **Test**, and the custom command controls stay disabled during the change.
+- The list and **Test** stay disabled during the change.
   The list shows the new tool, and the status shows **Saving…**.
 - The result area shows the sample message and a line such as **Testing Codex. This can
   take up to 90 seconds.**
 - After a passed test, a green line tells that the tool is configured, with the title
   from the sample message.
-- After a failed test, the view reads the settings again. The selected tool, its model,
-  and its custom command stay, so that the user can fix the problem and click **Save and
+- After a failed test, the view reads the settings again. The selected tool and its
+  model stay, so that the user can fix the problem and click **Save and
   test** again. A red line shows the error and tells the user to do that. After Settings
   closes, the controls show the saved tool again.
 - At the end of a test, focus goes back to the title controls only when focus is not in
@@ -3314,9 +3262,9 @@ save from an earlier revision fails.
 - A reload or close of the page during the test cancels the change. The page asks for
   confirmation first.
 
-A plugin and Custom have different controls:
+The panel has these controls:
 
-- For a plugin, Settings shows the exact command from the server under the list. The
+- Settings shows the exact command from the server under the list. The
   test result does not repeat it. When the server rejects the chosen model or effort,
   its error shows under the command, and **Save and test** is off.
 - A note in the panel tells what the shown tool needs, or what bbflow cannot check.
@@ -3324,22 +3272,10 @@ A plugin and Custom have different controls:
   message goes. An external plugin has a note that bbflow cannot check that its title
   command turns off the tools of its CLI or its access to files. For a plugin with
   `title.prompt`, the note also tells that other programs on the Mac can read the
-  message in the command arguments. Custom has a note that
-  bbflow does not limit what a custom command can do. The note of the selected tool
-  shows before its test runs.
-- A built-in tool has no edit action. To run another command, select Custom. The CLI
-  also has no edit command for a built-in tool. Use
-  `bbflow title-tool set custom COMMAND`.
-- A selection of Custom opens its command field with the saved command, if there is
-  one. **Save and test** starts the change.
-- A custom command that fails its test stays in the field, so that the user can fix it.
-- When Custom is not saved, the list also keeps Custom. When Custom is saved, the list
-  shows it, and the failed command is an edit of the saved one. The status then shows
-  **Not saved: Custom title command** until the field shows the saved command again or
-  the edit saves.
-- An edit in the field hides an earlier result.
-- **Test** runs the saved custom command, so it does not show until the edit saves.
-  Only **Save and test** shows then.
+  message in the command arguments. The note of the selected tool shows before its
+  test runs.
+- A title tool has no edit action. The CLI also has no edit command for a title tool.
+  Another command needs a title-only external plugin.
 - When another change of the title tool saved during the test, the note under the error
   tells about that change, because the tool or the command can have no fault.
 
@@ -3347,7 +3283,7 @@ A plugin and Custom have different controls:
 
 Each title tool of a plugin with `models`, such as Claude and Codex, has **Model** and
 **Thinking effort** below the title tool list. They use the menus and model lists of
-[Tool types and models](#tool-types-and-models). Apple and Custom have no model choice.
+[Tool types and models](#tool-types-and-models). Apple has no model choice.
 
 - A selection of one of these title tools shows its default model and effort, and
   **Save and test**. It saves nothing yet, and the status shows **Not saved: Automatic
@@ -3389,9 +3325,7 @@ standard error before the test. It waits 100 seconds for the reply, longer than 
 90-second server limit. After a passed test, it prints that the tool is configured, with
 the title from the sample message. After a failed test, it prints the error and exits
 with status 1. An interrupt of the command cancels the test, and the tool does not save.
-`set custom` without a command sends the saved custom command, and it fails when no
-custom command is saved. An empty tool and an empty custom command are errors. They do
-not change the settings.
+An empty tool is an error. It does not change the settings.
 
 #### Built-in commands
 
@@ -3525,9 +3459,8 @@ reads the session list again.
 
 #### Test button
 
-- **Test** in Settings runs the saved title tool once. It does not show for None, or
-  for a Custom that is not saved or has an edit. It is disabled while the list shows
-  another tool that is not saved.
+- **Test** in Settings runs the saved title tool once. It does not show for None. It is
+  disabled while the list shows another tool that is not saved.
 - Test and the tool list stay disabled until the test ends, even when another setting
   saves.
 - A result shows only while its tool stays selected, even after another view changes the
@@ -4082,7 +4015,7 @@ the button or use Tab to see the reason.
 
 The dialog shows the session workspace, the handoff prompt, the tool box of a
 [draft](#preparation), and a Copy button. The tool box works as in a draft. Its menus
-are hidden for Shell and for a Custom tool.
+are hidden for Shell.
 
 The dialog selects the tool of the latest terminal, the last choice of the user. If that
 tool is no longer a choice, it selects the tool that the session started with, then the
@@ -4108,7 +4041,7 @@ launch lock and rejects the request in these conditions:
   bbflow does not create a replacement worktree.
 - The selected tool no longer exists.
 - The model, the effort, or the permission mode is not valid for the tool
-  type. The rules are those of a draft. Shell and a Custom tool take none of them.
+  type. The rules are those of a draft. Shell takes none of them.
 - A [launch input](PLUGIN.md#launch-inputs) of the tool has no value, or a value is not
   valid. The rules are those of a start.
 
@@ -5983,8 +5916,8 @@ compacted archive is much smaller.
 ### Database upgrades
 
 The server upgrades the database by itself at start, in one transaction. A failed
-upgrade changes nothing and stops the start. The current format is 33. Formats 3
-through 33 are supported. Format 3 shipped in v0.0.1.
+upgrade changes nothing and stops the start. The current format is 34. Formats 3
+through 34 are supported. Format 3 shipped in v0.0.1.
 
 #### Upgrade transaction
 
@@ -6004,7 +5937,7 @@ loads them. The embedded files stay as released.
 
 #### Formats
 
-- Empty databases run the format 3 baseline, then migrations 4 through 33. In the same
+- Empty databases run the format 3 baseline, then migrations 4 through 34. In the same
   transaction, a new database sets `worktree` to true in the settings JSON, so new
   installations select **Use worktree** by default. Upgrades keep the saved value.
 - Format 3, shipped in v0.0.1, gains projects and a nullable session project reference.
@@ -6159,7 +6092,18 @@ loads them. The embedded files stay as released.
   a new format. bbflow 0.0.35 opens such a database, and it drops these fields when it
   saves the settings or a draft. bbflow 0.0.34 and earlier reject format 33. See
   [Database migrations](DEVELOPMENT.md#database-migrations).
-- Format 33 opens without running scripts or rewriting history, settings, or metadata.
+- Format 33 removes the custom tools and the custom title tool through migration 34:
+  - Each tool with the origin `custom` leaves `settings.tools`.
+  - A default tool that was a custom tool becomes Shell. When Shell is off, the first
+    remaining tool that is on becomes the default tool. When no tool is on, Shell turns
+    on.
+  - A `titleTool` of `custom` becomes `none`. The settings lose `titleCommand`.
+  - Each preparation in the state `draft` with the `toolType` `custom` becomes a Shell
+    draft. Its tool ID, tool type, and command become empty, and its tool name becomes
+    Shell.
+  - Preparations in the states `creating`, `interrupted`, and `launched` keep their
+    values, because they record a start. Recorded `start` events keep their values too.
+- Format 34 opens without running scripts or rewriting history, settings, or metadata.
 
 #### Preserved data
 
@@ -6500,9 +6444,8 @@ Each check sends the requests of such a proxy to the loopback port:
   title tool change that keeps them. They also cover a switch without the values, a
   switch that keeps the values when it turns off, and a save of the values that keeps
   the switch off.
-- Migration fixtures upgrade a frozen format 15 archive with a saved custom title
-  command. The upgrade keeps it and adds the two empty values. A blocked settings update
-  rolls back migration 16.
+- Migration fixtures upgrade a frozen format 15 archive and add the two empty values. A
+  blocked settings update rolls back migration 16.
 - Migration fixtures upgrade a frozen format 17 archive with both values saved, and the
   switch turns on. Fixtures with one value, the other value, and no value keep the switch
   off, with the same values and revision. A blocked settings update rolls back migration
@@ -6876,7 +6819,7 @@ No real agent CLI was used for these project checks.
 ### Checks of settings, preparation, and worktrees
 
 Launch fixtures cover persistent defaults, stale settings and configuration saves,
-command snapshots after preset removal, and interrupted launch claims. They cover Git
+command snapshots after tool removal, and interrupted launch claims. They cover Git
 subfolder and linked-checkout detection, clean creation, and rejection of removal for
 active or dirty worktrees. Synthetic sh, bash, and zsh runs verify one startup input,
 shell availability afterward, reconnect without replay, and an untouched composer draft.
@@ -6895,7 +6838,7 @@ subfolder. fish was not available for a live check.
 
 Title model fixtures verify that the default models give the commands of earlier
 releases and that a chosen model goes between the fixed start and end of a title
-command. They verify that Apple and Custom reject a model, that a settings save keeps
+command. They verify that Apple rejects a model, that a settings save keeps
 the title model, and that a stale title change saves nothing. A server fixture changes
 the CLI path of Claude Code during a title test and verifies that the title tool does
 not save. CLI fixtures cover `title-tool set --model` and its errors. Web fixtures
@@ -6904,16 +6847,14 @@ default model, that a failed test keeps the selection and the model, and that a 
 change waits for **Save and test**. They verify that a model edit goes when its test
 fails after a close, and that a newer model from another view is no edit.
 
-Upgrade fixtures verify that 100 custom tools still save after the upgrade adds the
-built-in tools, and that a 101st fails. They give new built-in tools free IDs and names
-when a saved tool has `builtin-codex` or `Codex (built-in)`. They leave a relative or
-an overlong program a custom tool. Web fixtures verify that a refresh in one model
+Upgrade fixtures give new built-in tools free IDs and names when a saved tool has
+`builtin-codex` or `Codex (built-in)`. Web fixtures verify that a refresh in one model
 picker updates a picker of the type that is in view, with its chosen model, that the
 later of two overlapping refreshes reaches every picker, and that the browser waits 35 seconds
 for a model list.
 
-Tool menu fixtures verify the order of the menus: the built-in tools and Shell by name,
-then the custom tools in their saved order, with a line between the groups.
+Tool menu fixtures verify the order of the menus: the tools and Shell by name, in one
+group.
 
 Shell fixtures verify that Shell that is off cannot be the default tool, that the
 fallback default skips Shell and tools that are off, and that a draft and a new terminal
@@ -6921,28 +6862,25 @@ cannot choose Shell that is off. CLI fixtures cover `settings set shell`, and we
 fixtures cover the switch of Shell and the menus without Shell. A web fixture verifies
 the command that a draft shows for each choice, also for Shell before a save.
 
-Built-in tool fixtures cover the migration of saved tools to built-in tools, the
-presets that start off, and the suffix of a name that another tool has. Store fixtures
-verify that a save keeps the built-in tools first, keeps their type, starts a new tool
-on, turns a tool of the user off, and rejects a default tool that is off. They verify that the tool check turns on only installed tools, once,
-and keeps the revision. Server fixtures verify the check at start, a failed check, and
-that a draft and a new terminal cannot choose a tool that is off, while a draft keeps a
-tool that turned off later. CLI fixtures cover `tool enable`, `tool disable`, the `on`
-and `off` column of `tool list`, and the refusal to remove a built-in tool. Their
-server finds no CLI, so the result does not depend on the computer. Web fixtures cover
-the tool table and its columns, the switch of each tool, the **NOT FOUND** mark, the
-moves among the tools of the user, and the **Default tool** menu without tools that are
-off.
+Built-in tool fixtures cover the migration of saved tools to built-in tools, the tools
+that start off, and the suffix of a name that another tool has. Store fixtures verify
+that a save keeps the built-in tools first, keeps their type, turns a tool off, and
+rejects a default tool that is off. They verify that the tool check turns on only
+installed tools, once, and keeps the revision. Server fixtures verify the check at
+start, a failed check, and that a draft and a new terminal cannot choose a tool that is
+off, while a draft keeps a tool that turned off later. CLI fixtures cover `tool enable`,
+`tool disable`, the `on` and `off` column of `tool list`. Their server finds no CLI, so
+the result does not depend on the computer. Web fixtures cover the tool table and its
+columns, the switch of each tool, the **NOT FOUND** mark, and the **Default tool** menu
+without tools that are off.
 
 CLI path fixtures cover the accepted and the rejected paths and the command of each
 built-in tool. A server fixture saves a built-in tool with the path of a synthetic CLI.
 It verifies that the check finds that file, that the model list and the title command
 run it, that a change of the path runs the list again, that the session command takes
-the path, and that a tool of the user takes no path. Store fixtures verify that a save
-keeps the name and the command of a built-in tool, and that a tool of the user is a
-Custom tool. The migration fixture has saved tools with the
-command of a built-in tool, a path, other options, and a quoted program. Only the first
-two become built-in tools. The others become Custom tools. A web fixture verifies that the editor of a built-in tool
+the path. Store fixtures verify that a save keeps the name and the command of a
+built-in tool, and that a save with a tool that is not a saved plugin tool fails. A web
+fixture verifies that the editor of a built-in tool
 shows only the CLI path, that its save keeps the profiles of the tool, and that a saved
 path starts the check and the title commands again.
 
@@ -6964,7 +6902,7 @@ agent with a chosen model.
 
 Permission fixtures cover the options of each mode, the order of the options after the
 model and effort options, and the rejection of a mode of another type and of a mode for
-Shell or a Custom tool. Store fixtures save a mode in a profile of a built-in tool and a
+Shell. Store fixtures save a mode in a profile of a built-in tool and a
 mode on a draft, and keep both after a reopen. Server fixtures verify that a draft
 copies the mode of the default profile of its tool, and that a draft and a new terminal
 launch with the options of their mode. They also verify that both reject the modes that
@@ -6986,13 +6924,12 @@ CLI. No check verified what a mode does inside its CLI, and no fixture starts a 
 agent from a bbflow session with a mode.
 
 Fixtures of the [message at the start](#message-at-the-start) verify the choice of each
-tool: the default of each type, a save without a value, a Custom tool with `argument`,
-and an unknown value. They verify the text that each type adds to the command, and
-that a Custom tool and Shell add none. A server fixture starts a draft with a message through `/bin/sh`
-and a PTY, with a stand-in program as the Claude Code CLI. The message starts with
-`-` and has single quotes, double quotes, `$HOME`, backticks, `$(id)`, and two lines.
-The program gets `--` and the unchanged message as its two arguments. The fixture also
-verifies these points:
+tool: the default of each type, a save without a value, and an unknown value. They
+verify the text that each type adds to the command, and that Shell adds none. A server
+fixture starts a draft with a message through `/bin/sh` and a PTY, with a stand-in
+program as the Claude Code CLI. The message starts with `-` and has single quotes,
+double quotes, `$HOME`, backticks, `$(id)`, and two lines. The program gets `--` and the
+unchanged message as its two arguments. The fixture also verifies these points:
 
 - the startup command, and the confirmed entry of the sent messages inside the run
 - the clear draft, and the title event
@@ -7020,7 +6957,7 @@ start that fails, with the form open again or with an error before its request, 
 the text on again and shows the status of the saved draft. A
 fixture of the draft form verifies that the choice of a tool that is off applies, and
 the default for a tool that Settings removed. Web fixtures verify the
-field of the tool editor, that a custom tool has none, the saved value, and an edit of
+field of the tool editor, the saved value, and an edit of
 the choice that keeps the latest values of the other fields.
 
 A manual check on macOS passed messages of 64 KiB, 200 KiB, and 900 KiB through `sh`,
@@ -7055,39 +6992,28 @@ pixels, verified the layout of a draft:
   process started. The form showed the error, the editor showed **Draft saved**, and
   its text was on.
 - A sub-session draft showed **Workspace** and its two choices in the workspace box.
-- A draft with the simulated agent, a Custom tool, started with its message still in
-  the editor and not in the terminal. **Send** then delivered the message.
+- A draft with the simulated agent started with its message still in the editor and
+  not in the terminal. **Send** then delivered the message.
 - The editor of the Claude Code tool in Settings saved **Keep in the message editor**
-  and then the default again. The editor of a custom tool had no such field.
+  and then the default again.
 
 Web fixtures cover settings comparison, edits that preserve fields changed by another
 view, and repeated add requests. View fixtures run the Settings view on a small fake DOM
-and send each server reply at a chosen time. They cover a tool save, a port, a default,
-and a custom title command that fail after **Done**, each with its toast and no entry
-left. They cover a corrected port that saves after **Done** without a toast, and a
-removal that asks again. They cover the status text with the names of the
-entries that are not saved, and the check for a tool name that another tool has. They
-cover that check after a revision conflict, and a removal that asks again after the
-tool became the default tool. They cover a rejected default that the page discards, and
-a default whose save runs during the discard. They
-cover the range check of the Port field and a reset of that field during a save. They
-verify that the page has a pane for each category, one tool table with its columns,
-the tool editor with the tabs of **Add tool** and the manifest form, the Remove dialog,
-and the session defaults before Tools. They verify that a new tool is a Custom tool
-without model fields, that **＋ Add tool** waits while the editor dialog is open, that
-Escape closes it, and that **Edit** opens it with the saved values and without the
-tabs. Protocol fixtures verify that a server error reply is
-marked apart from a transport failure.
+and send each server reply at a chosen time. They cover a tool save, a port, and a
+default that fail after **Done**, each with its toast and no entry left. They cover a
+corrected port that saves after **Done** without a toast. They cover the status text
+with the names of the entries that are not saved. They cover a rejected default that the
+page discards, and a default whose save runs during the discard. They cover the range
+check of the Port field and a reset of that field during a save. They verify that the
+page has a pane for each category, one tool table with its columns, the tool editor and
+the manifest form, and the session defaults before Tools. They verify that **＋ Add
+tool** opens the manifest form, that it waits while the editor dialog is open, that
+Escape closes it, and that **Edit** opens it with the saved values. Protocol fixtures
+verify that a server error reply is marked apart from a transport failure.
 
 - CLI fixtures run `bbflow tool` and `bbflow settings` against a temporary server. They
-  verify that a repeated `tool add` updates the same tool, that removal of the default
-  tool selects Shell, and that duplicate names stop `add` and `remove`. They verify that
-  a tool named `shell` can be the default tool, and that only an empty value selects the
-  built-in Shell.
-- They verify the text of `tool list`, also for an empty list, and the error for
-  `--default` after `NAME`. They verify that `--` before a name `--default` adds that
-  tool, and that `settings get default-tool` fails when two tools have the name of the
-  default tool.
+  verify `tool list`, `tool enable`, and `tool disable`, and that only an empty value
+  selects the built-in Shell as the default tool.
 - They verify that `settings set` prints the saved value, and that `settings get KEY`
   prints one value in the form that `set` accepts. They verify that the restart note
   prints only for a changed port, that only `true` and `false` are on and off values,
@@ -7196,8 +7122,7 @@ Web fixtures verify:
   preview.
 - Settings: the categories and **Manage prompts**, the groups and marks of the tool
   table, **Set default** and **Use for titles**, and the title panel with its note,
-  **Save and test** for each tool, also for Custom with a saved command, and **Cancel**.
-  A new selection of the saved Custom shows it again, with nothing to save.
+  **Save and test** for each tool, and **Cancel**.
 - The title tool list, which names external plugins with their ID and a missing CLI.
 - The manifest editor: the wait for a pause in the typing, the JSON error, the preview
   from `plugin-check`, **Install plugin** with **Turn on for new sessions** and the
@@ -7260,31 +7185,20 @@ and light appearances, and emulated forced colors:
 - The browser console had no errors.
 
 A browser check with the demo instance verified that tool fields do not save on blur.
-**Add tool** and **Save** saved the requested changes. **Cancel** discarded an edit.
-A rejected command stayed in the editor, and a session default saved during the edit.
-After a reload, the tool and the default showed their saved values. A move changed the
-tool order. A new terminal started the Demo agent. The handoff prompt went into the
+**Save** saved the requested changes. **Cancel** discarded an edit. A session default
+saved during the edit. After a reload, the tool and the default showed their saved
+values. A new terminal started the Demo agent. The handoff prompt went into the
 message editor, and **Send** delivered it to the simulated agent.
 
 A later browser check with the demo instance verified the saves in Settings:
 
 - The status bar stayed at the top of the page while the page scrolled.
-- A second tool with the name Codex did not save, and the status showed
-  **Not saved: New tool**.
-- **Remove** opened the dialog. For the default tool, the dialog named Shell as the
-  next default tool. **Remove tool** removed a tool, and focus went to **Edit** on the
-  nearest row.
 - Port 80 showed the range message of the page. Escape restored the saved port.
 - **Done** with the port text 99 showed the toast that the port did not save.
-- **Done** with a name in the new tool editor and an open Custom field discarded both.
-- **Test** did not show for None or for a Custom that is not saved.
-- With the CLI as a second client, a tool name that the CLI added stopped the add in
-  an open page. A removal asked again after the CLI made the tool the default tool.
+- **Test** did not show for None.
 - A starting branch of 270 UTF-8 bytes, which the server rejects, went away on Escape.
   **Done** discarded it with a toast, and a later appearance save passed.
 - A click on **Done** with port 6000 in the field gave one toast.
-- A custom title command that failed after **Done** gave a toast. The hidden page then
-  had no entry, and the browser did not warn at a close of the tab.
 
 ### Checks of usage limits
 
@@ -7514,47 +7428,32 @@ tab continued the session and stopped the new terminal. Both tabs then showed
   revision.
 - None saves without a run of the command.
 - A built-in tool with a command is rejected.
-- Custom saves its command with the choice, keeps it across a change to another tool,
-  and needs its command in each test and change.
-- A first send then runs the saved custom command.
-- Custom without a command, with a second line, or with more than 1,000 bytes is
-  rejected.
-- A settings save keeps the saved title tool and custom command, and a save from before
-  a title tool change fails.
+- A settings save keeps the saved title tool, and a save from before a title tool change
+  fails.
 - Migration fixtures upgrade a frozen format 14 archive with a saved port and title
-  tool.
-- The upgrade keeps them and adds an empty custom command.
+  tool. The upgrade keeps them.
 - A blocked settings update rolls back migration 15.
 - Server fixtures hold a test open while another change saves.
 - A passed test then saves nothing, a failed test names the tool that is saved now, and
   a change of another setting does not block the save.
 - Store fixtures reject a change from an earlier title choice and an empty title tool.
 
-- A CLI test runs a real test server with synthetic Claude, Codex, and custom CLIs
-  on its PATH. It verifies `bbflow title-tool list`, `show`, `set`, and `test`: the
-  exact commands, the configured and not configured messages, exit status 1, argument
-  errors, and unchanged settings after each failure.
+- A CLI test runs a real test server with synthetic Claude and Codex CLIs on its PATH.
+  It verifies `bbflow title-tool list`, `show`, `set`, and `test`: the exact commands,
+  the configured and not configured messages, exit status 1, argument errors, and
+  unchanged settings after each failure.
 - Web fixtures verify the title control states and the 100-second wait of
   `title-tool-set`. They also verify that a late reply of an earlier settings save, or a
-  late settings read after a conflict, does not undo a title tool change. They verify
-  that **Test** waits for an edit of the custom command to save.
+  late settings read after a conflict, does not undo a title tool change.
 - A browser check of a demo instance used synthetic title CLIs on the
-  PATH of the server, before the Custom choice.
+  PATH of the server.
 - A selection of Codex showed the test state, then the list showed None again with the
   error.
 - A selection of a passing tool saved it with its title.
 - A later appearance save from the CLI and from the page kept the saved title tool.
 - No real agent CLI or model was used in these checks.
 
-- A later browser check of a new instance tried Custom.
-- A selection of Custom without a saved command showed the empty field and **Changes not
-  saved**.
-- A failing command showed the spinner, then the not configured error, with the command
-  kept in the field.
-- A passing command saved and showed its title.
-- Apple then passed its test with `fm`.
-- A change to None kept the custom command, and a new selection of Custom tested it at
-  once.
+- A later browser check of a new instance: Apple passed its test with `fm`.
 - A restart of a demo instance with the new build upgraded format 14 to 15. It kept the
   settings revision, the selected title tool, and the port.
 
@@ -7845,12 +7744,12 @@ other connection. No send in these checks lost its receipt.
   the row at the top, and the bar named message 7 of 8.
 - The terminal headings stayed at the top of the list in the dark and the light
   appearance.
-- A two-tab check with a custom tool `exit`, whose terminal ends at once: tab A showed
-  the saved screen of the latest terminal 4. Tab B continued the session with that tool
-  in terminal 5. Tab A then showed `Terminal 4 of 5 · Demo agent · stopped` and **Back
-  to latest terminal**. The terminal list kept terminal 4 as the current terminal, and
-  a click on terminal 5 opened it. A second continue to terminal 6, with the list opened
-  in tab A one second later, gave `Terminal 5 of 6` in the same way.
+- A two-tab check with a tool that runs `exit`, whose terminal ends at once: tab A
+  showed the saved screen of the latest terminal 4. Tab B continued the session with
+  that tool in terminal 5. Tab A then showed `Terminal 4 of 5 · Demo agent · stopped`
+  and **Back to latest terminal**. The terminal list kept terminal 4 as the current
+  terminal, and a click on terminal 5 opened it. A second continue to terminal 6, with
+  the list opened in tab A one second later, gave `Terminal 5 of 6` in the same way.
 - A two-tab check used **Refactor orbit in a worktree**. Tab A showed terminal 1 with
   the **Messages** view open. Tab B stopped terminal 2 and continued in terminal 3. Tab
   A then showed `Terminal 1 of 3`, and its heading of terminal 2 showed `stopped`.
@@ -7884,8 +7783,8 @@ other connection. No send in these checks lost its receipt.
   fenced text, read-only files, and rebuilds without leftover staging folders.
 - Request fixtures reject live terminals, old run IDs, running records, archived
   sessions, removed worktrees, missing workspaces, and unknown tools. They also reject
-  an effort or a permission mode for Shell, a model for a Custom tool, an effort that is
-  not one word, and a permission mode of another type.
+  an effort or a permission mode for Shell, an effort that is not one word, and a
+  permission mode of another type.
 - A rejected request writes no handoff folder.
 - Request fixtures verify the command, the tool name, and the tool ID of a new terminal,
   also with the model, the effort, and the permission mode of a built-in tool.
@@ -7900,10 +7799,10 @@ other connection. No send in these checks lost its receipt.
 A temporary server test starts a worktree session with a synthetic tool and sends one
 editor message. It stops the session and continues it with the same tool. It verifies
 the startup command, absence of automatic handoff input, the worktree path, the handoff
-files, and the rejection of a second continue request. A request with a model for its
-Custom tool fails before the server writes the handoff folder. After a server restart,
-it continues with Shell. The README lists both earlier terminals, newest first. The
-terminal list then gives the tool ID of each terminal, with the empty ID for Shell.
+files, and the rejection of a second continue request. A request with a model that its
+tool does not support fails before the server writes the handoff folder. After a server
+restart, it continues with Shell. The README lists both earlier terminals, newest first.
+The terminal list then gives the tool ID of each terminal, with the empty ID for Shell.
 
 Earlier-terminal fixtures cover the terminal list with tools from start events and from
 the preparation, a `starting` terminal without a run record, and the change to its run.
@@ -7983,8 +7882,8 @@ agent versions, permission modes, and results.
   with **Source workspace** and **New worktree**. **Handoff prompt…** put the prompt
   in the message of the draft. No folder existed before the start. The start in the source
   workspace wrote the folder with the terminal and the messages of the source. The
-  message stayed in the editor, because the Demo agent is a Custom tool, and Send
-  submitted it.
+  message stayed in the editor, because the Demo agent does not take the first message
+  in its startup command, and Send submitted it.
 - The same check then forked that live fork into a new worktree. The folder listed both
   inherited sessions. The terminal of the first fork showed as **live at the fork**,
   and the README said that the second fork works in another folder.
@@ -8822,8 +8721,12 @@ The final display kept its recorded width. This check did not run a real agent C
   migration 32.
   Migration 33 keeps all data, including the bytes of a saved external manifest. After
   it, a manifest with `title.prompt` keeps the field through a save and a reopen.
+  Migration 34 removes the custom tools and the custom title tool. It moves a custom
+  default tool to the fallback default tool, and it turns Shell on when no tool is on.
+  It makes a draft of a custom tool a Shell draft, and it keeps the other preparations
+  and the events. A blocked settings or preparation update rolls back migration 34.
   Four concurrent opens upgrade a format 19, 20, 21, 23, 24, 26, 27, 28, 29, 30, 31,
-  or 32 archive once.
+  32, or 33 archive once.
 - Concurrent appends from several terminals keep the order of each terminal. A failed
   write in a shared transaction undoes only its own changes. A panic in a write fails
   only that write.

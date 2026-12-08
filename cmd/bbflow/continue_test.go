@@ -38,9 +38,19 @@ func TestContinueWorktreeSessionInNewTerminal(t *testing.T) {
 		}
 	}
 	size := protocol.Size{Rows: 24, Cols: 80}
-	rpc(protocol.Request{Operation: "settings-save", Settings: &history.Settings{DefaultTool: "fixture", Worktree: true, Base: "HEAD", Tools: []history.Tool{
-		{ID: "fixture", Name: "Fixture", Command: "printf 'START_%s\\n' run"},
-	}}}, nil)
+	// The Fixture tool prints START_run. Its command line shows START_%s, so the output
+	// does not match the typed command.
+	var added protocol.PluginAddResult
+	rpc(protocol.Request{Operation: "plugin-add", Enable: true, Plugin: json.RawMessage(`{"apiVersion":1,"id":"test/fixture","name":"Fixture","program":"printf","session":{"presetArgs":["START_%s","run"]}}`)}, &added)
+	fixture := ""
+	for _, tool := range added.Settings.Tools {
+		if tool.Type == "test/fixture" {
+			fixture = tool.ID
+		}
+	}
+	settings := added.Settings
+	settings.DefaultTool, settings.Worktree, settings.Base = fixture, true, "HEAD"
+	rpc(protocol.Request{Operation: "settings-save", Settings: &settings}, nil)
 	var project history.Project
 	rpc(protocol.Request{Operation: "project-add", Workspace: repo}, &project)
 	var session history.Session
@@ -79,19 +89,20 @@ func TestContinueWorktreeSessionInNewTerminal(t *testing.T) {
 	if handoff.Available {
 		t.Fatal("handoff is available before the first continue", handoff)
 	}
-	// A Custom tool has no model. The server rejects the request before it writes files.
-	rejected := openSessionView(t, protocol.Request{Operation: "session-continue", Session: session.ID, LatestRun: firstRun.ID, Tool: "fixture", Model: "gpt-6-luna", Size: size})
-	if message := <-rejected.done; message.Type != "error" || !strings.Contains(message.Error, "no model") {
-		t.Fatal("accepted a model for a Custom tool", message)
+	// The Fixture plugin has no models. The server rejects the request before it writes
+	// files.
+	rejected := openSessionView(t, protocol.Request{Operation: "session-continue", Session: session.ID, LatestRun: firstRun.ID, Tool: fixture, Model: "gpt-6-luna", Size: size})
+	if message := <-rejected.done; message.Type != "error" {
+		t.Fatal("accepted a model for a tool without models", message)
 	}
 	rpc(protocol.Request{Operation: "session-handoff", Session: session.ID}, &handoff)
 	if handoff.Available {
 		t.Fatal("a rejected request wrote the handoff folder", handoff)
 	}
-	second := openSessionView(t, protocol.Request{Operation: "session-continue", Session: session.ID, LatestRun: firstRun.ID, Tool: "fixture", Size: size})
+	second := openSessionView(t, protocol.Request{Operation: "session-continue", Session: session.ID, LatestRun: firstRun.ID, Tool: fixture, Size: size})
 	waitFor(t, func() bool { return strings.Contains(second.text(), "START_run") })
 	// A second view that saw the same latest run cannot start another terminal.
-	duplicate := openSessionView(t, protocol.Request{Operation: "session-continue", Session: session.ID, LatestRun: firstRun.ID, Tool: "fixture", Size: size})
+	duplicate := openSessionView(t, protocol.Request{Operation: "session-continue", Session: session.ID, LatestRun: firstRun.ID, Tool: fixture, Size: size})
 	if message := <-duplicate.done; message.Type != "error" || !strings.Contains(message.Error, "live terminal") {
 		t.Fatal("started a second terminal", message)
 	}
@@ -150,7 +161,7 @@ func TestContinueWorktreeSessionInNewTerminal(t *testing.T) {
 		}
 		ids = append(ids, *terminal.ToolID)
 	}
-	if strings.Join(ids, ",") != "fixture,fixture," {
+	if strings.Join(ids, ",") != fixture+","+fixture+"," {
 		t.Fatal("tool IDs", ids)
 	}
 	text := readme()

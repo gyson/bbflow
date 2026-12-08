@@ -293,7 +293,7 @@ See [Settings and prepared launches](#settings-and-prepared-launches).
 | Operation | Additional request fields | Reply |
 | --- | --- | --- |
 | `settings-get` | none | `result`, saved settings and revision |
-| `settings-save` | `settings`, including current revision | `result`, updated settings and revision. It keeps the saved `titleTool`, `titleCommand`, `titleModel`, `titleEffort`, and `plugins`. |
+| `settings-save` | `settings`, including current revision | `result`, updated settings and revision. It keeps the saved `titleTool`, `titleModel`, `titleEffort`, and `plugins`. |
 | `plugin-list` | None | `result`, containing `revision` and `plugins`: the capability descriptors of all active built-in and external plugins. See [Plugins and command preview](#plugins-and-command-preview). |
 | `plugin-check` | `plugin` manifest | `result`, containing `plugin`, optional `update`, `session`, `title`, `models`, `usage`, and `reset`. Checks a manifest as `plugin-add` does, and saves nothing. |
 | `plugin-add` | `plugin` manifest, optional `enable`, optional `resetInvalidDefaults` | `result`, containing `settings`, `added`, and `pluginsRevision`. Installs or updates an external plugin without restarting the server. |
@@ -302,9 +302,9 @@ See [Settings and prepared launches](#settings-and-prepared-launches).
 | `tool-check` | None | `result`, containing `installed`: the plugin IDs whose [program](SPEC.md#tool-program) the server finds, such as `{"codex": true}`. It finds only the CLI. |
 | `tool-models` | `toolType`: any active plugin ID with a model list. Optional `refresh` | `result`, the model list of the plugin. See [Model lists](#model-lists). |
 | `tool-usage` | `toolType`: any active plugin ID with a usage check. Optional `refresh` | `result`, the last usage check of the plugin. See [Usage limits](#usage-limits). |
-| `title-tools` | None | `result`, containing `tools`, the built-in and installed external plugin title tools with `id`, `name`, `origin`, and the exact `command` with the default model and the [program](SPEC.md#tool-program) of the plugin, and when the plugin supports models also `type`, `model`, and `effort`, plus `sample`, the message of a title test. Custom is not in the list. |
-| `title-test` | `settings` with `titleTool`, `titleModel` and `titleEffort`, and `titleCommand` for `custom` | `result`, containing the `title`. It runs the title tool once with the sample message and saves nothing. `custom` needs `titleCommand`. The client sends the custom command that it shows, so the test runs that command. |
-| `title-tool-set` | `settings` with `titleTool`, `titleModel` and `titleEffort`, and `titleCommand` for `custom` | `result`, containing the saved `settings` with a new revision, and the `title` of the test. See [Title tool change](#title-tool-change). |
+| `title-tools` | None | `result`, containing `tools`, the built-in and installed external plugin title tools with `id`, `name`, `origin`, and the exact `command` with the default model and the [program](SPEC.md#tool-program) of the plugin, and when the plugin supports models also `type`, `model`, and `effort`, plus `sample`, the message of a title test. |
+| `title-test` | `settings` with `titleTool`, `titleModel`, and `titleEffort` | `result`, containing the `title`. It runs the title tool once with the sample message and saves nothing. |
+| `title-tool-set` | `settings` with `titleTool`, `titleModel`, and `titleEffort` | `result`, containing the saved `settings` with a new revision, and the `title` of the test. See [Title tool change](#title-tool-change). |
 
 ### Side terminal operations
 
@@ -855,27 +855,22 @@ current revision.
   HEAD), an ordered tools array, and `plugins` (the manifests of installed external plugins).
   Each tool has a stable ID, name, command, type, `profiles`, `defaultProfile`,
   `origin`, enabled, path, and firstMessage.
-- `origin` is `builtin` for a built-in plugin tool, `external` for an installed
-  external plugin tool, or `custom` for a custom tool of the user. The server owns
-  `origin` and `plugins`. `settings-save` preserves `plugins`, keeps all built-in and
-  external plugin rows first, cannot remove them or change their type, name, or command,
-  and restores omitted plugin rows. Only `plugin-add` and `plugin-remove` change
-  `plugins`.
-- path is the optional [CLI path](SPEC.md#tool-program) of a built-in or external plugin
-  tool. A save with a path for a custom tool fails.
-- A save holds at most 100 custom tools. Built-in and external plugin tools do not count.
-  An instance holds at most 50 external plugins.
-- enabled turns a tool on or off. A new custom tool starts on, whatever the save sends.
-  defaultTool must name a tool that is on.
+- `origin` is `builtin` for a built-in plugin tool, or `external` for an installed
+  external plugin tool. The server owns `origin` and `plugins`. `settings-save`
+  preserves `plugins`, keeps the built-in plugin rows before the external plugin rows,
+  cannot remove a row or change its type, name, or command, and restores omitted rows.
+  A save with a tool that is not a saved plugin tool fails. Only `plugin-add` and
+  `plugin-remove` add or remove a tool, and they change `plugins`.
+- path is the optional [CLI path](SPEC.md#tool-program) of a plugin tool.
+- An instance holds at most 50 external plugins.
+- enabled turns a tool on or off. defaultTool must name a tool that is on.
 - checkTools is true until the server ran its first-start tool check. The server owns it.
 - shellOff turns off the built-in Shell, the empty tool ID. defaultTool cannot be empty
   while shellOff is true. `session-config` and `session-continue` reject Shell that is
   off as a new choice.
-- type is the ID of a built-in plugin with sessions (`codex`, `claude`, or `agy`), the ID
-  of an installed external plugin with sessions (`namespace/name`), or `custom` for each
-  other tool.
-  Title-only plugins (such as `apple` or title-only external plugins) have no row in
-  `tools`. A save with an empty type for another tool saves `custom`.
+- type is the ID of a built-in plugin with sessions (`codex`, `claude`, or `agy`), or
+  the ID of an installed external plugin with sessions (`namespace/name`). Title-only
+  plugins (such as `apple` or title-only external plugins) have no row in `tools`.
 - `profiles` is the ordered list of the [profiles](SPEC.md#profiles) of a plugin tool.
   Each profile has a stable `id` that the client makes, a `name`, and `model`, `effort`,
   and `permission`. An empty value adds no option, so the CLI uses its own default.
@@ -884,13 +879,13 @@ current revision.
   [Startup command](PLUGIN.md#startup-command) and
   [Tool types and models](SPEC.md#tool-types-and-models) for the options that each plugin
   adds and for the accepted names. A save fails with a profile that breaks the
-  [profile rules](SPEC.md#profiles), with a `defaultProfile` that is not a profile of
-  the tool, or with any profile for a Custom tool.
+  [profile rules](SPEC.md#profiles), or with a `defaultProfile` that is not a profile of
+  the tool.
 - firstMessage tells what a session start does with the message of the message editor.
   `argument` passes it in the startup command, and `manual` keeps it in the editor. See
   [Message at the start](SPEC.md#message-at-the-start). A save without a value saves
-  `argument` for a plugin that declares `firstMessage`, and `manual` for a Custom tool or
-  a plugin without `firstMessage`. A save with `argument` for a tool without startup
+  `argument` for a plugin that declares `firstMessage`, and `manual` for a plugin
+  without `firstMessage`. A save with `argument` for a tool without startup
   first-message support fails.
 - A startup command is one shell line of at most 1,000 bytes, without control
   characters. The server submits it once after the PTY opens. It records the command as
@@ -1009,8 +1004,8 @@ caches.
 The server runs a dynamic list command once and keeps the list until a request with
 `refresh`, a change of the program, an install, an update, or a removal of any plugin,
 or a server restart. A failed command returns an error and keeps no list. A disconnect
-stops a running command. `custom`, an empty type, an unknown plugin, and a plugin
-without `models` return an error. For `agy`, a model ID is the ID without its effort,
+stops a running command. An empty type, an unknown plugin, and a plugin without
+`models` return an error. For `agy`, a model ID is the ID without its effort,
 such as `gemini-4-neon`. The launch adds the effort to the ID.
 
 ### Usage limits
@@ -1049,7 +1044,7 @@ server](SPEC.md#cache-of-the-server).
 - For a tool other than `none`, it first runs the same test as `title-test`. A failed
   test saves nothing. Its error tells that the tool is not configured and names the
   tool that is saved after the test.
-- A passed test saves only when the title tool, custom command, model, effort, session
+- A passed test saves only when the title tool, model, effort, session
   CLI path (if any), and resolved plugin title command are the same as at the start of
   the test. Otherwise another change saved during the test, and the request fails without
   a change.
@@ -1057,8 +1052,6 @@ server](SPEC.md#cache-of-the-server).
 - Any built-in or installed external title plugin that declares `models` takes
   `titleModel` and (when `effort` is declared) `titleEffort`. An empty value adds no
   option. The test runs with them, and they save with the choice.
-- Only `custom` takes `titleCommand`. It needs one, and the command saves with the
-  choice.
 - A disconnect during the test stops it and saves nothing.
 
 ### Preparation
@@ -1081,7 +1074,7 @@ toolName, toolType, command, and state are not writable configuration fields.
   the saved `inputs` back in a save of another field while the plugin is missing.
 - `inputs` maps the ID of each [launch input](PLUGIN.md#launch-inputs) to its value. A
   save drops empty values, and it accepts a draft without a value. It rejects an ID that
-  the plugin does not declare, an unsafe value, and an input for Shell or a Custom tool.
+  the plugin does not declare, an unsafe value, and an input for Shell.
   An omitted `inputs` clears the values.
 - Start checks the plugin, the choices, and the inputs again. It rejects a draft whose
   plugin is missing, has no sessions, or does not accept a choice, and a draft without a
@@ -1103,8 +1096,8 @@ agent. See [Message at the start](SPEC.md#message-at-the-start) for the command 
   fails: a C0 control except the tab and the line breaks, the delete character, or a C1
   control.
 - The tool of the draft must be a plugin tool that declares `firstMessage` and whose
-  saved firstMessage is `argument`. A Custom tool, Shell, and a plugin without
-  `firstMessage` take no `message`.
+  saved firstMessage is `argument`. Shell and a plugin without `firstMessage` take no
+  `message`.
 - A rejected `message` keeps the draft, and the session does not start.
 - After the run starts, the server saves the draft as pending. After the PTY accepts
   the command, the server saves the clear draft. `composer-watch` pushes both drafts,
@@ -1160,7 +1153,7 @@ that is not `ready`, a missing workspace, and an unknown tool.
 `model`, `effort`, and `permission` are the choices of the new terminal. An empty value
 selects the default of the CLI, as in the `preparation` of a draft. The server checks
 them with the rules of a draft. It rejects a model, an effort, or a permission mode for
-Shell and for a Custom tool. The web UI sends the defaults of the selected tool, unless
+Shell. The web UI sends the defaults of the selected tool, unless
 the user changes them.
 
 `inputs` has the values of the [launch inputs](PLUGIN.md#launch-inputs) of the tool, with
@@ -1851,6 +1844,12 @@ versions.
   `session-config`, in `session-continue`, in `tool-preview`, and in each terminal of
   `session-terminals`. `session-start` and `session-continue` reject a missing value.
   The SQLite format does not change.
+- Protocol 63 removes the custom tools and the custom title tool. A tool `origin` is
+  `builtin` or `external`, and a `settings-save` with another tool fails. Settings lose
+  `titleCommand`, and `title-test`, `title-tool-set`, and `tool-preview` no longer take
+  the `custom` title tool. A preparation `toolType` is a plugin ID, or empty for Shell.
+  SQLite format 34 removes the saved custom tools, the custom title tool, and
+  `titleCommand`. See [Formats](SPEC.md#formats).
 
 ## Source files
 

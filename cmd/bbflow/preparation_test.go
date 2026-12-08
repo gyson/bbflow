@@ -101,10 +101,26 @@ func TestPreparedStartupCommandRunsOnceAndKeepsDraft(t *testing.T) {
 					}
 				}
 			}
+			// The startup program of the Fixture tool appends x to the marker. A later CLI
+			// path appends y.
 			marker := filepath.Join(workspace, "count")
-			command := fmt.Sprintf("printf x >> '%s'; printf 'STARTUP_%%s\\n' done", marker)
-			var settings history.Settings
-			rpc(protocol.Request{Operation: "settings-save", Settings: &history.Settings{DefaultTool: "fixture", Tools: []history.Tool{{ID: "fixture", Name: "Fixture", Command: command}}}}, &settings)
+			bin := t.TempDir()
+			program, later := filepath.Join(bin, "fixture"), filepath.Join(bin, "later")
+			for path, letter := range map[string]string{program: "x", later: "y"} {
+				script := fmt.Sprintf("#!/bin/sh\nprintf %s >> '%s'\nprintf 'STARTUP_%%s\\n' done\n", letter, marker)
+				if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var added protocol.PluginAddResult
+			rpc(protocol.Request{Operation: "plugin-add", Enable: true, Plugin: json.RawMessage(`{"apiVersion":1,"id":"test/fixture","name":"Fixture","program":"` + program + `","session":{}}`)}, &added)
+			settings := added.Settings
+			for _, tool := range settings.Tools {
+				if tool.Type == "test/fixture" {
+					settings.DefaultTool = tool.ID
+				}
+			}
+			rpc(protocol.Request{Operation: "settings-save", Settings: &settings}, &settings)
 			var session history.Session
 			var project history.Project
 			rpc(protocol.Request{Operation: "project-add", Workspace: workspace}, &project)
@@ -115,7 +131,13 @@ func TestPreparedStartupCommandRunsOnceAndKeepsDraft(t *testing.T) {
 			}
 			p := session.Preparation
 			stale := preparationConfig(*p)
-			rpc(protocol.Request{Operation: "settings-save", Settings: &history.Settings{Revision: settings.Revision, Tools: []history.Tool{}}}, nil)
+			// A draft keeps the command of its start, also after the CLI path changes.
+			for i := range settings.Tools {
+				if settings.Tools[i].Type == "test/fixture" {
+					settings.Tools[i].Path = later
+				}
+			}
+			rpc(protocol.Request{Operation: "settings-save", Settings: &settings}, nil)
 			view := openSessionView(t, protocol.Request{Operation: "session-start", Session: session.ID, Revision: p.Revision, Size: protocol.Size{Rows: 24, Cols: 80}})
 			waitFor(t, func() bool { data, _ := os.ReadFile(marker); return string(data) == "x" })
 			waitFor(t, func() bool { return strings.Contains(view.text(), "STARTUP_done") })

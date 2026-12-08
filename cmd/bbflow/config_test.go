@@ -2,11 +2,14 @@ package main
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"bbflow/internal/client"
 	"bbflow/internal/history"
+	"bbflow/internal/plugin"
 	"bbflow/internal/protocol"
 )
 
@@ -28,11 +31,21 @@ func TestToolAndSettingsCommandsEditSavedSettings(t *testing.T) {
 			t.Fatalf("%v: want error %q, got %s %v", args, want, output, err)
 		}
 	}
-	// own returns the tools that the user added, without the built-in tools.
-	own := func(settings history.Settings) []history.Tool {
+	// addPlugin installs an external plugin with sessions and turns its tool on.
+	addPlugin := func(id, name, program string) {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "manifest.json")
+		manifest := `{"apiVersion":1,"id":"` + id + `","name":"` + name + `","program":"` + program + `","session":{}}`
+		if err := os.WriteFile(path, []byte(manifest), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cli("plugin", "add", "--enable", path)
+	}
+	// external returns the tools of the external plugins.
+	external := func(settings history.Settings) []history.Tool {
 		var tools []history.Tool
 		for _, tool := range settings.Tools {
-			if !tool.IsPlugin() {
+			if tool.Origin == plugin.OriginExternal {
 				tools = append(tools, tool)
 			}
 		}
@@ -47,33 +60,20 @@ func TestToolAndSettingsCommandsEditSavedSettings(t *testing.T) {
 		return settings
 	}
 
-	// A setup script can run again. The second add updates the same tool.
-	for range 2 {
-		cli("tool", "add", "--default", "Agent", "agent --fast")
-		cli("tool", "add", "Other", "other")
-	}
-	settings := saved()
-	if tools := own(settings); len(tools) != 2 || tools[0].Name != "Agent" || tools[1].Command != "other" || settings.DefaultTool != tools[0].ID {
-		t.Fatalf("tools after add: %+v", settings)
-	}
-	agent := own(settings)[0].ID
-	if output := cli("tool", "add", "Agent", "agent --slow"); !strings.Contains(output, `Updated tool "Agent"`) {
-		t.Fatal(output)
-	}
-	if settings = saved(); own(settings)[0].ID != agent || own(settings)[0].Command != "agent --slow" {
-		t.Fatalf("tools after update: %+v", settings)
-	}
+	addPlugin("acme/agent", "Agent", "agent")
+	addPlugin("acme/other", "Other", "other")
 	// The list is text with one tool on each line. Tabs divide the name, the command, and
 	// on or off. The built-in tools come first in a new instance. The test server finds no
 	// CLI, so they are off.
 	builtins := "Codex\tcodex --no-alt-screen\toff\nClaude Code\tclaude\toff\nAntigravity\tagy\toff\n"
-	if output := cli("tool", "list"); output != builtins+"Agent\tagent --slow\ton\nOther\tother\ton\n" {
+	if output := cli("tool", "list"); output != builtins+"Agent\tagent\ton\nOther\tother\ton\n" {
 		t.Fatalf("tool list: %q", output)
 	}
-	// A built-in tool turns on and off, and remove does not remove it. A tool that is off
-	// cannot be the default tool, so disable selects Shell.
-	fails("is a built-in tool", "tool", "remove", "Codex")
-	fails("bbflow keeps its command", "tool", "add", "Codex", "codex --search")
+	// Tools come only from plugins.
+	fails(`unknown tool command "add"`, "tool", "add", "Agent", "agent --fast")
+	fails(`unknown tool command "remove"`, "tool", "remove", "Agent")
+	// A built-in tool turns on and off. A tool that is off cannot be the default tool, so
+	// disable selects Shell.
 	fails("is off", "settings", "set", "default-tool", "Codex")
 	cli("tool", "enable", "Codex")
 	cli("settings", "set", "default-tool", "Codex")
@@ -92,32 +92,12 @@ func TestToolAndSettingsCommandsEditSavedSettings(t *testing.T) {
 	fails("Shell is off", "settings", "set", "default-tool", "")
 	cli("settings", "set", "shell", "true")
 	cli("settings", "set", "default-tool", "Agent")
-	// A tool that the user added turns off too. It stays saved, and add keeps it off.
+	// A plugin tool turns off too. It stays saved.
 	cli("tool", "disable", "Agent")
-	cli("tool", "add", "Agent", "agent --slow")
-	if output := cli("tool", "list"); !strings.Contains(output, "Agent\tagent --slow\toff\n") {
+	if output := cli("tool", "list"); !strings.Contains(output, "Agent\tagent\toff\n") {
 		t.Fatalf("tool list after disable: %q", output)
 	}
-	// The default tool must be on, so --default turns the tool on.
-	cli("tool", "add", "--default", "Agent", "agent --slow")
-	if output := cli("tool", "list"); !strings.Contains(output, "Agent\tagent --slow\ton\n") {
-		t.Fatalf("tool list after add --default: %q", output)
-	}
-	// The flag package reads an option only before NAME.
-	fails("put --default before NAME", "tool", "add", "Agent", "agent --slow", "--default")
-	fails("put --default before NAME", "tool", "add", "Agent", "--default")
-	// After the option terminator, --default is a name.
-	if output := cli("tool", "add", "--", "--default", "true"); !strings.Contains(output, `Added tool "--default"`) {
-		t.Fatal(output)
-	}
-	if output := cli("tool", "add", "--default", "--", "--default", "false"); !strings.Contains(output, `Updated tool "--default"`) {
-		t.Fatal(output)
-	}
-	if settings = saved(); own(settings)[2].Command != "false" || settings.DefaultTool != own(settings)[2].ID {
-		t.Fatalf("tool with the name of the option: %+v", settings)
-	}
-	cli("tool", "remove", "--", "--default")
-	cli("settings", "set", "default-tool", "Agent")
+	cli("tool", "enable", "Agent")
 
 	// Each set prints the saved value. A get of one key prints it in the form of set.
 	if output := cli("settings", "set", "appearance", "dark"); output != "Saved appearance: dark.\n" {
@@ -146,14 +126,13 @@ func TestToolAndSettingsCommandsEditSavedSettings(t *testing.T) {
 		t.Fatal("automatic titles are on or the update check is off by default", settings)
 	}
 	cli("settings", "set", "update-check", "false")
-	settings = saved()
-	if settings.Appearance != "dark" || !settings.Worktree || settings.Base != "main" || settings.DefaultTool != own(settings)[1].ID || settings.TitleTool != "none" || settings.UpdateCheck {
+	settings := saved()
+	if settings.Appearance != "dark" || !settings.Worktree || settings.Base != "main" || settings.DefaultTool != external(settings)[1].ID || settings.TitleTool != "none" || settings.UpdateCheck {
 		t.Fatalf("settings after set: %+v", settings)
 	}
 
 	// The server validation applies to the CLI too.
 	fails("appearance must be", "settings", "set", "appearance", "blue")
-	fails("tool command is required", "tool", "add", "Other", " ")
 	fails("worktree must be true or false", "settings", "set", "worktree", "maybe")
 	fails("worktree must be true or false", "settings", "set", "worktree", "1")
 	fails("update-check must be true or false", "settings", "set", "update-check", "daily")
@@ -168,23 +147,23 @@ func TestToolAndSettingsCommandsEditSavedSettings(t *testing.T) {
 	// bbflow title-tool selects the title tool.
 	fails("use bbflow title-tool set TOOL", "settings", "set", "title-tool", "codex")
 	fails("use bbflow title-tool show", "settings", "get", "title-tool")
-	fails(`tool "Absent" does not exist`, "tool", "remove", "Absent")
+	fails(`tool "Absent" does not exist`, "tool", "enable", "Absent")
 	fails(`tool "Absent" does not exist`, "settings", "set", "default-tool", "Absent")
 	if after := saved(); after.Revision != settings.Revision {
 		t.Fatal("a rejected change saved settings")
 	}
 
-	// Removal of the default tool selects Shell.
-	cli("tool", "remove", "Other")
+	// Removal of the plugin of the default tool selects Shell.
+	cli("plugin", "remove", "acme/other")
 	settings = saved()
-	if len(own(settings)) != 1 || settings.DefaultTool != "" {
+	if len(external(settings)) != 1 || settings.DefaultTool != "" {
 		t.Fatalf("settings after remove: %+v", settings)
 	}
 
 	// A tool can have the name Shell. Only an empty value selects the built-in Shell.
-	cli("tool", "add", "shell", "bash -l")
+	addPlugin("acme/shell", "shell", "bash")
 	cli("settings", "set", "default-tool", "shell")
-	if settings = saved(); settings.DefaultTool != own(settings)[1].ID {
+	if settings = saved(); settings.DefaultTool != external(settings)[1].ID {
 		t.Fatalf("named shell tool is not the default: %+v", settings)
 	}
 	if output := cli("settings", "set", "default-tool", ""); output != "Saved default-tool: the built-in Shell.\n" {
@@ -198,34 +177,21 @@ func TestToolAndSettingsCommandsEditSavedSettings(t *testing.T) {
 		t.Fatalf("get the built-in Shell: %q", output)
 	}
 	fails(`use "" for the built-in Shell`, "settings", "set", "default-tool", "Shell")
-	cli("tool", "remove", "shell")
-	settings = saved()
+	cli("plugin", "remove", "acme/shell")
 
-	// The CLI cannot choose between tools with the same name.
-	settings.Tools = append(settings.Tools, history.Tool{ID: "copy", Name: "Agent", Command: "agent"})
-	if _, err := (client.Target{Dir: directory}).Call(protocol.Request{Operation: "settings-save", Settings: &settings}); err != nil {
-		t.Fatal(err)
-	}
-	fails("more than one tool has the name", "tool", "add", "Agent", "agent")
-	fails("more than one tool has the name", "tool", "remove", "Agent")
-	// settings set cannot select the default tool by a name that two tools have, so get
-	// does not print that name.
+	// A settings save cannot add a tool, and a save without the tools keeps them.
 	settings = saved()
-	settings.DefaultTool = "copy"
-	if _, err := (client.Target{Dir: directory}).Call(protocol.Request{Operation: "settings-save", Settings: &settings}); err != nil {
-		t.Fatal(err)
+	settings.Tools = append(settings.Tools, history.Tool{ID: "copy", Name: "Copy", Command: "agent"})
+	if _, err := (client.Target{Dir: directory}).Call(protocol.Request{Operation: "settings-save", Settings: &settings}); err == nil || !strings.Contains(err.Error(), "cannot add a tool") {
+		t.Fatal("a settings save added a tool", err)
 	}
-	fails("more than one tool has the name", "settings", "get", "default-tool")
-	cli("settings", "set", "default-tool", "")
-
-	// A save without the tools that the user added keeps the built-in tools.
 	settings = saved()
 	settings.Tools = nil
 	if _, err := (client.Target{Dir: directory}).Call(protocol.Request{Operation: "settings-save", Settings: &settings}); err != nil {
 		t.Fatal(err)
 	}
-	if output := cli("tool", "list"); output != builtins {
-		t.Fatalf("tool list with only the built-in tools: %q", output)
+	if output := cli("tool", "list"); output != builtins+"Agent\tagent\ton\n" {
+		t.Fatalf("tool list after a save without tools: %q", output)
 	}
 }
 

@@ -22,7 +22,7 @@ func TestValidateID(t *testing.T) {
 			t.Errorf("ValidateID(%q, external) succeeded for bare ID", id)
 		}
 	}
-	for _, reserved := range []ID{"", Custom, "shell", "none", "Codex", "acme/codex", "-codex"} {
+	for _, reserved := range []ID{"", "custom", "shell", "none", "Codex", "acme/codex", "-codex"} {
 		if err := ValidateID(reserved, OriginBuiltin); err == nil {
 			t.Errorf("ValidateID(%q, builtin) succeeded, want error", reserved)
 		}

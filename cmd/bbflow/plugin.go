@@ -60,11 +60,9 @@ func pluginCommand(target client.Target, args []string) error {
 		enabled := map[string]bool{}
 		paths := map[string]string{}
 		for _, tool := range settings.Tools {
-			if tool.IsPlugin() {
-				enabled[tool.Type] = tool.Enabled
-				if tool.Path != "" {
-					paths[tool.Type] = tool.Path
-				}
+			enabled[tool.Type] = tool.Enabled
+			if tool.Path != "" {
+				paths[tool.Type] = tool.Path
 			}
 		}
 		for _, d := range listed.Plugins {
@@ -132,7 +130,7 @@ func pluginCommand(target client.Target, args []string) error {
 				// The tool can have another name than the plugin after a name collision.
 				tool := manifest.Name
 				for _, row := range res.Settings.Tools {
-					if row.IsPlugin() && row.Type == string(manifest.ID) {
+					if row.Type == string(manifest.ID) {
 						tool = row.Name
 					}
 				}

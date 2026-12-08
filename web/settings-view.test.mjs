@@ -140,15 +140,15 @@ const ids = ['settings-view', 'settings-form', 'settings-appearance', 'settings-
   'settings-error', 'settings-status', 'settings-scroll', 'settings-cat-sessions', 'settings-cat-prompts', 'settings-cat-general', 'settings-cat-server',
   'settings-pane-sessions', 'settings-pane-prompts', 'settings-pane-general', 'settings-pane-server', 'session-defaults', 'session-defaults-title',
   'settings-tools', 'tool-error', 'tool-add', 'tool-editor-dialog', 'tool-editor', 'tool-close',
-  'tool-tabs', 'tool-tab-custom', 'tool-tab-plugin', 'tool-plugin-actions', 'tool-manifest', 'tool-plugin-remove', 'plugin-editor', 'plugin-json',
+  'tool-plugin-actions', 'tool-manifest', 'tool-plugin-remove', 'plugin-editor', 'plugin-json',
   'plugin-open', 'plugin-file', 'plugin-preview', 'plugin-reset-reason', 'plugin-reset-field', 'plugin-reset', 'plugin-enable-field', 'plugin-enable',
-  'plugin-editor-error', 'plugin-cancel', 'plugin-submit', 'tool-remove-title', 'tool-remove-titles', 'tool-remove-submit',
-  'title-panel', 'title-notes', 'title-note-codex', 'title-note-apple', 'title-note-external', 'title-note-arguments', 'title-note-custom', 'title-cancel',
-  'tool-editor-title', 'tool-name', 'tool-command', 'tool-command-help', 'tool-path-field', 'tool-path', 'tool-path-help', 'tool-builtin-note', 'tool-identity', 'tool-command-field',
+  'plugin-editor-error', 'plugin-cancel', 'plugin-submit', 'tool-remove-titles',
+  'title-panel', 'title-notes', 'title-note-codex', 'title-note-apple', 'title-note-external', 'title-note-arguments', 'title-cancel',
+  'tool-editor-title', 'tool-path', 'tool-path-help', 'tool-builtin-note',
   'tool-first-message-field', 'tool-first-message',
   'tool-preview', 'tool-submit', 'tool-cancel', 'tool-editor-error', 'tool-remove-dialog', 'tool-remove-form',
   'cancel-tool-remove', 'tool-remove-summary', 'tool-remove-default', 'title-tool', 'title-spinner',
-  'title-builtin', 'title-tool-command', 'title-preview-error', 'title-custom', 'title-custom-command', 'title-custom-save', 'title-test',
+  'title-builtin', 'title-tool-command', 'title-preview-error', 'title-test',
   'title-test-result', 'title-test-sample', 'title-test-outcome', 'title-test-detail', 'title-model-save', 'title-models',
   'title-model', 'title-model-other', 'title-model-help', 'title-model-refresh', 'title-effort', 'title-effort-help',
   'settings-prompts', 'settings-prompts-title', 'settings-prompt-groups', 'prompt-group-add', 'prompt-error', 'prompt-editor-dialog',
@@ -163,10 +163,10 @@ const ids = ['settings-view', 'settings-form', 'settings-appearance', 'settings-
   'profile-editor-title', 'profile-name', 'profile-command', 'profile-editor-error', 'profile-submit', 'profile-cancel', 'profile-close',
   'profile-remove-dialog', 'profile-remove-form', 'profile-remove-summary', 'cancel-profile-remove', 'profile-models', 'profile-model',
   'profile-model-other', 'profile-model-help', 'profile-model-refresh', 'profile-effort', 'profile-effort-help', 'profile-permission'];
-const agent = { id: 'a', name: 'Agent', command: 'agent', type: 'custom', origin: 'custom', profiles: [], defaultProfile: '', enabled: true, path: '', firstMessage: 'manual' };
-const other = { id: 'b', name: 'Other', command: 'other', type: 'custom', origin: 'custom', profiles: [], defaultProfile: '', enabled: true, path: '' };
+const agent = { id: 'a', name: 'Agent', command: 'agent', type: 'agent', origin: 'builtin', profiles: [], defaultProfile: '', enabled: true, path: '', firstMessage: 'manual' };
+const other = { id: 'b', name: 'Other', command: 'other', type: 'other', origin: 'builtin', profiles: [], defaultProfile: '', enabled: true, path: '', firstMessage: 'manual' };
 const saved = { revision: 4, appearance: 'system', defaultTool: '', worktree: false, base: 'HEAD', tools: [agent, other],
-  titleTool: 'none', titleCommand: '', titleModel: '', titleEffort: '', updateCheck: true, port: 0, remoteOn: false, remoteHost: '', remoteLogin: '',
+  titleTool: 'none', titleModel: '', titleEffort: '', updateCheck: true, port: 0, remoteOn: false, remoteHost: '', remoteLogin: '',
   prompts: [{ id: 'p1', name: 'Review PR', text: 'Review PR #', group: '' }, { id: 'p2', name: 'Run checks', text: 'Run make test.', group: '' }], promptGroups: [] };
 const server = { protocol: 'test', instance: 'test', port: 50000, dataDir: '/fixture' };
 const event = { preventDefault() {} };
@@ -181,11 +181,11 @@ async function setup(titleTools = [{ id: 'codex', name: 'Codex', command: 'codex
   const nodes = Object.fromEntries(ids.map(id => [id, new Node()]));
   nodes['tool-editor-error'].hidden = true;
   for (const id of ['tool-editor-error', 'settings-port-error', 'settings-remote-error', 'settings-remote-host-error', 'settings-remote-login-error', 'settings-error', 'tool-error', 'title-test-result', 'prompt-error', 'prompt-editor-error', 'prompt-group-error', 'profile-error', 'profile-editor-error',
-    'settings-pane-sessions', 'settings-pane-prompts', 'settings-pane-server', 'tool-tabs', 'plugin-editor', 'plugin-editor-error', 'title-panel']) nodes[id].hidden = true;
+    'settings-pane-sessions', 'settings-pane-prompts', 'settings-pane-server', 'plugin-editor', 'plugin-editor-error', 'title-panel']) nodes[id].hidden = true;
   nodes['settings-view'].hidden = true;
   for (const [id, node] of Object.entries(nodes)) node.id = id;
   // The notes of the title tools are in one block, as in index.html.
-  nodes['title-notes'].append(...['codex', 'apple', 'external', 'custom'].map(note => nodes[`title-note-${note}`]));
+  nodes['title-notes'].append(...['codex', 'apple', 'external'].map(note => nodes[`title-note-${note}`]));
   for (const name of ['HTMLElement', 'HTMLFormElement', 'HTMLInputElement', 'HTMLSelectElement', 'HTMLButtonElement', 'HTMLDialogElement', 'HTMLTextAreaElement']) globalThis[name] = Node;
   globalThis.Option = class extends Node {
     constructor(text, value) { super('option'); this.text = text; this.value = value; }
@@ -253,60 +253,43 @@ async function setup(titleTools = [{ id: 'codex', name: 'Codex', command: 'codex
   return { nodes, pending, view, toasts, savedTools, savedPlugins, reply, fail, type, reopen, plugins };
 }
 
-// addTool opens the editor with Add tool and enters a name and a command.
-function addTool(nodes, type, name, command) {
-  nodes['tool-add'].onclick();
-  type('tool-name', name);
-  type('tool-command', command);
+// editPath opens the editor of a tool and enters a CLI path.
+function editPath(nodes, type, id, path) {
+  document.getElementById(`tool-edit-${id}`).onclick();
+  type('tool-path', path);
 }
 
 test('a tool save that fails after Done shows a toast that names the action', async () => {
   const { nodes, view, toasts, fail, type, reopen } = await setup();
-  addTool(nodes, type, 'Temp', 'temp');
-  assert.equal(nodes['settings-status'].textContent, 'Not saved: New tool');
+  editPath(nodes, type, 'a', '/opt/agent');
+  assert.equal(nodes['settings-status'].textContent, 'Not saved: Edit of Agent');
   nodes['tool-editor'].onsubmit(event);
   await tick();
   // The user clicks Done before the reply. The close discards the editor.
   view.close();
   await fail('settings-save', 'database is locked');
-  assert.deepEqual(toasts, [['The new tool “Temp” did not save.', 'database is locked']]);
+  assert.deepEqual(toasts, [['The edit of “Agent” did not save.', 'database is locked']]);
   assert.ok(nodes['tool-editor-error'].hidden, 'the error went to the hidden editor');
   assert.ok(!nodes['tool-editor-dialog'].open);
   assert.ok(!view.unsaved);
-
-  // A removal and a move name their tool too.
-  await reopen();
-  document.getElementById('tool-remove-a').onclick();
-  assert.ok(nodes['tool-remove-dialog'].open);
-  nodes['tool-remove-form'].onsubmit(event);
-  await tick();
-  view.close();
-  await fail('settings-save', 'database is locked');
-  assert.deepEqual(toasts[1], ['The removal of “Agent” did not save.', 'database is locked']);
-  await reopen();
-  document.getElementById('tool-move-down-a').onclick();
-  await tick();
-  view.close();
-  await fail('settings-save', 'database is locked');
-  assert.deepEqual(toasts[2], ['The move of “Agent” did not save.', 'database is locked']);
   assert.ok(nodes['tool-error'].hidden);
 
   // A reply after the user opened Settings again also goes to a toast. The row has no
   // entry of that save any more.
   await reopen();
-  addTool(nodes, type, 'Temp', 'temp');
+  editPath(nodes, type, 'a', '/opt/agent');
   nodes['tool-editor'].onsubmit(event);
   await tick();
   view.close();
   await reopen();
   await fail('settings-save', 'database is locked');
-  assert.equal(toasts.length, 4);
+  assert.equal(toasts.length, 2);
   assert.ok(nodes['tool-editor-error'].hidden);
 });
 
 test('a tool save that fails in Settings shows its error in the editor', async () => {
   const { nodes, toasts, fail, type } = await setup();
-  addTool(nodes, type, 'Temp', 'temp');
+  editPath(nodes, type, 'a', '/opt/agent');
   nodes['tool-editor'].onsubmit(event);
   await tick();
   await fail('settings-save', 'database is locked');
@@ -314,45 +297,33 @@ test('a tool save that fails in Settings shows its error in the editor', async (
   assert.ok(!nodes['tool-editor-error'].hidden);
   assert.equal(nodes['tool-editor-error'].textContent, 'database is locked');
   // An error keeps the entered values and the editor.
-  assert.equal(nodes['tool-name'].value, 'Temp');
+  assert.equal(nodes['tool-path'].value, '/opt/agent');
   assert.ok(nodes['tool-editor-dialog'].open);
 });
 
-test('Add tool adds a Custom tool with a name and a command, in a dialog', async () => {
-  const { nodes, pending, reply, type } = await setup();
-  addTool(nodes, type, 'Codex search', 'codex --no-alt-screen --search');
-  // Add tool opens the editor as a dialog, at the tab of a custom tool. It waits while
-  // the dialog is open.
+test('Add tool opens the manifest editor in a dialog, and Edit opens the editor of a tool', async () => {
+  const { nodes, type } = await setup();
+  nodes['tool-add'].onclick();
+  // Add tool opens the manifest editor as a dialog. Add tool waits while the dialog is open.
   assert.ok(nodes['tool-editor-dialog'].open);
   assert.equal(nodes['tool-editor-title'].textContent, 'Add tool');
-  assert.ok(!nodes['tool-tabs'].hidden);
-  assert.equal(nodes['tool-tab-custom'].getAttribute('aria-selected'), 'true');
-  assert.ok(!nodes['tool-editor'].hidden && nodes['plugin-editor'].hidden);
+  assert.ok(nodes['tool-editor'].hidden && !nodes['plugin-editor'].hidden);
   assert.ok(nodes['tool-add'].disabled, 'Add tool waits while the editor is open');
-  // A custom tool has no model list, also when its command starts an agent.
-  assert.ok(!pending.some(call => call.request.operation === 'tool-models'));
-  assert.equal(nodes['tool-preview'].textContent, 'codex --no-alt-screen --search');
-  nodes['tool-editor'].onsubmit(event);
-  await tick();
-  const request = await reply('settings-save');
-  const added = request.settings.tools.at(-1);
-  assert.deepEqual({ ...added, id: '' }, { id: '', name: 'Codex search', command: 'codex --no-alt-screen --search', type: 'custom', origin: 'custom', profiles: [], defaultProfile: '', enabled: true, path: '', firstMessage: 'manual' });
-  assert.ok(!nodes['tool-editor-dialog'].open);
-  assert.ok(!nodes['tool-add'].disabled);
+  type('plugin-json', '{');
+  assert.equal(nodes['settings-status'].textContent, 'Not saved: New plugin');
 
   // Escape closes the dialog like Cancel.
-  addTool(nodes, type, 'Temp', 'temp');
   let prevented = false;
   nodes['tool-editor-dialog'].oncancel({ preventDefault() { prevented = true; } });
   assert.ok(prevented && !nodes['tool-editor-dialog'].open);
   assert.equal(nodes['settings-status'].textContent, 'All settings saved');
+  assert.ok(!nodes['tool-add'].disabled);
 
-  // An edit opens the editor with the saved values, without the tabs.
-  document.getElementById(`tool-edit-${added.id}`).onclick();
-  assert.equal(nodes['tool-editor-title'].textContent, 'Edit of Codex search');
-  assert.ok(nodes['tool-tabs'].hidden);
-  assert.equal(nodes['tool-submit'].textContent, 'Save');
-  assert.equal(nodes['tool-name'].value, 'Codex search');
+  // An edit opens the editor of the tool with its saved values.
+  document.getElementById('tool-edit-a').onclick();
+  assert.equal(nodes['tool-editor-title'].textContent, 'Edit of Agent');
+  assert.ok(!nodes['tool-editor'].hidden && nodes['plugin-editor'].hidden);
+  assert.equal(nodes['tool-builtin-note'].textContent, 'bbflow keeps the name and the command of this built-in tool.');
 });
 
 test('a corrected port that saves after Done gives no toast', async () => {
@@ -441,48 +412,19 @@ test('a default that the server rejects does not stay after Escape or Done', asy
   assert.equal(request.settings.appearance, 'dark');
 });
 
-test('a custom title command that fails after Done leaves no entry', async () => {
-  const { nodes, view, toasts, reply, fail, type } = await setup();
-  nodes['title-tool'].value = 'custom';
+test('a title tool change that fails after Done leaves no entry', async () => {
+  const { nodes, view, toasts, reply, fail } = await setup();
+  nodes['title-tool'].value = 'codex';
   nodes['title-tool'].onchange();
-  type('title-custom-command', 'my-llm');
-  assert.equal(nodes['settings-status'].textContent, 'Not saved: Custom title command');
-  // Test does not show for a Custom that is not saved.
-  assert.ok(nodes['title-test'].hidden);
-  nodes['title-custom'].onsubmit(event);
+  assert.equal(nodes['settings-status'].textContent, 'Not saved: Automatic titles');
+  nodes['title-model-save'].onclick();
   await tick();
   view.close();
-  await fail('title-tool-set', 'Custom is not configured.');
+  await fail('title-tool-set', 'Codex is not signed in.');
   await reply('settings-get', structuredClone(saved));
-  assert.deepEqual(toasts, [['Automatic titles did not save.', 'Custom is not configured.']]);
-  assert.equal(nodes['title-custom-command'].value, '');
+  assert.deepEqual(toasts, [['Automatic titles did not save.', 'Codex is not signed in.']]);
   assert.equal(nodes['title-tool'].value, 'none');
   assert.ok(!view.unsaved);
-});
-
-test('a removal asks again when the tool became the default tool in another client', async () => {
-  const { nodes, pending, reply, toasts } = await setup();
-  document.getElementById('tool-remove-b').onclick();
-  assert.ok(nodes['tool-remove-default'].hidden);
-  nodes['tool-remove-form'].onsubmit(event);
-  await tick();
-  // The CLI made the tool the default tool. The save conflicts, and the view reads the
-  // latest settings.
-  const { ConnectionError } = await import('./dist/protocol.js');
-  pending.shift().reject(new ConnectionError('settings changed', false, true));
-  await tick();
-  await reply('settings-get', { ...structuredClone(saved), revision: 5, defaultTool: 'b' });
-  assert.equal(pending.length, 0, 'the removal saved without the warning');
-  assert.ok(nodes['tool-remove-dialog'].open);
-  assert.ok(!nodes['tool-remove-default'].hidden);
-  assert.match(nodes['tool-remove-default'].textContent, /“Other” is the default tool/);
-  // The user confirms the warning. The removal saves and selects Shell.
-  nodes['tool-remove-form'].onsubmit(event);
-  await tick();
-  const request = await reply('settings-save');
-  assert.equal(request.settings.defaultTool, '');
-  assert.deepEqual(request.settings.tools, [agent]);
-  assert.deepEqual(toasts, []);
 });
 
 // blur takes focus from a field after an edit, so that the field saves. press presses a
@@ -854,7 +796,7 @@ test('a save of one remote field keeps the error of the other field', async () =
   assert.ok(nodes['settings-remote-host-error'].hidden);
 });
 
-test('each tool has a switch, a built-in tool has no Remove or move, and turning off the default tool selects Shell', async () => {
+test('each tool has a switch, a built-in tool has no Remove, and turning off the default tool selects Shell', async () => {
   const builtin = { id: 'builtin-codex', name: 'Codex', command: 'codex', type: 'codex', origin: 'builtin', profiles: [], defaultProfile: '', enabled: true, path: '' };
   const { nodes, reply, view, savedTools } = await setup();
   // The read of the open gives the saved tools to the sidebar.
@@ -862,17 +804,12 @@ test('each tool has a switch, a built-in tool has no Remove or move, and turning
   view.saves.update({ ...view.saves.saved, revision: 9, tools: [builtin, agent], defaultTool: 'builtin-codex' });
   assert.deepEqual(savedTools.at(-1), [builtin, agent]);
   assert.equal(document.getElementById('tool-remove-builtin-codex'), null);
-  assert.equal(document.getElementById('tool-move-up-builtin-codex'), null);
-  assert.ok(document.getElementById('tool-remove-a'));
-  // One table has the plugin tools and Shell, then the custom tools and the title-only
-  // plugins, each below the name of its group. A tool of the user has a switch too.
-  assert.match(nodes['settings-tools'].textContent, /^Codex.*Shell.*Custom tools.*Agent.*Title only.*Apple Foundation Models/);
-  // A line divides the built-in tools and the custom tools in the menu.
-  assert.deepEqual(nodes['settings-tool'].children.map(child => child.tag), ['option', 'option', 'hr', 'option']);
+  // One table has the plugin tools and Shell, sorted by name, then the title-only plugins
+  // below the name of their group.
+  assert.match(nodes['settings-tools'].textContent, /^Agent.*Codex.*Shell.*Title only.*Apple Foundation Models/);
+  // The menu has the tools by name, without a line.
+  assert.deepEqual(nodes['settings-tool'].children.map(child => child.value), ['a', 'builtin-codex', '']);
   assert.equal(document.getElementById('tool-switch-a').getAttribute('aria-checked'), 'true');
-  // The only tool of the user cannot move, also not above a built-in tool.
-  assert.ok(document.getElementById('tool-move-up-a').disabled);
-  assert.ok(document.getElementById('tool-move-down-a').disabled);
   const toggle = document.getElementById('tool-switch-builtin-codex');
   assert.equal(toggle.getAttribute('aria-checked'), 'true');
   // The check of the open found no CLI, so a built-in tool tells that its CLI is missing.
@@ -886,13 +823,13 @@ test('each tool has a switch, a built-in tool has no Remove or move, and turning
   assert.deepEqual(savedTools.at(-1), request.settings.tools);
   assert.equal(savedTools.at(-1)[0].enabled, false);
   // A tool that is off is not a choice for the default tool.
-  assert.deepEqual(nodes['settings-tool'].children.filter(child => child.tag === 'option').map(option => option.value), ['', 'a']);
-  // A tool of the user turns off the same way and stays saved.
+  assert.deepEqual(nodes['settings-tool'].children.map(option => option.value), ['a', '']);
+  // Another tool turns off the same way and stays saved.
   document.getElementById('tool-switch-a').onclick();
   await tick();
   const off = await reply('settings-save');
   assert.deepEqual(off.settings.tools.map(tool => tool.enabled), [false, false]);
-  assert.deepEqual(nodes['settings-tool'].children.filter(child => child.tag === 'option').map(option => option.value), ['']);
+  assert.deepEqual(nodes['settings-tool'].children.map(option => option.value), ['']);
 });
 
 test('a title tool without a model choice shows its note and waits for Save and test', async () => {
@@ -915,7 +852,7 @@ test('a title tool without a model choice shows its note and waits for Save and 
   nodes['title-model-save'].onclick();
   await tick();
   const set = pending.find(call => call.request.operation === 'title-tool-set');
-  assert.deepEqual(set.request.settings, { titleTool: 'apple', titleCommand: '', titleModel: '', titleEffort: '' });
+  assert.deepEqual(set.request.settings, { titleTool: 'apple', titleModel: '', titleEffort: '' });
 });
 
 test('a title model that the preview rejects shows the error and cannot save', async () => {
@@ -975,7 +912,7 @@ test('a title tool of an agent CLI waits for Save and test, with its default mod
   nodes['title-model-save'].onclick();
   await tick();
   const set = await reply('title-tool-set', { settings: { ...view.saves.saved, revision: 5, titleTool: 'codex', titleModel: 'gpt-6-luna', titleEffort: 'low' }, title: 'Fix login' });
-  assert.deepEqual(set.settings, { titleTool: 'codex', titleCommand: '', titleModel: 'gpt-6-luna', titleEffort: 'low' });
+  assert.deepEqual(set.settings, { titleTool: 'codex', titleModel: 'gpt-6-luna', titleEffort: 'low' });
   assert.equal(nodes['settings-status'].textContent, 'All settings saved');
   assert.ok(nodes['title-model-save'].hidden);
 
@@ -995,19 +932,14 @@ test('a title tool of an agent CLI waits for Save and test, with its default mod
   assert.equal(nodes['settings-status'].textContent, 'All settings saved');
 });
 
-test('a built-in tool shows only its CLI path, its save keeps its profiles, and a tool of the user has no path', async () => {
+test('a built-in tool shows its CLI path, and its save keeps its profiles', async () => {
   const review = { id: 'review', name: 'Review', model: '', effort: '', permission: 'approve-for-me' };
   const builtin = { id: 'builtin-codex', name: 'Codex', command: 'codex --no-alt-screen', type: 'codex', origin: 'builtin', profiles: [review], defaultProfile: 'review', enabled: true, path: '' };
   const { nodes, pending, reply, view, type } = await setup();
   view.saves.update({ ...view.saves.saved, revision: 9, tools: [builtin, agent] });
-  document.getElementById('tool-edit-a').onclick();
-  assert.ok(nodes['tool-path-field'].hidden);
-  assert.ok(!nodes['tool-identity'].hidden && !nodes['tool-command-field'].hidden && nodes['tool-builtin-note'].hidden);
-  nodes['tool-cancel'].onclick();
   document.getElementById('tool-edit-builtin-codex').onclick();
   // bbflow keeps the name, the type, and the command.
-  assert.ok(nodes['tool-identity'].hidden && nodes['tool-command-field'].hidden && !nodes['tool-builtin-note'].hidden);
-  assert.ok(!nodes['tool-path-field'].hidden);
+  assert.equal(nodes['tool-builtin-note'].textContent, 'bbflow keeps the name and the command of this built-in tool.');
   assert.equal(nodes['tool-path'].placeholder, 'codex');
   type('tool-path', ' /opt/homebrew/bin/codex ');
   assert.equal(nodes['settings-status'].textContent, 'Not saved: Edit of Codex');
@@ -1064,12 +996,12 @@ test('the editor of a plugin tool tells what bbflow runs its CLI path for, inclu
   assert.ok(!nodes['tool-first-message-field'].hidden);
 });
 
-test('the editor of a built-in tool has the choice of the first message, and a custom tool has none', async () => {
+test('the editor of a built-in tool has the choice of the first message', async () => {
   const claude = { id: 'builtin-claude', name: 'Claude Code', command: 'claude', type: 'claude', origin: 'builtin', profiles: [], defaultProfile: '', enabled: true, path: '', firstMessage: 'argument' };
   const { nodes, reply, view } = await setup();
   view.saves.update({ ...view.saves.saved, revision: 9, tools: [claude, agent] });
-  // A custom tool has no known prompt argument, so it has no choice.
-  nodes['tool-add'].onclick();
+  // A tool without a plugin that takes a first message has no choice.
+  document.getElementById('tool-edit-a').onclick();
   assert.ok(nodes['tool-first-message-field'].hidden);
   nodes['tool-cancel'].onclick();
   document.getElementById('tool-edit-builtin-claude').onclick();
@@ -1092,13 +1024,13 @@ test('Shell has a switch in the built-in tools, and turning it off removes it fr
   const toggle = document.getElementById('tool-switch-shell');
   assert.equal(toggle.getAttribute('aria-checked'), 'true');
   assert.equal(document.getElementById('tool-edit-'), null, 'Shell has nothing to edit');
-  assert.deepEqual(nodes['settings-tool'].children.filter(child => child.tag === 'option').map(option => option.value), ['', 'a', 'b']);
+  assert.deepEqual(nodes['settings-tool'].children.map(option => option.value), ['a', 'b', '']);
   toggle.onclick();
   await tick();
   const request = await reply('settings-save');
   assert.equal(request.settings.shellOff, true);
   assert.equal(request.settings.defaultTool, 'a');
-  assert.deepEqual(nodes['settings-tool'].children.filter(child => child.tag === 'option').map(option => option.value), ['a', 'b']);
+  assert.deepEqual(nodes['settings-tool'].children.map(option => option.value), ['a', 'b']);
   assert.equal(document.getElementById('tool-switch-shell').getAttribute('aria-checked'), 'false');
 });
 
@@ -1433,7 +1365,7 @@ test('refreshPlugins updates the Automatic titles dropdown when external title p
     { id: 'codex', name: 'Codex', origin: 'builtin', command: 'codex exec' },
     { id: 'apple', name: 'Apple', origin: 'builtin', command: '/usr/bin/fm respond' },
   ]);
-  assert.deepEqual(nodes['title-tool'].children.map(option => option.value), ['none', 'codex', 'apple', 'custom']);
+  assert.deepEqual(nodes['title-tool'].children.map(option => option.value), ['none', 'codex', 'apple']);
 
   const refresh = view.refreshPlugins();
   await tick();
@@ -1448,9 +1380,9 @@ test('refreshPlugins updates the Automatic titles dropdown when external title p
   });
   await reply('tool-check', { installed: { codex: true, apple: false, 'acme/titler': true } });
   await refresh;
-  assert.deepEqual(nodes['title-tool'].children.map(option => option.value), ['none', 'codex', 'apple', 'acme/titler', 'custom']);
+  assert.deepEqual(nodes['title-tool'].children.map(option => option.value), ['none', 'codex', 'apple', 'acme/titler']);
   // An external plugin shows its ID, and a missing CLI says so.
-  assert.deepEqual(nodes['title-tool'].children.map(option => option.text), ['None', 'Codex', 'Apple (not found)', 'Fast Titler (acme/titler)', 'Custom']);
+  assert.deepEqual(nodes['title-tool'].children.map(option => option.text), ['None', 'Codex', 'Apple (not found)', 'Fast Titler (acme/titler)']);
 });
 
 test('the note of an external title plugin tells when the plugin gets the message in its arguments', async () => {
@@ -1529,37 +1461,13 @@ test('the rows mark the default tool and the title tool, and their quick actions
   assert.ok(nodes['title-model-save'].hidden && nodes['title-cancel'].hidden);
   assert.equal(nodes['settings-status'].textContent, 'All settings saved');
 
-  // Custom without a saved command waits for a command. Its note tells the risk.
-  nodes['title-tool'].value = 'custom';
-  nodes['title-tool'].onchange();
-  assert.ok(!nodes['title-custom'].hidden && !nodes['title-cancel'].hidden);
-  assert.deepEqual(nodes['title-notes'].children.filter(note => !note.hidden).map(note => note.id), ['title-note-custom']);
-  nodes['title-cancel'].onclick();
-  assert.ok(nodes['title-custom'].hidden);
-  // Custom with a saved command shows that command and its note, and it also waits for
-  // Save and test.
-  view.saves.update({ ...view.saves.saved, revision: view.saves.saved.revision + 1, titleCommand: 'my-llm --short' });
-  const sent = pending.length;
-  nodes['title-tool'].value = 'custom';
-  nodes['title-tool'].onchange();
-  await tick();
-  assert.equal(pending.length, sent);
-  assert.equal(nodes['title-custom-command'].value, 'my-llm --short');
-  assert.ok(!nodes['title-custom'].hidden && !nodes['title-cancel'].hidden && nodes['title-test'].hidden);
-  assert.deepEqual(nodes['title-notes'].children.filter(note => !note.hidden).map(note => note.id), ['title-note-custom']);
-  nodes['title-custom'].onsubmit(event);
-  await tick();
-  assert.deepEqual(pending.at(-1).request.settings, { titleTool: 'custom', titleCommand: 'my-llm --short', titleModel: '', titleEffort: '' });
-  await reply('title-tool-set', { settings: { ...view.saves.saved, revision: view.saves.saved.revision + 1, titleTool: 'custom' }, title: 'Short title' });
-  assert.equal(nodes['title-tool'].value, 'custom');
-  // A selection of the saved Custom after another tool shows it again, with nothing to
+  // A selection of the saved tool after another tool shows it again, with nothing to
   // save.
   nodes['title-tool'].value = 'codex';
   nodes['title-tool'].onchange();
-  nodes['title-tool'].value = 'custom';
+  nodes['title-tool'].value = 'apple';
   nodes['title-tool'].onchange();
   assert.equal(nodes['settings-status'].textContent, 'All settings saved');
-  assert.equal(nodes['title-custom-command'].value, 'my-llm --short');
   assert.ok(nodes['title-cancel'].hidden && !nodes['title-test'].hidden);
   // None hides the panel.
   nodes['title-tool'].value = 'none';
@@ -1572,9 +1480,7 @@ test('the rows mark the default tool and the title tool, and their quick actions
 test('Add tool installs a CLI plugin after the server checks its manifest', async t => {
   const { nodes, pending, reply, type, view, plugins, savedPlugins } = await setup();
   nodes['tool-add'].onclick();
-  nodes['tool-tab-plugin'].onclick();
   assert.ok(nodes['tool-editor'].hidden && !nodes['plugin-editor'].hidden);
-  assert.equal(nodes['tool-tab-plugin'].getAttribute('aria-selected'), 'true');
   assert.equal(document.activeElement, nodes['plugin-json']);
   assert.ok(nodes['plugin-submit'].disabled);
   t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -1634,7 +1540,7 @@ test('the manifest of an installed plugin updates, and an update that makes a pr
   assert.ok(!nodes['tool-plugin-actions'].hidden);
   nodes['tool-manifest'].onclick();
   assert.equal(nodes['tool-editor-title'].textContent, 'Manifest of Acme Demo');
-  assert.ok(nodes['tool-tabs'].hidden && nodes['tool-editor'].hidden && !nodes['plugin-editor'].hidden);
+  assert.ok(nodes['tool-editor'].hidden && !nodes['plugin-editor'].hidden);
   assert.equal(nodes['plugin-json'].value, JSON.stringify(manifest, null, 2));
   assert.equal(nodes['settings-status'].textContent, 'All settings saved');
   await reply('plugin-check', { plugin: fixturePlugins[4], update: true, session: 'acme-demo' });
@@ -1694,8 +1600,6 @@ test('Remove of a plugin asks first, and it names the default tool and the title
   assert.match(nodes['settings-tools'].textContent, /Title only—Apple Foundation Models.*—Fast TitlerPLUGINTITLESNOT FOUNDacme\/titlertitlerEditRemove$/);
   document.getElementById('tool-remove-title-acme/titler').onclick();
   assert.ok(nodes['tool-remove-dialog'].open);
-  assert.equal(nodes['tool-remove-title'].textContent, 'Remove this plugin?');
-  assert.equal(nodes['tool-remove-submit'].textContent, 'Remove plugin');
   assert.equal(nodes['tool-remove-summary'].textContent, 'bbflow removes the plugin “Acme Titler” (acme/titler) and its settings. A removal has no undo.');
   assert.ok(nodes['tool-remove-default'].hidden);
   assert.equal(nodes['tool-remove-titles'].textContent, '“Fast Titler” makes the automatic titles. After the removal, automatic titles are off.');
@@ -1717,11 +1621,6 @@ test('Remove of a plugin asks first, and it names the default tool and the title
   await reply('title-tools', { tools: [{ id: 'acme/titler', name: 'Fast Titler', origin: 'external', command: 'titler' }], sample: 'Sample' });
   assert.doesNotMatch(nodes['settings-tools'].textContent, /Acme Demo/);
   assert.ok(pending.some(call => call.request.operation === 'tool-check'));
-  // A custom tool still has its own dialog text.
-  document.getElementById('tool-remove-a').onclick();
-  assert.equal(nodes['tool-remove-title'].textContent, 'Remove this tool?');
-  assert.equal(nodes['tool-remove-submit'].textContent, 'Remove tool');
-  assert.ok(nodes['tool-remove-titles'].hidden);
 });
 
 // The groups of the Profiles card, as the name of the tool, the default profile, and the
@@ -1742,7 +1641,7 @@ test('the Profiles card has a group for each tool with options, and it adds, edi
     tool('plugin-acme/local', 'Acme Local', 'acme/local', 'external'), agent];
   const { nodes, view, reply, type, reopen } = await setup();
   view.saves.update({ ...view.saves.saved, revision: 9, tools });
-  // A plugin without models and permission modes and a custom tool have no group. The
+  // A tool without models and permission modes has no group. The
   // groups have the order of the names.
   assert.deepEqual(profileGroups(nodes), [['Acme Demo', ''], ['Antigravity', ''], ['Claude Code', 'daily', 'Daily: opus · High · Auto'], ['Codex', '']]);
 

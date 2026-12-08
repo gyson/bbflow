@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"bbflow/internal/history"
-	"bbflow/internal/plugin"
 	"bbflow/internal/plugin/builtin"
 	"bbflow/internal/protocol"
 )
@@ -20,12 +19,9 @@ func TestDraftsTakeTheDefaultProfileAndLaunchWithTheChosenModelAndPermissions(t 
 		t.Fatal(err)
 	}
 	// The built-in Codex tool has a default profile with a model, an effort, and a
-	// permission mode. Antigravity has a profile that is not its default. Script is a tool
-	// of the user.
-	settings, err := s.store.Settings()
-	if err != nil {
-		t.Fatal(err)
-	}
+	// permission mode. Antigravity has a profile that is not its default. Script is an
+	// external plugin without models or permission modes.
+	settings, script := installTool(t, s.store, "Script", "echo", "script")
 	for i := range settings.Tools {
 		tool := &settings.Tools[i]
 		tool.Enabled = true
@@ -40,7 +36,6 @@ func TestDraftsTakeTheDefaultProfileAndLaunchWithTheChosenModelAndPermissions(t 
 			tool.Profiles = []history.Profile{{ID: "neon", Name: "Neon", Model: "gemini-4-neon"}}
 		}
 	}
-	settings.Tools = append(settings.Tools, history.Tool{ID: "script", Name: "Script", Command: "echo script"})
 	settings.DefaultTool = "builtin-codex"
 	if settings, err = s.store.SaveSettings(settings); err != nil {
 		t.Fatal(err)
@@ -78,15 +73,15 @@ func TestDraftsTakeTheDefaultProfileAndLaunchWithTheChosenModelAndPermissions(t 
 	if err != nil || saved.Preparation.Model != "gpt-6-sol" || saved.Preparation.Effort != "high" || saved.Preparation.Permission != "read-only" {
 		t.Fatalf("the draft did not save its model: %+v %v", saved.Preparation, err)
 	}
-	for _, invalid := range [][4]string{{"builtin-codex", "gpt; id", "", ""}, {"builtin-agy", "", "high", ""}, {"script", "gpt-6-luna", "", ""}, {"", "gpt-6-luna", "", ""},
-		{"builtin-codex", "", "", "accept-edits"}, {"script", "", "", "plan"}, {"", "", "", "approve-for-me"}} {
+	for _, invalid := range [][4]string{{"builtin-codex", "gpt; id", "", ""}, {"builtin-agy", "", "high", ""}, {script, "gpt-6-luna", "", ""}, {"", "gpt-6-luna", "", ""},
+		{"builtin-codex", "", "", "accept-edits"}, {script, "", "", "plan"}, {"", "", "", "approve-for-me"}} {
 		if _, err = save(invalid[0], invalid[1], invalid[2], invalid[3]); err == nil {
 			t.Fatalf("accepted %q", invalid)
 		}
 	}
 	// A new tool brings its own type and command.
-	saved, err = save("script", "", "", "")
-	if err != nil || saved.Preparation.ToolType != plugin.Custom || saved.Preparation.Command != "echo script" {
+	saved, err = save(script, "", "", "")
+	if err != nil || saved.Preparation.ToolType != "test/script" || saved.Preparation.Command != "echo script" {
 		t.Fatalf("the tool change did not copy the type: %+v %v", saved.Preparation, err)
 	}
 	saved, err = save("builtin-codex", "gpt-6-sol", "high", "approve-for-me")
@@ -109,7 +104,7 @@ func TestDraftsTakeTheDefaultProfileAndLaunchWithTheChosenModelAndPermissions(t 
 		{"builtin-codex", "", "", "", "Codex", "codex --no-alt-screen"},
 		{"builtin-codex", "", "", "approve-for-me", "Codex", "codex --no-alt-screen --approve-for-me"},
 		{"builtin-claude", "", "", "plan", "Claude Code", "claude --permission-mode plan"},
-		{"script", "", "", "", "Script", "echo script"},
+		{script, "", "", "", "Script", "echo script"},
 		{"", "", "", "", "Shell", ""},
 	} {
 		name, command, err := s.continueTool(c.tool, c.model, c.effort, c.permission, nil, project.Workspace)
@@ -119,8 +114,8 @@ func TestDraftsTakeTheDefaultProfileAndLaunchWithTheChosenModelAndPermissions(t 
 	}
 	// A new terminal rejects the same choices as a draft. Shell has no model, effort, or
 	// permission mode.
-	for _, invalid := range [][4]string{{"builtin-codex", "gpt; id", "", ""}, {"builtin-agy", "", "high", ""}, {"script", "gpt-6-luna", "", ""}, {"", "gpt-6-luna", "", ""}, {"", "", "high", ""},
-		{"builtin-codex", "", "", "plan"}, {"script", "", "", "approve-for-me"}, {"", "", "", "plan"}} {
+	for _, invalid := range [][4]string{{"builtin-codex", "gpt; id", "", ""}, {"builtin-agy", "", "high", ""}, {script, "gpt-6-luna", "", ""}, {"", "gpt-6-luna", "", ""}, {"", "", "high", ""},
+		{"builtin-codex", "", "", "plan"}, {script, "", "", "approve-for-me"}, {"", "", "", "plan"}} {
 		if _, _, err = s.continueTool(invalid[0], invalid[1], invalid[2], invalid[3], nil, project.Workspace); err == nil {
 			t.Fatalf("a new terminal accepted %q", invalid)
 		}
@@ -191,11 +186,11 @@ func TestToolModelsRunsTheListCommandUntilARefresh(t *testing.T) {
 	if _, err := s.toolModels(context.Background(), string(builtin.CodexID), false); err == nil || !strings.Contains(err.Error(), "the CLI is not installed") {
 		t.Fatalf("a missing CLI: %v", err)
 	}
-	// Claude Code has a static list, and a custom tool has no list.
+	// Claude Code has a static list, and Shell has no list.
 	if list, err := s.toolModels(context.Background(), string(builtin.ClaudeID), false); err != nil || len(list.Models) == 0 || list.Loaded != "" {
 		t.Fatalf("got %+v %v", list, err)
 	}
-	if _, err := s.toolModels(context.Background(), plugin.Custom, false); err == nil {
-		t.Fatal("a custom tool listed models")
+	if _, err := s.toolModels(context.Background(), "", false); err == nil || err.Error() != "Shell has no model list" {
+		t.Fatalf("Shell listed models: %v", err)
 	}
 }

@@ -22,18 +22,18 @@ Each CLI spells the same choices in its own way. For example, Codex takes a thin
 effort as `-c model_reasoning_effort=EFFORT`, Claude Code as `--effort EFFORT`, and
 Antigravity as a part of the model ID. The permission modes, the first message, the
 headless prompt of a title, the model list, and the usage check differ too. Some CLIs
-also need a value for each start, such as the issue key of a ticket.
-
-Without a plugin, each CLI needs code in bbflow. The only other way is a custom tool,
-which is a fixed startup command. A custom tool has no menus for the model, the effort,
-or the permission mode. It also has no profiles, no model list, and no usage check. A
-custom tool also does not become a title tool. Automatic titles use a plugin with
-`title`, or a custom title command in Settings. See
-[Title tool setting](SPEC.md#title-tool-setting).
+also need a value for each start, such as the issue key of a ticket. Without a plugin,
+each CLI needs code in bbflow.
 
 A plugin solves this with data. Its manifest declares the options of the CLI. bbflow
 builds each command from the manifest and the choices of the user. The built-in tools
 use the same format, so a new CLI needs no change to bbflow.
+
+A plugin is also the only way to add a tool or a title tool. A variant of a CLI with
+other options, such as `codex --search`, is a plugin with `session.presetArgs`. Another
+title command is a title-only plugin with `program` and `title.argsPrefix`. A command
+that needs shell syntax, such as a pipe, needs a wrapper script as `program`. To run a
+command one time, type it in a Shell session.
 
 ## Principles
 
@@ -208,7 +208,7 @@ selected tool. See [Manifest reference](#manifest-reference) for the manifest ru
 - The start event records the values in `inputs`. **Continue in new terminal** fills
   them in. See [Continue in a new terminal](SPEC.md#continue-in-a-new-terminal). A new
   draft, a sub-session, and a fork start with empty fields.
-- Shell and custom tools have no inputs. A profile holds no input values. The title,
+- Shell has no inputs. A profile holds no input values. The title,
   model list, and usage commands get no input values.
 
 ### Limits of launch inputs

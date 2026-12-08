@@ -162,7 +162,4 @@ func TestPreviewShowsTheInputs(t *testing.T) {
 			t.Errorf("%s: preview %+v, %v", name, preview, err)
 		}
 	}
-	if preview, err := s.previewTool(&protocol.Request{ToolType: plugin.Custom, Base: "agent", Inputs: map[plugin.InputID]string{"issue": "x"}}); err != nil || !strings.Contains(preview.Error, "no model, effort, permissions, or inputs") {
-		t.Fatalf("an input of a custom tool: %+v, %v", preview, err)
-	}
 }

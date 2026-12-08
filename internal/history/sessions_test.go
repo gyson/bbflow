@@ -334,55 +334,37 @@ func TestSessionTitlesKeepUserAndDerivedValues(t *testing.T) {
 	}
 }
 
-// Only SetTitleTool changes the title tool and the custom title command. A settings save
-// keeps both, and its revision check rejects a save from before a title tool change.
+// Only SetTitleTool changes the title tool. A settings save keeps it, and its revision
+// check rejects a save from before a title tool change.
 func TestTitleToolSettings(t *testing.T) {
 	store := testStore(t)
 	settings, err := store.Settings()
-	if err != nil || settings.TitleTool != "none" || settings.TitleCommand != "" {
+	if err != nil || settings.TitleTool != "none" {
 		t.Fatalf("default title tool: %+v, %v", settings, err)
 	}
 	// choose saves a title tool from the current choice.
-	choose := func(tool, command string) (Settings, error) {
+	choose := func(tool string) (Settings, error) {
 		t.Helper()
 		current, err := store.Settings()
 		if err != nil {
 			t.Fatal(err)
 		}
-		return store.SetTitleTool(TitleChoice{Tool: tool, Command: command}, current.Choice())
+		return store.SetTitleTool(TitleChoice{Tool: tool}, current.Choice())
 	}
 	reg, err := settings.Registry()
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, tool := range TitleToolsFor(reg) {
-		command := ""
-		if tool == "custom" {
-			command = `my-llm --fast "$(cat)"`
-		}
-		saved, err := choose(tool, command)
+		saved, err := choose(tool)
 		if err != nil || saved.TitleTool != tool || saved.Revision != settings.Revision+1 {
 			t.Fatalf("set %s: %+v, %v", tool, saved, err)
 		}
 		settings = saved
 	}
-	if settings.TitleCommand != `my-llm --fast "$(cat)"` {
-		t.Fatalf("custom command: %+v", settings)
-	}
-	// Another tool keeps the saved custom command.
-	if settings, err = choose("none", ""); err != nil || settings.TitleTool != "none" || settings.TitleCommand != `my-llm --fast "$(cat)"` {
-		t.Fatalf("none lost the custom command: %+v, %v", settings, err)
-	}
-	for _, test := range []struct{ tool, command, want string }{
-		{"", "", "none, codex, claude, apple, custom"},
-		{"claude -p", "", "none, codex, claude, apple, custom"},
-		{"codex", "codex exec -", "only the custom title tool takes a command"},
-		{"custom", " ", "enter a command for the custom title tool"},
-		{"custom", "my-llm\nrm -rf", "must be one line"},
-		{"custom", strings.Repeat("x", 1001), "at most 1000 bytes"},
-	} {
-		if _, err = choose(test.tool, test.command); err == nil || !strings.Contains(err.Error(), test.want) {
-			t.Fatalf("set %q %q: %v, want %q", test.tool, test.command, err, test.want)
+	for _, tool := range []string{"", "claude -p", "custom"} {
+		if _, err = choose(tool); err == nil || !strings.Contains(err.Error(), "none, codex, claude, apple") || strings.Contains(err.Error(), "custom") {
+			t.Fatalf("set %q: %v", tool, err)
 		}
 	}
 	if after, err := store.Settings(); err != nil || after.Revision != settings.Revision {
@@ -392,13 +374,13 @@ func TestTitleToolSettings(t *testing.T) {
 	// A change from an earlier title choice saves nothing, so a test that ends late does
 	// not undo a later change. A change of another setting does not block it.
 	earlier := settings.Choice()
-	if _, err = choose("codex", ""); err != nil {
+	if _, err = choose("codex"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = store.SetTitleTool(TitleChoice{Tool: "claude"}, earlier); !errors.Is(err, ErrTitleChanged) {
 		t.Fatalf("a change from an earlier choice: %v", err)
 	}
-	from := TitleChoice{Tool: "codex", Command: `my-llm --fast "$(cat)"`}
+	from := TitleChoice{Tool: "codex"}
 	current, _ := store.Settings()
 	current.Appearance = "light"
 	if _, err = store.SaveSettings(current); err != nil {
@@ -408,15 +390,14 @@ func TestTitleToolSettings(t *testing.T) {
 		t.Fatalf("a change after another setting saved: %+v, %v", settings, err)
 	}
 
-	// A settings save does not change the title tool or the custom command, also with
-	// other values.
-	settings.TitleTool, settings.TitleCommand = "claude", "other"
+	// A settings save does not change the title tool, also with another value.
+	settings.TitleTool = "claude"
 	settings.Appearance = "dark"
-	if settings, err = store.SaveSettings(settings); err != nil || settings.TitleTool != "none" || settings.TitleCommand != `my-llm --fast "$(cat)"` || settings.Appearance != "dark" {
+	if settings, err = store.SaveSettings(settings); err != nil || settings.TitleTool != "none" || settings.Appearance != "dark" {
 		t.Fatalf("a settings save changed the title tool: %+v, %v", settings, err)
 	}
 	stale := settings
-	if _, err = choose("codex", ""); err != nil {
+	if _, err = choose("codex"); err != nil {
 		t.Fatal(err)
 	}
 	stale.Appearance = "light"

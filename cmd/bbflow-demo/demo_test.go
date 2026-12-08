@@ -240,7 +240,7 @@ func TestDemo(t *testing.T) {
 	if err := os.Remove(notes); err != nil {
 		t.Fatal(err)
 	}
-	pass("bbflow", other, "tool", "add", "Saved", "saved-tool")
+	pass("bbflow", other, "settings", "set", "appearance", "dark")
 	refused("saved settings", "bbflow-demo", other, "seed")
 	// restart ends live terminals, so it refuses an instance without the marker. The
 	// server keeps its PID.
@@ -255,7 +255,7 @@ func TestDemo(t *testing.T) {
 	if exists(filepath.Join(other, "demo")) {
 		t.Fatal("a refused seed wrote demo files")
 	}
-	if tools := pass("bbflow", other, "tool", "list"); !strings.Contains(tools, "saved-tool") || strings.Contains(tools, "Demo agent") {
+	if tools := pass("bbflow", other, "tool", "list"); strings.Contains(tools, "Demo agent") || strings.TrimSpace(pass("bbflow", other, "settings", "get", "appearance")) != "dark" {
 		t.Fatalf("a refused seed changed the tools: %s", tools)
 	}
 	refused("is not a demo instance", "bbflow-demo", other, "clean", "--force")

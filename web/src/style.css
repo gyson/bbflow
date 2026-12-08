@@ -608,7 +608,6 @@ button.profile-manage:first-child { margin-left: 2px; }
 .spinner { flex: none; box-sizing: border-box; width: 16px; height: 16px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spinner-turn .8s linear infinite; }
 @keyframes spinner-turn { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation: none; border-color: var(--accent); } }
-#title-custom > label { margin-bottom: 8px; }
 .title-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .title-actions:not(:has(> :not([hidden]))) { display: none; }
 #title-test-outcome { margin: 0; font-size: 12px; font-weight: 550; line-height: 1.6; overflow-wrap: anywhere; color: var(--text-muted); }
@@ -621,8 +620,8 @@ button.profile-manage:first-child { margin-left: 2px; }
 .worktree-defaults > .form-help { margin: 8px 0 0; }
 .settings-card .settings-heading h3 { margin: 0; }
 .settings-heading > #tool-add { font-size: 12px; }
-/* One table has all tools. Rows of the custom tools and of the title-only plugins
-   follow a row with the name of their group. */
+/* One table has all tools. Rows of the title-only plugins follow a row with the name
+   of their group. */
 .tool-table-box { position: relative; overflow-x: auto; border: 1px solid var(--divider); border-radius: 9px; }
 .tool-table { width: 100%; min-width: 560px; border-collapse: collapse; font-size: 12px; }
 .tool-table th { padding: 9px 12px; border-bottom: 1px solid var(--divider); color: var(--text-muted); font-weight: 550; text-align: left; white-space: nowrap; }
@@ -702,12 +701,8 @@ div.group-removal-choice { cursor: default; }
 button.primary.danger-action { background: var(--danger); border-color: var(--danger); color: var(--surface); }
 button.primary.danger-action:hover:not(:disabled) { background: var(--danger); border-color: var(--danger); opacity: .9; }
 #prompt-text { margin-top: 8px; min-height: 140px; line-height: 1.5; resize: vertical; }
-/* The tool editor is a dialog, so a long tool list needs no scroll to reach it. Add
-   tool shows a tab for a custom tool and a tab for a CLI plugin. */
+/* The tool editor is a dialog, so a long tool list needs no scroll to reach it. */
 .tool-editor-dialog { width: 640px; }
-.dialog-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: -6px 0 20px; padding: 3px; border: 1px solid var(--divider); border-radius: 9px; background: var(--inset); }
-.dialog-tabs button { padding: 7px 10px; border-color: transparent; background: transparent; color: var(--text-muted); font-size: 13px; }
-.dialog-tabs button[aria-selected="true"] { border-color: var(--selected-border); background: var(--surface); color: var(--text); font-weight: 550; }
 .tool-editor { display: flex; flex-direction: column; gap: 16px; }
 .tool-editor .dialog-heading { margin-bottom: 4px; }
 .tool-editor .tool-command { font-family: ui-monospace, monospace; font-size: 12px; }

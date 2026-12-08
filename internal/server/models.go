@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -51,8 +52,8 @@ func (s *Server) toolModels(ctx context.Context, kind string, refresh bool) (pro
 	}
 	plug := reg.Get(plugin.ID(kind))
 	if plug == nil {
-		if kind == "" || kind == plugin.Custom {
-			return protocol.ToolModels{}, fmt.Errorf("Custom has no model list")
+		if kind == "" {
+			return protocol.ToolModels{}, errors.New("Shell has no model list")
 		}
 		return protocol.ToolModels{}, fmt.Errorf("%s has no model list", kind)
 	}

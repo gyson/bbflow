@@ -191,11 +191,6 @@ func TestHandoffFolderKeepsEveryEarlierTerminalAndMessage(t *testing.T) {
 func TestPrepareContinueChecksSessionAndUsesStartupCommand(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh")
 	s, session := handoffFixture(t)
-	if _, err := s.store.SaveSettings(history.Settings{Tools: []history.Tool{
-		{ID: "agent", Name: "Agent", Command: "agent --label '{prompt}'"},
-	}}); err != nil {
-		t.Fatal(err)
-	}
 	// The built-in Codex tool takes a model and an effort.
 	settings, err := s.store.Settings()
 	if err != nil {
@@ -219,14 +214,14 @@ func TestPrepareContinueChecksSessionAndUsesStartupCommand(t *testing.T) {
 			t.Fatalf("%s: %v", reason, err)
 		}
 	}
-	fails("a draft has no terminal", request("", "agent"), "start this session")
+	fails("a draft has no terminal", request("", "builtin-codex"), "start this session")
 	first := recordRun(t, s, session.ID, map[string]any{"tool": "Fixture"}, "done\r\n", "running", true)
-	fails("a running record", request(first.ID, "agent"), "has not ended")
+	fails("a running record", request(first.ID, "builtin-codex"), "has not ended")
 	first.Status = "stopped"
 	if err := s.store.SaveRun(first); err != nil {
 		t.Fatal(err)
 	}
-	fails("a stale view", request("older-run", "agent"), "another view started")
+	fails("a stale view", request("older-run", "builtin-codex"), "another view started")
 	fails("a missing tool", request(first.ID, "missing"), "tool no longer exists")
 	// The model, the effort, and the permission mode follow the rules of a draft.
 	choice := func(tool, model, effort, permission string) *protocol.Request {
@@ -236,16 +231,15 @@ func TestPrepareContinueChecksSessionAndUsesStartupCommand(t *testing.T) {
 	}
 	fails("an effort for Shell", choice("", "", "high", ""), "Shell has no model, effort, permissions, or inputs")
 	fails("a permission mode for Shell", choice("", "", "", "approve-for-me"), "Shell has no model, effort, permissions, or inputs")
-	fails("a model for a Custom tool", choice("agent", "gpt-6-luna", "", ""), "no model, effort, permissions, or inputs")
 	fails("an unsafe effort", choice("builtin-codex", "gpt-6-sol", "high; id", ""), "one lowercase word")
 	fails("a permission mode of another type", choice("builtin-codex", "", "", "accept-edits"), `Codex has no permission mode "accept-edits"`)
 	s.sessions[session.ID] = &runningSession{id: session.ID}
-	fails("a live terminal", request(first.ID, "agent"), "live terminal")
+	fails("a live terminal", request(first.ID, "builtin-codex"), "live terminal")
 	delete(s.sessions, session.ID)
 	if _, err := s.store.SetSessionArchived(session.ID, true, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	fails("an archived session", request(first.ID, "agent"), "restore this session")
+	fails("an archived session", request(first.ID, "builtin-codex"), "restore this session")
 	if _, err := s.store.SetSessionArchived(session.ID, false, nil, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +249,7 @@ func TestPrepareContinueChecksSessionAndUsesStartupCommand(t *testing.T) {
 	if err := s.store.SaveWorktree(session.ID, removed); err != nil {
 		t.Fatal(err)
 	}
-	fails("a removed worktree", request(first.ID, "agent"), "worktree of this session is removed")
+	fails("a removed worktree", request(first.ID, "builtin-codex"), "worktree of this session is removed")
 	if _, err := os.Stat(filepath.Join(s.info.DataDir, "handoff")); !os.IsNotExist(err) {
 		t.Fatal("a rejected request wrote the handoff folder", err)
 	}
@@ -271,7 +265,6 @@ func TestPrepareContinueChecksSessionAndUsesStartupCommand(t *testing.T) {
 	// The request carries the model, the effort, and the permission mode into the
 	// command. The start event gets the tool name and the tool ID.
 	for _, c := range []struct{ tool, model, effort, permission, name, command string }{
-		{"agent", "", "", "", "Agent", "agent --label '{prompt}'"},
 		{"", "", "", "", "Shell", ""},
 		{"builtin-codex", "gpt-6-sol", "high", "", "Codex", "codex --no-alt-screen --model gpt-6-sol -c model_reasoning_effort=high"},
 		{"builtin-codex", "", "low", "full-access", "Codex", "codex --no-alt-screen -c model_reasoning_effort=low --sandbox danger-full-access --ask-for-approval never"},
@@ -294,5 +287,5 @@ func TestPrepareContinueChecksSessionAndUsesStartupCommand(t *testing.T) {
 	if err := os.RemoveAll(session.Workspace); err != nil {
 		t.Fatal(err)
 	}
-	fails("a missing workspace", request(first.ID, "agent"), "workspace is not available")
+	fails("a missing workspace", request(first.ID, "builtin-codex"), "workspace is not available")
 }

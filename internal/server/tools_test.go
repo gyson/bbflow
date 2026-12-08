@@ -89,16 +89,15 @@ func TestToolsThatAreOffAreNoChoice(t *testing.T) {
 	}
 	// Shell that is off is no choice either.
 	{
-		settings, _ := s.store.Settings()
-		settings.Tools = append(settings.Tools, history.Tool{ID: "script", Name: "Script", Command: "./script.sh"})
-		settings.ShellOff, settings.DefaultTool = true, "script"
+		settings, script := installTool(t, s.store, "Script", "script")
+		settings.ShellOff, settings.DefaultTool = true, script
 		if _, err = s.store.SaveSettings(settings); err != nil {
 			t.Fatal(err)
 		}
 		if _, _, err = s.continueTool("", "", "", "", nil, ""); err == nil || !strings.Contains(err.Error(), "Shell is off") {
 			t.Fatal("a new terminal used Shell that is off", err)
 		}
-		shell := &protocol.Request{Session: draft.ID, Preparation: &protocol.PreparationConfig{Revision: draft.Preparation.Revision, ToolID: "script"}}
+		shell := &protocol.Request{Session: draft.ID, Preparation: &protocol.PreparationConfig{Revision: draft.Preparation.Revision, ToolID: script}}
 		moved, err := s.savePreparation(shell)
 		if err != nil {
 			t.Fatal(err)
@@ -165,11 +164,11 @@ func TestBuiltinToolPathIsTheProgram(t *testing.T) {
 			t.Fatalf("accepted the path %q", invalid)
 		}
 	}
-	// Only a plugin tool has a path.
+	// A settings save cannot add a tool.
 	settings, _ := s.store.Settings()
 	settings.Tools = append(settings.Tools, history.Tool{ID: "mine", Name: "Mine", Command: "codex", Path: codex})
-	if _, err := s.store.SaveSettings(settings); err == nil || !strings.Contains(err.Error(), "only a plugin tool") {
-		t.Fatal("a tool of the user got a path", err)
+	if _, err := s.store.SaveSettings(settings); err == nil || !strings.Contains(err.Error(), "cannot add a tool") {
+		t.Fatal("a settings save added a tool", err)
 	}
 	if err := setPath(codex); err != nil {
 		t.Fatal(err)
@@ -208,7 +207,7 @@ func TestBuiltinToolPathIsTheProgram(t *testing.T) {
 	// Sessions run the path too, with the fixed arguments of the type.
 	settings, _ = s.store.Settings()
 	for _, tool := range settings.Tools {
-		if tool.IsPlugin() && tool.Type == "codex" && tool.Command != other+" --no-alt-screen" {
+		if tool.Type == "codex" && tool.Command != other+" --no-alt-screen" {
 			t.Fatalf("the command did not take the path: %q", tool.Command)
 		}
 	}

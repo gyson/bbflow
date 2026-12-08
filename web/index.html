@@ -149,10 +149,6 @@
                       <p class="model-help"><span id="title-model-help"></span> <button type="button" id="title-model-refresh" class="link-button">Refresh list</button></p></div>
                     <div class="model-field"><label for="title-effort">Thinking effort</label><select id="title-effort"></select><p id="title-effort-help" class="model-help"></p></div>
                   </div>
-                  <form id="title-custom" hidden>
-                    <label>Custom title command<input id="title-custom-command" maxlength="1000" placeholder="my-llm --fast" spellcheck="false" autocomplete="off"></label>
-                    <p class="form-help">The command gets the request on standard input. It must print one line that starts with bbflow-title: and then the title. Prefer standard input to "$(cat)", because other programs on this Mac can read the arguments of a command.</p>
-                  </form>
                   <p id="title-builtin" class="title-command" hidden>Command <code id="title-tool-command"></code></p>
                   <p id="title-preview-error" class="form-error" role="alert" hidden></p>
                   <div id="title-notes" class="title-notes">
@@ -160,9 +156,8 @@
                     <p id="title-note-codex" class="form-help" hidden><strong>Codex</strong> must be installed on the PATH of the server and signed in. It sends your first message to its provider, with paths masked and the tools of the CLI turned off.</p>
                     <p id="title-note-apple" class="form-help" hidden><strong>Apple</strong> uses the on-device model of macOS 27 and keeps your message on this Mac. Before you use Apple, run <code>sudo /usr/bin/fm license</code> and accept the terms.</p>
                     <p id="title-note-external" class="form-warning" hidden>bbflow cannot check that the title command of a plugin turns off the tools of its CLI or its access to files.<span id="title-note-arguments" hidden> This plugin gets your message in its command arguments, where other programs on this Mac can read it.</span></p>
-                    <p id="title-note-custom" class="form-warning" hidden>bbflow does not limit what a custom command can do.</p>
                   </div>
-                  <div class="title-actions"><button id="title-custom-save" type="submit" form="title-custom" class="primary" hidden>Save and test</button><button id="title-model-save" type="button" class="primary" hidden>Save and test</button><button id="title-test" type="button" hidden disabled>Test</button><button id="title-cancel" type="button" hidden>Cancel</button><span id="title-spinner" class="spinner" role="img" aria-label="Testing" hidden></span></div>
+                  <div class="title-actions"><button id="title-model-save" type="button" class="primary" hidden>Save and test</button><button id="title-test" type="button" hidden disabled>Test</button><button id="title-cancel" type="button" hidden>Cancel</button><span id="title-spinner" class="spinner" role="img" aria-label="Testing" hidden></span></div>
                   <div id="title-test-result" role="status" hidden><p id="title-test-sample" class="form-help"></p><p id="title-test-outcome"></p><p id="title-test-detail" class="form-help"></p></div>
                 </div>
                 <form id="settings-form" class="worktree-defaults">
@@ -328,19 +323,9 @@
   </dialog>
   <dialog id="tool-editor-dialog" class="tool-editor-dialog" aria-labelledby="tool-editor-title">
     <div class="dialog-heading"><h2 id="tool-editor-title">Add tool</h2><button type="button" id="tool-close" class="text-button" aria-label="Close the tool editor">✕</button></div>
-    <div id="tool-tabs" class="dialog-tabs" role="tablist" aria-label="Kind of tool" hidden>
-      <button id="tool-tab-custom" type="button" role="tab" aria-selected="true" aria-controls="tool-editor">Custom tool</button>
-      <button id="tool-tab-plugin" type="button" role="tab" aria-selected="false" aria-controls="plugin-editor">CLI plugin</button>
-    </div>
     <form id="tool-editor" class="tool-editor">
-      <p id="tool-builtin-note" class="model-help" hidden></p>
-      <div id="tool-identity" class="model-field"><label for="tool-name">Name</label><input id="tool-name" maxlength="200" placeholder="Name" required></div>
-      <div id="tool-command-field" class="model-field tool-command-field">
-        <label for="tool-command">Startup command</label>
-        <input id="tool-command" class="tool-command" maxlength="1000" placeholder="Startup command" spellcheck="false" required>
-        <p id="tool-command-help" class="model-help"></p>
-      </div>
-      <div id="tool-path-field" class="model-field" hidden>
+      <p id="tool-builtin-note" class="model-help"></p>
+      <div class="model-field">
         <label for="tool-path">CLI path</label>
         <input id="tool-path" class="tool-command" maxlength="500" spellcheck="false" autocomplete="off">
         <p id="tool-path-help" class="model-help"></p>
@@ -353,7 +338,7 @@
       <p id="tool-editor-error" class="form-error" role="alert" hidden></p>
       <div class="tool-editor-actions">
         <div id="tool-plugin-actions" class="tool-plugin-actions" hidden><button id="tool-manifest" type="button">Update manifest…</button><button id="tool-plugin-remove" type="button">Remove plugin</button></div>
-        <button id="tool-cancel" type="button">Cancel</button><button id="tool-submit" type="submit" class="primary">Add tool</button>
+        <button id="tool-cancel" type="button">Cancel</button><button id="tool-submit" type="submit" class="primary">Save</button>
       </div>
     </form>
     <form id="plugin-editor" class="tool-editor" hidden novalidate>
@@ -372,11 +357,11 @@
   </dialog>
   <dialog id="tool-remove-dialog" aria-labelledby="tool-remove-title">
     <form id="tool-remove-form">
-      <div class="dialog-heading"><h2 id="tool-remove-title">Remove this tool?</h2><button type="button" id="cancel-tool-remove" class="text-button" aria-label="Close remove tool">✕</button></div>
+      <div class="dialog-heading"><h2 id="tool-remove-title">Remove this plugin?</h2><button type="button" id="cancel-tool-remove" class="text-button" aria-label="Close remove plugin">✕</button></div>
       <p id="tool-remove-summary" class="form-help"></p>
       <p id="tool-remove-default" class="form-help" hidden></p>
       <p id="tool-remove-titles" class="form-help" hidden></p>
-      <button id="tool-remove-submit" type="submit" class="primary">Remove tool</button>
+      <button id="tool-remove-submit" type="submit" class="primary">Remove plugin</button>
     </form>
   </dialog>
   <dialog id="prompt-editor-dialog" class="tool-editor-dialog" aria-labelledby="prompt-editor-title">

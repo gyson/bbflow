@@ -258,8 +258,8 @@ test('the form hides when the view selects another session, and stays for its ow
 
 test('the start follows the first message choice of the tool, also for a tool that is off', async t => {
   const { editor, reads, hold } = fixture(t);
-  const tool = (id, type, firstMessage, enabled = true) => ({ id, name: id, command: id, type, origin: type === 'custom' ? 'custom' : type.includes('/') ? 'external' : 'builtin', profiles: [], defaultProfile: '', enabled, path: '', firstMessage });
-  hold.tools = [tool('builtin-codex', 'codex', 'argument'), tool('builtin-claude', 'claude', 'manual', false), tool('plugin-acme/local', 'acme/local', 'manual'), tool('script', 'custom', 'manual')];
+  const tool = (id, type, firstMessage, enabled = true) => ({ id, name: id, command: id, type, origin: type.includes('/') ? 'external' : 'builtin', profiles: [], defaultProfile: '', enabled, path: '', firstMessage });
+  hold.tools = [tool('builtin-codex', 'codex', 'argument'), tool('builtin-claude', 'claude', 'manual', false), tool('plugin-acme/local', 'acme/local', 'manual')];
   const open = async (toolId, toolType) => {
     const session = draft('a', 'First draft');
     Object.assign(session.preparation, { toolId, toolType });
@@ -273,12 +273,10 @@ test('the start follows the first message choice of the tool, also for a tool th
   // The draft keeps a tool that was turned off. Its choice in Settings still applies.
   assert.equal(await open('builtin-claude', 'claude'), 'manual');
   assert.equal(await open('plugin-acme/local', 'acme/local'), 'manual');
-  assert.equal(await open('script', 'custom'), 'manual');
   // A tool that Settings removed has the default of its plugin. A plugin without the first
-  // message, a custom tool, and Shell stay manual.
+  // message and Shell stay manual.
   assert.equal(await open('removed', 'claude'), 'argument');
   assert.equal(await open('removed', 'acme/local'), 'manual');
-  assert.equal(await open('removed', 'custom'), 'manual');
   assert.equal(await open('', ''), 'manual');
 });
 
@@ -389,8 +387,8 @@ test('the Profile row shows the profiles of the tool, applies one, and follows t
   const { editor, reads, hold, prepared, managed, nodes } = fixture(t);
   const daily = { id: 'daily', name: 'Daily', model: 'opus', effort: 'high', permission: 'plan' };
   const quick = { id: 'quick', name: 'Quick fix', model: 'sonnet', effort: 'low', permission: '' };
-  const tool = (id, type, profiles = [], defaultProfile = '') => ({ id, name: id, command: id, type, origin: type === 'custom' ? 'custom' : type.includes('/') ? 'external' : 'builtin', profiles, defaultProfile, enabled: true, path: '', firstMessage: 'manual' });
-  hold.tools = [tool('builtin-claude', 'claude', [daily, quick], 'daily'), tool('builtin-codex', 'codex'), tool('plugin-acme/local', 'acme/local'), tool('script', 'custom')];
+  const tool = (id, type, profiles = [], defaultProfile = '') => ({ id, name: id, command: id, type, origin: type.includes('/') ? 'external' : 'builtin', profiles, defaultProfile, enabled: true, path: '', firstMessage: 'manual' });
+  hold.tools = [tool('builtin-claude', 'claude', [daily, quick], 'daily'), tool('builtin-codex', 'codex'), tool('plugin-acme/local', 'acme/local')];
   const session = draft('a', 'First draft');
   Object.assign(session.preparation, { toolId: 'builtin-claude', toolType: 'claude', toolName: 'Claude Code', command: 'claude', model: 'opus', effort: 'high', permission: 'plan' });
   const opened = editor.open(session);
@@ -431,8 +429,8 @@ test('the Profile row shows the profiles of the tool, applies one, and follows t
   assert.deepEqual(profileRow(nodes), ['*Daily', 'Quick fix', 'Manage…']);
   await editor.flush();
   assert.deepEqual([prepared.at(-1).model, prepared.at(-1).effort, prepared.at(-1).permission], ['opus', 'high', 'plan']);
-  // A plugin without models and permission modes, a custom tool, and Shell have no row.
-  for (const id of ['plugin-acme/local', 'script', '']) {
+  // A plugin without models and permission modes and Shell have no row.
+  for (const id of ['plugin-acme/local', '']) {
     nodes['launch-tool'].value = id;
     nodes['launch-tool'].onchange();
     assert.equal(profileRow(nodes), null, id);
@@ -447,8 +445,7 @@ test('the Profile row shows the profiles of the tool, applies one, and follows t
 test('a draft of a plugin with inputs starts only with a value in each field, and saves the values', async t => {
   const { editor, reads, hold, prepared, previews, nodes } = fixture(t);
   hold.plugins = [...defaultPlugins, { id: 'acme/ticket', name: 'Ticket', origin: 'external', program: 'ticket', hasSession: true, inputs: [{ id: 'issue', label: 'Issue' }] }];
-  const tool = (id, type) => ({ id, name: id, command: id, type, origin: type === 'custom' ? 'custom' : 'external', profiles: [], defaultProfile: '', enabled: true, path: '', firstMessage: 'manual' });
-  hold.tools = [tool('plugin-acme/ticket', 'acme/ticket'), tool('script', 'custom')];
+  hold.tools = [{ id: 'plugin-acme/ticket', name: 'Ticket', command: 'ticket', type: 'acme/ticket', origin: 'external', profiles: [], defaultProfile: '', enabled: true, path: '', firstMessage: 'manual' }];
   const session = draft('a', 'Fix');
   Object.assign(session.preparation, { toolId: 'plugin-acme/ticket', toolType: 'acme/ticket', toolName: 'Ticket', command: 'ticket' });
   const opened = editor.open(session);
@@ -475,8 +472,8 @@ test('a draft of a plugin with inputs starts only with a value in each field, an
   assert.equal(field().disabled, true);
   editor.controls(false);
   assert.equal(field().disabled, false);
-  // Another tool has no input. A return to the plugin brings an empty field.
-  nodes['launch-tool'].value = 'script';
+  // Shell has no input. A return to the plugin brings an empty field.
+  nodes['launch-tool'].value = '';
   nodes['launch-tool'].onchange();
   assert.equal(box.hidden, true);
   assert.equal(editor.canStart, true);
