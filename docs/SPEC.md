@@ -8790,9 +8790,7 @@ The final display kept its recorded width. This check did not run a real agent C
   Migration 35 adds the built-in Pi tool, off, after the last built-in tool. A taken ID
   gives it a random ID, and taken names give it the first free numbered name. A
   finished tool check stays finished, a later save keeps the order, and the revision
-  stays. A blocked settings update rolls back migration 35. A manual upgrade of a demo
-  database of format 34 with an external plugin named **Pi** gave **Pi (built-in)**
-  and kept the other tables and settings.
+  stays. A blocked settings update rolls back migration 35.
   Four concurrent opens upgrade a format 19, 20, 21, 23, 24, 26, 27, 28, 29, 30, 31,
   32, 33, or 34 archive once.
 - Concurrent appends from several terminals keep the order of each terminal. A failed
