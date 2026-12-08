@@ -798,11 +798,13 @@ button.primary.danger-action:hover:not(:disabled) { background: var(--danger); b
 #search-more { flex: none; align-self: center; margin: 12px 0; font-size: 12px; }
 .search-help { flex: none; margin: 0; padding: 8px 14px; border-top: 1px solid var(--divider); color: var(--text-muted); font-size: 11px; }
 /* The page row holds the page, which is Home, a session, or Settings, and the workspace
-   pane with its views. The page keeps its minimum width, so that a session terminal keeps
-   about 80 columns. The pane becomes narrower first. --pane-width is the preferred width
-   from a drag. Home scrolls inside the row, as Settings does, so that the pane stays. */
+   pane with its views. The page keeps its minimum width. The pane becomes narrower first.
+   --pane-width is the preferred width from a drag. A session terminal that is wider than
+   its view scrolls sideways. Home scrolls inside the row, as Settings does, so that the
+   pane stays. */
 #page-row { flex: 1; min-height: 480px; display: flex; min-width: 0; }
-#page-row > :is(#home, #session-view, #settings-view) { min-width: 740px; }
+#page-row > :is(#home, #settings-view) { min-width: 740px; }
+#page-row > #session-view { min-width: 360px; }
 #page-row > #home { margin-right: auto; overflow-y: auto; }
 .toolbar-icon[aria-controls="workspace-pane"][aria-pressed="true"] { background: var(--selected); border-color: var(--selected-border); }
 #workspace-divider { flex: 0 0 9px; margin: 20px -4px 18px; position: relative; z-index: 1; cursor: col-resize; touch-action: none; user-select: none; }
@@ -964,9 +966,9 @@ body.resizing-file-list, body.resizing-file-list * { cursor: col-resize !importa
 .hl-url { color: var(--code-meta); text-decoration: underline; }
 .hl-monospace { color: var(--code-string); }
 .hl-marker { color: var(--code-meta); }
-/* The main area cannot hold the page and the pane at their minimum widths:
-   740 px + 1 px of divider + 420 px + 26 px of pane margin = 1187 px. The open pane then
-   takes the place of the page. In a session, the view switch below the toolbar replaces
+/* The main area cannot hold Home or Settings and the pane at their minimum widths:
+   740 px + 1 px of divider + 420 px + 26 px of pane margin = 1187 px. A session uses the
+   same limit. The open pane then takes the place of the page. In a session, the view switch below the toolbar replaces
    the close buttons and the pane icons, except the search icon. It shows the session or
    one view of the pane. A page without a session has no switch, so its Search view keeps
    the close button. WorkspacePane reads --narrow of the pane. */

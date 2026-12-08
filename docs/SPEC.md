@@ -893,8 +893,8 @@ the height of the window and shows one part at a time:
 
 - The sidebar is a drawer above the main area.
 - The [view switch](#view-switch) below the toolbar shows the session or one view of
-  the workspace pane. A wider window that cannot hold the session and the pane has the
-  same switch.
+  the workspace pane. A wider window with a main area narrower than 1187 pixels has the
+  same switch. See [Pane width](#pane-width).
 - The toolbar has one row.
 - On a phone, the message editor is a pop-up. See
   [message editor in the mobile layout](#message-editor-in-the-mobile-layout).
@@ -4730,21 +4730,26 @@ the pane width.
 
 #### Pane width
 
-The page keeps a width of at least 740 pixels, so that a session terminal keeps about 80
-columns. The pane keeps at least 420 pixels. That gives a file view about 50 characters
+A session keeps a width of at least 360 pixels. Home and Settings keep at least 740
+pixels. The pane keeps at least 420 pixels. That gives a file view about 50 characters
 and the side terminal about 50 columns. When the window becomes narrower, the pane
 becomes narrower first. When the window becomes wider again, the pane goes back to the
-width that the user set. A drag cannot make the pane wider than the page allows. When
-the main area is narrower than 1187 pixels, it cannot hold both minimum widths. Then the
-open pane takes the place of the page, and the divider is not available. See
-[view switch](#view-switch). With the sidebar at its default width, this applies below a
-window width of 1484 pixels. A hidden sidebar gives its width to the main area. Home and
-Settings scroll beside the pane, so that the pane stays in place.
+width that the user set. A drag cannot make the pane wider than the page allows.
+
+- A change of the pane width does not resize the session terminal. A terminal that is
+  wider than its view scrolls sideways. See [Terminal size](#terminal-size).
+- A new terminal starts with the size of its view. Thus a terminal that starts in a
+  narrow session view gets few columns.
+- When the main area is narrower than 1187 pixels, the open pane takes the place of the
+  page, and the divider is not available. See [view switch](#view-switch). With the
+  sidebar at its default width, this applies below a window width of 1484 pixels. A
+  hidden sidebar gives its width to the main area.
+- Home and Settings scroll beside the pane, so that the pane stays in place.
 
 #### View switch
 
-When the main area cannot hold the page and the pane, a session shows a view switch
-below the toolbar. It has five buttons: **Session**, **Messages**, **Changes**,
+When the main area is narrower than 1187 pixels, a session shows a view switch below
+the toolbar. It has five buttons: **Session**, **Messages**, **Changes**,
 **Files**, and **Terminal**. The button of the shown view is pressed. The switch is in
 the center of the main area. In the [mobile layout](#mobile-layout), it uses the full
 width.
