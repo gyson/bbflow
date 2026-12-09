@@ -1,19 +1,13 @@
 # bbflow command reference
 
-This guide covers bbflow CLI commands, when to use them, and what they change. The CLI
-connects to a separate local server. Commands may change during early development.
-Supported database formats upgrade automatically while preserving stored data.
+This document covers the `bbflow` commands, their options, and what they change. The
+CLI connects to a separate local server. Commands may change during early development.
 
-The CLI command and executable use the name `bbflow`. From a local checkout, use the
-path to your executable, such as `./bin/bbflow` or `./bin/release/bbflow`. Replace
-uppercase placeholders such as `SESSION_ID` with your own values. Brackets in usage
-lines identify an optional argument. Do not type the brackets.
-
-Each command section gives the usage, the behavior, and an **Impact** paragraph. The
-Impact paragraph tells what the command changes.
-
-See [README.md](../README.md) for installation, [DEVELOPMENT.md](DEVELOPMENT.md) for
-local builds, and [SPEC.md](SPEC.md) for implementation details and current limitations.
+From a local checkout, use the path to your executable, such as `./bin/bbflow`. Replace
+uppercase placeholders such as `SESSION_ID` with your own values. Brackets in a usage
+line mark an optional argument. Each command section ends with an **Impact** paragraph
+that tells what the command changes. See [README.md](../README.md) for installation and
+[DEVELOPMENT.md](DEVELOPMENT.md) for local builds.
 
 ## Command summary
 
@@ -22,109 +16,72 @@ local builds, and [SPEC.md](SPEC.md) for implementation details and current limi
 | [`bbflow`, `bbflow help`, `bbflow --help`, `bbflow -h`](#help) | Show available commands. | Displays help only. |
 | [`bbflow --version`](#executable-version) | Show the executable version. | Prints a release version or `dev`. Does not contact a server. |
 | [`bbflow server start`](#start-the-server) | Start the local server in the background. | Creates the data directory and log. Adds the macOS menu. The server continues after the terminal closes. |
-| [`bbflow ui`](#open-the-web-ui) | Open the web UI home page in the default browser. | Verifies the selected running server, then launches its home URL. Starts no server or agent. |
+| [`bbflow ui`](#open-the-web-ui) | Open the web UI home page in the default browser. | Verifies the selected running server, then opens its home URL. Starts no server or agent. |
 | [`bbflow server stop`](#stop-the-server) | Stop the local server. | Stops its active agents and saves their partial history. |
-| [`bbflow server restart`](#restart-the-server) | Replace the server with the invoked executable. | Stops active agents, finishes shutdown, then starts a new server and its macOS menu. |
+| [`bbflow server restart`](#restart-the-server) | Replace the server with the invoked executable. | Stops active agents, then starts a new server and its macOS menu. |
 | [`bbflow [--dir DIR] update [--yes]`](#update-bbflow) | Install the latest release and restart the server with it. | Asks first when a server runs. Replaces the invoked executable, then stops the server, which ends its sessions, and starts the new version. |
 | [`bbflow query SQL`](#query-sqlite) | Read sessions, events, and run details with SQL. | Reads the archive. SQL selects the scope. Returns JSON. |
 | [`bbflow storage [--redact]`](#storage-report) | See which projects, sessions, and event kinds use the most space. | Reads the archive. Prints a Markdown report. |
 | [`bbflow tool list\|enable\|disable`](#manage-tools) | Show tools, or turn them on and off from a script. | Changes saved settings. Starts no session. |
-| [`bbflow plugin list\|add\|remove\|validate`](#manage-plugins) | List, install, update, remove, or validate CLI plugins. | `add` and `remove` change saved settings without restarting the server. `validate` checks a file offline. |
+| [`bbflow plugin list\|add\|remove\|validate`](#manage-plugins) | List, install, update, remove, or validate CLI plugins. | `add` and `remove` change saved settings without a server restart. `validate` checks a file offline. |
 | [`bbflow settings get\|set`](#manage-settings) | Show or change appearance, session defaults, the update check, the server port, and remote access. | Changes saved settings. Starts no session. |
-| [`bbflow title-tool list\|show\|set\|test`](#title-tool) | Show, select, or test the tool for automatic session titles. | `set` and `test` run the tool once with a sample message. `set` saves the tool only after the test passes. Starts no session. |
+| [`bbflow title-tool list\|show\|set\|test`](#title-tool) | Show, select, or test the tool for automatic session titles. | `set` and `test` run the tool once with a sample message. `set` saves the tool only after the test passes. |
 | [`bbflow skill`](#agent-guide) | Teach an agent how to read bbflow sessions and history. | Prints a Markdown guide. Does not contact a server. |
 
-Each command accepts the global `--dir` option. See
-[Instance directory](#instance-directory) and [Exit codes](#exit-codes).
-
 Create, browse, reopen, and stop sessions in the web UI. The CLI has no session
-operations or interactive terminal client. `query` handles other history reads. `ui`
-accepts no workspace or session arguments. `tool`, `plugin`, `settings`, and `title-tool`
+operations and no terminal client. `tool`, `plugin`, `settings`, and `title-tool`
 change the same saved settings as the Settings page.
 
 ## Instance directory
 
-Each instance has one directory. The directory holds the database, the log, and the
-connection information of its server. A command selects the instance with `--dir`,
-`BBFLOW_DIR`, or the default of the build.
+Each instance has one directory with its database, its log, and the connection
+information of its server. A command selects the instance in this order:
 
-### Default and selection
+1. The global `--dir DIR` option, before the command.
+2. `BBFLOW_DIR`, if it is not empty.
+3. The default of the build: `~/.bbflow` for a release build, and `~/.bbflow-dev` for a
+   development build.
 
-| Build | Default instance directory |
-| --- | --- |
-| Development binary | `~/.bbflow-dev` |
-| Production binary | `~/.bbflow` |
+A move of the executable or of the current directory does not change the default.
+Relative paths resolve from the current directory, and paths with symbolic links
+resolve to the same instance. `--dir` does not change the working directory of an
+agent. Put command options after the subcommand and before its positional arguments:
 
-The build sets this default. Moving the binary or changing the current working directory
-does not change its default. All commands select one instance in this order:
-
-1. Global `--dir DIR`, if supplied before the command.
-2. `BBFLOW_DIR`, if set to a nonempty value.
-3. The build's default directory.
-
-Explicit overrides can point either build at any directory. Development and production
-instances are separate by default. Previous locations are not searched or moved.
+```sh
+bbflow --dir ~/bbflow-experiment server start
+bbflow --dir ~/bbflow-experiment query "SELECT id,title FROM sessions"
+```
 
 ### Server port
 
 Each server listens on a port at `127.0.0.1` and `::1`. To keep one address for
 bookmarks, set `port` with [settings set](#manage-settings) or in Settings. The default,
-`0`, selects the automatic port. The first server of a directory then gets a free port
-from the operating system. The server saves the port that it uses in `history.sqlite`.
+`0`, selects an automatic port. At each start, the server tries the port from Settings,
+then the port that it saved at its last start, so open browser tabs keep their address.
+When other programs hold both ports, the server takes a free port from the operating
+system, saves it, and writes a message to `server.log`.
 
-At each start, restart, and update, the server tries the port from Settings first. Then
-it tries the saved port, so open browser tabs keep their address. When other programs
-hold these ports, the server gets a free port, saves it, and writes a message to
-`server.log`. Settings keeps its port, so the next start tries that port again.
-
-Clients read the port from `server.json` in the selected directory. Before a command,
-they verify the server's directory and instance ID on the same WebSocket connection.
-There are no `--port` or `--data-dir` options.
-
-### Running server
-
-Query, UI, tool, and settings commands require a running server and do not start one
-automatically. The web UI uses the same server at its printed HTTP URL. There is no
-authentication token.
+Clients read the port from `server.json`. Before a command, they verify the directory
+and the instance ID of the server on the same WebSocket connection. There is no
+authentication token. The `ui`, `query`, `storage`, `tool`, `plugin` (except
+`validate`), `settings`, and `title-tool` commands need a running server and do not
+start one.
 
 ### Files
 
-The instance directory contains:
-
 | Path | Purpose |
 | --- | --- |
-| `history.sqlite` | All durable bbflow history. SQLite also manages `-wal` and `-shm` files. |
-| `server.json` | Disposable connection information: port, instance ID, PID, directory, executable, protocol. |
+| `history.sqlite` | All durable bbflow data. SQLite also manages `-wal` and `-shm` files. |
+| `server.json` | Disposable connection information: port, instance ID, PID, directory, executable, protocol. The server replaces it atomically at start and removes it at a clean stop. |
 | `server.log` | Diagnostic server output. |
-| `server.lock`, `server-control.lock` | Process ownership and lifecycle coordination. |
-
-The server replaces `server.json` atomically on startup and removes it on clean
-shutdown. Lock files may remain after shutdown. Their presence does not mean a server is
-active. Lifecycle commands create the instance directory and lock files as needed,
-including when stopping an instance that is already stopped.
-
-### Position of the options
-
-Put global `--dir` before the command. Put command options after the subcommand and
-before its positional arguments:
-
-```sh
-bbflow --dir ~/bbflow-experiment server start
-bbflow --dir ~/bbflow-experiment ui
-bbflow --dir ~/bbflow-experiment query "SELECT id,title FROM sessions"
-```
-
-`--dir` selects bbflow's instance directory. It does not change the agent's working
-directory. Click ＋ beside a saved project in the UI to create a new draft. Relative
-instance paths resolve from the client's current directory. Paths with symlinks resolve
-to the same instance.
+| `update.log` | Output of the installer and the updater of each update. |
+| `server.lock`, `server-control.lock` | Process ownership and lifecycle coordination. A lock file can remain after a stop. It does not mean that a server runs. |
 
 ### Variables in a session
 
-bbflow sets `BBFLOW_SESSION` and the canonical `BBFLOW_DIR` inside each wrapped agent.
-Its bbflow commands automatically connect to the owning instance, even if the outer
-shell had different settings. SQL does not use `BBFLOW_SESSION` automatically. To select
-only the current session from its shell, include it explicitly:
+bbflow sets `BBFLOW_SESSION` and `BBFLOW_DIR` in each terminal that it starts, so
+`bbflow` commands there connect to the owning instance. SQL does not use
+`BBFLOW_SESSION` by itself. To read only the current session, name it in the SQL:
 
 ```sh
 bbflow query "SELECT seq,kind,created FROM events WHERE session_id='$BBFLOW_SESSION' ORDER BY seq LIMIT 100"
@@ -134,26 +91,13 @@ bbflow query "SELECT seq,kind,created FROM events WHERE session_id='$BBFLOW_SESS
 
 ```sh
 bbflow --help
-bbflow update --help
-bbflow server --help
 bbflow server start --help
-bbflow server stop --help
-bbflow server restart --help
-bbflow ui --help
-bbflow query --help
-bbflow storage --help
-bbflow tool --help
-bbflow plugin --help
-bbflow settings --help
-bbflow title-tool --help
-bbflow skill --help
 ```
 
-Running `bbflow` without arguments, `bbflow help`, or `bbflow -h` also shows the
-top-level help. Use the forms above for command-specific options.
+`bbflow` without arguments, `bbflow help`, and `bbflow -h` show the top-level help.
+Each command and subcommand also accepts `--help`.
 
-**Impact:** the command prints help. It does not start an agent or open the history
-database.
+**Impact:** prints help. It does not start an agent or open the database.
 
 ## Executable version
 
@@ -161,13 +105,11 @@ database.
 bbflow --version
 ```
 
-The command prints `bbflow X.Y.Z` for a versioned release or `bbflow dev` for an
-unversioned build. It takes no command or positional arguments. It reports the invoked
-executable, not an already running server, and does not check GitHub for updates.
+The command prints `bbflow X.Y.Z` for a release build, or `bbflow dev`. It reports the
+invoked executable, not a running server, and it does not check for updates.
 
-**Impact:** prints version information without contacting a server or opening an
-instance directory. See the [installation guide](../README.md#install-on-macos) to
-install or update bbflow.
+**Impact:** prints text only. It does not contact a server or open an instance
+directory.
 
 ## Start the server
 
@@ -175,56 +117,26 @@ install or update bbflow.
 bbflow [--dir DIR] server start
 ```
 
-```sh
-bbflow server start
-bbflow --dir ~/bbflow-experiment server start
-```
+The command starts a detached background process from the invoked executable. It waits
+up to two minutes for the server to accept requests, which includes automatic database
+upgrades. Then it prints the web UI URL, the process ID (PID), the instance directory,
+and the log path. The server continues after the terminal closes. A repeated start
+reports the running server and does not replace it. The command does not open a
+browser, and it starts no shell or agent. A second server cannot own the same
+directory. If the start fails, read the printed log.
 
-The command starts a detached background process from the bbflow executable that
-received it. It waits up to two minutes for the server to accept requests, including
-automatic database upgrades. Then it prints the web UI URL, process ID (PID), history
-directory, and log path. Closing the launching terminal leaves the server running.
+On macOS, each new server also starts a menu bar companion from the same executable.
+The menu has **Open UI** and **Quit bbflow**, which stops the server and its sessions.
+If the menu fails, the server continues and writes the error to `server.log`. A restart
+of the server restores the menu. See [macOS menu bar](SPEC.md#macos-menu-bar).
 
-A repeated start reports the existing matching server and its URL without replacing it.
-Open that URL in a browser to use the web UI. The command does not launch a browser. See
-the [web client specification](SPEC.md#web-client) for the UI controls.
-
-**Impact:** creates or opens the selected history archive and appends server output to
-`server.log`. It creates private data and lock files as needed. Before serving requests,
-it upgrades supported older database formats using SQL embedded in the binary. All
-pending migrations commit together. A failure rolls them back and stops startup. Then it
-compacts each ended terminal that waits, for at most one minute, and returns free pages
-of the database file to the system. The first start after the upgrade to format 26
-compacts the earlier terminals and rewrites the file once, so it takes longer. The
-server compacts the terminals that remain after it starts, and a later start rewrites
-the file. See [compacted terminals](SPEC.md#compacted-terminals).
-
-The command starts no shell or agent. Create sessions in the UI. The server uses the
-port from Settings or the saved port of the directory when it is free. Otherwise, it
-uses a free port from the operating system. See
-[Instance directory](#instance-directory). A second server cannot own the same
-directory. If startup fails, inspect the printed log path.
-
-### macOS menu
-
-- On macOS, a new server also launches a menu bar companion from this same executable.
-- **Open UI** opens the verified server's home page.
-- **Quit bbflow** stops that server and its active sessions, then closes the menu. Its
-  label includes the running version.
-- For an instance directory that is not the default of the build, the label shows a
-  short instance tag in place of the version, such as **Quit bbflow (demo-1a2b3)**.
-- Quit retains and verifies the original server connection, so missing or replaced
-  `server.json` files do not prevent it.
-- The menu has no separate Stop, Settings, or Logs action. There is no persistent
-  Running label.
-
-Each server start on macOS launches the menu. There is no option to turn it off. Linux
-never launches the menu. A repeated start leaves the existing server and its menu
-unchanged and does not create another icon.
-
-If the menu fails, the server continues and writes details to `server.log`. To restore
-the menu, restart the server. This stops active sessions. The menu needs no `.app`
-bundle or extra executable.
+**Impact:** creates or opens the database, and appends server output to `server.log`.
+It creates private data and lock files as needed. Before it serves requests, it
+upgrades a supported older database format in one transaction. A failure rolls the
+upgrade back and stops the start. Then it compacts the ended terminals that wait, for
+at most one minute, and returns free pages of the file to the system. See
+[database upgrades](SPEC.md#database-upgrades) and
+[compacted terminals](SPEC.md#compacted-terminals).
 
 ## Open the web UI
 
@@ -232,21 +144,12 @@ bundle or extra executable.
 bbflow [--dir DIR] ui
 ```
 
-```sh
-bbflow server start
-bbflow ui
-bbflow --dir ~/bbflow-experiment ui
-```
+The command verifies the server of the instance, then opens `http://localhost:PORT/`
+in the default browser with `open` on macOS or `xdg-open` on Linux. It accepts no
+positional arguments. When the browser does not open, the error includes the URL.
 
-The command reads the selected instance's connection information and verifies the server
-through the shared WebSocket greeting. It opens `http://localhost:PORT/` in the default
-browser, with no session selected. It accepts no positional arguments. It uses `open` on
-macOS and `xdg-open` on Linux. A graphical browser launcher must be available. Launcher
-failures report an error and include the URL for manual opening.
-
-**Impact:** launches the browser. It does not start or restart a server, attach to a
-session, launch an agent, or change history. A missing or unverified server causes an
-error before the browser opens. Run `server start` first if the server is stopped.
+**Impact:** opens the browser. A missing or unverified server is an error before the
+browser opens. The command starts no server or agent and changes no history.
 
 ## Stop the server
 
@@ -254,28 +157,17 @@ error before the browser opens. Run `server start` first if the server is stoppe
 bbflow [--dir DIR] server stop
 ```
 
-```sh
-bbflow server stop
-bbflow --dir ~/bbflow-experiment server stop
-```
+The command asks the server of the instance to stop, and waits until the server
+releases its database. When no server runs, the command removes a stale `server.json`
+and succeeds. When a process owns the directory but its `server.json` is missing,
+invalid, or points elsewhere, the command fails and stops nothing. The stop uses the
+protocol version of the verified server, so it works across a protocol change.
 
-The command stops the server selected by its instance directory. The command contacts
-the server and waits for it to release its archive. If the server is already stopped,
-the command clears any stale connection file and succeeds. If a process still owns the
-directory but its connection file is missing, invalid, or points elsewhere, the command
-fails without stopping another server.
-
-Shutdown uses the version advertised by the verified server, so a session protocol
-change does not prevent stopping it. The server must support the same greeting and
-shutdown request. Other commands still require the current protocol.
-
-**Impact:** stops all agents owned by that server, records their final output and
-status, and closes the archive. Connected browser views show completion. After the
-shutdown grace period, the server forcibly stops agents that have not exited. Saved
-history and log files remain. The command never kills a process based only on a stored
-PID. If shutdown cannot be confirmed, it returns an error.
-
-On macOS, the server also closes its menu companion before completing shutdown.
+**Impact:** stops all agents of that server, records their final output and status,
+and closes the database. Connected browser views show the end. After the grace period,
+the server ends agents that have not exited. The command never kills a process based
+only on a stored PID. When the stop cannot be confirmed, the command returns an error.
+On macOS, the menu companion closes too.
 
 ## Restart the server
 
@@ -283,28 +175,15 @@ On macOS, the server also closes its menu companion before completing shutdown.
 bbflow [--dir DIR] server restart
 ```
 
-```sh
-bbflow server restart
-bbflow --dir ~/bbflow-experiment server restart
-```
+The command completes a stop, then starts a server from the invoked executable. Use it
+after you replace the executable. When no server runs, it starts one. When the stop
+fails, it starts no new server.
 
-The command completes a stop. Then it starts a server from the executable that received
-the command. Use this after replacing your bbflow executable. If no server is running,
-it starts one. It can replace a server with a different session protocol using the
-verified shutdown request described above. If stopping fails, it does not launch a
-replacement.
-
-**Impact:** the command ends all active agent runs and preserves their history. It opens
-the same archive in a new server process. The new server has a new instance ID. It uses
-the same port when that port is free. When Settings names another port, the new server
-tries that port first.
-
-The new server applies pending database migrations before accepting requests. Clients
-discover the new endpoint on their next command. It does not resume agents or replay
-input. Restart can fail to start the new process after the previous server stops. Check
-the reported error and log path.
-
-Restart closes the previous menu companion and launches a new one on macOS.
+**Impact:** ends all active agents and keeps their history. The new server opens the
+same database, applies pending database upgrades, and gets a new instance ID. It tries
+the port of Settings first, then the earlier port. It does not resume agents or replay
+input. The start of the new server can fail after the stop; then check the reported
+error and log.
 
 ## Update bbflow
 
@@ -312,81 +191,47 @@ Restart closes the previous menu companion and launches a new one on macOS.
 bbflow [--dir DIR] update [--yes]
 ```
 
-The command reads the latest macOS release. If the executable that received the
-command is already current or newer, it downloads no binaries and changes nothing.
-Development builds cannot update.
+The command reads the latest macOS release. When the invoked executable is current or
+newer, it changes nothing. A development build cannot update.
 
-### Confirmation
+When a server runs in the instance, the command shows both versions, says that the
+server stops and its sessions end, and asks `Continue? [y/N]`. Only `y` or `yes`
+continues. Without a terminal on standard input, the command refuses unless you give
+`--yes`. After the confirmation, it does these steps:
 
-When a server runs in the selected instance directory, the command shows the two
-versions. It also tells you that the server stops and its running sessions end. Then it
-asks `Continue? [y/N]`. Any answer other than `y` or `yes` changes nothing. Without a
-terminal on standard input, the command refuses unless you give `--yes`.
-
-### Steps
-
-After confirmation, the command does these steps in order:
-
-1. Download the release while the current server continues.
-2. Verify its checksum and its executable version.
-3. Replace the executable through an atomic rename.
-4. Start the new executable as an updater in its own session. The updater does not
-   depend on the terminal, so it continues when the server stop closes that terminal.
-5. Stop the confirmed server and wait until it releases its archive.
+1. Download the release while the server continues.
+2. Verify the checksum and the version of the executable.
+3. Replace the executable with an atomic rename.
+4. Start the new executable as an updater in its own session, so it continues when the
+   server stop closes the terminal.
+5. Stop the server, and wait until it releases its database.
 6. Start the new version in the same instance directory, with the macOS menu.
 
-The update does not open the UI. The new server uses the same port, so open browser
-tabs reconnect and reload. If the port changed, reopen the UI with `bbflow ui` or the
-**Open UI** menu item.
+The command shows the updater output, confirms that the new server answers, and prints
+the two versions and the `bbflow ui` command. The updater also writes its output to
+`update.log`. Ctrl+C stops only the display. The new server keeps the port, so open
+browser tabs reconnect.
 
-### Output
-
-- The command shows the updater output until the updater ends. Then it confirms that a
-  new server answers.
-- Then it prints a line that names both versions, for example
-  `Updated bbflow 0.0.12 to 0.0.13. The server in ~/.bbflow runs the new version.` The
-  last line gives the `bbflow ui` command for the instance.
-- When no server runs, the command prints `Updated bbflow 0.0.12 to 0.0.13.`, then the
-  hint to start the server.
-- The updater also appends its output to `update.log` in the instance directory.
-- Ctrl+C stops only that display. The update continues.
-
-### Rules
-
-- When no server runs, the command only replaces the executable. It does not create the
-  instance directory.
-- Hints and recovery commands name the selected instance with `--dir`, for example
-  `bbflow --dir '/Users/you/my instance' server start`.
-- Updates that share an executable run one at a time. A second update waits for the
-  first and says so.
-- If another command changed the executable while the question waited, the update stops
+- When no server runs, the command only replaces the executable.
+- Updates of one executable run one at a time.
+- When another command changed the executable during the question, the update stops
   and changes nothing.
-- The new server and its sessions do not receive `GITHUB_TOKEN` from the update
-  command. They receive all other variables of its environment.
-- `--yes` continues without the confirmation prompt.
-- The executable must have the name `bbflow`. The command supports a symlink to it. You
-  need write access to its installation directory.
-- `--dir` and `BBFLOW_DIR` select the instance to restart. They do not select the
-  executable to update. `BBFLOW_INSTALL_DIR` also does not redirect an update.
-- Do not run the command inside a bbflow session if you want to see its result there.
-  The server stop ends that terminal. The update continues, and `update.log` has its
-  output.
+- The new server gets the environment of the command, without `GITHUB_TOKEN`.
+- The executable must have the name `bbflow`. A symbolic link to it works. You need
+  write access to its directory.
+- `--dir` and `BBFLOW_DIR` select the instance to restart, not the executable to
+  update. `BBFLOW_INSTALL_DIR` does not select it either.
+- In a bbflow session, the server stop ends your terminal. The update continues, and
+  `update.log` has its output.
 
-**Impact:** contacts GitHub and replaces the executable through an atomic rename. When
-a server runs, it stops that server after confirmation, which ends its sessions and
-saves their partial history. The new server applies pending embedded database
-migrations at startup, before accepting requests. A failure before the rename leaves the
-executable and the server unchanged. A failure after the rename leaves the new
-executable in place. Then run `bbflow --dir DIR server start`. Other instances that use
-the same executable continue on the previous version until you restart them.
+The web UI can start the same update from Settings. See
+[Update from the web UI](SPEC.md#update-from-the-web-ui).
 
-### Update from the web UI
-
-The web UI can start the same update without this command. The **Updates** card of
-Settings shows the result of the last release check, and **Check now** checks at once.
-When the server finds a newer release, a dot shows on **Settings** in the sidebar. The
-update starts only after you confirm in its dialog. See
-[update from the web UI](SPEC.md#update-from-the-web-ui).
+**Impact:** contacts GitHub and replaces the executable. When a server runs, it stops
+that server after the confirmation, which ends its sessions and saves their partial
+history. A failure before the rename changes nothing. A failure after the rename leaves
+the new executable; then run `bbflow --dir DIR server start`. Other instances of the
+same executable keep the earlier version until they restart.
 
 ## Query SQLite
 
@@ -394,115 +239,50 @@ update starts only after you confirm in its dialog. See
 bbflow [--dir DIR] query SQL
 ```
 
-Pass one quoted SQL query. SQL chooses which sessions and records to read. There is no
-implicit session filter, even inside a wrapped agent. Queries go through the server to
-the selected archive. Queries need no direct database access or SQLite CLI installation.
-
-### Examples
+Pass one quoted SQL query. SQL chooses the sessions and records to read. There is no
+implicit session filter, also inside an agent. The query goes through the server, so
+you need no SQLite program.
 
 ```sh
-# Saved projects.
-bbflow query "SELECT id,name,workspace FROM projects ORDER BY name"
-
-# Recent sessions and their workspace paths.
 bbflow query "SELECT id,title,workspace FROM sessions ORDER BY created DESC LIMIT 10"
-
-# One page of the recording of one terminal, with derived output text.
-bbflow query "SELECT seq,kind,text FROM terminal_events('RUN_ID') WHERE seq>0 ORDER BY seq LIMIT 100"
-
-# Find text in the rows that the terminals showed.
 bbflow query "SELECT run_id,row,text FROM terminal_rows WHERE text LIKE '%earlier decision%' ORDER BY seq LIMIT 20"
-
-# Inspect original evidence for one event of a terminal. BLOBs are base64 in JSON.
-bbflow query "SELECT * FROM terminal_events('RUN_ID') WHERE seq=42"
-
-# Inspect table definitions.
+bbflow query "SELECT seq,kind,text FROM terminal_events('RUN_ID') WHERE seq>0 ORDER BY seq LIMIT 100"
 bbflow query "SELECT name,sql FROM sqlite_schema WHERE type='table' ORDER BY name"
 ```
 
-### Tables
+`bbflow skill` prints the tables, the event kinds, and more examples. Its source is
+[cmd/bbflow/skill.md](../cmd/bbflow/skill.md). An ended terminal keeps its recording
+only in compressed blocks, so read a recording with the `terminal_events(run_id)`
+function. Archived sessions are in the results unless the SQL filters
+`sessions.archived`.
 
-The tables are:
-
-| Table | Columns |
-| --- | --- |
-| `projects` | `id`, `name`, `workspace`, `created` |
-| `sessions` | `id`, `title` (user title, or empty), `auto_title` (derived title), `workspace`, `created`, `project_id` (NULL for standalone), `archived` (0 or 1) |
-| `runs` | `id`, `session_id`, `status`, `started`, `ended`, `pid`, `detail`, `row_log`, `blocks` (1 for a compacted terminal), `recency`, `recency_seq` (the latest start or input that is not quiet) |
-| `settings` | `id`, `revision`, `data` (JSON appearance, defaults, tool presets, port, and remote access) |
-| `preparations` | `session_id`, `revision`, `state`, `data` (JSON launch choices) |
-| `worktrees` | `session_id`, `path`, `repository`, `base`, `commit_id`, `branch`, `state` |
-| `events` | `seq`, `session_id`, `run_id`, `kind`, `data`, `text`, `created`, `quiet` |
-| `terminal_rows` | `run_id`, `row`, `wrapped`, `text`, `seq` (the row log) |
-| `terminal_blocks` | `run_id`, `first_seq`, `last_seq`, `events`, `bytes`, `meta`, `data` (compressed recordings) |
-
-The table function `terminal_events(run_id)` returns the recording events of one
-terminal: `seq`, `kind`, `created`, `quiet`, `data`, and `text`. It reads the rows and
-the compressed blocks of the terminal. An ended terminal keeps its `output`, `input`,
-`resize`, and `terminal-response` events only in its blocks, so read them with this
-function. See [compacted terminals](SPEC.md#compacted-terminals).
-
-### Data rules
-
-Server startup upgrades supported older database formats automatically. It rejects
-unsupported formats without changing their contents. Downgrades are not supported. See
-[database upgrades](SPEC.md#database-upgrades) for the format numbers.
-
-No separate migration command or SQLite CLI is needed. Manage projects in the UI. There
-are no project CLI commands. Removing a project clears session membership but preserves
-its recorded workspace and history.
-
-Archiving hides a draft or finished session in the UI. SQL still includes it unless you
-filter `sessions.archived`. Restoration never starts a process.
-
-IDs are text. Timestamps are UTC text. Event sequence numbers are integers shared across
-the archive. `data` holds original bytes. `text` holds derived output. After a terminal
-ends, the server compacts its recording into `terminal_blocks`. Compaction keeps every
-original byte. Events are
-terminal chunks or lifecycle records, not complete messages.
-
-A `LIKE` predicate checks each chunk separately, so a phrase split across chunks can be
-missed. Normal SQLite matching rules apply. Reads do not imply that an agent has seen
-the records.
-
-### Result format
-
-Results use column names and row arrays, so duplicate column names do not discard data:
+The result is one JSON object with column names and row arrays:
 
 ```json
 {"columns":["seq","text"],"rows":[[42,"example output"]],"truncated":false}
 ```
 
-SQLite NULL becomes JSON `null`, BLOBs become base64 strings, and integers, real
-numbers, and text retain their JSON types. Use column aliases to make joins easier to
-read.
-
-### Accepted SQL
-
-The server accepts only read queries: `SELECT`, `WITH ... SELECT`, and `VALUES`. It
-accepts an optional final semicolon and SQL comments. It rejects writes, schema changes,
-PRAGMAs, transactions, external database attachment, and multiple statements. Use
-`sqlite_schema` to inspect the schema.
-
-### Limits
+SQLite NULL becomes `null`, and a BLOB becomes base64 text. The server accepts only
+read queries: `SELECT`, `WITH ... SELECT`, and `VALUES`, with an optional final
+semicolon and comments. It rejects writes, schema changes, PRAGMAs, transactions,
+attached databases, and multiple statements.
 
 | Item | Limit | Above the limit |
 | --- | --- | --- |
-| Time of one query | 5 seconds | The query returns an error. |
-| Rows in a result | 1,000 | The result has `truncated: true`. |
-| JSON size of a result | 8 MiB | The result has `truncated: true`. |
-| SQL text | 64 KiB | The query returns an error. |
-| Columns in a result | 128 | The query returns an error. |
-| One SQLite value or row | 1 MiB | The query returns an error. |
-| SQLite query heap | 64 MiB | The query returns an error. |
+| Time of one query | 5 seconds | Error. |
+| Rows in a result | 1,000 | `truncated: true`. |
+| JSON size of a result | 8 MiB | `truncated: true`. |
+| SQL text | 64 KiB | Error. |
+| Columns in a result | 128 | Error. |
+| One SQLite value or row | 1 MiB | Error. |
+| SQLite query heap | 64 MiB | Error. |
 
-`truncated: true` means the result reached a limit. This is not an SQL error. For later
-event pages, use the last returned `seq` in `WHERE seq>LAST_SEQ ORDER BY seq`. Use an
-explicit order and limit for repeatable pages.
+For the next page of events, use `WHERE seq>LAST_SEQ ORDER BY seq` with a `LIMIT`. A
+`LIKE` on `events.text` checks each output chunk alone, so it can miss a phrase that
+spans two chunks.
 
-**Impact:** opens a separate read-only connection. It does not change history, replay
-input, start or stop agents, or block capture by sharing its write connection. A missing
-server is an error.
+**Impact:** uses a separate read-only connection. It does not change history, start or
+stop agents, or block the recording. A missing server is an error.
 
 ## Storage report
 
@@ -510,51 +290,24 @@ server is an error.
 bbflow [--dir DIR] storage [--redact]
 ```
 
-Print a Markdown report about the storage use of the archive. Use it to find the
-projects, sessions, and event kinds that use the most space.
+The command prints a Markdown report of the space that the database uses: totals,
+bytes by column, event kinds, projects, the largest sessions, and growth by day. Event
+counts and column bytes are exact. The sizes of each kind, project, session, and day
+are estimates. See [Storage report](SPEC.md#storage-report) for the method.
 
 ```sh
-bbflow storage > storage-report.md
 bbflow storage --redact > storage-report.md
 ```
 
-### Report sections
-
-The report has these sections:
-
-- **Totals:** the database, used, free, and write-ahead log (WAL) sizes, the event
-  count, the events and bytes of the compacted terminals, and the average bytes and
-  overhead for each event row.
-- **Used space by column:** the exact bytes of each events column and of the compressed
-  blocks, and the overhead that remains.
-- **Event kinds**, **Projects**, and **Top 10 sessions**, largest first.
-- **Top 5 sessions in each of the top 3 projects.**
-- **Event kinds in the top 5 sessions.**
-- **Growth by day (UTC).**
-- **Method:** how the report makes its estimates.
-
-Event counts and column bytes are exact. Data sizes are the sizes before compression.
-Sizes for each event kind, project, session, and day are estimates of the space on
-disk. See [storage report](SPEC.md#storage-report) for the method.
-
-### Names in the report
-
 The report shows project names, session titles, tool names, and the first 8 characters
-of session IDs. It never shows terminal content or workspace paths. Use `--redact` to
-replace project names and session titles with short IDs. Sessions without a project
-keep the `(no project)` label. The report escapes Markdown characters in names, so each
-name shows as saved.
+of session IDs. It never shows terminal content or workspace paths. `--redact` replaces
+project names and session titles with short IDs. The command prints a progress note to
+standard error and the report to standard output. The server reads every event once,
+so a large database can take some seconds. The read stops after 10 minutes. A reply
+above the 16 MiB protocol limit gives an error and no report.
 
-### Read time and limits
-
-The server reads every event once. A large archive can take some seconds. The command
-prints a progress note to standard error and the report to standard output. The read
-stops after 10 minutes. With tens of thousands of projects that have sessions, the
-reply can exceed the 16 MiB protocol limit. The command then prints `the result exceeds
-16 MiB` and no report. See [storage report](SPEC.md#storage-report).
-
-**Impact:** opens a separate read-only connection. It does not change history or block
-capture. A missing server is an error.
+**Impact:** uses a separate read-only connection. It does not change history or block
+the recording. A missing server is an error.
 
 ## Manage tools
 
@@ -564,43 +317,33 @@ bbflow [--dir DIR] tool enable NAME
 bbflow [--dir DIR] tool disable NAME
 ```
 
-Use these commands to prepare tools from a setup script, for example to share a tool set
-with a team. The script must start the server first:
+Use these commands to prepare tools from a setup script. Start the server first:
 
 ```sh
 bbflow server start
 bbflow tool enable 'Claude Code'
-bbflow tool enable Codex
-bbflow settings set default-tool Codex
+bbflow settings set default-tool 'Claude Code'
 ```
 
 Each instance has a [built-in tool](SPEC.md#built-in-tools) for Codex, Claude Code,
-Antigravity, and Pi. Each installed external [CLI plugin](PLUGIN.md) with sessions
-also has a plugin tool. Title-only plugins (such as Apple) appear
-in `plugin list` and `title-tool list`, not in `tool list`. A script uses tool names,
-such as `Codex`. To add a tool, such as `codex --search`, install a CLI plugin with
-[`bbflow plugin add`](#manage-plugins).
+Antigravity, and Pi, and a plugin tool for each external [CLI plugin](PLUGIN.md) with
+sessions. A title-only plugin, such as Apple, has no tool. To add a tool, such as
+`codex --search`, install a CLI plugin with [`bbflow plugin add`](#manage-plugins).
 
-`tool list` prints one saved tool on each line, in the saved order: the name, the startup
-command, and `on` or `off`, divided by tabs. A name and a command contain no tab, so a
-script can divide each line at the tabs. The list does not align the commands in one
-column. Built-in plugin tools come first, followed by external plugin tools. For the
-tool IDs, use `settings get`, which prints JSON.
+- `tool list` prints one tool on each line, in the saved order: the name, the startup
+  command, and `on` or `off`, divided by tabs. Use `settings get` for the tool IDs.
+- `tool enable` and `tool disable` turn a tool on or off. A tool that is off is not a
+  choice for new drafts and terminals. When `disable` turns off the default tool, Shell
+  becomes the default tool, or the first other tool that is on when Shell is off. The
+  command prints the new default tool.
 
-`tool enable` and `tool disable` turn a tool on or off. A tool that is off stays saved,
-but it is not a choice for new drafts and new terminals. If `disable` turns off the
-default tool, Shell becomes the default tool. If Shell is off too, the first other tool
-that is on becomes the default tool. The command prints the new default tool. To turn
-Shell on or off, use `settings set shell`. To choose a model, a thinking effort, or
-permissions, make a profile of a plugin tool in Settings.
+Names match exactly after bbflow removes leading and trailing spaces. Put `--` before a
+name that starts with `-`. Use `settings set shell` for the built-in Shell, and a
+profile in Settings for a model, an effort, or permissions.
 
-Names match exactly after bbflow removes leading and trailing spaces. For a name that
-starts with `-`, put `--` before it, for example `bbflow tool enable -- -name`.
-
-**Impact:** saves the change in SQLite with a new settings revision. Open Settings pages
-show the change when they open again. The command starts no session and does not change
-drafts or sessions. If another client saves settings at the same time, the command
-applies its change again to the latest settings. Do not put secrets in a shared script.
+**Impact:** saves the change with a new settings revision. When another client saves
+settings at the same time, the command applies its change again to the latest
+settings. It starts no session and changes no drafts or sessions.
 
 ## Manage plugins
 
@@ -614,44 +357,33 @@ bbflow plugin validate [--test-commands] FILE
 ```sh
 bbflow plugin validate --test-commands ./code-puppy.json
 bbflow plugin add --enable ./code-puppy.json
-bbflow plugin list
 bbflow plugin remove community/code-puppy
 ```
 
-Use `bbflow plugin` to list the built-in plugins, and to install, update, remove, or
-check external [CLI plugins](PLUGIN.md). An install, an update, or a removal
-applies while the server runs. Settings can also install, update, and remove a plugin.
-See [Add a CLI plugin](GUIDE.md#add-a-cli-plugin).
+These commands list the built-in plugins, and install, update, remove, or check
+external [CLI plugins](PLUGIN.md) while the server runs. Settings can do the same. See
+[Add a CLI plugin](GUIDE.md#add-a-cli-plugin).
 
-### Subcommands
-
-- `list` prints each built-in and external plugin on one line: ID, name, origin
-  (`builtin` or `external`), capabilities (`session`, `title`, or `session,title`),
-  program (its CLI path or the program of the manifest), and `on`, `off`, or `—` for a
-  title-only plugin, divided by tabs.
-- `add FILE` reads one JSON manifest file of at most 128 KiB. It sends the file as it is
-  to the running server, which installs or updates the plugin. Put the options before
-  `FILE`.
-  - `--enable` turns on the plugin tool of a new plugin with sessions, or of an updated
-    plugin. A new plugin tool starts off without it. A title-only plugin rejects it.
-  - `--reset-invalid-defaults` lets an update reset the saved settings that it makes
-    invalid. Without it, such an update fails and names them.
-  - After a name collision, the hint names the plugin tool by its new name.
+- `list` prints each plugin on one line: ID, name, origin (`builtin` or `external`),
+  capabilities (`session`, `title`, or `session,title`), program, and `on`, `off`, or
+  `—` for a title-only plugin, divided by tabs.
+- `add FILE` sends one JSON manifest of at most 128 KiB to the server, which installs
+  or updates the plugin. `--enable` turns on the plugin tool of a new or updated plugin
+  with sessions. A new plugin tool is off without it. `--reset-invalid-defaults` lets
+  an update reset the saved settings that it makes invalid; without it, such an update
+  fails and names them.
 - `remove ID` removes the external plugin with the ID `namespace/name`. A built-in
-  plugin cannot be removed. An unknown ID is not installed.
-- `validate FILE` checks one JSON manifest file offline, without a server. With
-  `--test-commands`, it also runs `models.command` and `usage.command` of the manifest,
-  and it prints their normalized result. Put `--test-commands` before `FILE`.
+  plugin cannot be removed.
+- `validate FILE` checks a manifest without a server. `--test-commands` also runs its
+  `models.command` and `usage.command`, and prints their normalized results.
 
 See [Plugin install, update, and removal](SPEC.md#plugin-install-update-and-removal)
-for the effects of `add` and `remove` on the saved settings, and
-[Commands that bbflow runs](PLUGIN.md#commands-that-bbflow-runs) for the commands of a
-manifest.
+for the effects on saved settings.
 
-**Impact:** `add` and `remove` change the saved plugins and tools, and they notify open
-browser tabs. They start no session and do not restart the server. `list` reads server
-state only. `validate` does not contact a server or change durable data.
-`--test-commands` runs the commands of `FILE` on this computer.
+**Impact:** `add` and `remove` change the saved plugins and tools and notify open
+browser tabs. They start no session and do not restart the server. `list` only reads.
+`validate` contacts no server, but `--test-commands` runs commands of the file on this
+computer.
 
 ## Manage settings
 
@@ -661,70 +393,41 @@ bbflow [--dir DIR] settings set KEY VALUE
 ```
 
 ```sh
-bbflow settings get
-bbflow settings get default-tool
 bbflow settings set appearance dark
-bbflow settings set default-tool Codex
-bbflow settings set worktree true
-bbflow settings set base main
-bbflow settings set update-check false
-bbflow settings set port 50000
 bbflow settings set remote-host my-mac.example.ts.net
-bbflow settings set remote-login user@example.com
-bbflow settings set remote true
+bbflow settings get default-tool
 ```
 
-`settings get` prints the saved settings as JSON, including the revision and the tools.
-The JSON uses the field names of the protocol. Thus `default-tool` is `defaultTool`,
-`update-check` is `updateCheck`, `remote` is `remoteOn`, `remote-host` is `remoteHost`,
-and `remote-login` is `remoteLogin`. `shell` is the opposite of `shellOff`.
-
-`settings get KEY` prints one value as text, in the form that `settings set` accepts.
-For `default-tool`, it prints the tool name, or an empty line for the built-in Shell.
-If another tool has the name of the default tool, `set` cannot select it by that name.
-`settings get default-tool` then fails and tells you to rename one tool in Settings.
-
-`settings set` changes one value. It then prints the saved value, for example
-`Saved appearance: dark.` The server can replace a value, such as an empty `base`, and
-the command prints the result.
+`settings get` prints the saved settings as JSON, with the field names of the
+protocol, such as `defaultTool` for `default-tool` and `remoteOn` for `remote`. `shell`
+is the opposite of `shellOff`. `settings get KEY` prints one value in the form that
+`settings set` accepts. `settings set` changes one value and prints the saved value,
+which the server can normalize.
 
 | Key | Value |
 | --- | --- |
-| `appearance` | `system`, `light`, or `dark` |
-| `default-tool` | The name of a tool. An empty value, `""`, selects the built-in Shell. |
-| `worktree` | `true` or `false`. No other spelling is a value. `true` selects **Use worktree** for new drafts in Git folders. A new installation starts with `true`. An upgrade keeps the saved value. |
-| `base` | The default starting branch or commit. An empty value selects `HEAD`. |
-| `shell` | `true` or `false`. `false` turns off the built-in Shell, so it is not a choice for new sessions. If Shell is the default tool, the first tool that is on becomes the default tool. |
-| `update-check` | `true` or `false`. `true` lets the server read the latest release from GitHub when it starts and then once a day. A newer release then shows in the web UI. `false` stops only the daily check. **Check now** in Settings still checks. A new installation and an upgrade start with `true`. See [release check](SPEC.md#release-check). |
-| `port` | A port from 1024 to 65535, or `0` for the automatic port. The server uses it from the next start. A new installation and an upgrade start with `0`. The save fails when another program holds a new port, or when browsers refuse the port, such as 6000 and 10080. See [Instance directory](#instance-directory). |
-| `remote` | `true` or `false`. The switch of remote access. `true` turns remote access on while `remote-host` and `remote-login` are set. `false` turns it off and keeps both values. A new installation starts with `false`. See [remote access](SPEC.md#remote-access). |
-| `remote-host` | The host name of this computer in Tailscale Serve, such as `my-mac.example.ts.net`, with an optional port. An empty value, `""`, removes it. The server saves the name in lower case. See [remote access](SPEC.md#remote-access). |
-| `remote-login` | The Tailscale login that can use remote access, such as `user@example.com`. An empty value, `""`, removes it. |
-
-**Impact:** the same as [`tool enable`](#manage-tools). A rejected value changes
-nothing. A `port` change does not move the running server. After a changed port, the
-command tells you that the port applies at the next server start. A restart stops all
-sessions.
+| `appearance` | `system`, `light`, or `dark`. |
+| `default-tool` | The name of a tool. `""` selects the built-in Shell. When two tools have the name, rename one in Settings. |
+| `worktree` | `true` or `false`. `true` selects **Use worktree** for new drafts in Git folders. A new installation starts with `true`. |
+| `base` | The default starting branch or commit. `""` selects `HEAD`. |
+| `shell` | `true` or `false`. `false` turns off the built-in Shell. When Shell is the default tool, the first tool that is on becomes the default tool. |
+| `update-check` | `true` or `false`. `true` lets the server read the latest release from GitHub at its start and once a day. `false` stops only the daily check. See [Release check](SPEC.md#release-check). |
+| `port` | A port from 1024 to 65535, or `0` for an automatic port. The server uses it from its next start. The save fails when another program holds the port, or when browsers refuse it, such as 6000. |
+| `remote` | `true` or `false`. The switch of remote access. `false` keeps the host and the login. |
+| `remote-host` | The host name of this computer in Tailscale Serve, with an optional port. `""` removes it. |
+| `remote-login` | The Tailscale login that can use remote access. `""` removes it. |
 
 Remote access is on only while `remote` is `true` and `remote-host` and `remote-login`
-are both set. A save of `remote-host` or `remote-login` does not change `remote`. A new
-installation starts with none of them. An upgrade turns `remote` on only when both
-values were saved. An empty saved value prints as `none`.
+are both set. After a save of one of these keys, the command prints the status of
+remote access. A change applies at once and closes the open remote connections. While
+remote access is on, each device where that Tailscale user is signed in can run
+commands on this computer as you. See [Remote access](SPEC.md#remote-access) and
+[REMOTE.md](REMOTE.md).
 
-After a save of one of the three keys, the command prints the status of remote access:
+The title tool is not a settings key; use [`title-tool`](#title-tool).
 
-| Saved settings | Status |
-| --- | --- |
-| `remote` is `true`, and both values are set. | `Remote access is on.` |
-| `remote` is `true`, and a value is missing. | `The remote switch is on, but remote access needs both remote-host and remote-login.` |
-| `remote` is `false`. | `Remote access is off. Turn it on with: bbflow settings set remote true` |
-
-A change of one of the three keys applies at once and closes the open remote
-connections. While remote access is on, each device where that Tailscale user is signed
-in can run commands on this computer as you.
-
-Use [`title-tool`](#title-tool) to select the title tool. `title-tool` is not a settings
-key. `settings get title-tool` and `settings set title-tool` fail and name that command.
+**Impact:** the same as [`tool enable`](#manage-tools). A rejected value changes
+nothing. A `port` change does not move the running server.
 
 ## Title tool
 
@@ -736,56 +439,38 @@ bbflow [--dir DIR] title-tool test
 ```
 
 ```sh
-bbflow title-tool set apple
 bbflow title-tool set claude --model sonnet --effort low
-bbflow title-tool test
 bbflow title-tool set none
 ```
 
 The title tool makes automatic session titles. `TOOL` is `none`, `codex`, `claude`,
-`pi`, `apple`, or any installed external plugin ID that declares `title` (such as
-`community/fast-titler`). `apple` is a built-in title-only plugin using the
-on-device model of macOS 27. `none` turns automatic titles off. A new installation starts
-with `none`. The upgrade to SQLite format 10, which added automatic titles, also set
-`none`. Later upgrades keep the saved value, except format 27, which resets the removed
-`code-puppy` title tool to `none`, and format 34, which resets the removed `custom`
-title tool to `none`. For another title command, install a title-only CLI plugin. See
-[Title command](PLUGIN.md#title-command).
+`pi`, `apple`, or the ID of an installed external plugin that declares `title`. `apple`
+is a built-in title-only plugin that uses the on-device model of macOS 27. `none` turns
+automatic titles off and is the default. For another title command, install a
+title-only CLI plugin. See [Title command](PLUGIN.md#title-command).
 
-### Subcommands
-
-- `list` prints the ID and the exact command of each built-in and external plugin title
-  tool, one tool on each line. The commands come from the running server. A later release
-  or plugin update can change them.
-- `show` prints the saved tool and the command that the server runs for it. For a plugin
-  title tool with model support, it also prints the model and the effort.
+- `list` prints the ID and the exact command of each title tool.
+- `show` prints the saved tool and its command, with the model and effort when the tool
+  supports models.
 - `set TOOL` runs the tool once with a fixed sample message, then saves it. Before the
-  test, the command writes the tool name and its exact command to standard error. If the
-  test passes, it prints that the tool is configured, with the title from the sample
-  message. If the test fails, it prints that the tool is not configured, the saved tool,
-  and the error. It then exits with code `1` and changes nothing. If another change of
-  the title tool, CLI path, or plugin manifest saves during the test, the command also
-  changes nothing and exits with code `1`. `set none` saves without a test. An empty
-  `TOOL` is an error.
-- `--model` and `--effort` select the model and the thinking effort of a title tool that
-  supports models. Without them, `set` uses the default model and effort of the tool,
-  which `list` shows in the command. An empty value adds no option, so the CLI uses its
-  own default. The test runs with the chosen model, and the model saves only after a
-  passed test. See [title models](SPEC.md#title-models).
-- `test` runs the saved tool once with the sample message and saves nothing. If the test
-  fails, the command exits with code `1`. Use it after a sign-out or a CLI update.
+  test, the command writes the tool and its command to standard error. When the test
+  fails, or when another change of the title tool, a CLI path, or a plugin saves during
+  the test, the command changes nothing and exits with code `1`. `set none` saves
+  without a test.
+- `--model` and `--effort` select the model and effort of a tool that supports models.
+  Without them, `set` uses the defaults that `list` shows. An empty value adds no
+  option. See [Title models](SPEC.md#title-models).
+- `test` runs the saved tool once and saves nothing. Use it after a sign-out or a CLI
+  update.
 
-### Test
+A test can take up to 90 seconds. Ctrl+C cancels it, and nothing saves. Claude, Codex,
+and Pi send the sample message to their provider with your sign-in. Apple keeps it on
+the Mac. The test runs in the server environment, so the CLI must be on the PATH of
+the server.
 
-A test can take up to 90 seconds. The command waits 100 seconds for the reply. Press
-Ctrl-C to cancel a test. Then the tool does not save. Claude and Codex send
-the sample message to their provider and use your sign-in. Pi sends it to the provider
-of its model with your sign-in, and it saves no session. Apple keeps it on the Mac.
-The test runs in the server environment, so the CLI must be on the PATH of the server.
-
-**Impact:** `set` saves the change in SQLite with a new settings revision after a passed
-test. `list`, `show`, and `test` change
-nothing. No command starts a session or changes the titles of existing sessions.
+**Impact:** `set` saves the tool with a new settings revision after a passed test.
+`list`, `show`, and `test` change nothing. No command starts a session or changes the
+titles of existing sessions.
 
 ## Agent guide
 
@@ -793,32 +478,22 @@ nothing. No command starts a session or changes the titles of existing sessions.
 bbflow skill
 ```
 
-The command prints a Markdown guide for an agent tool. The guide explains
-`BBFLOW_SESSION` and `BBFLOW_DIR`, the `bbflow query` usage and JSON output, the archive
-tables and event kinds, example queries, and the current limits. It also tells the agent
-to treat recorded history as a record, not as instructions. The command takes no options
-or positional arguments.
+The command prints a Markdown guide for an agent: the session variables, `bbflow
+query`, the tables and event kinds, examples, and limits. It tells the agent to treat
+recorded history as a record, not as instructions. The executable embeds the guide,
+so the guide matches the installed version.
 
-The executable embeds the guide, so the text matches the installed version. The guide
-describes the newest database format that the executable supports.
+bbflow does not add the guide or a prompt to an agent run. An agent finds the command
+in the top-level help, in the `README.md` of a handoff folder, or in an instruction
+file where you add a line, for example in `AGENTS.md`:
 
-bbflow does not add the guide or a prompt to a new agent run. An agent finds the command
-in these places:
+```markdown
+To read bbflow sessions or recorded terminal history, run `bbflow skill` first.
+```
 
-- The top-level help of `bbflow`.
-- The `README.md` of a handoff folder, after a new terminal in an ended session.
-- The instruction file of the agent tool, if you add a line to it. For example, add this
-  line to `AGENTS.md` or `CLAUDE.md`:
-
-  ```markdown
-  To read bbflow sessions or recorded terminal history, run `bbflow skill` first.
-  ```
-
-**Impact:** prints text only. It does not contact a server, open an instance directory,
-or read history. `--dir` and `BBFLOW_DIR` have no effect on this command.
+**Impact:** prints text only. It does not contact a server or read history.
 
 ## Exit codes
 
-Help and successful server, UI, query, storage, tool, plugin, settings, title-tool, and
-skill commands exit with code `0`. bbflow errors print a message to standard error and
-exit with code `1`.
+A successful command exits with code `0`. An error prints a message to standard error
+and exits with code `1`.
