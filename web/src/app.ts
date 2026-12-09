@@ -15,7 +15,7 @@ import { Watch } from './watch.js';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import './style.css';
-import { element } from './dom.js';
+import { element, showCommand } from './dom.js';
 import { Composer } from './composer.js';
 import { ActionMenu } from './action-menu.js';
 import { RowMenus } from './row-menu.js';
@@ -1841,7 +1841,7 @@ function previewContinue(): void {
   $('continue-summary-tool').textContent = tool?.name ?? 'Shell';
   $('continue-summary-choices').textContent = continueSummary(tool, getPlugin(type), continueModels.options, continueInputs.values);
   const base = tool?.command ?? '';
-  $('continue-command').textContent = base || '(no startup command)';
+  showCommand($('continue-command'), base);
   if (!type) {
     continuePreviewReq.cancel();
     setContinuePreviewProblem('');
@@ -1851,7 +1851,7 @@ function previewContinue(): void {
     server,
     { toolType: type, base, ...continueModels.options, inputs: continueInputs.values },
     preview => {
-      $('continue-command').textContent = preview.command || '(no startup command)';
+      showCommand($('continue-command'), preview.command);
       setContinuePreviewProblem(preview.error ?? '');
     },
   );

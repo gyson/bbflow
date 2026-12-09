@@ -78,6 +78,7 @@ function previewReply(req) {
 class Node {
   hidden = false;
   disabled = false;
+  classList = { names: new Set(), toggle(name, on) { if (on) this.names.add(name); else this.names.delete(name); }, contains(name) { return this.names.has(name); } };
   value = '';
   checked = false;
   open = false;

@@ -1,4 +1,4 @@
-import { element, revealCard } from './dom.js';
+import { element, revealCard, showCommand } from './dom.js';
 import { ProfileSettings } from './profile-settings.js';
 import { PromptSettings } from './prompt-settings.js';
 import { compareNames, fillToolMenu, sortedBuiltins } from './tool-menu.js';
@@ -804,7 +804,7 @@ export class SettingsView {
     this.toolPathHelp.textContent = plugin ? `When empty, bbflow runs ${plugin.program}${plugin.program.includes('/') ? '' : ' from the PATH of the server'}.` : '';
     this.toolFirstField.hidden = !plugin?.firstMessage;
     this.toolFirst.value = original.firstMessage;
-    this.toolPreview.textContent = original.command || '(no startup command)';
+    showCommand(this.toolPreview, original.command);
     if (!this.editorDialog.open) this.editorDialog.showModal();
     this.renderTools();
     this.editorChanged();
@@ -831,7 +831,7 @@ export class SettingsView {
       this.server(),
       { toolType: editing.type, path: this.toolPath.value.trim(), ...defaultProfileChoices(latest) },
       preview => {
-        if (preview.command) this.toolPreview.textContent = preview.command;
+        if (preview.command) showCommand(this.toolPreview, preview.command);
         if (preview.error) {
           this.editorError.textContent = preview.error;
           this.editorError.hidden = false;

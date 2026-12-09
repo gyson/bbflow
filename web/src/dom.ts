@@ -4,6 +4,13 @@ export function element<T extends HTMLElement>(id: string, type: new () => T): T
   return node;
 }
 
+// showCommand shows a startup command in a preview. Without a command, it shows the
+// placeholder and marks it, so that the style does not put a prompt before it.
+export function showCommand(code: HTMLElement, command: string, placeholder = '(no startup command)'): void {
+  code.textContent = command || placeholder;
+  code.classList.toggle('no-command', !command);
+}
+
 // revealCard scrolls to a card of Settings and moves the focus to its heading. It
 // scrolls only the nearest scroll area, because scrollIntoView would also move the page.
 // The bar of Settings stays at the top of that area, so the card goes below the bar.

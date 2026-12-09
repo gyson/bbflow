@@ -27,6 +27,7 @@ function fixture(t) {
   const server = { protocol: VERSION, instance: `fixture-${ports}`, dataDir: '/fixture', port: ports++ };
   class Node {
     hidden = false; disabled = false; textContent = ''; value = ''; checked = false;
+    classList = { names: new Set(), toggle(name, on) { if (on) this.names.add(name); else this.names.delete(name); }, contains(name) { return this.names.has(name); } };
     children = [];
     attributes = {};
     replaceChildren(...nodes) { this.children = nodes; }
@@ -476,6 +477,9 @@ test('a draft of a plugin with inputs starts only with a value in each field, an
   nodes['launch-tool'].value = '';
   nodes['launch-tool'].onchange();
   assert.equal(box.hidden, true);
+  // The placeholder of Shell is marked, so that the style puts no $ before it.
+  assert.equal(nodes['launch-command'].textContent, '(no startup command)');
+  assert.equal(nodes['launch-command'].classList.contains('no-command'), true);
   assert.equal(editor.canStart, true);
   await editor.flush();
   assert.deepEqual(prepared.at(-1).inputs, {});
@@ -483,6 +487,7 @@ test('a draft of a plugin with inputs starts only with a value in each field, an
   nodes['launch-tool'].onchange();
   assert.equal(field().value, '');
   assert.equal(editor.canStart, false);
+  assert.equal(nodes['launch-command'].classList.contains('no-command'), false);
 });
 
 test('with the plugin installed, a save drops the value of an input that an update removed', async t => {

@@ -601,6 +601,7 @@ export class DiffPane {
       text.className = 'scope-text';
       text.dataset.item = String(item);
       text.setAttribute('aria-pressed', String(selected && range.newer === range.older && !all));
+      if (commit) text.title = commit.subject;
       const subject = document.createElement('span');
       subject.className = 'scope-subject';
       if (commit) subject.append(textSpan('scope-id', shortId(commit.id)), ` ${commit.subject}`);

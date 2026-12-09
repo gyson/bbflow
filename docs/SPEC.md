@@ -416,6 +416,7 @@ The [status watch](PROTOCOL.md#release-check-state) sends the release check stat
 every view. The **Updates** card shows it:
 
 - The running version, for example **bbflow 0.0.14**.
+- The path of the instance directory, below the version.
 - A status line. It is one of these:
 
   | State | Status line |
@@ -1637,7 +1638,7 @@ these items:
 | **Edit** | Opens the Edit project dialog. The dialog changes only the name. It shows the folder as text. |
 | **Copy folder path** | Copies the saved canonical folder of the project to the clipboard. |
 | **Search this project** | Shows the Search view of [Search history](#history-search) with the scope of this project. The scope option shows the project name. |
-| **Remove project** | Opens a dialog that asks before the removal. The dialog names the project and its folder. |
+| **Remove project** | Opens a dialog that asks before the removal. The dialog names the project. |
 
 - **Remove project** is the last item, below a line. Its text has the danger color.
 - The menu has the keys and the focus rules of a row menu. See
@@ -2019,9 +2020,8 @@ name, **Manifest of** with the plugin name,
   input came after the save started. Then the field shows the saved value, with the host
   name in lower case. Enter and the blur after it save the text once. An input or Escape
   during a save makes the next Enter or blur save again.
-- While the switch is on, the status below the fields tells for which host name and
-  login remote access is on. When the switch is on without both values, the status tells
-  that remote access needs both. While the switch is off, the status is empty.
+- When the switch is on without both values, the status below the fields tells that
+  remote access needs both. In other cases, the status is empty.
 - To turn remote access off, the user clicks the switch. The fields keep their values.
 - A value that the server rejects stays in its field, with the server error below that
   field. Each field has its own error. New text in a field hides only its error, and a
@@ -2878,7 +2878,7 @@ no history.
   **Codex**, **Claude Code**, and **Antigravity**, and each external plugin tool whose
   plugin declares `usage`, sorted by name. Shell, title-only plugins (such as Apple),
   and plugins without a usage check have no section. Without such a tool, the dialog
-  tells the user to turn one on in Settings.
+  tells that no tool with a usage check is on.
 - Without a tool that has a check, **Usage** is hidden. The page reads the settings
   when it loads. A read or a save of the settings in the tab, in Settings or in the
   dialog, shows or hides **Usage** again. If the read at load fails, **Usage** stays
@@ -4610,7 +4610,7 @@ The results and the recorded rows render text nodes with a highlighted match. Th
 execute terminal escapes or interpret HTML or Markdown. Late replies cannot replace a
 newer search or a newer read of recorded rows.
 
-The search field labels the content as derived terminal output. Input events, unsent drafts,
+The view labels its content as **Derived terminal output**. Input events, unsent drafts,
 and attachment contents are outside this search.
 
 #### Limits

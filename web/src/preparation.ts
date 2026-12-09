@@ -1,5 +1,5 @@
 import { previewDialogError } from './continue.js';
-import { element } from './dom.js';
+import { element, showCommand } from './dom.js';
 import { InputFields } from './launch-inputs.js';
 import { ModelPicker } from './model-choice.js';
 import { getPlugin, loadPlugins, onPluginsChanged, PreviewRequester } from './plugins.js';
@@ -319,26 +319,26 @@ export class PreparationEditor {
     }
     if (!type) {
       this.previewReq.cancel();
-      this.command.textContent = base || '(no startup command)';
+      showCommand(this.command, base);
       this.setPreviewProblem('');
       return;
     }
     const plugin = getPlugin(type);
     if (!plugin?.hasSession) {
       this.previewReq.cancel();
-      this.command.textContent = base || '(plugin unavailable)';
+      showCommand(this.command, base, '(plugin unavailable)');
       this.setPreviewProblem(plugin
         ? `${plugin.name} does not support interactive sessions. Choose another tool before starting.`
         : `Plugin "${type}" is not installed. Choose another tool before starting.`);
       return;
     }
-    this.command.textContent = base || '(no startup command)';
+    showCommand(this.command, base);
     this.previewReq.request(
       this.host.server(),
       { toolType: type, base, ...this.models.options, inputs: this.inputs.values },
       reply => {
         if (!this.session?.preparation) return;
-        if (reply.command) this.command.textContent = reply.command;
+        if (reply.command) showCommand(this.command, reply.command);
         this.setPreviewProblem(reply.error ?? '');
       },
     );

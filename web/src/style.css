@@ -574,7 +574,7 @@ button.profile-manage:first-child { margin-left: 2px; }
 @container (max-width: 600px) { .profile-group .prompt-group-head { flex-direction: column; align-items: flex-start; justify-content: center; } .profile-group .prompt-group-head h4 { flex: none; } }
 .profile-default select { width: auto; max-width: 220px; padding: 5px 8px; font-size: 12px; color: var(--text); }
 .launch-command code { font-family: ui-monospace, monospace; font-size: 11.5px; color: var(--text); overflow-wrap: anywhere; }
-.launch-command code:not(:empty)::before, .tool-preview code:not(:empty)::before { content: "$ "; color: var(--text-muted); user-select: none; }
+.launch-command code:not(:empty, .no-command)::before, .tool-preview code:not(:empty, .no-command)::before { content: "$ "; color: var(--text-muted); user-select: none; }
 
 .checkbox input { width: 17px; height: 17px; margin: 0; accent-color: var(--primary); }
 /* The bar with the status and Done stays above the categories and the cards. Only the
@@ -726,7 +726,6 @@ button.primary.danger-action:hover:not(:disabled) { background: var(--danger); b
 @media (max-width: 620px) { .place-group, .model-fields, .worktree-fields, .input-fields { grid-template-columns: 1fr; } .launch-tool-group > .model-fields { grid-template-columns: 1fr 1fr; } .profile-row { grid-template-columns: minmax(0, 1fr); } .profile-label { padding-top: 0; } }
 /* The Usage dialog shows a bar for each usage limit. The bar shows the part that is left. */
 .usage-dialog { width: 560px; }
-.usage-dialog > .form-help { margin: -8px 0 18px; }
 .usage-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; margin-bottom: 24px; }
 .usage-tool { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .usage-tool + .usage-tool { border-top: 1px solid var(--divider); padding-top: 16px; }
@@ -771,6 +770,7 @@ button.primary.danger-action:hover:not(:disabled) { background: var(--danger); b
 .search-filters select { width: auto; min-width: 0; max-width: 100%; padding: 5px 8px; text-overflow: ellipsis; }
 .search-filters input { margin: 0; }
 #search-status { flex: none; margin: 0; padding: 8px 14px; border-bottom: 1px solid var(--divider); background: var(--workspace); font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
+#search-status:empty { display: none; }
 #search-status.form-error { color: var(--danger); }
 /* A heading stays at the top while the list shows the results of its terminal. A later
    heading covers an earlier one. The scroll padding keeps a result below the heading. */
@@ -800,6 +800,7 @@ button.primary.danger-action:hover:not(:disabled) { background: var(--danger); b
 .search-rows pre { position: relative; max-height: 240px; margin: 0; padding: 8px 10px; overflow: auto; border-top: 1px solid var(--divider); font-family: Menlo, Monaco, monospace; font-size: 11px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
 .search-rows pre:empty { display: none; }
 #search-more { flex: none; align-self: center; margin: 12px 0; font-size: 12px; }
+.search-help { flex: none; margin: 0; padding: 8px 14px; border-top: 1px solid var(--divider); color: var(--text-muted); font-size: 11px; }
 /* The page row holds the page, which is Home, a session, or Settings, and the workspace
    pane with its views. The page keeps its minimum width. The pane becomes narrower first.
    A session can become narrower than the other pages. Its terminal then scrolls sideways.

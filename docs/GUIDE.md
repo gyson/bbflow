@@ -105,8 +105,8 @@ the profiles of its tool, so one click selects all three choices.
 1. Click **Settings**, then **Sessions**. Find the tool in **Profiles**.
 2. Click **＋ Add profile**.
 3. Enter a name. Select the **Model**, the **Thinking effort**, and the **Permissions**.
-   **CLI default** adds no option, so the CLI uses its own configuration. **New
-   sessions submit** shows the command.
+   **CLI default** adds no option, so the CLI uses its own configuration. The command
+   after `$` shows the options that bbflow adds.
 4. Click **Add profile**.
 5. Optional: to start new sessions of the tool with this profile, select it in
    **Default profile**.
