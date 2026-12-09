@@ -132,6 +132,9 @@ export class Composer {
   private prompt = '';
   private block = false;
   private reading = false;
+  // held counts the reads of the handoff offer that the view has not applied yet. A start
+  // then waits, so that it does not go out without the prompt.
+  private held = 0;
 
   constructor(private readonly host: Host) {
     this.text.oninput = () => this.edited();
@@ -206,7 +209,7 @@ export class Composer {
     this.text.disabled = !this.loaded || this.sending || this.starting || this.state.draft.pending;
     this.attach.disabled = this.filesOff;
     // On a draft, the button starts the session, also without a message.
-    if (draft) this.submit.disabled = unavailable || !draft.ready || this.state.draft.pending;
+    if (draft) this.submit.disabled = unavailable || !draft.ready || this.state.draft.pending || this.held > 0;
     else this.submit.disabled = unavailable || !active || this.state.draft.pending || (!this.state.draft.text.trim() && !this.state.attachments.length);
     this.submitLabel.textContent = draft ? draft.label : 'Send';
     this.help.textContent = `Enter adds a line. Command+Enter or Ctrl+Enter ${draft ? `starts ${draft.target}` : 'sends the message'}.`;
@@ -238,7 +241,7 @@ export class Composer {
   // is ready. bbflow does not guess that moment.
   private async begin(): Promise<void> {
     const draft = this.host.draft?.();
-    if (!draft?.ready || !this.host.start || !this.loaded || this.state.draft.pending) return;
+    if (!draft?.ready || !this.host.start || !this.loaded || this.state.draft.pending || this.held > 0) return;
     const filled = !!this.state.draft.text.trim() || this.state.attachments.length > 0;
     if (!filled || draft.delivery !== 'argument') {
       await this.flush();
@@ -355,6 +358,22 @@ export class Composer {
     this.showText();
   }
 
+  // Hold the start while the view reads the handoff offer of the session. Each hold
+  // needs a release. See held.
+  holdStart(hold: boolean): void {
+    this.held = Math.max(0, this.held + (hold ? 1 : -1));
+    this.controls();
+  }
+
+  // The revision of the draft that the editor shows, when the server saved each edit of
+  // the editor. Otherwise undefined.
+  get shownRevision(): number | undefined {
+    return this.loaded && !this.unsaved && !this.saving ? this.state.draft.revision : undefined;
+  }
+
+  // Apply a draft from a reply of the server, as a draft of the watch.
+  pushed(state: ComposerState): void { this.receive(state); }
+
   // Put the handoff prompt at the top of the message as a block. The rest of the draft
   // stays. The user still decides when to send the message.
   addHandoff(): string | undefined {
@@ -362,6 +381,7 @@ export class Composer {
     if (problem) return problem;
     if (!this.prompt) return 'The handoff prompt of this session is not available.';
     if (this.block) return undefined;
+    if (encoder.encode(withHandoff(this.prompt, this.text.value)).length > 64 * 1024) return 'The handoff prompt does not fit in this message. The message limit is 64 KiB.';
     this.block = true;
     this.edited();
     this.renderFiles();

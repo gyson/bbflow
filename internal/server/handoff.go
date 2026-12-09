@@ -88,6 +88,37 @@ func (s *Server) handoffInfo(sid history.SessionID) (protocol.Handoff, error) {
 	return handoff, nil
 }
 
+// addHandoff puts the handoff prompt at the top of the draft of the session when the
+// server offers it, and when revision is still the latest draft revision. A view sends
+// the revision that it shows. Thus an edit or a removal of the block in any view after
+// that revision wins, and the server saves nothing. The result is the latest draft. A
+// draft that the prompt makes longer than the limit stays as it is, and the error tells
+// why.
+func (s *Server) addHandoff(sid history.SessionID, revision int64) (protocol.Composer, error) {
+	info, err := s.handoffInfo(sid)
+	if err != nil {
+		return protocol.Composer{}, err
+	}
+	latest, err := s.composer(sid, nil)
+	if err != nil || !info.Offer || latest.Draft.Revision != revision || latest.Draft.Pending || strings.HasPrefix(latest.Draft.Text, info.Prompt) {
+		return latest, err
+	}
+	draft := latest.Draft
+	if draft.Text == "" {
+		draft.Text = info.Prompt
+	} else {
+		draft.Text = info.Prompt + "\n\n" + draft.Text
+	}
+	if len(draft.Text) > maxDraft {
+		return latest, errors.New("the handoff prompt does not fit in this message; the draft limit is 64 KiB")
+	}
+	state, err := s.saveComposer(sid, &draft, s.store.SaveLatestDraft)
+	if errors.Is(err, history.ErrDraftChanged) {
+		return s.composer(sid, nil)
+	}
+	return state, err
+}
+
 // shellQuote quotes one argument for sh, bash, zsh, and fish.
 func shellQuote(text string) string {
 	return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'"

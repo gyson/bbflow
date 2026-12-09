@@ -401,6 +401,9 @@ func (s *Server) answer(ctx context.Context, c call, request *protocol.Request) 
 	case "session-handoff":
 		result, err := s.handoffInfo(request.Session)
 		c.reply(result, err)
+	case "composer-handoff":
+		result, err := s.addHandoff(request.Session, request.Revision)
+		c.reply(result, err)
 	case "side-terminal-stop":
 		result, err := s.stopSide(request.Session, request.Shell)
 		c.reply(result, err)

@@ -619,3 +619,45 @@ test('in an ended session, the button, its tooltip, and the help name the new te
   assert.equal(nodes['composer-submit'].title, 'Start a new terminal (⌘Enter or Ctrl+Enter)');
   assert.equal(nodes['composer-help'].textContent, 'Enter adds a line. Command+Enter or Ctrl+Enter starts a new terminal.');
 });
+
+test('a start waits until the view applied the handoff offer, also for two reads', async t => {
+  const starts = [];
+  const host = {
+    draft: () => ({ ready: true, delivery: 'argument', label: 'Start new terminal', target: 'a new terminal' }),
+    start: async message => { starts.push(message); },
+  };
+  const { composer, nodes, watch, advance } = await fixture(t, () => Promise.resolve(), host);
+  composer.controls(false, false);
+  composer.holdStart(true);
+  composer.holdStart(true);
+  assert.equal(nodes['composer-submit'].disabled, true);
+  await nodes['composer-submit'].onclick();
+  assert.deepEqual(starts, [], 'a held start sends nothing');
+  composer.holdStart(false);
+  assert.equal(nodes['composer-submit'].disabled, true, 'the second read still holds');
+  // The reply of the server brings the draft with the prompt.
+  composer.handoff('one', handoff);
+  advance(3);
+  composer.pushed(pushed(3, handoff).composer);
+  composer.holdStart(false);
+  assert.equal(nodes['composer-submit'].disabled, false);
+  assert.equal(nodes['composer-files'].children.length, 1);
+  await nodes['composer-submit'].onclick();
+  await settle();
+  assert.equal(starts.length, 1);
+  void watch;
+});
+
+test('the handoff prompt does not go into a message that it would make too long', async t => {
+  const { composer, nodes, saved } = await fixture(t, () => Promise.resolve());
+  composer.handoff('one', handoff);
+  type(nodes, 'x'.repeat(64 * 1024 - handoff.length - 1));
+  assert.match(composer.addHandoff(), /does not fit/);
+  assert.equal(nodes['composer-files'].children.length, 0);
+  await composer.flush();
+  assert.equal(saved.at(-1).text.startsWith(handoff), false);
+  type(nodes, 'short');
+  assert.equal(composer.addHandoff(), undefined);
+  await composer.flush();
+  assert.equal(saved.at(-1).text, `${handoff}\n\nshort`);
+});

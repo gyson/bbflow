@@ -283,6 +283,7 @@ See [Drafts and file references](#drafts-and-file-references).
 | --- | --- | --- |
 | `composer-draft` | `session` ID, optional `draft` | `result`, containing the saved `draft` and attachment metadata. Omit `draft` to read. A rejected save returns the latest draft with `rejected: true`. |
 | `composer-watch` | `session` ID | A stream of `draft` messages: the latest draft first, then each newer saved draft |
+| `composer-handoff` | `session` ID, `revision` (the draft revision that the view shows) | `result`, containing the latest draft and attachment metadata. Saves the handoff prompt at the top of the draft when `session-handoff` offers it and `revision` is the latest revision. |
 | `composer-sent` | `session` ID, optional `revision` (list sends older than this revision) | `result`, containing `messages` (at most 20, newest first) and `more` |
 | `composer-attach` | `session` ID, `upload` with `name`, `mediaType`, base64 `data` | `result`, containing attachment metadata and its local file path |
 
@@ -1493,9 +1494,9 @@ prevent duplicate input. Never resend input automatically. Reconnect uses
 ## Drafts and file references
 
 The message editor saves one draft for each session. `composer-draft` reads and saves
-it. `composer-watch` pushes it to each view. `composer-attach` stores a file, and
-`composer-sent` lists the sent messages. No operation in this section sends terminal
-input.
+it. `composer-watch` pushes it to each view. `composer-handoff` adds the handoff prompt.
+`composer-attach` stores a file, and `composer-sent` lists the sent messages. No
+operation in this section sends terminal input.
 
 ### composer-draft
 
@@ -1510,6 +1511,19 @@ revisions stay in the archive. One exception keeps sends safe. The server does n
 a save from an older revision when that revision or a later one is pending. The reply
 then contains the latest draft and `rejected: true`. A negative revision or a revision
 above the current revision fails with an error.
+
+### composer-handoff
+
+`composer-handoff` puts the handoff prompt, a blank line, and the text at the start of
+the draft. It saves nothing in these cases, and it returns the latest draft:
+
+- `session-handoff` does not offer the prompt.
+- `revision` is not the latest draft revision, for example after an edit in another
+  view. Thus a later edit or a removal of the prompt wins.
+- The draft is pending, or its text starts with the prompt already.
+
+A prompt that makes the text longer than 64 KiB fails with an error, and the draft stays
+as it is. The save is a new draft revision, and `composer-watch` pushes it.
 
 ### composer-watch
 
@@ -1868,7 +1882,8 @@ versions.
 - Protocol 64 adds `message` to `session-continue`, so that a new terminal can pass the
   message in its startup command. `session-terminals` gives the `choices` of each run,
   and new start events record them. `session-handoff` adds `offer`, and `available` is
-  also true after the latest terminal ended.
+  also true after the latest terminal ended. `composer-handoff` adds the offered prompt
+  to the draft that the view shows.
 
 ## Source files
 

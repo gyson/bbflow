@@ -1789,8 +1789,10 @@ a finger drag. Thus the page handles a finger drag in the session terminal and i
 - A tab with an edit that the old server did not save does not reload. The page bar
   tells the user to copy the edit and reload. The old page cannot save edits to the new
   server.
-- The message editor, the project draft form, Settings, and the open Add project, Edit
-  project, and Rename dialogs have this check.
+- The message editor, the project draft form, Settings, the
+  [bar of a new terminal](#bar-of-a-new-terminal), and the open Add project, Edit
+  project, and Rename dialogs have this check. The bar has an edit when its choices
+  differ from their values after the bar loaded.
 - A dialog has an edit when a field differs from its value when the dialog opened. That
   dialog also shows the message, because it covers the page.
 - A tab that reloaded automatically in the last 10 seconds shows the same message.
@@ -4122,6 +4124,12 @@ the next request below it and sends both with one Send. bbflow sends nothing by 
   the latest terminal ended, until the draft changes. It also offers it in the draft of
   a fork without a saved draft. Thus a removed block does not come back. The rest of the
   draft and its files stay.
+- The server saves that block only for the draft revision that the view shows. An edit
+  in another view after that revision wins, and the server saves nothing.
+- **Start new terminal** and **Start session** wait until the view read the offer and
+  applied it. Thus a start does not go out without the offered prompt.
+- A prompt that would make the message longer than 64 KiB does not go in. The draft
+  stays, and the editor tells why.
 - A click on the label of the block shows the text of the prompt below it, and a second
   click hides it. The remove button of the block removes the prompt from the draft.
   **Handoff prompt** in the ＋ menu adds the block again.
@@ -7814,8 +7822,11 @@ other connection. No send in these checks lost its receipt.
   after the end of a terminal, and not after a later change of the draft.
 - Web fixtures check the [handoff block](#handoff-block): the add, the text of the
   prompt below the label, the remove, a draft from another view that starts with the
-  prompt, a prompt that loads after the draft, a send with the prompt first, and a
-  start that passes the prompt in the message.
+  prompt, a prompt that loads after the draft, a send with the prompt first, a start
+  that passes the prompt in the message, a start that waits for the offer, and a prompt
+  that does not fit.
+- A server fixture checks that the server saves the block only for the latest draft
+  revision, not after a removal, and not when the prompt does not fit.
 - A startup command can contain literal `{prompt}` text.
 
 A temporary server test starts a worktree session with a synthetic tool and sends one

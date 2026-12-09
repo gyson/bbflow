@@ -569,7 +569,7 @@ onServerReplaced(() => {
   replaced = true;
   const now = Date.now();
   const dialog = dialogEdits.changed();
-  if (reloadPlan(!!dialog || composer.unsaved || preparation.unsaved || settingsView.unsaved, lastReload(), now) === 'reload') {
+  if (reloadPlan(!!dialog || composer.unsaved || preparation.unsaved || settingsView.unsaved || continueChanged(), lastReload(), now) === 'reload') {
     recordReload(now);
     location.reload();
     return;
@@ -1492,8 +1492,8 @@ function settleOpen(open: number): void {
       // A draft has no terminal, so it has no handoff prompt. The draft of a fork has
       // one, because its start writes the handoff folder.
       if (session?.id) {
-        await Promise.all([terminalsLoad, loadDraft(session.id), preparation.visible && !session.forkSource ? undefined : loadHandoff(session.id)]);
-        offerHandoff(session.id);
+        const id = session.id;
+        await settleHandoff(id, Promise.all([terminalsLoad, loadDraft(id), preparation.visible && !session.forkSource ? undefined : loadHandoff(id)]).then(() => {}));
       }
     } catch (error) {
       if (open === opens) toasts.show(failed('load the draft of', session), errorMessage(error));
@@ -1650,7 +1650,7 @@ async function showSession(session: SessionView, open: number, launch?: Launch, 
           void loadTerminals(selected.id ?? '');
           if (selected.id) {
             const id = selected.id;
-            void loadHandoff(id).then(() => offerHandoff(id));
+            void settleHandoff(id, loadHandoff(id));
           }
           break;
         case 'history-end': view.options.disableStdin = true; break;
@@ -1706,8 +1706,29 @@ async function loadHandoff(id: string): Promise<void> {
 
 // Put the handoff prompt at the top of the message when the server offers it: after the
 // latest terminal ended, and in the draft of a fork. The user sends it.
-function offerHandoff(id: string): void {
-  if (selected?.id === id && handoff?.session === id && handoff.info.offer && composer.holds(id)) composer.addHandoff();
+// The view sends the revision that it shows. The server then saves the block only when
+// no view changed the draft after that revision, so a later edit or removal wins.
+async function offerHandoff(id: string): Promise<void> {
+  const revision = composer.shownRevision;
+  if (!server || selected?.id !== id || handoff?.session !== id || !handoff.info.offer || !composer.holds(id) || revision === undefined) return;
+  try {
+    const state = await call(server, { operation: 'composer-handoff', session: id, revision });
+    if (composer.holds(id)) composer.pushed(state);
+  } catch (error) {
+    if (composer.holds(id)) composer.problem(errorMessage(error));
+  }
+}
+
+// Load the handoff prompt and apply its offer. The start of a new terminal or of a fork
+// waits for this, so that it does not go out without the offered prompt.
+async function settleHandoff(id: string, load: Promise<void>): Promise<void> {
+  composer.holdStart(true);
+  try {
+    await load;
+    await offerHandoff(id);
+  } finally {
+    composer.holdStart(false);
+  }
 }
 
 // The open whose session message read the terminal list last, and the open for which
@@ -1848,6 +1869,15 @@ function setContinuePreviewProblem(problem: string): void {
   controls();
 }
 
+// The choices of the bar after the last load. A reload would discard a change, so a
+// server restart keeps the page while the bar has one.
+let continueLoaded = '';
+const continueValues = () => JSON.stringify([$('continue-tool').value, continueModels.options, continueInputs.values]);
+
+function continueChanged(): boolean {
+  return continueShown() && continueReady && continueValues() !== continueLoaded;
+}
+
 // The bar shows while the view shows the ended latest terminal of an unarchived session.
 function continueShown(): boolean {
   return !showingSettings && !!selected?.id && continueAction(selected, !!connection?.peer?.active, terminalPicker.shownRun).visible;
@@ -1912,6 +1942,7 @@ async function loadContinue(restore?: { tool: string; model: string; effort: str
     continueLast = { tool: latest?.toolId, choices: latest?.choices, inputs: latest?.inputs };
     $('continue-tool').value = defaultContinueTool(choices, [latest?.toolId, selected.preparation?.toolId, settings.defaultTool], !settings.shellOff);
     selectContinueTool();
+    continueLoaded = continueValues();
     // The tool of restore can be off now. The bar then keeps its first choice.
     if (restore && defaultContinueTool(choices, [restore.tool], !settings.shellOff) === restore.tool) {
       $('continue-tool').value = restore.tool;
