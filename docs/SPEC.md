@@ -288,8 +288,9 @@ The server then does these steps in the background:
   failed and names `update.log`.
 - A server that stops during the download stops the installer and does not start again.
   If it stops after the rename, the next server start uses the new executable.
-- Open tabs reconnect to the same port and reload. A tab with an edit that was not
-  saved keeps the edit and asks the user to reload.
+- When the new server keeps the port, open tabs reconnect and reload. A tab with an
+  edit that was not saved keeps the edit and asks the user to reload. See
+  [Reconnection after a server restart](#reconnection-after-a-server-restart).
 
 ## Server lifecycle
 
@@ -831,9 +832,13 @@ glide.
 
 #### Reconnection after a server restart
 
-A server restart or update keeps the port, so open tabs reconnect at the same address.
-A tab reloads once for a replacement server and keeps its path. See
-[Reconnection](PROTOCOL.md#reconnection) for the greeting rules.
+A server restart or update keeps the port, unless Settings names another port or
+another program holds it. See [Port selection](#port-selection). With the same port,
+open tabs reconnect at the same address, and a tab reloads once for a replacement
+server and keeps its path. A tab cannot follow a new port. A new port, an incomplete
+greeting, or a greeting with another directory needs manual recovery: open the UI again
+with `bbflow ui` or **Open UI**. See [Reconnection](PROTOCOL.md#reconnection) for the
+greeting rules.
 
 - A tab with an edit that the old server did not save does not reload. The page asks the
   user to copy the edit and reload. This applies to the message editor, the draft form,
@@ -3175,10 +3180,12 @@ OS user. bbflow has no telemetry and no cloud storage.
 All durable bbflow data is in `history.sqlite`: the metadata of sessions and runs, the
 original terminal input and output, command and resize events, interruption notices,
 draft revisions, attachments, derived text, and the row log. A reopen of SQLite reads it
-all, without sidecar files or memory caches. `server.json` holds only disposable
-connection information, the server log is diagnostic, and lock files hold no history.
-Workspace files, provider credentials, and process memory are outside this store. There
-is no backup, restore, export, or cloud replication.
+all, without transcript sidecar files or memory caches. A copy of the main database
+file alone is not consistent while writes are active, because the WAL can hold
+committed data. `server.json` holds only disposable connection information, the server
+log is diagnostic, and lock files hold no history. Workspace files, provider
+credentials, and process memory are outside this store. There is no backup, restore,
+export, or cloud replication.
 
 ## Limitations
 

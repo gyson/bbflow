@@ -825,8 +825,10 @@ view to the terminal. The server renders frames, and the client acknowledges eac
 After a session request, the server sends `session` with the session ID. For a live
 process, it has `active: true`. For an ended session, it has the `status` of the shown
 run instead. A live view then gets a `status` message with the
-[session status](#session-status), and another after each change. An ended session sends
-`exit` and no `status` message.
+[session status](#session-status), and another after each change. An ended session
+sends no `status` message. It sends one full `frame`, and `history-end` after the
+acknowledgment. See [Ended sessions](#ended-sessions). A live stream gets `exit` when
+its process ends.
 
 All views share one process and emulator, and every view can send `input` and `signal`.
 There is no controller role.

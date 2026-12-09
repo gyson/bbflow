@@ -209,8 +209,9 @@ continues. Without a terminal on standard input, the command refuses unless you 
 
 The command shows the updater output, confirms that the new server answers, and prints
 the two versions and the `bbflow ui` command. The updater also writes its output to
-`update.log`. Ctrl+C stops only the display. The new server keeps the port, so open
-browser tabs reconnect.
+`update.log`. Ctrl+C stops only the display. When the new server keeps the port, open
+browser tabs reconnect. After a port change, open the UI again with `bbflow ui` or the
+**Open UI** menu item.
 
 - When no server runs, the command only replaces the executable.
 - Updates of one executable run one at a time.
