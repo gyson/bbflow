@@ -53,13 +53,17 @@ for context. If the PR does not explain a decision, that is a finding.
      description covers important fixes from earlier rounds and states the validation
      that was done.
 5. Check the change.
-   - Wait for the checks of `head` to finish. If the command reports no checks, wait
-     one minute and run it again. A failed check is a finding. Cite the failed job and
-     the error from its log.
+   - Wait for the checks of `head` to finish. A failed check is a finding. Cite the
+     failed job and the error from its log.
 
      ```sh
      gh pr checks PR --watch
      ```
+
+   - If the command reports no checks, wait one minute and run it again. After 5
+     minutes with no checks, write a finding. GitHub does not run the workflow for a
+     PR with a merge conflict. Include the `mergeable` value of
+     `gh pr view PR --json mergeable` in the finding.
 
    - Do not run the complete set of `make` checks locally. The Checks workflow runs
      them. See "Checks" in `docs/DEVELOPMENT.md`.
