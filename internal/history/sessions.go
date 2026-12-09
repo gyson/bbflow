@@ -556,6 +556,30 @@ func RunInputs(start []byte) map[plugin.InputID]string {
 	return event.Inputs
 }
 
+// Choices are the model, the effort, and the permission mode of a launch. An empty value
+// selects the default of the CLI.
+type Choices struct {
+	Model      string `json:"model"`
+	Effort     string `json:"effort"`
+	Permission string `json:"permission"`
+}
+
+// RunChoices reads the choices that the start event of a run recorded. Start events from
+// bbflow 0.0.37 and earlier have none. The first run then uses the choices of its
+// preparation, and a later run has no known choices.
+func RunChoices(start []byte, first bool, preparation *Preparation) *Choices {
+	var event struct {
+		Choices *Choices `json:"choices"`
+	}
+	if len(start) > 0 {
+		json.Unmarshal(start, &event)
+	}
+	if event.Choices == nil && first && preparation != nil {
+		return &Choices{Model: preparation.Model, Effort: preparation.Effort, Permission: preparation.Permission}
+	}
+	return event.Choices
+}
+
 // RunToolID reads the recorded tool ID of a run. Shell has the empty ID. Start events
 // from bbflow 0.0.23 and earlier have no tool ID. The first run then uses the tool ID of
 // its preparation, and a later run has no known ID.

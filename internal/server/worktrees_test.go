@@ -425,13 +425,14 @@ func TestAntigravityTrustsTheWorkspaceOfAManagedWorktree(t *testing.T) {
 		{"builtin-agy", filepath.Join(s.info.DataDir, "worktrees"), nil},
 		{"builtin-codex", workspace, nil},
 	} {
-		_, command, err := s.continueTool(c.tool, "", "", "", nil, c.workspace)
+		_, command, plug, _, err := s.continueTool(c.tool, "", "", "", nil)
+		command = s.trustWorktree(plug, command, c.workspace)
 		if err != nil || !slices.Equal(trusted(command), c.trusted) {
 			t.Fatalf("continue %s in %q: %q %v", c.tool, c.workspace, command, err)
 		}
 	}
 	// The trust option follows the options of the permission mode.
-	if _, command, err := s.continueTool("builtin-agy", "", "", "plan", nil, workspace); err != nil || !strings.HasPrefix(command, "agy --mode plan --settings ") || !slices.Equal(trusted(command), []string{workspace}) {
+	if _, command, plug, _, err := s.continueTool("builtin-agy", "", "", "plan", nil); err != nil || !strings.HasPrefix(s.trustWorktree(plug, command, workspace), "agy --mode plan --settings ") || !slices.Equal(trusted(s.trustWorktree(plug, command, workspace)), []string{workspace}) {
 		t.Fatalf("continue with a permission mode: %q %v", command, err)
 	}
 	// The command stays within the limit of one submitted line, without the option.

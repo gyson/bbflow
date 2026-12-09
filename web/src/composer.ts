@@ -55,6 +55,20 @@ export function insertProblem(state: { loaded: boolean; pending: boolean }): str
   return undefined;
 }
 
+// The handoff prompt shows as a block at the top of the message. The saved draft text
+// then starts with the prompt, and a blank line comes before the text of the editor.
+// handoffRest returns the text of the editor, or undefined when the draft text does not
+// start with the prompt.
+export function handoffRest(text: string, prompt: string): string | undefined {
+  if (!prompt) return undefined;
+  if (text === prompt) return '';
+  return text.startsWith(prompt + '\n\n') ? text.slice(prompt.length + 2) : undefined;
+}
+
+export function withHandoff(prompt: string, rest: string): string {
+  return rest ? `${prompt}\n\n${rest}` : prompt;
+}
+
 interface Host {
   server(): ServerInfo | null;
   peer(): Peer | null;
@@ -67,10 +81,10 @@ interface Host {
   controls?(): void;
   // The draft form of the session, while the session did not start. The button of the
   // editor then starts the session. ready tells that the form can start now. label is
-  // the text of the button. delivery tells what the start does with the message: it
+  // the text of the button. target names what the button starts, such as "the session". delivery tells what the start does with the message: it
   // passes the message in the startup command, or it keeps the message in the editor,
   // and the user sends it.
-  draft?(): { ready: boolean; delivery: 'argument' | 'manual'; label: string } | null;
+  draft?(): { ready: boolean; delivery: 'argument' | 'manual'; label: string; target: string } | null;
   // Start the session of the draft form. message names the draft revision that the
   // startup command passes to the agent, or zero.
   start?(message: number): Promise<void>;
@@ -112,6 +126,15 @@ export class Composer {
   // clear draft.
   private starting = false;
   private launching = false;
+  // The handoff prompt of the session, or empty. block tells that the draft text starts
+  // with it, so that the editor shows it as a block. reading tells that the block shows
+  // the text of the prompt.
+  private prompt = '';
+  private block = false;
+  private reading = false;
+  // held counts the reads of the handoff offer that the view has not applied yet. A start
+  // then waits, so that it does not go out without the prompt.
+  private held = 0;
 
   constructor(private readonly host: Host) {
     this.text.oninput = () => this.edited();
@@ -186,11 +209,11 @@ export class Composer {
     this.text.disabled = !this.loaded || this.sending || this.starting || this.state.draft.pending;
     this.attach.disabled = this.filesOff;
     // On a draft, the button starts the session, also without a message.
-    if (draft) this.submit.disabled = unavailable || !draft.ready || this.state.draft.pending;
-    else this.submit.disabled = unavailable || !active || this.state.draft.pending || (!this.text.value.trim() && !this.state.attachments.length);
+    if (draft) this.submit.disabled = unavailable || !draft.ready || this.state.draft.pending || this.held > 0;
+    else this.submit.disabled = unavailable || !active || this.state.draft.pending || (!this.state.draft.text.trim() && !this.state.attachments.length);
     this.submitLabel.textContent = draft ? draft.label : 'Send';
-    this.help.textContent = `Enter adds a line. Command+Enter or Ctrl+Enter ${draft ? 'starts the session' : 'sends the message'}.`;
-    this.submit.title = draft ? 'Start the session (⌘Enter or Ctrl+Enter)' : 'Paste the message into the terminal prompt and press Enter (⌘Enter or Ctrl+Enter)';
+    this.help.textContent = `Enter adds a line. Command+Enter or Ctrl+Enter ${draft ? `starts ${draft.target}` : 'sends the message'}.`;
+    this.submit.title = draft ? `Start ${draft.target} (⌘Enter or Ctrl+Enter)` : 'Paste the message into the terminal prompt and press Enter (⌘Enter or Ctrl+Enter)';
     this.review.hidden = !this.state.draft.pending;
     this.review.disabled = unavailable;
     for (const button of this.files.querySelectorAll('button')) button.disabled = this.filesOff;
@@ -218,8 +241,8 @@ export class Composer {
   // is ready. bbflow does not guess that moment.
   private async begin(): Promise<void> {
     const draft = this.host.draft?.();
-    if (!draft?.ready || !this.host.start || !this.loaded || this.state.draft.pending) return;
-    const filled = !!this.text.value.trim() || this.state.attachments.length > 0;
+    if (!draft?.ready || !this.host.start || !this.loaded || this.state.draft.pending || this.held > 0) return;
+    const filled = !!this.state.draft.text.trim() || this.state.attachments.length > 0;
     if (!filled || draft.delivery !== 'argument') {
       await this.flush();
       await this.host.start(0);
@@ -232,7 +255,7 @@ export class Composer {
     // draft is newer than the revision of this start, so the server refuses the start.
     // A send from another view replaces the draft, and the start then stops here.
     const generation = this.generation;
-    const progress = 'Starting the session with this message…';
+    const progress = `Starting ${draft.target} with this message…`;
     this.starting = true;
     this.controls();
     let started = false;
@@ -294,7 +317,7 @@ export class Composer {
   // True when the editor holds something that the user did not send: text, a file, or
   // a draft that waits for a check of the terminal.
   get waiting(): boolean {
-    return !!this.text.value.trim() || this.state.attachments.length > 0 || this.state.draft.pending;
+    return !!this.state.draft.text.trim() || this.state.attachments.length > 0 || this.state.draft.pending;
   }
 
   // Put text in the editor at the cursor, or in place of the selected text, as a normal
@@ -323,8 +346,70 @@ export class Composer {
   }
 
   private edited(): void {
-    this.state.draft.text = this.text.value;
+    this.state.draft.text = this.block ? withHandoff(this.prompt, this.text.value) : this.text.value;
     this.changed();
+  }
+
+  // Set the handoff prompt of the session. A draft text that starts with it shows the
+  // block.
+  handoff(session: string, prompt: string): void {
+    if (session !== this.session || prompt === this.prompt) return;
+    this.prompt = prompt;
+    this.showText();
+  }
+
+  // Hold the start while the view reads the handoff offer of the session. Each hold
+  // needs a release. See held.
+  holdStart(hold: boolean): void {
+    this.held = Math.max(0, this.held + (hold ? 1 : -1));
+    this.controls();
+  }
+
+  // The revision of the draft that the editor shows, when the server saved each edit of
+  // the editor. Otherwise undefined.
+  get shownRevision(): number | undefined {
+    return this.loaded && !this.unsaved && !this.saving ? this.state.draft.revision : undefined;
+  }
+
+  // Apply a draft from a reply of the server, as a draft of the watch.
+  pushed(state: ComposerState): void { this.receive(state); }
+
+  // Put the handoff prompt at the top of the message as a block. The rest of the draft
+  // stays. The user still decides when to send the message.
+  addHandoff(): string | undefined {
+    const problem = this.insertBlocked();
+    if (problem) return problem;
+    if (!this.prompt) return 'The handoff prompt of this session is not available.';
+    if (this.block) return undefined;
+    if (encoder.encode(withHandoff(this.prompt, this.text.value)).length > 64 * 1024) return 'The handoff prompt does not fit in this message. The message limit is 64 KiB.';
+    this.block = true;
+    this.edited();
+    this.renderFiles();
+    return undefined;
+  }
+
+  private removeHandoff(): void {
+    this.block = this.reading = false;
+    this.edited();
+    this.renderFiles();
+    this.text.focus();
+  }
+
+  // Show the draft text: the block of the handoff prompt, if the text starts with it,
+  // and the rest in the editor. Keep the cursor position when this view has focus.
+  private showText(): void {
+    const text = this.state.draft.text;
+    const rest = handoffRest(text, this.prompt);
+    this.block = rest !== undefined;
+    if (!this.block) this.reading = false;
+    const shown = rest ?? text;
+    if (this.text.value !== shown) {
+      const focused = document.activeElement === this.text;
+      const { selectionStart, selectionEnd } = this.text;
+      this.text.value = shown;
+      if (focused) this.text.setSelectionRange(Math.min(selectionStart, shown.length), Math.min(selectionEnd, shown.length));
+    }
+    this.renderFiles();
   }
 
   // Show a problem of a message editor action, such as a handoff prompt that is not
@@ -399,6 +484,8 @@ export class Composer {
     this.remote = undefined;
     this.edits = this.saved = 0;
     this.generation++;
+    this.prompt = '';
+    this.block = this.reading = false;
     this.text.value = '';
     this.renderFiles();
     this.controls();
@@ -456,29 +543,42 @@ export class Composer {
     this.apply(next, dirty ? sentElsewhere : undefined);
   }
 
-  // Replace the whole draft with a draft from the server. Keep the cursor position when
-  // this view has focus.
+  // Replace the whole draft with a draft from the server.
   private apply(next: ComposerState, note?: string): void {
     this.generation++;
     clearTimeout(this.timer);
     this.remote = undefined;
-    const focused = document.activeElement === this.text;
-    const { selectionStart, selectionEnd } = this.text;
     this.state = { draft: next.draft, attachments: next.attachments };
     this.saved = this.edits;
     this.loaded = true;
-    if (this.text.value !== next.draft.text) {
-      this.text.value = next.draft.text;
-      const length = next.draft.text.length;
-      if (focused) this.text.setSelectionRange(Math.min(selectionStart, length), Math.min(selectionEnd, length));
-    }
-    this.renderFiles();
+    this.showText();
     this.message(note ?? this.savedMessage(), !!note);
     this.controls();
   }
 
   private renderFiles(): void {
     this.files.replaceChildren();
+    if (this.block) {
+      const chip = document.createElement('span');
+      chip.className = 'composer-file composer-handoff';
+      const name = document.createElement('button');
+      name.textContent = 'Handoff prompt';
+      name.setAttribute('aria-expanded', String(this.reading));
+      name.onclick = () => { this.reading = !this.reading; this.renderFiles(); };
+      const remove = document.createElement('button');
+      remove.textContent = '×';
+      remove.disabled = this.filesOff;
+      remove.setAttribute('aria-label', 'Remove the handoff prompt');
+      remove.onclick = () => this.removeHandoff();
+      chip.append(name, remove);
+      this.files.append(chip);
+      if (this.reading) {
+        const text = document.createElement('p');
+        text.className = 'composer-handoff-text';
+        text.textContent = this.prompt;
+        this.files.append(text);
+      }
+    }
     for (const file of this.state.attachments) {
       const chip = document.createElement('span');
       chip.className = 'composer-file';
@@ -559,6 +659,7 @@ export class Composer {
       this.state.draft.attachments = [];
       this.state.draft.pending = false;
       this.state.attachments = [];
+      this.block = this.reading = false;
       this.text.value = '';
       this.renderFiles();
       this.changed();

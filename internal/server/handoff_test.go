@@ -258,8 +258,9 @@ func TestPrepareContinueChecksSessionAndUsesStartupCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if info, err := s.handoffInfo(session.ID); err != nil || info.Available {
-		t.Fatal("handoff is available before the first continue", info, err)
+	// The next start writes the folder, so the prompt of an ended session is available.
+	if info, err := s.handoffInfo(session.ID); err != nil || !info.Available || !info.Offer {
+		t.Fatal("handoff is not available before the first continue", info, err)
 	}
 	handoff := s.handoff(session)
 	// The request carries the model, the effort, and the permission mode into the
@@ -288,4 +289,46 @@ func TestPrepareContinueChecksSessionAndUsesStartupCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	fails("a missing workspace", request(first.ID, "builtin-codex"), "workspace is not available")
+}
+
+// The server puts the handoff prompt at the top of the draft only for the revision that
+// the view shows, so a later edit or removal in another view wins. A draft that the prompt
+// makes too long stays as it is.
+func TestAddHandoffNeedsTheShownRevision(t *testing.T) {
+	s, session := handoffFixture(t)
+	save := func(text string) protocol.Composer {
+		t.Helper()
+		latest, err := s.composer(session.ID, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		state, err := s.composer(session.ID, &protocol.Draft{Revision: latest.Draft.Revision, Text: text, Attachments: []int64{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	older := save("First request")
+	newer := save("Preserve the new request")
+	recordRun(t, s, session.ID, map[string]any{"tool": "Fixture"}, "done\r\n", "stopped", true)
+	prompt := s.handoff(session).Prompt
+	// A view that shows an older revision changes nothing.
+	state, err := s.addHandoff(session.ID, older.Draft.Revision)
+	if err != nil || state.Draft.Revision != newer.Draft.Revision || state.Draft.Text != "Preserve the new request" {
+		t.Fatalf("a stale view changed the draft: %+v, %v", state.Draft, err)
+	}
+	state, err = s.addHandoff(session.ID, newer.Draft.Revision)
+	if err != nil || state.Draft.Text != prompt+"\n\nPreserve the new request" {
+		t.Fatalf("the prompt is not at the top: %+v, %v", state.Draft, err)
+	}
+	// After a removal of the block, the server offers nothing until the next end.
+	removed := save("Preserve the new request")
+	if state, err = s.addHandoff(session.ID, removed.Draft.Revision); err != nil || state.Draft.Text != "Preserve the new request" {
+		t.Fatalf("a removed block came back: %+v, %v", state.Draft, err)
+	}
+	long := save(strings.Repeat("x", maxDraft))
+	recordRun(t, s, session.ID, map[string]any{"tool": "Fixture"}, "done\r\n", "stopped", true)
+	if state, err = s.addHandoff(session.ID, long.Draft.Revision); err == nil || !strings.Contains(err.Error(), "does not fit") || state.Draft.Revision != long.Draft.Revision {
+		t.Fatalf("a draft at the limit: revision %d, %v", state.Draft.Revision, err)
+	}
 }

@@ -171,7 +171,7 @@ type SessionSpec struct {
 }
 
 // Input is a text value that each start of the plugin needs, such as the issue that the
-// CLI works on. A draft and Continue in new terminal cannot start without it. Flag is an
+// CLI works on. A draft and a new terminal cannot start without it. Flag is an
 // argument list with {value} once.
 type Input struct {
 	ID    InputID  `json:"id"`

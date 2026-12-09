@@ -13,7 +13,7 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-const Version = "bbflow/63"
+const Version = "bbflow/64"
 const Path = "/ws"
 const maxMessage = 16 << 20
 
@@ -322,23 +322,31 @@ type SentPage struct {
 // Handoff identifies the folder that bbflow writes before it starts a new terminal in
 // an ended session, or the first terminal of a fork, and the prompt that points a new
 // agent to it. Available reports that the prompt can be used now: the folder has a
-// README, or the session is the draft of a fork, whose start writes the folder.
+// README, the latest terminal ended, or the session is the draft of a fork. The next start
+// writes the folder. Offer
+// reports that a view puts the prompt at the top of the message by itself: the latest
+// terminal ended and the draft did not change after that, or the session is the draft of
+// a fork with no saved draft.
 type Handoff struct {
 	Folder    string `json:"folder"`
 	Prompt    string `json:"prompt"`
 	Available bool   `json:"available"`
+	Offer     bool   `json:"offer"`
 }
 
 // Terminal is one terminal of a session. Each terminal is one run. Number counts from 1
 // in start order. A new terminal has no run ID until its process starts. Tool is empty
 // when the start event of an older run has no tool. ToolID is the tool ID of Settings,
 // and empty for Shell. It is nil when the start event of an older run has no tool ID.
-// Inputs holds the values of the launch inputs that the start event recorded.
+// Inputs holds the values of the launch inputs that the start event recorded. Choices
+// are the model, the effort, and the permission mode of the run. They are nil when the
+// start event of an older run has none.
 type Terminal struct {
 	Number  int                       `json:"number"`
 	Run     history.RunID             `json:"run"`
 	Tool    string                    `json:"tool"`
 	ToolID  *string                   `json:"toolId,omitempty"`
+	Choices *history.Choices          `json:"choices,omitempty"`
 	Inputs  map[plugin.InputID]string `json:"inputs,omitempty"`
 	Status  history.RunStatus         `json:"status"`
 	Started string                    `json:"started"`

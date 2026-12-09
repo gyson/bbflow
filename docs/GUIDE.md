@@ -376,23 +376,27 @@ Use this procedure after a session ends, for example when an agent reaches a usa
 limit. To find an agent with usage left, first [check your usage
 limits](#check-your-usage-limits).
 
-1. Click **Continue in new terminal**. The dialog selects the tool of the latest
-   terminal, with the choices of the default profile of that tool.
-2. If that agent reached its usage limit, select another **Tool**.
-3. Optional: click another profile, or change **Model**, **Thinking effort**, and
-   **Permissions**, as in a new session.
-4. If the tool has a field such as **Issue**, check its value. When the latest terminal
-   used the selected tool, the dialog fills in the value of that terminal.
-5. Click **Start new terminal**. bbflow writes a read-only handoff folder with the
-   earlier terminals and messages. Then it starts the tool.
-6. Wait until the new agent is ready.
-7. Click **＋** in the message editor, then **Handoff prompt…**.
-8. Click **Insert in message**.
-9. Click **Send**.
+When the latest terminal ends, a line above the message editor shows **New terminal**
+with the tool and the choices of that terminal. The message editor shows **Handoff
+prompt** at the top.
 
-**Insert in message** puts the prompt at the cursor of the message editor. Text that is
-already in the editor stays. To paste the prompt somewhere else, click **Copy prompt**
-in the same dialog.
+1. If that agent reached its usage limit, click **Change** and select another **Tool**.
+   You can also click another profile, or change **Model**, **Thinking effort**, and
+   **Permissions**, as in a new session. Click **Done** to hide the choices.
+2. If the tool has a field such as **Issue**, check its value. The line fills in the
+   value of the latest terminal.
+3. On a phone, tap **✎** to open the message editor.
+4. Optional: below **Handoff prompt**, type your next request.
+5. Click **Start new terminal**.
+
+bbflow writes a read-only handoff folder with the earlier terminals and messages. Then
+it starts the tool. A tool that takes a first message, such as Codex, gets the prompt
+and your request when it starts. To change this, see **First message of a session** in
+[Add your tools](#add-your-tools). For another tool and for Shell, the message stays in
+the editor. Wait until the agent is ready, then click **Send**.
+
+To read the prompt, click **Handoff prompt**. To start without it, click its **×**. To
+add it again, click **＋** in the message editor, then **Handoff prompt**.
 
 The prompt gives the new agent a record of the earlier work. It does not restore the
 internal state of the earlier agent.
@@ -413,15 +417,17 @@ another approach in a different folder. The first session can be live.
      change the same files.
    - **New worktree** makes a new checkout. It has only committed files, so commit the
      changes of the first session that the fork needs.
-5. Click **＋** in the message editor, then **Handoff prompt…**.
-6. Click **Insert in message**.
-7. Click **Start session**. bbflow writes a read-only handoff folder with the terminals
+5. Optional: below **Handoff prompt** in the message editor, type your next request.
+6. Click **Start session**. bbflow writes a read-only handoff folder with the terminals
    and the messages of the first session up to the fork. Then it starts the tool.
 
 A plugin tool that takes a first message, such as Codex, gets the prompt when it starts.
 To change this, see **First message of a session** in [Add your tools](#add-your-tools).
 With **Keep in the message editor**, and for Shell, the prompt stays in the message
 editor. Wait until the agent is ready, then click **Send**.
+
+The draft gets **Handoff prompt** at the top of the message editor. To start without
+the prompt, click its **×**.
 
 The fork has the history of the first session only up to the time of step 2. Later work
 of the first session is not part of the fork. The prompt gives the new agent a record of

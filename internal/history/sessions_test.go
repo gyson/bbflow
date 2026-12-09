@@ -440,3 +440,33 @@ func TestRunToolIDReadsTheStartEvent(t *testing.T) {
 		t.Errorf("a first run without a preparation has tool ID %s", got)
 	}
 }
+
+func TestRunChoicesReadsTheStartEvent(t *testing.T) {
+	preparation := &Preparation{ToolID: "claude", Model: "opus", Effort: "high", Permission: "plan"}
+	text := func(c *Choices) string {
+		if c == nil {
+			return "unknown"
+		}
+		return "[" + c.Model + " " + c.Effort + " " + c.Permission + "]"
+	}
+	for _, c := range []struct {
+		start string
+		first bool
+		want  string
+	}{
+		// Recorded choices win, also empty ones and on a first run.
+		{`{"toolId":"claude","choices":{"model":"sonnet","effort":"low","permission":""}}`, true, "[sonnet low ]"},
+		{`{"toolId":"claude","choices":{"model":"","effort":"","permission":""}}`, false, "[  ]"},
+		// An older first run uses its preparation, and an older later run is unknown.
+		{`{"toolId":"claude"}`, true, "[opus high plan]"},
+		{`{"toolId":"claude"}`, false, "unknown"},
+		{``, false, "unknown"},
+	} {
+		if got := text(RunChoices([]byte(c.start), c.first, preparation)); got != c.want {
+			t.Errorf("RunChoices(%s, first %v) = %s; want %s", c.start, c.first, got, c.want)
+		}
+	}
+	if got := text(RunChoices([]byte(`{"toolId":"claude"}`), true, nil)); got != "unknown" {
+		t.Errorf("a first run without a preparation has choices %s", got)
+	}
+}

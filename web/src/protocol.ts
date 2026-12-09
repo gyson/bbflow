@@ -2,7 +2,7 @@ import { replaces, restartedMessage, serverReplaced } from './restart.js';
 
 // The browser and Go CLI use the same protocol. A stream uses a connection of its own.
 // The other calls of a page share one connection. See SharedCalls.
-export const VERSION = 'bbflow/63';
+export const VERSION = 'bbflow/64';
 
 // After a lost connection, a view tries again with increasing delays up to this limit.
 // A short limit lets open tabs find a restarted server soon.
@@ -87,8 +87,8 @@ export interface PromptGroup { id: string; name: string }
 // ID.
 export interface Profile { id: string; name: string; model: string; effort: string; permission: string }
 // profiles are the profiles of a plugin tool, in the order of the Profile row of a draft.
-// defaultProfile is the ID of the profile that new drafts and new terminals of the tool
-// start with, or empty for the defaults of the CLI. Shell has no profiles.
+// defaultProfile is the ID of the profile that new drafts start with, and new terminals
+// of another tool than the latest terminal, or empty for the defaults of the CLI. Shell has no profiles.
 // firstMessage tells what a session start does with the message of the message editor.
 // argument passes it in the startup command of the tool. manual keeps it in the editor,
 // and the user sends it.
@@ -131,7 +131,7 @@ export interface Run { id: string; status: string }
 // empty run until its process starts.
 // toolId is the tool ID of Settings, and empty for Shell. An older run can have no
 // recorded ID.
-export interface TerminalInfo { number: number; run: string; tool: string; toolId?: string; inputs?: InputValues; status: string; started: string; ended: string }
+export interface TerminalInfo { number: number; run: string; tool: string; toolId?: string; choices?: { model: string; effort: string; permission: string }; inputs?: InputValues; status: string; started: string; ended: string }
 // status is the session status that the server derives. run.status is the stored status
 // of the latest run.
 // title is the title that the user set, or empty. autoTitle is derived by the server.
@@ -140,8 +140,9 @@ export interface TerminalInfo { number: number; run: string; tool: string; toolI
 export interface PreparedSession { archived: boolean; pinned: boolean; id: string; projectId: string; parentId?: string; forkSource?: string; title: string; autoTitle?: string; workspace: string; status: string; preparation?: Preparation; worktree?: Worktree; run?: Run }
 // bbflow writes the handoff folder before it starts a new terminal in an ended session,
 // and before the first terminal of a fork. available means that the prompt can be used
-// now: the folder has a README, or the session is the draft of a fork.
-export interface Handoff { folder: string; prompt: string; available: boolean }
+// now: the folder has a README, the latest terminal ended, or the session is the draft of
+// a fork. offer means that the view puts the prompt at the top of the message by itself.
+export interface Handoff { folder: string; prompt: string; available: boolean; offer: boolean }
 export interface RepositoryInfo { available: boolean; root: string; head: string; branch: string; reason: string }
 
 // status is draft, running, idle, or ended.
@@ -237,6 +238,9 @@ export type DiffRPC = ChangesRequest | FilesRequest | FoldersRequest | FileReque
 type HistorySearchRequest = { operation: 'history-search'; search: HistoryFilter };
 type HistoryContextRequest = { operation: 'history-context'; context: { anchor: HistoryAnchor; before: number; after: number } };
 type DraftRequest = { operation: 'composer-draft'; session: string; draft?: Draft };
+// The server puts the handoff prompt at the top of the draft when it offers the prompt,
+// and when revision is still the latest draft revision. The reply is the latest draft.
+type HandoffAddRequest = { operation: 'composer-handoff'; session: string; revision: number };
 type SentRequest = { operation: 'composer-sent'; session: string; revision?: number };
 type UploadRequest = { operation: 'composer-attach'; session: string; upload: { name: string; mediaType: string; data: string } };
 
@@ -294,7 +298,7 @@ type HandoffRequest = { operation: 'session-handoff'; session: string };
 type TerminalsRequest = { operation: 'session-terminals'; session: string };
 // shell stops only that shell. Without shell, the request stops the live shell.
 type StopSideRequest = { operation: 'side-terminal-stop'; session: string; shell?: string };
-type RPCRequest = PluginListRequest | PluginCheckRequest | PluginAddRequest | PluginRemoveRequest | ToolPreviewRequest | ToolCheckRequest | ToolModelsRequest | ToolUsageRequest | UpdateRequest | UpdateCheckRequest | DiffRPC | TitleTestRequest | TitleToolSetRequest | TitleToolsRequest | StopSideRequest | HistorySearchRequest | HistoryContextRequest | HandoffRequest | TerminalsRequest | ArchiveRequest | PinRequest | SettingsRequest | InspectRequest | PrepareRequest | ForkRequest | ConfigRequest | RemoveWorktreeRequest | ListRequest | StopSessionRequest | DraftRequest | SentRequest | UploadRequest | ProjectListRequest | ProjectAddRequest | RenameRequest | ProjectRemoveRequest;
+type RPCRequest = PluginListRequest | PluginCheckRequest | PluginAddRequest | PluginRemoveRequest | ToolPreviewRequest | ToolCheckRequest | ToolModelsRequest | ToolUsageRequest | UpdateRequest | UpdateCheckRequest | DiffRPC | TitleTestRequest | TitleToolSetRequest | TitleToolsRequest | StopSideRequest | HistorySearchRequest | HistoryContextRequest | HandoffRequest | TerminalsRequest | ArchiveRequest | PinRequest | SettingsRequest | InspectRequest | PrepareRequest | ForkRequest | ConfigRequest | RemoveWorktreeRequest | ListRequest | StopSessionRequest | DraftRequest | HandoffAddRequest | SentRequest | UploadRequest | ProjectListRequest | ProjectAddRequest | RenameRequest | ProjectRemoveRequest;
 export type StreamRequest =
   // message names the draft revision that the startup command passes to the agent.
   | { operation: 'session-start'; session: string; revision: number; message?: number; size: Size }
@@ -302,7 +306,8 @@ export type StreamRequest =
   | { operation: 'session-resume'; session: string; size: Size; run?: string }
   // latestRun is the latest run that this view saw. An empty tool selects Shell. An empty
   // model, effort, or permission selects the default of the CLI.
-  | { operation: 'session-continue'; session: string; latestRun: string; tool: string; model: string; effort: string; permission: string; inputs?: InputValues; size: Size }
+  // message names the draft revision that the startup command passes to the agent.
+  | { operation: 'session-continue'; session: string; latestRun: string; tool: string; model: string; effort: string; permission: string; inputs?: InputValues; size: Size; message?: number }
   // A side terminal is an unrecorded shell in the session workspace. Open starts a shell
   // when none runs. Resume only joins a live shell.
   | { operation: 'side-terminal-open'; session: string; size: Size }
@@ -574,6 +579,7 @@ export function call(server: ServerInfo, request: PinRequest): Promise<{ pinned:
 export function call(server: ServerInfo, request: ListRequest): Promise<SessionPage>;
 export function call(server: ServerInfo, request: StopSessionRequest | StopSideRequest): Promise<{ stopped: boolean }>;
 export function call(server: ServerInfo, request: DraftRequest): Promise<ComposerState>;
+export function call(server: ServerInfo, request: HandoffAddRequest): Promise<ComposerState>;
 export function call(server: ServerInfo, request: SentRequest): Promise<SentPage>;
 export function call(server: ServerInfo, request: HistorySearchRequest, signal?: AbortSignal): Promise<HistoryPage>;
 export function call(server: ServerInfo, request: HistoryContextRequest, signal?: AbortSignal): Promise<HistoryContext>;

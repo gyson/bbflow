@@ -251,9 +251,9 @@ replies.
 | `session-archive` | `session` ID, `archived` boolean (true to archive, false to restore), optional `members` (the sub-session IDs that the user confirmed; missing confirms none) | `result`, containing `archived`. Applies to the family. See [Session archive](#session-archive). Rejects active runs and unfinished launch claims. |
 | `session-pin` | `session` ID, `pinned` boolean (true to pin, false to unpin) | `result`, containing `pinned`. See [Session pins](#session-pins). |
 | `worktree-remove` | `session` | `result`, containing `removed`. Preserves branch and history. |
-| `session-terminals` | `session` ID | `result`, containing the terminals of the session in start order. Each has `number`, `run`, `tool`, an optional `toolId`, optional `inputs`, `status`, `started`, and `ended`. |
-| `session-handoff` | `session` ID | `result`, containing the handoff `folder`, `prompt`, and `available` (true when the folder has its README, and for the draft of a fork). Writes no files and starts no process. |
-| `session-continue` | `session`, `latestRun` (the latest run ID that the view saw), `tool` (a tool ID, or empty for Shell), optional `model`, `effort`, `permission`, and `inputs`, terminal `size` | `session`, then a terminal stream. Writes the handoff folder and starts one new terminal. |
+| `session-terminals` | `session` ID | `result`, containing the terminals of the session in start order. Each has `number`, `run`, `tool`, an optional `toolId`, optional `choices`, optional `inputs`, `status`, `started`, and `ended`. |
+| `session-handoff` | `session` ID | `result`, containing the handoff `folder`, `prompt`, `available`, and `offer`. Writes no files and starts no process. |
+| `session-continue` | `session`, `latestRun` (the latest run ID that the view saw), `tool` (a tool ID, or empty for Shell), optional `model`, `effort`, `permission`, `inputs`, and `message`, terminal `size` | `session`, then a terminal stream. Writes the handoff folder and starts one new terminal. |
 
 ### History operations
 
@@ -283,6 +283,7 @@ See [Drafts and file references](#drafts-and-file-references).
 | --- | --- | --- |
 | `composer-draft` | `session` ID, optional `draft` | `result`, containing the saved `draft` and attachment metadata. Omit `draft` to read. A rejected save returns the latest draft with `rejected: true`. |
 | `composer-watch` | `session` ID | A stream of `draft` messages: the latest draft first, then each newer saved draft |
+| `composer-handoff` | `session` ID, `revision` (the draft revision that the view shows) | `result`, containing the latest draft and attachment metadata. Saves the handoff prompt at the top of the draft when `session-handoff` offers it and `revision` is the latest revision. |
 | `composer-sent` | `session` ID, optional `revision` (list sends older than this revision) | `result`, containing `messages` (at most 20, newest first) and `more` |
 | `composer-attach` | `session` ID, `upload` with `name`, `mediaType`, base64 `data` | `result`, containing attachment metadata and its local file path |
 
@@ -983,7 +984,7 @@ caches.
   or `manifest.program` for title-only plugins (such as `apple`).
 - With `toolType` and optional `path`, `base`, `model`, `effort`, `permission`, and
   `inputs`, it builds the startup command for Settings (`path`), a draft snapshot
-  (`base`), or Continue in new terminal, and returns an inline error for title-only
+  (`base`), or a new terminal in an ended session, and returns an inline error for title-only
   plugins. It adds the flags of the inputs that have a value. A missing value is no
   error here. Validation
   errors return in `error` inside `result`.
@@ -1153,12 +1154,17 @@ that is not `ready`, a missing workspace, and an unknown tool.
 `model`, `effort`, and `permission` are the choices of the new terminal. An empty value
 selects the default of the CLI, as in the `preparation` of a draft. The server checks
 them with the rules of a draft. It rejects a model, an effort, or a permission mode for
-Shell. The web UI sends the defaults of the selected tool, unless
-the user changes them.
+Shell. The web UI sends the choices of the latest terminal when it used the same tool.
+Otherwise it sends the choices of the default profile of the tool. The user can change
+them.
 
 `inputs` has the values of the [launch inputs](PLUGIN.md#launch-inputs) of the tool, with
 the rules of a start: each input needs a value. The web UI sends the values of the
 latest terminal when it used the same tool, unless the user changes them.
+
+`message` names a draft revision. The startup command passes it to the agent, with the
+rules of the `message` of `session-start`. See
+[Message at the start](SPEC.md#message-at-the-start).
 
 A rejected request writes no files and starts no process. A repeated request with the
 same `latestRun` fails after the first request started a terminal. After a lost
@@ -1170,8 +1176,10 @@ options of the model, the effort, the permission mode, and the launch inputs. In
 managed worktree, an Antigravity command also gets the trust option of
 [Tool types and models](SPEC.md#tool-types-and-models). Shell submits nothing. The
 client shows the handoff prompt for the user to send. The start event of the new run
-records `tool`, `toolId` (the empty ID for Shell), `inputs` (when the tool has inputs),
-`continues` (the previous run ID), and `handoff` (the folder).
+records `tool`, `toolId` (the empty ID for Shell), `choices` (`model`, `effort`, and
+`permission`), `inputs` (when the tool has inputs), `continues` (the previous run ID),
+and `handoff` (the folder). The start event of the first run of a draft records
+`choices` too.
 
 ### Handoff folder
 
@@ -1179,14 +1187,17 @@ Before the process starts, the server rebuilds `<instance>/handoff/<session-id>/
 SQLite. It contains `README.md`, `messages.md`, and `terminals/<number>-<run-id>.txt`
 for each earlier terminal with output. `session-handoff` returns this folder and the
 prompt that points to it, without side effects. Its `available` field is true when the
-folder has its `README.md`. Clients use it to show the prompt again after the new
-terminal started.
+folder has its `README.md`, and when the latest terminal of an unarchived session ended.
+The next start writes the folder. `offer` is true when the latest terminal ended and the
+draft has no revision after its end. A client then puts the prompt at the top of the
+message by itself. See [Handoff block](SPEC.md#handoff-block).
 
 The folder of a [fork](#forks) also has `inherited/<session-id>/` for each session that
 the fork inherits, with `messages.md` and `terminals/<number>-<run-id>.txt` up to the
 cutoff. The server writes the folder at the start of the fork draft and at each
 `session-continue` of the fork. For the draft of a fork, `available` is true before the
-folder exists, and the prompt names the source and the fork.
+folder exists, and the prompt names the source and the fork. `offer` is true while the
+draft of the fork has no saved draft.
 
 ### session-terminals
 
@@ -1200,6 +1211,10 @@ no files.
 `toolId` is the tool ID from the start event, and the empty ID for Shell. Start events
 from bbflow 0.0.23 and earlier have no tool ID. The first run then has the tool ID of
 the preparation. A later run has no `toolId`, because its tool is unknown.
+
+`choices` has the `model`, the `effort`, and the `permission` mode from the start event.
+Start events from bbflow 0.0.37 and earlier have no choices. The first run then has the
+choices of the preparation. A later run has no `choices`.
 
 `inputs` has the values of the launch inputs from the start event. A run of a tool
 without inputs has no `inputs`.
@@ -1479,9 +1494,9 @@ prevent duplicate input. Never resend input automatically. Reconnect uses
 ## Drafts and file references
 
 The message editor saves one draft for each session. `composer-draft` reads and saves
-it. `composer-watch` pushes it to each view. `composer-attach` stores a file, and
-`composer-sent` lists the sent messages. No operation in this section sends terminal
-input.
+it. `composer-watch` pushes it to each view. `composer-handoff` adds the handoff prompt.
+`composer-attach` stores a file, and `composer-sent` lists the sent messages. No
+operation in this section sends terminal input.
 
 ### composer-draft
 
@@ -1496,6 +1511,19 @@ revisions stay in the archive. One exception keeps sends safe. The server does n
 a save from an older revision when that revision or a later one is pending. The reply
 then contains the latest draft and `rejected: true`. A negative revision or a revision
 above the current revision fails with an error.
+
+### composer-handoff
+
+`composer-handoff` puts the handoff prompt, a blank line, and the text at the start of
+the draft. It saves nothing in these cases, and it returns the latest draft:
+
+- `session-handoff` does not offer the prompt.
+- `revision` is not the latest draft revision, for example after an edit in another
+  view. Thus a later edit or a removal of the prompt wins.
+- The draft is pending, or its text starts with the prompt already.
+
+A prompt that makes the text longer than 64 KiB fails with an error, and the draft stays
+as it is. The save is a new draft revision, and `composer-watch` pushes it.
 
 ### composer-watch
 
@@ -1851,6 +1879,11 @@ versions.
   preparation of a session that started before the upgrade can keep the `toolType`
   `custom`. SQLite format 34 removes the saved custom tools, the custom title tool, and
   `titleCommand`. See [Formats](SPEC.md#formats).
+- Protocol 64 adds `message` to `session-continue`, so that a new terminal can pass the
+  message in its startup command. `session-terminals` gives the `choices` of each run,
+  and new start events record them. `session-handoff` adds `offer`, and `available` is
+  also true after the latest terminal ended. `composer-handoff` adds the offered prompt
+  to the draft that the view shows.
 
 ## Source files
 

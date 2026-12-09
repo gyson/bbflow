@@ -121,9 +121,9 @@ Still open:
 ## Code Mode of Claude Code
 
 Status: planned. Let the user start Claude Code in its experimental Code Mode from a
-draft, a profile, or **Continue in new terminal**, without a change to the settings of
-Claude Code. Claude Code turns Code Mode on only through the environment variable
-`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE`. It has no command option for it.
+draft, a profile, or a new terminal in an ended session, without a change to the
+settings of Claude Code. Claude Code turns Code Mode on only through the environment
+variable `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE`. It has no command option for it.
 
 - bbflow had this choice for the built-in Claude Code tool in v0.0.28, and removed it
   in v0.0.31. This plan brings it back as a manifest feature, so that it is not a rule

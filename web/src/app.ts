@@ -1,6 +1,5 @@
 import { call, errorMessage, sessionTitle, VERSION } from './protocol.js';
 import type { Handoff, InputValues, PreparedSession, Project, Preparation, Run, Settings, TerminalInfo, Tool, Worktree, ServerInfo, SessionInfo, Size, StreamRequest } from './protocol.js';
-import { HandoffPrompt } from './handoff-prompt.js';
 import { ComposerMenu } from './composer-menu.js';
 import { HistorySearch } from './history-search.js';
 import type { SearchPage } from './history-search.js';
@@ -9,7 +8,7 @@ import { SideTerminal } from './side-terminal.js';
 import { WorkspacePane } from './workspace-pane.js';
 import { fillToolMenu, toolChoices } from './tool-menu.js';
 import { UsageDialog, usageTools } from './usage.js';
-import { continueAction, continueDialogError, continueDialogProblem, defaultContinueTool, previewDialogError } from './continue.js';
+import { continueAction, continueSummary, defaultContinueTool } from './continue.js';
 import { endReasonText, exitReason, forkShows, hasTerminal, listStatus, listStatusLabel, listStatusText, live, statusIcon, statusText, stopAsks, stopMembers, stopShows, stopText, terminalsChanged, workspacePathShows } from './session-status.js';
 import type { EndReason } from './session-status.js';
 import { Watch } from './watch.js';
@@ -30,7 +29,7 @@ import { fitSize } from './terminal-fit.js';
 import { exactWidths } from './terminal-width.js';
 import { onTerminalInput } from './terminal-input.js';
 import { KeyBar } from './key-bar.js';
-import { Sidebar, mobileQuery, nearestRow } from './sidebar.js';
+import { Sidebar, nearestRow } from './sidebar.js';
 import { FileListWidth } from './file-list-width.js';
 import { familyGroup, mergeSessions, pinLimit, pinnedGroup, placeText, sessionGroups, sessionWindow, shownChildren } from './projects.js';
 import { HomeView, serverReads } from './home.js';
@@ -43,6 +42,7 @@ import { applyPluginsRevision, getPlugin, loadPlugins, PreviewRequester } from '
 import { ProfileRow } from './profile-row.js';
 import { SettingsView } from './settings.js';
 import { defaultProfileChoices, NewestSettings } from './settings-model.js';
+import type { ProfileChoices } from './settings-model.js';
 import { UpdatePanel } from './update.js';
 import { ErrorToasts } from './toasts.js';
 import { pageBar } from './page-bar.js';
@@ -121,15 +121,15 @@ const elements = {
   'list-problem': element('list-problem', HTMLElement),
   'stop-session': element('stop-session', HTMLButtonElement),
   'fit-terminal': element('fit-terminal', HTMLButtonElement),
-  'menu-continue': element('menu-continue', HTMLButtonElement),
-  'menu-continue-problem': element('menu-continue-problem', HTMLElement),
   'reconnect': element('reconnect', HTMLButtonElement),
-  'continue-action': element('continue-action', HTMLElement),
-  'continue-session': element('continue-session', HTMLButtonElement),
-  'continue-unavailable': element('continue-unavailable', HTMLElement),
-  'continue-dialog': element('continue-dialog', HTMLDialogElement),
-  'continue-form': element('continue-form', HTMLFormElement),
-  'continue-workspace': element('continue-workspace', HTMLElement),
+  'continue-bar': element('continue-bar', HTMLElement),
+  'continue-summary': element('continue-summary', HTMLElement),
+  'continue-summary-tool': element('continue-summary-tool', HTMLElement),
+  'continue-summary-choices': element('continue-summary-choices', HTMLElement),
+  'continue-change': element('continue-change', HTMLButtonElement),
+  'continue-done-row': element('continue-done-row', HTMLElement),
+  'continue-done': element('continue-done', HTMLButtonElement),
+  'continue-box': element('continue-box', HTMLElement),
   'continue-tool': element('continue-tool', HTMLSelectElement),
   'continue-model': element('continue-model', HTMLSelectElement),
   'continue-model-other': element('continue-model-other', HTMLInputElement),
@@ -137,12 +137,8 @@ const elements = {
   'continue-permission': element('continue-permission', HTMLSelectElement),
   'continue-inputs': element('continue-inputs', HTMLElement),
   'continue-command': element('continue-command', HTMLElement),
-  'continue-prompt': element('continue-prompt', HTMLTextAreaElement),
   'continue-warning': element('continue-warning', HTMLElement),
   'continue-error': element('continue-error', HTMLElement),
-  'continue-copy': element('continue-copy', HTMLButtonElement),
-  'continue-submit': element('continue-submit', HTMLButtonElement),
-  'cancel-continue': element('cancel-continue', HTMLButtonElement),
   'handoff-open': element('handoff-open', HTMLButtonElement),
   'sessions': element('sessions', HTMLElement),
   'filter': element('filter', HTMLInputElement),
@@ -185,7 +181,7 @@ interface SessionView {
 
 // start claims a prepared draft. continue starts a new terminal in an ended session.
 // message names the draft revision that the startup command passes to the agent, or zero.
-type Launch = { kind: 'start'; message: number } | { kind: 'continue'; tool: string; name: string; model: string; effort: string; permission: string; inputs: InputValues };
+type Launch = { kind: 'start'; message: number } | { kind: 'continue'; tool: string; name: string; model: string; effort: string; permission: string; inputs: InputValues; message: number };
 
 let server: ServerInfo | null = null;
 let connection: SessionConnection | null = null;
@@ -213,10 +209,7 @@ let renderedSidebar = '';
 // the statuses of the sessions that it stops. family is true for Stop family.
 const statusMarks: { session: SessionInfo; button: HTMLElement; icon: HTMLElement; label: HTMLElement; place: string; copyId: HTMLButtonElement; copyWorkspace: HTMLButtonElement; archive: HTMLButtonElement; fork: HTMLButtonElement | undefined; menu: HTMLButtonElement; fixed: boolean; stops: { item: HTMLButtonElement; members: SessionInfo[]; family: boolean }[] }[] = [];
 let selected: SessionView | null = null;
-let continueRun: string | undefined;
-// The reason that the open Continue dialog shows for a session change, or empty.
-let continueProblem = '';
-// The tools that are on when the Continue dialog opened.
+// The tools that are on when the bar of a new terminal loaded.
 let continueTools: Tool[] = [];
 // The handoff prompt of the selected session. It stays available after a new terminal
 // starts, so the user can copy or send it later.
@@ -265,9 +258,15 @@ const composer = new Composer({
   action,
   sent: () => messageNav.reload(),
   controls: () => { composerMenu.update(); markEditorKey(); },
-  // The button of the editor starts the session of an open draft form.
-  draft: () => !showingSettings && selected?.status === 'draft' && preparation.visible ? { ready: preparation.canStart, delivery: preparation.delivery, label: preparation.startLabel } : null,
+  // The button of the editor starts the session of an open draft form, or a new terminal
+  // in an ended session.
+  draft: () => {
+    if (!showingSettings && selected?.status === 'draft' && preparation.visible) return { ready: preparation.canStart, delivery: preparation.delivery, label: preparation.startLabel, target: 'the session' };
+    if (continueShown()) return { ready: continueReady && !continueProblem() && !continueInputs.missing, delivery: continueDelivery(), label: 'Start new terminal', target: 'a new terminal' };
+    return null;
+  },
   async start(message) {
+    if (!(selected?.status === 'draft' && preparation.visible)) return startContinue(message);
     const session = await preparation.starting();
     await openSession({ ...session, status: 'draft' }, { kind: 'start', message });
   },
@@ -284,7 +283,6 @@ element('usage-dialog', HTMLDialogElement).addEventListener('close', () => {
   if (element('sidebar', HTMLElement).hidden) element('sidebar-toggle', HTMLButtonElement).focus();
   else ($('usage-open').hidden ? $('settings-open') : $('usage-open')).focus();
 });
-const handoffPrompt = new HandoffPrompt({ blocked: () => composer.insertBlocked(), insert: text => composer.insert(text), problem: text => composer.problem(text) });
 // A view shows one terminal of the selected session. Earlier terminals show their saved
 // final screen. The live process continues while a view shows an earlier terminal.
 const terminalPicker = new TerminalPicker({
@@ -458,7 +456,6 @@ const home = new HomeView({
   addProject: () => showProject(),
 });
 home.show(parseRoute(location.pathname).page === 'home');
-const mobileLayout = matchMedia(mobileQuery);
 new FileListWidth();
 
 let showingSettings = false;
@@ -542,15 +539,14 @@ function failed(what: string, session?: { title: string; autoTitle?: string } | 
   return session ? `Could not ${what} “${sessionTitle(session) || 'Untitled session'}”.` : `Could not ${what}.`;
 }
 
-// The launch inputs of the tool of the Continue dialog, such as Issue. The new terminal
-// starts only with a value in each field.
+// The launch inputs of the tool of the bar of a new terminal, such as Issue. The new
+// terminal starts only with a value in each field.
 const continueInputs = new InputFields($('continue-inputs'), 'continue', () => { previewContinue(); controls(); });
 
 // These dialogs keep their text only until submission. A reload would discard it.
 const dialogEdits = new DialogEdits([
   { dialog: $('project-dialog'), fields: [$('project-name'), $('project-workspace')] },
   { dialog: $('rename-dialog'), fields: [$('rename-name')] },
-  { dialog: $('continue-dialog'), fields: [$('continue-tool'), $('continue-model'), $('continue-model-other'), $('continue-effort'), $('continue-permission'), continueInputs] },
 ]);
 const dialogErrors = new Map([
   [$('project-dialog'), $('project-error')],
@@ -558,7 +554,6 @@ const dialogErrors = new Map([
   [$('archive-dialog'), $('archive-error')],
   [$('stop-dialog'), $('stop-error')],
   [$('rename-dialog'), $('rename-error')],
-  [$('continue-dialog'), $('continue-error')],
 ]);
 
 function showDialog(dialog: HTMLDialogElement): void {
@@ -574,7 +569,7 @@ onServerReplaced(() => {
   replaced = true;
   const now = Date.now();
   const dialog = dialogEdits.changed();
-  if (reloadPlan(!!dialog || composer.unsaved || preparation.unsaved || settingsView.unsaved, lastReload(), now) === 'reload') {
+  if (reloadPlan(!!dialog || composer.unsaved || preparation.unsaved || settingsView.unsaved || continueChanged(), lastReload(), now) === 'reload') {
     recordReload(now);
     location.reload();
     return;
@@ -681,40 +676,12 @@ function controls() {
   const stoppable = !showingSettings && terminalLive && !shownRun;
   $('stop-session').hidden = !stoppable;
   $('stop-session').disabled = busy;
-  // In the mobile layout, the More menu also has Continue in new terminal. The toolbar
-  // then keeps its room for the title.
-  const mobile = mobileLayout.matches;
   // A view of an earlier terminal uses Back to live terminal instead. Only a live terminal
   // gets Reconnect. An ended terminal has no process to connect to.
   const connected = showingSettings || !selected || selected.status === 'draft' || !!connection?.peer?.active || !!shownRun;
   $('reconnect').hidden = connected || !terminalLive;
   $('reconnect').disabled = busy;
-  const continuation = continueAction(selected, !!connection?.peer?.active, shownRun);
-  const continueControl = $('continue-action');
-  const continuable = !showingSettings && continuation.visible;
-  continueControl.hidden = !continuable || mobile;
-  $('menu-continue').hidden = !continuable || !mobile;
-  $('continue-session').disabled = $('menu-continue').disabled = busy || !!continuation.problem;
-  $('continue-submit').disabled = busy || !!continuation.problem || !!continuePreviewProblem || continueInputs.missing;
-  $('continue-unavailable').textContent = $('menu-continue-problem').textContent = continuation.problem;
-  $('menu-continue-problem').hidden = $('menu-continue').hidden || !continuation.problem;
-  if (continuation.problem) {
-    continueControl.dataset.tip = continuation.problem;
-    continueControl.tabIndex = 0;
-  } else {
-    delete continueControl.dataset.tip;
-    continueControl.removeAttribute('tabindex');
-  }
-  // The session or the server changed while the dialog was open. The dialog then tells
-  // why it cannot start a terminal, and its start button stays off. Cancel closes it.
-  if ($('continue-dialog').open) {
-    const next = continueDialogError({ text: $('continue-error').textContent ?? '', hidden: $('continue-error').hidden === true }, continueProblem,
-      continueDialogProblem(continuation, selected?.run?.id, continueRun), restarted);
-    $('continue-error').textContent = next.error.text;
-    $('continue-error').hidden = next.error.hidden;
-    continueProblem = next.shown;
-    if (next.blocked) $('continue-submit').disabled = true;
-  }
+  renderContinueBar();
   $('handoff-open').hidden = showingSettings || !selected?.id || handoff?.session !== selected.id || !handoff.info.available;
   $('handoff-open').disabled = busy;
   composerMenu.controls();
@@ -1183,7 +1150,7 @@ function watchStatuses(info: ServerInfo) {
           // A reply can come after the reply of a newer change.
           if (!showUsageButton(settings)) return;
           usageDialog.update(settings);
-          if ($('continue-dialog').open) refreshContinueTools(settings);
+          if (continueReady) refreshContinueTools(settings);
         }, () => {});
         void settingsView.refreshPlugins();
       });
@@ -1524,7 +1491,10 @@ function settleOpen(open: number): void {
     try {
       // A draft has no terminal, so it has no handoff prompt. The draft of a fork has
       // one, because its start writes the handoff folder.
-      if (session?.id) await Promise.all([terminalsLoad, loadDraft(session.id), preparation.visible && !session.forkSource ? undefined : loadHandoff(session.id)]);
+      if (session?.id) {
+        const id = session.id;
+        await settleHandoff(id, Promise.all([terminalsLoad, loadDraft(id), preparation.visible && !session.forkSource ? undefined : loadHandoff(id)]).then(() => {}));
+      }
     } catch (error) {
       if (open === opens) toasts.show(failed('load the draft of', session), errorMessage(error));
     } finally {
@@ -1613,7 +1583,7 @@ async function showSession(session: SessionView, open: number, launch?: Launch, 
   if (launch?.kind === 'start' && session.id && session.preparation) {
     request = { operation: 'session-start', session: session.id, revision: session.preparation.revision, size: size(view), ...(launch.message ? { message: launch.message } : {}) };
   } else if (launch?.kind === 'continue' && session.id && session.run) {
-    request = { operation: 'session-continue', session: session.id, latestRun: session.run.id, tool: launch.tool, model: launch.model, effort: launch.effort, permission: launch.permission, inputs: launch.inputs, size: size(view) };
+    request = { operation: 'session-continue', session: session.id, latestRun: session.run.id, tool: launch.tool, model: launch.model, effort: launch.effort, permission: launch.permission, inputs: launch.inputs, size: size(view), ...(launch.message ? { message: launch.message } : {}) };
   } else if (session.id) {
     request = { operation: 'session-resume', session: session.id, size: size(view), ...(run ? { run } : {}) };
   } else {
@@ -1678,6 +1648,10 @@ async function showSession(session: SessionView, open: number, launch?: Launch, 
           requestFit();
           refreshSessions();
           void loadTerminals(selected.id ?? '');
+          if (selected.id) {
+            const id = selected.id;
+            void settleHandoff(id, loadHandoff(id));
+          }
           break;
         case 'history-end': view.options.disableStdin = true; break;
       }
@@ -1714,6 +1688,7 @@ async function showSession(session: SessionView, open: number, launch?: Launch, 
 async function loadDraft(id: string): Promise<void> {
   if (composer.holds(id)) return;
   await composer.select(id);
+  if (handoff?.session === id) composer.handoff(id, handoff.info.prompt);
 }
 
 // A missing handoff only hides the button. It does not block the session view.
@@ -1721,9 +1696,39 @@ async function loadHandoff(id: string): Promise<void> {
   if (!server) return;
   try {
     const info = await call(server, { operation: 'session-handoff', session: id });
-    if (selected?.id === id) handoff = { session: id, info };
+    if (selected?.id === id) {
+      handoff = { session: id, info };
+      composer.handoff(id, info.prompt);
+    }
   } catch { if (handoff?.session === id) handoff = null; }
   controls();
+}
+
+// Put the handoff prompt at the top of the message when the server offers it: after the
+// latest terminal ended, and in the draft of a fork. The user sends it.
+// The view sends the revision that it shows. The server then saves the block only when
+// no view changed the draft after that revision, so a later edit or removal wins.
+async function offerHandoff(id: string): Promise<void> {
+  const revision = composer.shownRevision;
+  if (!server || selected?.id !== id || handoff?.session !== id || !handoff.info.offer || !composer.holds(id) || revision === undefined) return;
+  try {
+    const state = await call(server, { operation: 'composer-handoff', session: id, revision });
+    if (composer.holds(id)) composer.pushed(state);
+  } catch (error) {
+    if (composer.holds(id)) composer.problem(errorMessage(error));
+  }
+}
+
+// Load the handoff prompt and apply its offer. The start of a new terminal or of a fork
+// waits for this, so that it does not go out without the offered prompt.
+async function settleHandoff(id: string, load: Promise<void>): Promise<void> {
+  composer.holdStart(true);
+  try {
+    await load;
+    await offerHandoff(id);
+  } finally {
+    composer.holdStart(false);
+  }
 }
 
 // The open whose session message read the terminal list last, and the open for which
@@ -1764,16 +1769,24 @@ async function loadTerminals(id: string, opening = false): Promise<void> {
   controls();
 }
 
-// The Continue dialog has the Profile row and the model, effort, and permission fields
-// of a draft. The dialog shows no notes about the model list, as a draft does.
+// The bar of a new terminal shows the tool and the choices of the latest terminal of an
+// ended session, on one line. Change opens the tool box of a draft in its place: the
+// tool, the Profile row, the model, effort, and permission fields, and the launch inputs.
+// The button of the message editor then starts the new terminal. The bar shows no notes
+// about the model list, as a draft does.
 const continueModels = new ModelPicker('continue', { server: () => server, changed: previewContinue, quiet: true, launch: true });
-// The tool and the choices of the Continue dialog when its Manage… opened Settings. Done
-// opens the dialog of the session again with them. Another way out of Settings forgets
-// them.
+// The tool and the choices of the bar when its Manage… opened Settings. Done opens the
+// session again with them. Another way out of Settings forgets them.
 let continueReturn: { session: string; tool: string; model: string; effort: string; permission: string; inputs: InputValues } | null = null;
-// The tool and the input values of the latest terminal of the session of the Continue
-// dialog. The dialog fills in these values when it selects that tool.
-let continueLast: { tool: string | undefined; inputs: InputValues | undefined } = { tool: undefined, inputs: undefined };
+// The tool, the choices, and the input values of the latest terminal of the session. The
+// bar uses them when it selects that tool.
+let continueLast: { tool: string | undefined; choices: ProfileChoices | undefined; inputs: InputValues | undefined } = { tool: undefined, choices: undefined, inputs: undefined };
+// continueKey names the session and the latest run of the bar, or is empty. The bar loads
+// again for another run. continueReady tells that the load ended. continueOpen tells
+// that the user opened the tool box. continueLoadProblem is the error of the last load.
+// continueStarting tells that the bar starts a new terminal. The bar then hides before the
+// first fit, so that the size of the request is the size after the start.
+let continueKey = '', continueReady = false, continueOpen = false, continueLoadProblem = '', continueStarting = false;
 const continueProfiles = new ProfileRow('continue', {
   apply: profile => {
     continueModels.set(continueTool()?.type ?? '', profile.model, profile.effort, profile.permission);
@@ -1782,33 +1795,33 @@ const continueProfiles = new ProfileRow('continue', {
   manage: tool => void action(async () => {
     if (!selected?.id) return;
     const back = { session: selected.id, tool: $('continue-tool').value, ...continueModels.options, inputs: continueInputs.values };
-    $('continue-dialog').close();
     await showSettings();
     continueReturn = back;
     settingsView.revealProfiles(tool.id);
   }, 'Could not open Settings.'),
 });
 
-// The tool that the Continue dialog selects. Shell has no tool.
+// The tool that the bar selects. Shell has no tool.
 function continueTool(): Tool | undefined {
   return continueTools.find(tool => tool.id === $('continue-tool').value);
 }
 
-// A newly selected tool brings the choices of its default profile, as in a draft. Its
-// input fields get the values of the latest terminal when that terminal used the tool.
+// A newly selected tool brings the choices and the input values of the latest terminal
+// when that terminal used the tool. Another tool brings the choices of its default
+// profile, as in a draft.
 function selectContinueTool(): void {
   const tool = continueTool();
-  const choices = defaultProfileChoices(tool);
+  const latest = $('continue-tool').value === continueLast.tool;
+  const choices = latest && continueLast.choices ? continueLast.choices : defaultProfileChoices(tool);
   continueModels.set(tool?.type ?? '', choices.model, choices.effort, choices.permission);
-  continueInputs.set(getPlugin(tool?.type ?? '')?.inputs, tool && tool.id === continueLast.tool ? continueLast.inputs : undefined);
+  continueInputs.set(getPlugin(tool?.type ?? '')?.inputs, latest ? continueLast.inputs : undefined);
   previewContinue();
   controls();
 }
 
-// After a plugin change, the Continue dialog reads the tools again. It keeps the
-// selected tool and its pending model, effort, and permission mode, and it shows the
-// current command of the tool. A tool that is no longer a choice gives way to the default
-// tool.
+// After a plugin change, the bar reads the tools again. It keeps the selected tool and
+// its pending model, effort, and permission mode, and it shows the current command of
+// the tool. A tool that is no longer a choice gives way to the default tool.
 function refreshContinueTools(settings: Settings): void {
   const menu = $('continue-tool') as HTMLSelectElement;
   const chosen = menu.value;
@@ -1823,10 +1836,13 @@ function refreshContinueTools(settings: Settings): void {
   controls();
 }
 
-// Show the command that the new terminal submits, and the profile of the choices.
+// Show the command that the new terminal submits, the profile of the choices, and the
+// line of the bar.
 function previewContinue(): void {
   const tool = continueTool(), type = tool?.type ?? '';
   continueProfiles.show(tool, continueModels.options);
+  $('continue-summary-tool').textContent = tool?.name ?? 'Shell';
+  $('continue-summary-choices').textContent = continueSummary(tool, getPlugin(type), continueModels.options, continueInputs.values);
   const base = tool?.command ?? '';
   $('continue-command').textContent = base || '(no startup command)';
   if (!type) {
@@ -1844,66 +1860,119 @@ function previewContinue(): void {
   );
 }
 
-// continuePreviewProblem is the error of the latest command preview of the Continue in new
-// terminal dialog, such as a model that the plugin no longer accepts. It blocks the start.
+// continuePreviewProblem is the error of the latest command preview of the bar, such as a
+// model that the plugin no longer accepts. It blocks the start.
 let continuePreviewProblem = '';
 
 function setContinuePreviewProblem(problem: string): void {
-  const next = previewDialogError({ text: $('continue-error').textContent ?? '', hidden: $('continue-error').hidden === true }, continuePreviewProblem, problem);
-  $('continue-error').textContent = next.text;
-  $('continue-error').hidden = next.hidden;
   continuePreviewProblem = problem;
   controls();
 }
 
-// showContinue opens the Continue dialog. restore gives the tool and the choices that the
-// dialog had before its Manage… opened Settings.
-async function showContinue(restore?: { tool: string; model: string; effort: string; permission: string; inputs: InputValues }): Promise<void> {
-  if (!server || !selected?.id) return;
-  await composer.flush();
-  const id = selected.id;
-  const [detail, settings, handoff, terminals] = await Promise.all([
-    call(server, { operation: 'session-config', session: id }),
-    call(server, { operation: 'settings-get' }),
-    call(server, { operation: 'session-handoff', session: id }),
-    call(server, { operation: 'session-terminals', session: id }),
-    loadPlugins(server),
-  ]);
-  if (selected?.id !== id) return;
-  selected = withDetail(selected, detail);
-  const continuation = continueAction(selected, !!connection?.peer?.active, terminalPicker.shownRun);
-  const problem = continueDialogProblem(continuation, selected.run?.id);
-  if (problem) {
-    showWorkspace(selected.workspace, selected.worktree);
-    throw new Error(problem);
+// The choices of the bar after the last load. A reload would discard a change, so a
+// server restart keeps the page while the bar has one.
+let continueLoaded = '';
+const continueValues = () => JSON.stringify([$('continue-tool').value, continueModels.options, continueInputs.values]);
+
+function continueChanged(): boolean {
+  return continueShown() && continueReady && continueValues() !== continueLoaded;
+}
+
+// The bar shows while the view shows the ended latest terminal of an unarchived session.
+function continueShown(): boolean {
+  return !showingSettings && !!selected?.id && continueAction(selected, !!connection?.peer?.active, terminalPicker.shownRun).visible;
+}
+
+// The reason that the bar cannot start a new terminal now, or empty.
+function continueProblem(): string {
+  if (restarted) return restartedMessage;
+  return continueAction(selected, !!connection?.peer?.active, terminalPicker.shownRun).problem || continueLoadProblem || continuePreviewProblem;
+}
+
+// The bar shows its tool box when the user opened it, and when a launch input has no
+// value or the command has a problem, so that the user sees the field to fix.
+function renderContinueBar(): void {
+  const shown = continueShown();
+  $('continue-bar').hidden = !shown || continueStarting;
+  if (continueStarting) return;
+  if (!shown) {
+    continueKey = '';
+    return;
   }
-  // A tool that is off is not a choice for a new terminal.
-  fillToolMenu($('continue-tool') as HTMLSelectElement, settings.tools, !settings.shellOff);
-  const choices = toolChoices(settings.tools, !settings.shellOff).filter(choice => choice.id);
-  // The dialog selects the tool of the latest terminal, the last choice of the user. Its
-  // model, effort, and permission mode are the choices of the default profile of the
-  // tool, as for a new choice in a draft.
-  continueTools = settings.tools.filter(tool => tool.enabled);
-  const latest = terminals[terminals.length - 1];
-  continueLast = { tool: latest?.toolId, inputs: latest?.inputs };
-  $('continue-tool').value = defaultContinueTool(choices, [latest?.toolId, selected.preparation?.toolId, settings.defaultTool], !settings.shellOff);
-  selectContinueTool();
-  // The tool of restore can be off now. The dialog then keeps its first choice.
-  if (restore && defaultContinueTool(choices, [restore.tool], !settings.shellOff) === restore.tool) {
-    $('continue-tool').value = restore.tool;
-    continueModels.set(continueTool()?.type ?? '', restore.model, restore.effort, restore.permission);
-    continueInputs.set(getPlugin(continueTool()?.type ?? '')?.inputs, restore.inputs);
-    previewContinue();
+  const key = `${selected?.id}:${selected?.run?.id ?? ''}`;
+  if (continueKey !== key) void loadContinue();
+  const open = continueReady && (continueOpen || continueInputs.missing || !!continuePreviewProblem);
+  $('continue-summary').hidden = open;
+  $('continue-done-row').hidden = !open;
+  $('continue-box').hidden = !open;
+  const problem = continueProblem();
+  $('continue-error').textContent = problem;
+  $('continue-error').hidden = !problem;
+  $('continue-change').disabled = !continueReady;
+}
+
+// The start of the new terminal passes the message in the startup command of a tool
+// that takes one. Otherwise the message stays in the editor.
+function continueDelivery(): 'argument' | 'manual' {
+  return continueTool()?.firstMessage ?? 'manual';
+}
+
+// loadContinue reads the tools and the latest terminal of the selected session for the
+// bar. restore gives the tool and the choices of the bar before its Manage… opened
+// Settings.
+async function loadContinue(restore?: { tool: string; model: string; effort: string; permission: string; inputs: InputValues }): Promise<void> {
+  if (!server || !selected?.id) return;
+  const id = selected.id, key = `${id}:${selected.run?.id ?? ''}`;
+  continueKey = key;
+  continueReady = false;
+  continueOpen = !!restore;
+  continueLoadProblem = continuePreviewProblem = '';
+  try {
+    const [settings, terminals] = await Promise.all([
+      call(server, { operation: 'settings-get' }),
+      call(server, { operation: 'session-terminals', session: id }),
+      loadPlugins(server),
+    ]);
+    if (continueKey !== key || selected?.id !== id) return;
+    // A tool that is off is not a choice for a new terminal.
+    fillToolMenu($('continue-tool') as HTMLSelectElement, settings.tools, !settings.shellOff);
+    continueTools = settings.tools.filter(tool => tool.enabled);
+    const choices = toolChoices(settings.tools, !settings.shellOff).filter(choice => choice.id);
+    const latest = terminals[terminals.length - 1];
+    continueLast = { tool: latest?.toolId, choices: latest?.choices, inputs: latest?.inputs };
+    $('continue-tool').value = defaultContinueTool(choices, [latest?.toolId, selected.preparation?.toolId, settings.defaultTool], !settings.shellOff);
+    selectContinueTool();
+    continueLoaded = continueValues();
+    // The tool of restore can be off now. The bar then keeps its first choice.
+    if (restore && defaultContinueTool(choices, [restore.tool], !settings.shellOff) === restore.tool) {
+      $('continue-tool').value = restore.tool;
+      continueModels.set(continueTool()?.type ?? '', restore.model, restore.effort, restore.permission);
+      continueInputs.set(getPlugin(continueTool()?.type ?? '')?.inputs, restore.inputs);
+      previewContinue();
+    }
+    $('continue-warning').hidden = selected.run?.status !== 'interrupted';
+    continueReady = true;
+  } catch (error) {
+    if (continueKey === key) continueLoadProblem = `Cannot read the tools for a new terminal. ${errorMessage(error)}`;
+  }
+  controls();
+}
+
+// Start the new terminal with the choices of the bar. message names the draft revision
+// that the startup command passes to the agent, or zero.
+async function startContinue(message: number): Promise<void> {
+  if (!selected?.id || !continueShown() || !continueReady || continueProblem() || continueInputs.missing) return;
+  const tool = $('continue-tool').value;
+  const name = continueTool()?.name ?? 'Shell';
+  const { model, effort, permission } = continueModels.options;
+  continueStarting = true;
+  controls();
+  try {
+    await openSession(selected, { kind: 'continue', tool, name, model, effort, permission, inputs: continueInputs.values, message });
+  } finally {
+    continueStarting = false;
     controls();
   }
-  $('continue-prompt').value = handoff.prompt;
-  $('continue-workspace').textContent = selected.worktree ? `⑂ ${selected.worktree.branch} · ${selected.workspace}` : selected.workspace;
-  $('continue-warning').hidden = selected.run?.status !== 'interrupted';
-  $('continue-error').hidden = true;
-  continueProblem = continuePreviewProblem = '';
-  $('continue-copy').textContent = 'Copy prompt';
-  continueRun = selected.run?.id;
-  showDialog($('continue-dialog'));
 }
 
 async function showLaunch(projectId: string): Promise<void> {
@@ -2337,7 +2406,7 @@ async function initialize() {
     continueReturn = null;
     if (selected) await openSession(selected);
     else await showHome();
-    if (back && selected?.id === back.session) await showContinue(back);
+    if (back && selected?.id === back.session) await loadContinue(back);
   }, 'Could not leave Settings.');
   $('remove-worktree').onclick = () => action(async () => {
     if (!server || !selected?.id) return;
@@ -2447,41 +2516,27 @@ async function initialize() {
     searchTimer = setTimeout(() => { void refreshSessions(); }, 200);
   };
   $('reconnect').onclick = () => action(async () => { if (selected) await openSession(selected); }, failed('reconnect to', selected), true);
-  $('continue-session').onclick = () => action(showContinue, failed('continue', selected));
-  mobileLayout.addEventListener('change', controls);
-  $('menu-continue').onclick = () => $('continue-session').click();
   $('handoff-open').onclick = () => action(async () => {
     if (!selected?.id) return;
     await loadHandoff(selected.id);
-    if (handoff?.session === selected.id && handoff.info.available) handoffPrompt.open(handoff.info);
-    else composer.problem('The handoff folder of this session is not available. Continue in a new terminal to write it again.');
-  }, failed('show the handoff prompt of', selected));
-  $('cancel-continue').onclick = () => $('continue-dialog').close();
-  $('continue-tool').onchange = selectContinueTool;
-  $('continue-copy').onclick = async () => {
-    try {
-      await navigator.clipboard.writeText($('continue-prompt').value);
-      $('continue-copy').textContent = 'Copied';
-    } catch (error) {
-      $('continue-error').textContent = `Cannot copy the prompt: ${errorMessage(error)}`;
-      $('continue-error').hidden = false;
+    if (handoff?.session !== selected.id || !handoff.info.available) {
+      composer.problem('The handoff folder of this session is not available. Continue in a new terminal to write it again.');
+      return;
     }
+    const problem = composer.addHandoff();
+    if (problem) composer.problem(problem);
+    else composer.focus();
+  }, failed('add the handoff prompt of', selected));
+  $('continue-tool').onchange = selectContinueTool;
+  $('continue-change').onclick = () => {
+    continueOpen = true;
+    controls();
+    $('continue-tool').focus();
   };
-  $('continue-form').onsubmit = event => {
-    event.preventDefault();
-    action(async () => {
-      if (!$('continue-dialog').open || !selected?.id) return;
-      // The session or the server can change after the dialog opened. The dialog then
-      // shows the problem.
-      const continuation = continueAction(selected, !!connection?.peer?.active, terminalPicker.shownRun);
-      if (restarted || continueDialogProblem(continuation, selected.run?.id, continueRun)) return;
-      const tool = $('continue-tool').value;
-      const name = continueTool()?.name ?? 'Shell';
-      const { model, effort, permission } = continueModels.options;
-      const inputs = continueInputs.values;
-      $('continue-dialog').close();
-      await openSession(selected, { kind: 'continue', tool, name, model, effort, permission, inputs });
-    }, failed('start a new terminal in', selected));
+  $('continue-done').onclick = () => {
+    continueOpen = false;
+    controls();
+    if (!$('continue-summary').hidden) $('continue-change').focus();
   };
   $('fit-terminal').onclick = () => { void fitToView(); };
   $('stop-session').onclick = () => action(async () => {

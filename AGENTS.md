@@ -174,12 +174,14 @@ it.
 - Preserve normal CLI arguments, terminal interaction, authentication, and permission
   prompts. Add to a command only what the user chose in bbflow, such as a
   [permission mode](docs/SPEC.md#permission-modes) or the
-  [first message](docs/SPEC.md#message-at-the-start) of a draft.
+  [first message](docs/SPEC.md#message-at-the-start) of a draft or of a new terminal.
 - The one exception is the folder trust of Antigravity in a managed worktree. See
   [Tool types and models](docs/SPEC.md#tool-types-and-models).
-- Do not inject prompts into a new run. The first message of a draft is a message of
-  the user, so a start can pass it in the startup command. Do not send a message after
-  a wait for the agent. Let the user send the handoff prompt when the agent is ready.
+- Do not inject prompts into a new run. The first message of a draft or of a new
+  terminal is a message of the user, so a start can pass it in the startup command. Do
+  not send a message after a wait for the agent.
+- A view can put the handoff prompt at the top of the message. The user sees it, can
+  remove it, and sends it with a send or a start. bbflow sends it at no other time.
 - Resolve the shell from PATH or its configured absolute path. Do not search
   application bundles.
 - Do not treat silence as proof of completion or of readiness for input.

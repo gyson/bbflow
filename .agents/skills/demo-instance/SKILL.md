@@ -120,7 +120,7 @@ error of the shell.
 | Session | Project | State |
 | --- | --- | --- |
 | Add orbit period endpoint | Orbit API | Ended. It has two sent messages. |
-| Refactor orbit in a worktree | Orbit API | Live and pinned. It has a managed worktree with three commits after its base and one uncommitted new file. Thus the scope menu offers **All changes**, **Uncommitted changes**, and three commits. It has two terminals. The first terminal is stopped and has one sent message. The second terminal started from Continue in new terminal and has two sent messages. |
+| Refactor orbit in a worktree | Orbit API | Live and pinned. It has a managed worktree with three commits after its base and one uncommitted new file. Thus the scope menu offers **All changes**, **Uncommitted changes**, and three commits. It has two terminals. The first terminal is stopped and has one sent message. The second terminal started as a new terminal in the ended session and has two sent messages. |
 | Review the refactor | Orbit API | A sub-session draft of **Refactor orbit in a worktree**. It has **New worktree**, the base `demo/refactor-orbit`, and a saved message. |
 | Review test failures | Orbit API | Live, with no new output. It has one sent message and one saved message that is not sent. |
 | Tune the orbit solver | Orbit API | Live, with the Detail agent. It has eight sent messages for the message bar and the Messages view. One message is longer than a terminal row. Two messages have the same text. |
@@ -153,8 +153,8 @@ After each code change, do these steps:
    the restart steps in `docs/DEVELOPMENT.md`.
 
 A restart ends the live terminals. Their sessions then show as ended. To get a live
-terminal again, use **Continue in new terminal** in the UI, or start a new session. To
-get the initial data again, run `clean`, start the server, and run `seed`.
+terminal again, click **Start new terminal** in the ended session, or start a new
+session. To get the initial data again, run `clean`, start the server, and run `seed`.
 
 Other regular commands also work with `--dir .bbflow-demo`. See `docs/COMMANDS.md` for
 each command.

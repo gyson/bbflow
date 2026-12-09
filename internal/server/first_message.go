@@ -38,15 +38,14 @@ type firstMessage struct {
 // latest draft of the session, so that the start sends what the view shows. Only a
 // tool type with a prompt argument takes a first message, and only when Settings does
 // not keep the message of its tool in the message editor. m is the manifest of the
-// plugin of the draft, or the zero manifest for Shell. A draft keeps a
-// tool that Settings removed. Such a tool has the default of its type.
-func (s *Server) firstMessage(session history.Session, m plugin.Manifest, settings history.Settings, revision int64) (*firstMessage, error) {
-	p := session.Preparation
-	if p == nil || m.Session == nil || m.Session.FirstMessage == nil {
+// plugin of the tool, or the zero manifest for Shell. toolID is the tool of Settings. A
+// draft keeps a tool that Settings removed. Such a tool has the default of its type.
+func (s *Server) firstMessage(session history.Session, m plugin.Manifest, settings history.Settings, toolID string, revision int64) (*firstMessage, error) {
+	if m.Session == nil || m.Session.FirstMessage == nil {
 		return nil, errors.New("this tool takes no first message at its start; start the session, then send the message")
 	}
 	for _, tool := range settings.Tools {
-		if tool.ID == p.ToolID && tool.FirstMessage != plugin.FirstArgument {
+		if tool.ID == toolID && tool.FirstMessage != plugin.FirstArgument {
 			return nil, errors.New("Settings keeps the first message of this tool in the message editor; start the session, then send the message")
 		}
 	}

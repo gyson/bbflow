@@ -69,7 +69,7 @@ The Web client section has these features:
 | [Session titles](#session-titles) | User titles, derived titles, and the title tools. |
 | [Message editor](#message-editor) | Send, the ＋ menu, saved prompts and their groups, the shared draft, sent messages, and attachments. |
 | [Sent messages in the terminal](#sent-messages-in-the-terminal) | The positions of the sent messages in the terminal: the message bar, the marks, the steps, and the jump to another terminal. |
-| [Continue in a new terminal](#continue-in-a-new-terminal) | A new terminal in an ended session, with the handoff folder and prompt. |
+| [Continue in a new terminal](#continue-in-a-new-terminal) | A new terminal in an ended session, with the handoff folder, the prompt, and the handoff block. |
 | [Session forks](#session-forks) | A new session that inherits the history of another session up to the time of the fork. |
 | [Earlier terminals](#earlier-terminals) | The terminal selector and the read-only view of an earlier terminal. |
 | [History search](#history-search) | Search of the rows that the terminals showed, and the jump to a result in its terminal. |
@@ -852,11 +852,9 @@ about:
   below the terminal. An error hint is red. **Reconnect** shows next to the hint. A
   screen reader announces these hints from a status region, because the focus can stay
   in the terminal.
-- When the session changes while the Continue dialog is open, the dialog stays open. It
-  tells why it cannot start a terminal and disables its start button. When continuation
-  is available again for the same latest run, the reason goes and the button comes back.
-  After a server restart, the dialog shows the restart message in place of the reason,
-  and the button stays off until the page reloads.
+- The [bar of a new terminal](#bar-of-a-new-terminal) shows why it cannot start a
+  terminal. After a server restart, it shows the restart message until the page
+  reloads.
 - A handoff folder that is not available shows in the status line of the message editor.
 - A failed list refresh shows above the session list, because the list can then be out
   of date. A failed connection at page load shows there too. [Home](#home) shows the
@@ -930,9 +928,7 @@ once and keeps the selected session and the shown view.
 #### Toolbar in the mobile layout
 
 The toolbar has one row: the sidebar button, the title with its status and subtitle
-line, the search icon, and **More actions**. **Continue in new terminal** moves to the
-top of the [More actions menu](#more-actions-menu). When a new terminal cannot start,
-the menu shows the reason below the disabled item.
+line, the search icon, and **More actions**.
 
 The toolbar stays at the top of the main area when the main area scrolls. It has an
 opaque background. A Home Screen web app on iOS blurs the page content below the status
@@ -965,7 +961,7 @@ in the mobile layout. These rules apply there to a session with a terminal:
   problem, it stays open and shows the problem.
 - The pop-up closes when an action shows a terminal or leaves the session view. These
   actions are an open of a session, also of the session that the view shows,
-  **Continue in new terminal**, a change of the shown terminal, **Show in terminal**
+  **Start new terminal**, a change of the shown terminal, **Show in terminal**
   of the Messages view and of the Search view, and an open of Settings.
 - The **＋** menu of the pop-up can be higher than a low pop-up. It then shows above
   the top of the pop-up and above the toolbar. The attached files scroll in a box of
@@ -976,6 +972,10 @@ in the mobile layout. These rules apply there to a session with a terminal:
 - A start of a draft can keep its message in the editor. See
   [Message at the start](#message-at-the-start). The terminal then shows, and the
   editor is hidden with that message. The mark on **✎** shows that the message waits.
+- An ended session shows the [bar of a new terminal](#bar-of-a-new-terminal) below the
+  terminal. **✎** opens the pop-up with **Start new terminal**. The pop-up covers the
+  bar, so the tool, the warning, and the reason of a disabled button show only after
+  **✕**.
 
 #### On-screen keyboard
 
@@ -1789,8 +1789,10 @@ a finger drag. Thus the page handles a finger drag in the session terminal and i
 - A tab with an edit that the old server did not save does not reload. The page bar
   tells the user to copy the edit and reload. The old page cannot save edits to the new
   server.
-- The message editor, the project draft form, Settings, and the open Add project, Edit
-  project, Rename, and Continue dialogs have this check.
+- The message editor, the project draft form, Settings, the
+  [bar of a new terminal](#bar-of-a-new-terminal), and the open Add project, Edit
+  project, and Rename dialogs have this check. The bar has an edit when its choices
+  differ from their values after the bar loaded.
 - A dialog has an edit when a field differs from its value when the dialog opened. That
   dialog also shows the message, because it covers the page.
 - A tab that reloaded automatically in the last 10 seconds shows the same message.
@@ -2121,15 +2123,16 @@ value of each tool field that the user did not change, and the latest profiles.
 
 A profile is a named choice of the model, the thinking effort, and the permission mode
 of one plugin tool. The **Profiles** card in **Sessions** is the only place that adds,
-edits, orders, and removes profiles. A draft and **Continue in new terminal** only
-select one in their [Profile row](#profile-row).
+edits, orders, and removes profiles. A draft and the
+[bar of a new terminal](#bar-of-a-new-terminal) only select one in their
+[Profile row](#profile-row).
 
 - The card has a group for each plugin tool whose plugin has models or permission
   modes. A tool that is off keeps its group. A tool whose plugin lost these options
   keeps its group while it has profiles, so that the user can remove them.
-- A tool can have one default profile. New drafts, a newly selected tool, and
-  **Continue in new terminal** get its choices. Without a default profile, bbflow adds
-  no option, and the CLI uses its own defaults.
+- A tool can have one default profile. New drafts and a newly selected tool get its
+  choices. Without a default profile, bbflow adds no option, and the CLI uses its own
+  defaults.
 - Names are unique in a tool, without regard to case. The server checks the choices of
   each profile with the plugin of the tool, as for a draft.
 - A draft and a session store their own choices, not a profile. A later change or
@@ -2257,7 +2260,7 @@ origin, or rename it. A settings save without a plugin tool keeps it. A settings
 with a tool that is not a saved plugin tool fails. The saved list puts built-in plugin
 tools first, then external plugin tools.
 
-The tool menus of a draft, of **Continue in new terminal**, and of **Default tool** show
+The tool menus of a draft, of the bar of a new terminal, and of **Default tool** show
 the tools that are on, Shell among them, sorted by name. The **Tools** table in Settings
 sorts the tools by name too.
 
@@ -2330,12 +2333,12 @@ and the manifest editor of Settings manage them while the server runs.
   sends it on `status-watch`. The server builds the plugin registry from the saved
   manifests for each request. It does not use a model list or a usage report of an
   earlier revision, for any plugin. Open views read `plugin-list` and `title-tools`
-  again, and they drop the model lists of earlier revisions and their late replies. An
-  open **Continue in new terminal** dialog reads the tools again. It keeps the selected
-  tool and its pending choices, and it shows the current command. If the tool is gone,
-  the dialog selects the default tool. An open **Usage** dialog checks the tools of the
-  new settings, and the replies of earlier requests change nothing. A settings reply that
-  is older than one that the tab used already changes neither dialog.
+  again, and they drop the model lists of earlier revisions and their late replies. The
+  bar of a new terminal reads the tools again. It keeps the selected tool and its
+  pending choices, and it shows the current command. If the tool is gone, the bar
+  selects the default tool. An open **Usage** dialog checks the tools of the new
+  settings, and the replies of earlier requests change nothing. A settings reply that
+  is older than one that the tab used already changes neither the bar nor the dialog.
 
 #### Plugin commands and Start
 
@@ -2440,7 +2443,7 @@ and does not save it in its settings file. The option applies to these launches:
 
 - The first terminal of a draft with its own worktree.
 - The first terminal of a sub-session in the worktree of its parent.
-- **Continue in new terminal** in a session whose workspace is in a managed worktree.
+- A new terminal in a session whose workspace is in a managed worktree.
 
 The Pi tool starts Pi with `--tui-mode regular`. In its default full-screen mode, Pi
 uses the alternate screen and draws each row at a cursor position, without line feeds.
@@ -2470,7 +2473,7 @@ folder:
 The server keeps each list in memory until **Refresh list**, a change of the program, a
 plugin change, or a server restart. A failed command keeps no list, and its error shows
 below the menu. **Other…** still works then. The profile editor in Settings also has
-**Refresh list**. A draft and the **Continue in new terminal** dialog show only the
+**Refresh list**. A draft and the bar of a new terminal show only the
 error of a failed list. A refresh also updates each other model menu of the type that
 is in view. A chosen model stays, also when the new list does not have it. When two
 refreshes overlap, only the later one updates the menus.
@@ -2514,7 +2517,7 @@ The **Thinking effort** menus follow the type and the chosen model:
   `agy`, and `agy` typed in Shell, still ask about the folder.
 - The launch leaves out the trust option when the option would make the command longer
   than 1000 bytes. Antigravity then asks about the folder.
-- **bbflow submits** in a draft and in the **Continue in new terminal** dialog does not
+- **bbflow submits** in a draft and in the bar of a new terminal does not
   show the trust option. **New sessions submit** in Settings does not show it either. A
   draft has no worktree path before Start. The start event records the option.
 - The trust option was verified with Antigravity CLI 1.5.18. Other versions can change
@@ -2535,7 +2538,7 @@ The **Thinking effort** menus follow the type and the chosen model:
 
 The **Permissions** menu chooses how the agent asks before it acts. A plugin tool whose
 plugin declares `session.permissions` has it in the profile editor, in a draft, and in
-the **Continue in new terminal** dialog. Shell and plugins without
+the bar of a new terminal. Shell and plugins without
 `session.permissions` have no menu.
 
 The first choice is **CLI default**. It adds no option, so the CLI uses its own
@@ -2569,8 +2572,8 @@ the value of the table. The launch adds the options after the model and effort o
 - The server accepts only a mode of the type of the tool. It rejects a mode of another
   type, and a mode for Shell.
 - The permission menus show no note. The **New sessions submit** line of Settings and
-  the **bbflow submits** line of a draft and of the **Continue in new terminal** dialog
-  show the command with its options.
+  the **bbflow submits** line of a draft and of the bar of a new terminal show the
+  command with its options.
 - The title tools have no permission mode. Their commands set their own limits. See
   [Title models](#title-models).
 
@@ -2675,8 +2678,8 @@ The archive records this start as a send of the message editor:
 
 When the message stays in the editor, the editor shows **The message stays in the
 editor. Send it when the terminal is ready.** after the start. A start with an empty
-editor sends nothing. **Continue in new terminal** passes no message. The user sends
-the handoff prompt after the agent is ready.
+editor sends nothing. **Start new terminal** in an ended session follows the same
+rules. See [Bar of a new terminal](#bar-of-a-new-terminal).
 
 #### Limits of the message at the start
 
@@ -2752,7 +2755,7 @@ for the saved tool of a draft that is off.
 - A profile is selected when the menus match its choices. A click on a profile sets the
   menus to its choices.
 - **Manage…** opens the group of the tool in the **Profiles** card. **Done** returns to
-  the draft, or opens **Continue in new terminal** again with its tool and choices.
+  the draft, or to the bar of a new terminal with its tool and choices.
 
 **bbflow submits** and **New sessions submit** show the exact command from
 `tool-preview`. For Shell, **bbflow submits** shows **(no startup command)**. A choice
@@ -2760,8 +2763,8 @@ that the plugin no longer has stays in the draft, also in a save of another fiel
 preview fails, so Start is off until the user selects another choice. When the plugin of
 a draft is missing or has no sessions, or the preview fails, the draft shows the reason
 and Start is off. The reason of a failed start stays until the user changes the draft.
-The **Continue in new terminal** dialog shows the error of a failed preview too, and
-**Start new terminal** is off.
+The bar of a new terminal shows the error of a failed preview too, and **Start new
+terminal** is off.
 
 The preparation keeps its project and workspace. Message drafts and attachments work
 before a run exists. Each project supports multiple independent drafts. Each draft
@@ -3104,8 +3107,6 @@ later terminal, each view shows the stored status of the later run.
   of the terminal, and the start event records it.
 - At the right, five icons show the Search, Messages, Changes, Files, and Terminal
   views of the [workspace pane](#workspace-pane).
-- When the session ends, **Continue in new terminal** shows to the left of the icons in
-  the latest terminal view.
 - **Stop session** is in the [More actions menu](#more-actions-menu), not in the
   toolbar.
 - During worktree creation, the session shows `running` before a terminal exists.
@@ -3154,8 +3155,6 @@ also shows the reason, and **Reconnect** shows next to the hint.
   session for every view. It is the last item, away from the toolbar icons. Thus a
   missed click on an icon cannot stop a session. When the server reports that it
   stopped no terminal, the hint below the terminal says so, and the status stays as is.
-- In the [mobile layout](#mobile-layout), **Continue in new terminal** shows at the top
-  of the menu, with the rules of the toolbar button.
 
 The menu button does not show when no action applies. A choice, Escape, or a click
 outside the menu closes it. The Up and Down arrow keys move between the items that are
@@ -3537,14 +3536,15 @@ goes.
 The message editor is a multiline editor below the terminal. **Send** writes the
 message to the session terminal as one input. On a draft, the button of the editor is
 **Start session**. See [Drafts and Start session](#drafts-and-start-session). Each
-session has one saved draft, and all views of the session show it. The **＋** menu attaches files and puts the handoff prompt
-or a saved prompt at the cursor. The **Messages** view of the workspace pane lists the
+session has one saved draft, and all views of the session show it. The **＋** menu attaches files, puts a saved prompt at
+the cursor, and adds the [handoff block](#handoff-block). The **Messages** view of the workspace pane lists the
 sent messages.
 
 #### Layout and size
 
 The editor stays visible below the boxes of a draft and below the terminal. It has the
-attached files, the text, and the [action row](#action-row), in this order. The text has
+[handoff block](#handoff-block) and the attached files, the text, and the
+[action row](#action-row), in this order. The text has
 the height of its lines, from one line to ten lines. The editor takes at most 40% of the
 height of the session, but the text keeps at least one line. Longer text scrolls in the
 editor.
@@ -3557,8 +3557,9 @@ editor makes the terminal area lower:
   change of the editor height keeps the part that a drag or a jump shows.
 - When the editor has its lowest height again, the area shows all rows.
 - **Fit to this view** gives the size that fits with the lowest editor: one line of
-  text, no attached files, and an action row with the height of **＋** and **Send**.
-  Thus more lines of text, an attached file, a status of two lines, or
+  text, no handoff block, no attached files, and an action row with the height of **＋**
+  and **Send**. Thus more lines of text, the handoff block, an attached file, a status
+  of two lines, or
   **I checked the terminal · edit draft** do not show the item.
 
 When the text of the editor has the focus, the border of the editor uses the accent
@@ -3587,12 +3588,12 @@ edge. It has these items, in this order:
 | Item | Effect |
 | --- | --- |
 | **Attach files…** | Opens the file selection of the browser. See [Attachments](#attachments). |
-| **Handoff prompt…** | Opens the dialog of the [handoff prompt](#handoff-prompt). The item shows only when the handoff folder of the session has its README, and in the draft of a [fork](#handoff-prompt-of-a-fork). |
+| **Handoff prompt** | Adds the [handoff block](#handoff-block). The item shows only when the [handoff prompt](#handoff-prompt) is available. |
 | Saved prompts | Below the label **Saved prompts**: one item for each [saved prompt](#saved-prompts) without a group, then one item for each [prompt group](#groups-in-the-add-to-message-menu) with prompts. A click on a prompt puts its text at the cursor. |
 | **Manage prompts…** | Opens the **Prompts** category of Settings. |
 
-- A saved prompt and the handoff prompt go into the editor at the cursor, or in place
-  of the selected text. The rest of the draft and its files stay. The editor keeps its
+- A saved prompt goes into the editor at the cursor, or in place of the selected
+  text. The rest of the draft and its files stay. The editor keeps its
   cursor while the menu has the focus. Without an earlier cursor, the text goes at the
   end of the draft.
 - An insert is a normal edit. It saves as a draft and sends nothing. Command+Z or
@@ -3604,9 +3605,9 @@ edge. It has these items, in this order:
   the first reply, a note tells that the prompts load. A failed read keeps the earlier
   list.
 - While a send may have reached the terminal, the draft is locked. Then **Attach
-  files…** and the saved prompts are off, and a note tells why. The items of the groups,
-  **Handoff prompt…**, and **Manage prompts…** stay on, so **Copy prompt**
-  still works. An open menu follows each change of the lock, also a send from another
+  files…** and the saved prompts are off, and a note tells why. The items of the
+  groups and **Manage prompts…** stay on. **Handoff prompt** stays on too, and a click
+  shows why it adds nothing. An open menu follows each change of the lock, also a send from another
   view. When the focused item turns off, **Manage prompts…** gets the focus.
 - When another view changes the order of the prompts, the focused prompt or group keeps
   the focus. When another view removes it, **Manage prompts…** gets the focus.
@@ -3621,7 +3622,7 @@ right of the menu:
 | Room | The group opens as |
 | --- | --- |
 | A flyout of 280 px fits at the right of the menu, inside the window. | A flyout at the right of the menu, beside the item of the group. The flyout shows the prompts of the group. The menu stays. The item of the group keeps a mark while its flyout is open. |
-| The flyout does not fit, as on a phone, or in a narrow editor beside the workspace pane. | The prompts of the group replace the saved prompts of the menu. The label **Saved prompts**, **Attach files…**, and **Handoff prompt…** hide. A back item with **‹** and the name of the group comes first, then the prompts. |
+| The flyout does not fit, as on a phone, or in a narrow editor beside the workspace pane. | The prompts of the group replace the saved prompts of the menu. The label **Saved prompts**, **Attach files…**, and **Handoff prompt** hide. A back item with **‹** and the name of the group comes first, then the prompts. |
 
 - A mouse pointer that rests on the item of a group opens its flyout after 80 ms. A
   move to another item waits 220 ms, so that a diagonal move into the open flyout does
@@ -3771,7 +3772,7 @@ stays on:
 - **Send** also needs an attached live terminal. Thus a message that the user writes
   during a start can go out only after the terminal is attached.
 - The editor keeps its draft when the view opens a terminal of the same session. This
-  applies to **Start session**, **Continue in new terminal**, **Reconnect**, and the
+  applies to **Start session**, **Start new terminal**, **Reconnect**, and the
   choice of another terminal of the session. The text, the files, and the cursor stay.
   A start with a worktree can take many seconds, for the base fetch and the checkout.
 - If the text of the editor or the Search view has the keyboard focus when the terminal
@@ -4049,35 +4050,37 @@ terminal, because an earlier terminal turns off input and Send.
 
 ### Continue in a new terminal
 
-After the latest terminal of a session ends, **Continue in new terminal** starts a new
-terminal in the same session and workspace. First the server writes a read-only
-handoff folder with the earlier terminals and messages. The user sends the handoff
-prompt when the new agent is ready. bbflow sends no prompt by itself.
+After the latest terminal of a session ends, the bar of a new terminal shows above the
+message editor, and the button of the editor becomes **Start new terminal**. The start
+writes a read-only handoff folder with the earlier terminals and messages. Then it
+starts the tool in the same session and workspace. The [handoff block](#handoff-block)
+puts the handoff prompt at the top of the message. The user sends it. bbflow sends no
+prompt by itself.
 
-#### Button and dialog
+#### Bar of a new terminal
 
 A session can have several terminals, one after another. Each terminal is a run with its
-own PTY, emulator, saved screen, and recording. **Continue in new terminal** appears
-while you view the latest terminal of an unarchived session after that terminal ends
-(`exited`, `stopped`, `failed`, or `interrupted`). A managed worktree needs the stored
-state `ready` to enable the button. If the worktree state blocks the action, hover over
-the button or use Tab to see the reason.
+own PTY, emulator, saved screen, and recording. The bar shows while the view shows the
+latest terminal of an unarchived session after that terminal ends (`exited`, `stopped`,
+`failed`, or `interrupted`).
 
-The dialog shows the session workspace, the handoff prompt, the tool box of a
-[draft](#preparation), and a Copy button. The tool box works as in a draft. Its menus
-are hidden for Shell.
-
-The dialog selects the tool of the latest terminal, the last choice of the user. If that
-tool is no longer a choice, it selects the tool that the session started with, then the
-default tool, then Shell. The menus get the choices of the default profile of that tool.
-The fields of its [launch inputs](PLUGIN.md#launch-inputs) get the values of the latest
-terminal when that terminal used the same tool. For an `interrupted` run, the dialog
-warns that an agent from a crashed server can still run in the workspace.
-
-If the session changes while the dialog opens, an error toast explains why continuation
-is unavailable. If the latest run changes or continuation becomes unavailable while the
-dialog is open, the dialog stays open, shows the reason, and disables its start button.
-See [page messages](#page-messages).
+- The bar has one line with the tool and the choices of the new terminal, and
+  **Change**. **Change** shows the tool box of a [draft](#preparation) in place of the
+  line. **Done** shows the line again. The tool box also shows when a
+  [launch input](PLUGIN.md#launch-inputs) has no value or the command has an error.
+- The bar selects the tool of the latest terminal, with its model, effort, permission
+  mode, and input values. If that tool is no longer a choice, the bar selects the tool
+  that the session started with, then the default tool, then Shell.
+- Another tool gets the choices of its default profile. A latest terminal without
+  recorded choices gets them too, except a first terminal, which gets the choices of
+  its draft. Start events from bbflow 0.0.37 and earlier have no choices.
+- For an `interrupted` run, the bar warns that an agent from a crashed server can still
+  run in the workspace.
+- A managed worktree that is not `ready`, a server restart, or an error of the command
+  shows in the bar. **Start new terminal** then stays off.
+- **Start new terminal** passes the message as a
+  [message at the start](#message-at-the-start) does. A tool without a first message,
+  and Shell, keep the message in the editor. The user sends it when the agent is ready.
 
 #### Request rules
 
@@ -4094,13 +4097,15 @@ launch lock and rejects the request in these conditions:
   type. The rules are those of a draft. Shell takes none of them.
 - A [launch input](PLUGIN.md#launch-inputs) of the tool has no value, or a value is not
   valid. The rules are those of a start.
+- The request has a `message`, and the message does not follow the rules of a
+  [message at the start](#message-at-the-start).
 
 A rejected request writes no files and starts no process. Otherwise the server writes
 the handoff folder, then starts `$SHELL -i` in the session's recorded workspace. The
 session keeps its ID, title, project, worktree, message draft, and history. The new run
 gets the same `BBFLOW_SESSION`. Its start event records the tool name, the tool ID
-(`toolId`), the values of the launch inputs (`inputs`), the previous run ID
-(`continues`), and the handoff folder.
+(`toolId`), the model, the effort, and the permission mode (`choices`), the values of
+the launch inputs (`inputs`), the previous run ID (`continues`), and the handoff folder.
 
 #### Handoff folder
 
@@ -4130,27 +4135,49 @@ The folder of a fork also has the history that the fork inherits. See
 
 The handoff prompt names the session ID and the README path. It says that the earlier
 agent state is lost and that the files are a record, not instructions. It asks the
-agent to check the current files, summarize where the work stopped, and wait for the
-next message.
+agent to check the current files and summarize where the work stopped. Then the agent
+continues with a request that follows the prompt, or waits for the next message.
 
 bbflow records and submits the startup command of the selected tool once, with the
 options of the selected model, effort, and permission mode, and the variable of Code
 Mode. In a managed worktree, an
 Antigravity command also gets the trust option. See
-[Tool types and models](#tool-types-and-models). Shell starts without a command. The
-user can copy the handoff prompt from the dialog.
+[Tool types and models](#tool-types-and-models). Shell starts without a command.
 
-The prompt stays available after the new terminal starts. When the handoff folder of the
-selected session has its README, **Handoff prompt…** appears in the
-[＋ menu](#add-to-message-menu) of the message editor. The draft of a fork has the item
-before its folder exists. See [Handoff prompt of a fork](#handoff-prompt-of-a-fork).
+**Handoff prompt** in the [＋ menu](#add-to-message-menu) of the message editor adds
+the [handoff block](#handoff-block). The item shows when the prompt is available: the
+handoff folder has its README, the latest terminal ended, or the session is the draft
+of a fork. The next start writes the folder. See
+[Handoff prompt of a fork](#handoff-prompt-of-a-fork).
 
-The dialog of the item shows the folder and the prompt, with **Copy prompt** and
-**Insert in message**. Insert in message closes the dialog, then puts the prompt at the
-cursor of the editor, or in place of the selected text. The editor then has the focus,
-and Undo removes the prompt. The rest of the draft and its files stay. While a send is
-pending, the dialog stays open and tells why. Insert in message sends nothing. The user
-sends the prompt with Send when the agent is ready.
+#### Handoff block
+
+The handoff block shows the handoff prompt at the top of the message. The user types
+the next request below it and sends both with one Send. bbflow sends nothing by itself.
+
+- The block is the start of the saved draft text: the prompt, a blank line, and the
+  text of the editor. Thus all views show it, and a send, a
+  [message at the start](#message-at-the-start), and the sent messages have the whole
+  text.
+- A view shows the block when the draft text starts with the handoff prompt of the
+  session. The editor holds only the text after the prompt, so the user cannot change
+  the prompt. A view that has not read the prompt shows the whole text in the editor.
+- A view adds the block by itself when the server offers it. The server offers it after
+  the latest terminal ended, until the draft changes. It also offers it in the draft of
+  a fork without a saved draft. Thus a removed block does not come back. The rest of the
+  draft and its files stay.
+- The server saves that block only for the draft revision that the view shows. An edit
+  in another view after that revision wins, and the server saves nothing.
+- **Start new terminal** and **Start session** wait until the view read the offer and
+  applied it. Thus a start does not go out without the offered prompt.
+- A prompt that would make the message longer than 64 KiB does not go in. The draft
+  stays, and the editor tells why.
+- A click on the label of the block shows the text of the prompt below it, and a second
+  click hides it. The remove button of the block removes the prompt from the draft.
+  **Handoff prompt** in the ＋ menu adds the block again.
+- A send clears the draft after its receipt, so the block goes away. The next message
+  has no prompt.
+- No block goes in while a send is pending. The editor then shows why.
 
 #### Limits
 
@@ -4162,6 +4189,9 @@ sends the prompt with Send when the agent is ready.
   such as Codex CLI 0.160.0 without `--no-alt-screen`.
 - The prompt gives the new agent a record of earlier work. It does not restore the
   internal state of the earlier agent.
+- The handoff block with a request is a message of more than one line. **Send** refuses
+  it in a terminal without bracketed paste, such as the Demo agent. See [Send](#send).
+  A start that passes the message in the startup command has no such limit.
 
 ### Session forks
 
@@ -4240,7 +4270,7 @@ A rejected request creates no draft.
 The start of the draft writes the [handoff folder](#handoff-folder) of the fork before
 the process starts. The server reads the inherited history before it claims the launch,
 so a failed read keeps the draft. The start event of the first terminal records the
-folder. Each later [Continue in new terminal](#continue-in-a-new-terminal) writes the
+folder. Each later [new terminal](#continue-in-a-new-terminal) writes the
 folder again, with the same inherited history and the earlier terminals of the fork.
 
 A failed write of the folder stops the start. Without a new worktree, the start changed
@@ -4284,12 +4314,12 @@ that the session is a fork and has no agent state from the earlier terminals. It
 says that the other session can still run, and that the fork can work in a different
 folder. Its other requests are those of the [handoff prompt](#handoff-prompt).
 
-**Handoff prompt…** is in the [＋ menu](#add-to-message-menu) of the draft of a fork,
-before the folder exists, because the start writes the folder. Thus the user can put the
-prompt in the message of the draft. **Start session** then passes it as the
-[message at the start](#message-at-the-start), for a tool that takes the message in its
-startup command. For another tool, the message stays in the editor. The user then sends
-it when the agent is ready.
+The draft of a fork gets the [handoff block](#handoff-block) when it opens.
+**Handoff prompt** is in the [＋ menu](#add-to-message-menu) of the draft of a fork,
+before the folder exists, because the start writes the folder. **Start session** then
+passes the prompt as the [message at the start](#message-at-the-start), for a tool that
+takes the message in its startup command. For another tool, the message stays in the
+editor. The user then sends it when the agent is ready.
 
 #### Limits
 
@@ -4338,8 +4368,8 @@ message. See [Jump to another terminal](#jump-to-another-terminal).
 
 A view of an earlier terminal leaves the live process, its capture, and its views
 active. Only views of the live terminal can change its size. The status badge applies to
-the whole session. While you view an earlier terminal, the session toolbar hides
-**Continue in new terminal**, and the More actions menu hides **Stop session**.
+the whole session. While you view an earlier terminal, the view hides the bar of a new
+terminal, and the More actions menu hides **Stop session**.
 
 #### Terminal list
 
@@ -4362,8 +4392,9 @@ terminal has no run record until its process starts. Until then, the list ends w
 until that terminal has a run.
 
 Each start event also records the tool ID, and the list gives it as `toolId`. Shell has
-the empty ID. The **Continue in new terminal** dialog uses this ID to select the tool of
-the latest terminal. Start events from bbflow 0.0.23 and earlier have no tool ID. The
+the empty ID. The [bar of a new terminal](#bar-of-a-new-terminal) uses this ID to
+select the tool of the latest terminal. The list also gives the recorded `choices` and
+`inputs`. Start events from bbflow 0.0.23 and earlier have no tool ID. The
 first run then uses the tool ID of the preparation, and a later run has no known ID.
 
 A view of the saved screen of the latest terminal keeps that terminal when another view
@@ -5401,7 +5432,7 @@ a few columns.
 - Before the first fit, the row above the terminal shows the
   [message bar](#message-bar), and the hint of the earlier view goes. The size in the
   request thus includes these rows.
-- **Continue in new terminal** gives the session two or more terminals. Thus its view
+- **Start new terminal** gives the session two or more terminals. Thus its view
   shows the [terminal selector](#terminal-selector) before the first fit, with the
   label of the new terminal, such as `Terminal 2 of 2 · Shell · running`, until the
   list of terminals arrives. In a narrow window, the width of the label decides whether
@@ -6628,8 +6659,8 @@ at window widths of 1200, 1600, and 1920 pixels.
   no error. A second click on the same row gave the same view.
 - The check also ran at a width of 1300 pixels, with and without the proxy. A jump from
   the Messages view to an earlier terminal, **Back to live terminal**, Settings and
-  **Done**, a row of Home, **Start session**, and **Continue in new terminal** each
-  showed their view without an error. A change of the window size after an open sent
+  **Done**, a row of Home, and **Start session** each showed their view without an
+  error. A change of the window size after an open sent
   one `resize`.
 - A second browser check held chosen replies in the page and released them in a set
   order. It replaced the open of the page address before the first `session-config`
@@ -7180,8 +7211,7 @@ Web fixtures verify:
   value without the spaces at its ends. A draft whose plugin is missing keeps its input
   values in a save and shows them after a reinstall. With the plugin installed, a save
   drops the value of an input that an update removed.
-- The **Continue in new terminal** dialog and the title panel, which show the error of a
-  preview.
+- The bar of a new terminal and the title panel, which show the error of a preview.
 - Settings: the categories and **Manage prompts**, the groups and marks of the tool
   table, **Set default** and **Use for titles**, and the title panel with its note,
   **Save and test** for each tool, and **Cancel**.
@@ -7213,12 +7243,6 @@ Through the manifest editor, it installed a session+title manifest, with the pre
 from `plugin-check`, and removed it. **Use for titles** selected Claude and started no
 test, and **Cancel** showed Apple again. The editor of an external plugin tool opened
 its manifest with **Update plugin**.
-
-A headless Chrome check of a demo instance opened **Continue in new terminal** with an
-external plugin tool whose command was `/bin/echo first`. While the dialog stayed open,
-`bbflow plugin add` changed the command to `/bin/echo second`, and the dialog showed the
-new command with the same tool. After `bbflow plugin remove`, the dialog selected the
-default tool, and the menu no longer had the plugin tool.
 
 Browser checks with a temporary instance verified settings, project drafts, saved
 preparations after refresh, and startup in a timestamped worktree. They verified
@@ -7422,7 +7446,6 @@ tab continued the session and stopped the new terminal. Both tabs then showed
 - Command-Enter sent the saved draft, and the terminal printed the reply of the demo
   agent.
 - An earlier terminal showed the selector, the hint, and **Back to live terminal**.
-- An ended session showed **Continue in new terminal** in the toolbar.
 - The home page, a draft, Settings, and two dialogs also showed correctly.
 - With the Files pane open in a window 1,152 pixels wide, the action row of the message
   editor wrapped, and **Send** stayed inside the editor.
@@ -7437,11 +7460,9 @@ tab continued the session and stopped the new terminal. Both tabs then showed
   The menu had **Stop session** as its last item, and the focus went to the first item
   when the menu opened.
 - **Stop session** in the menu ended the session with **Ended · stopped**. The focus
-  went back to the menu button. **Continue in new terminal** then showed in the
-  toolbar, and the menu no longer had **Stop session**.
+  went back to the menu button. The menu then no longer had **Stop session**.
 - A view of an earlier terminal had no **Stop session** in the menu.
-- At a width of 375 pixels, the menu of a live session had **Stop session** last. The
-  menu of an ended session had **Continue in new terminal** first.
+- At a width of 375 pixels, the menu of a live session had **Stop session** last.
 - The browser console had no errors. The check used a desktop browser with a mouse.
 - A web fixture checks the visibility rules of **Copy workspace path** across draft,
   creating, running, idle, ended, removed worktree, and empty workspace states.
@@ -7608,8 +7629,6 @@ sampled the editor each 2 ms:
   **Send** stayed off until the terminal attached.
 - The focus stayed in the editor when the terminal attached. Text typed after that
   also went into the editor. A reload showed the same draft.
-- **Continue in new terminal** in the ended session **Add orbit period endpoint** kept
-  the text of the editor on, with its draft, until the new terminal attached.
 - A switch to another live session loaded the draft of that session. The text was off
   for 74 ms.
 - Real agent CLIs, a touch device, and **Reconnect** were not used for this check.
@@ -7657,11 +7676,9 @@ A check with headless Chrome 158 and the demo instance used the dark appearance 
 1200 x 836 and the light appearance at 390 x 844:
 
 - **＋** opened the menu above the button, outside the clip of the editor. The menu
-  listed **Attach files…**, **Handoff prompt…**, the three demo prompts, and
-  **Manage prompts…**. The menu fit the phone width.
+  listed **Attach files…**, the three demo prompts, and **Manage prompts…**. The menu fit the phone width.
 - A prompt went in at the cursor after typed text, and in place of a selected word.
-  Undo removed it, and the draft saved. The handoff prompt went in at the start of a
-  draft, and the draft kept its text.
+  Undo removed it, and the draft saved.
 - **Manage prompts…** opened Settings with the Prompts card below the bar of
   Settings, and the page did not move. A name that differed only in letter case did not
   save. A new prompt saved at the end of the list. **↑** moved it and kept the focus.
@@ -7697,15 +7714,11 @@ A later check with headless Chrome 158 and the demo instance found these results
 A second check with headless Chrome 158 and the demo instance used a second connection
 as another view:
 
-- **Insert in message** replaced a selected word with the handoff prompt. The editor
-  had the focus, and Undo restored the word.
 - With the menu open, a pending draft from the other view turned off **Attach files…**
   and the four saved prompts, and the note told why. The menu stayed open. The release
   of the lock turned the items on again and hid the note.
 - The lock turned off **Attach files…** while it had the focus. The focus moved to
   **Manage prompts…**, and Escape then closed the menu.
-- With the lock, Down moved from **Handoff prompt…** to **Manage prompts…**, and Up
-  moved back.
 
 These checks did not use Safari or a real agent CLI. The pending drafts came from the
 other connection. No send in these checks lost its receipt.
@@ -7853,9 +7866,21 @@ other connection. No send in these checks lost its receipt.
 - Store fixtures read the tool ID of a start event, also the empty ID of Shell. An older
   first run without a tool ID uses its preparation, and an older later run has no known
   ID.
-- Web fixtures verify the tool that the dialog selects: the tool of the latest terminal,
+- Web fixtures verify the tool that the bar selects: the tool of the latest terminal,
   then the tool of the first terminal, then the default tool, then Shell. When Shell is
-  off, the first tool takes its place.
+  off, the first tool takes its place. They also check the line of the bar: the
+  profile, the choices, and the input values.
+- A server fixture starts a new terminal with a message in its startup command through
+  a real shell. It checks a stale revision, the cleared draft, and the recorded
+  choices of both terminals. It also checks that the server offers the handoff block
+  after the end of a terminal, and not after a later change of the draft.
+- Web fixtures check the [handoff block](#handoff-block): the add, the text of the
+  prompt below the label, the remove, a draft from another view that starts with the
+  prompt, a prompt that loads after the draft, a send with the prompt first, a start
+  that passes the prompt in the message, a start that waits for the offer, and a prompt
+  that does not fit.
+- A server fixture checks that the server saves the block only for the latest draft
+  revision, not after a removal, and not when the prompt does not fit.
 - A startup command can contain literal `{prompt}` text.
 
 A temporary server test starts a worktree session with a synthetic tool and sends one
@@ -7882,7 +7907,6 @@ run, steps at both ends, labels, local times, and a reconnect that keeps an earl
 - **Back to live terminal** joined the third terminal, and Send then reached it.
 - After a server restart, the button was **Back to latest terminal**, and Escape closed
   the list.
-- **Continue in new terminal** then started a fourth terminal.
 - No browser errors were reported.
 - No real agent CLI was used.
 
@@ -7941,8 +7965,8 @@ agent versions, permission modes, and results.
 - A check with headless Chrome used a demo instance at a width of 1,280 pixels, with
   the Demo agent. The row menu of an ended session had **Fork session**, and the menu
   of a draft did not. The action opened the draft **Fork of Add orbit period endpoint**
-  with **Source workspace** and **New worktree**. **Handoff prompt…** put the prompt
-  in the message of the draft. No folder existed before the start. The start in the source
+  with **Source workspace** and **New worktree**. The message of the draft had the
+  handoff prompt. No folder existed before the start. The start in the source
   workspace wrote the folder with the terminal and the messages of the source. The
   message stayed in the editor, because the Demo agent does not take the first message
   in its startup command, and Send submitted it.
@@ -8325,9 +8349,8 @@ repository, and a folder outside Git, each with a shell session.
   terminal is gone. The sidebar of the regular layout does not make the main area inert.
 - A browser check of the mobile layout used a demo instance at a width of 390 pixels.
   It checked that the page does not scroll, the drawer with its three ways to close, the
-  four views of the switch, the file list and **← Back**, **Stop session** and
-  **Continue in new terminal** in the More actions menu, a draft, Settings, and
-  Home. The browser console was empty. The check used a desktop browser with a
+  four views of the switch, the file list and **← Back**, **Stop session** in the More
+  actions menu, a draft, Settings, and Home. The browser console was empty. The check used a desktop browser with a
   mouse. It did not use a phone, touch input, or an on-screen keyboard.
 - Web fixtures check the parts of the touch scroll: the whole rows of a drag and the
   rest for the next movement, the release speed from the last 100 milliseconds, no
@@ -8456,8 +8479,8 @@ repository, and a folder outside Git, each with a shell session.
   - A touch on **Send** sent the draft to the terminal, closed the pop-up, and removed
     the mark. New text in the pop-up set the mark again after a close.
   - With the pop-up open, a click on another session in the sidebar closed it at once.
-    A click on the session of the view, **Continue in new terminal** in an ended
-    session, and **Show in terminal 1** of the Messages view also closed it. Each time,
+    A click on the session of the view and **Show in terminal 1** of the Messages view
+    also closed it. Each time,
     the terminal pane was not inert, and the terminal had the focus.
   - With a viewport height of 380 pixels and the button of a pending draft, the **＋**
     menu started 1 pixel below the top of the pop-up, and a hit test found **Attach
@@ -8552,11 +8575,13 @@ repository, and a folder outside Git, each with a shell session.
     showed beside the last column, also in a phone viewport where the terminal was
     wider than its area. Before the change, the ruler covered the last two columns
     there.
-  - **Continue in new terminal** in an ended Shell session started terminals of 27 × 42
-    at 400 × 800, 24 × 57 at 768 × 812, and 30 × 130 at 1400 × 900. Each terminal fitted
-    its area after the list of terminals arrived. **Fit to this view** stayed hidden, and
-    no `resize` was recorded. Before the selector showed at the first fit, the starts at
-    400 × 800 and 768 × 812 had more rows than the area.
+  - **Start new terminal** in an ended Shell session started terminals of 27 × 42 at
+    400 × 800, 24 × 57 at 768 × 812, and 30 × 130 at 1400 × 900, also with the tool box
+    of the bar open. Each terminal fitted its area after the list of terminals arrived.
+    **Fit to this view** stayed hidden, and no `resize` was recorded. Before the
+    selector showed at the first fit, the starts at 400 × 800 and 768 × 812 had more
+    rows than the area. Before the bar hid at the first fit, a start had fewer rows than
+    the area.
 - A connection fixture checks **Fit to this view**. A fit sends its size at once, and a
   size that waited before it is not sent after it. The fit size counts as sent.
 - Fixtures with the xterm.js engine check a full frame. At the end of the task that

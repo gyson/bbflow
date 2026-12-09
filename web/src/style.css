@@ -230,8 +230,6 @@ h1 { margin: 0; font-size: 18px; font-weight: 600; overflow: hidden; text-overfl
 #workspace-removed { flex: none; color: var(--warning-text); white-space: nowrap; }
 /* The margin keeps the actions at the right when they wrap below the title. */
 .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; align-items: center; margin-left: auto; font-size: 12px; }
-#continue-action[data-tip] > button:disabled { pointer-events: none; }
-#continue-session { padding: 6px 10px; }
 /* An action menu opens below its ⋯ button, at its right edge. */
 .action-menu-box { position: relative; display: flex; }
 .action-menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 10; display: flex; flex-direction: column; min-width: 180px; padding: 6px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 10px 30px var(--shadow-overlay); }
@@ -416,6 +414,10 @@ h1 { margin: 0; font-size: 18px; font-weight: 600; overflow: hidden; text-overfl
 .composer-file { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; border: 1px solid var(--border); border-radius: 6px; padding-left: 9px; background: var(--inset); font-size: 11px; }
 .composer-file > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composer-file > button { padding: 3px 8px; background: transparent; border: 0; font-size: 17px; }
+.composer-handoff { border-color: color-mix(in srgb, var(--info) 35%, transparent); background: var(--info-surface); color: var(--info); }
+.composer-handoff > button { color: inherit; }
+.composer-handoff > button:first-child { padding: 3px 0; font-size: 11px; font-weight: 550; }
+.composer-handoff-text { flex-basis: 100%; max-height: calc(8 * 1.5em); overflow-y: auto; margin: 0; border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; background: var(--inset); color: var(--text-muted); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 /* The Messages view of the workspace pane. */
 .sent-list { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; list-style: none; margin: 0; padding: 0; }
 /* A heading stays at the top while the list shows the messages of its terminal. A later
@@ -721,7 +723,6 @@ button.primary.danger-action:hover:not(:disabled) { background: var(--danger); b
 #tool-remove-dialog .form-help, #remove-project-dialog .form-help { margin: 0 0 14px; overflow-wrap: anywhere; }
 #settings-error { margin: 16px 0 0; }
 @media (max-width: 620px) { .place-group, .model-fields, .worktree-fields, .input-fields { grid-template-columns: 1fr; } .launch-tool-group > .model-fields { grid-template-columns: 1fr 1fr; } .profile-row { grid-template-columns: minmax(0, 1fr); } .profile-label { padding-top: 0; } }
-.continue-dialog { width: 620px; }
 /* The Usage dialog shows a bar for each usage limit. The bar shows the part that is left. */
 .usage-dialog { width: 560px; }
 .usage-dialog > .form-help { margin: -8px 0 18px; }
@@ -746,16 +747,17 @@ button.primary.danger-action:hover:not(:disabled) { background: var(--danger); b
 .usage-reset:empty { display: none; }
 .usage-tool .form-help, .usage-tool .form-error, .usage-tool .form-warning { margin: 0; }
 @media (max-width: 620px) { .usage-window { grid-template-columns: minmax(80px, 110px) minmax(40px, 1fr) 64px; gap: 2px 8px; } }
-.continue-dialog .form-help { margin: 0 0 14px; }
-/* The Continue dialog has the tool box of a draft. It is wider than the handoff dialog,
-   so that Model, Thinking effort, and Permissions share a row. */
-#continue-dialog { width: 720px; }
-#continue-dialog .launch-tool-group { margin: 0 0 17px; }
-#continue-dialog .launch-command { margin: 8px 0 0; }
-.continue-dialog label + .form-help { margin-top: 8px; }
-.continue-path { margin: 0 0 18px; font-family: ui-monospace, monospace; font-size: 11px; color: var(--accent-text); overflow-wrap: anywhere; }
-.prompt-text { font-family: ui-monospace, monospace; font-size: 12px; line-height: 1.5; resize: vertical; background: var(--inset); }
-#handoff-status { margin: 10px 0; min-height: 1.7em; }
+/* The bar of a new terminal sits between the terminal and the message editor. Its tool
+   box is the tool box of a draft. */
+#continue-bar { flex: none; display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+#continue-bar > p { margin: 0; }
+.continue-summary { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 8px 6px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--inset); font-size: 12px; }
+.continue-lead { color: var(--text-muted); white-space: nowrap; }
+#continue-summary-tool { font-weight: 650; white-space: nowrap; }
+#continue-summary-choices { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
+#continue-change, #continue-done { flex: none; padding: 4px 10px; font-size: 12px; }
+.continue-done-row { display: flex; justify-content: flex-end; margin-bottom: -4px; }
+#continue-box .launch-command { margin: 8px 0 0; }
 .form-warning { color: var(--warning); background: var(--warning-surface); border-radius: 7px; padding: 10px 12px; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 
 /* The Search view of the workspace pane. The project option shows the project name,

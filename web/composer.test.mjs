@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Composer, extraHeight } from './dist/composer.js';
+import { Composer, extraHeight, handoffRest, withHandoff } from './dist/composer.js';
 import { VERSION } from './dist/protocol.js';
 
 const server = { protocol: VERSION, instance: 'fixture', dataDir: '/fixture', port: 1234 };
@@ -420,7 +420,7 @@ function draftHost(delivery) {
   const starts = [];
   const form = { open: true };
   return { starts, form, host: {
-    draft: () => form.open ? { ready: true, delivery, label: 'Start session' } : null,
+    draft: () => form.open ? { ready: true, delivery, label: 'Start session', target: 'the session' } : null,
     start: async message => { starts.push(message); form.open = false; },
   } };
 }
@@ -507,7 +507,7 @@ test('a start with a message that fails turns the text on again, with its saved 
   let failure = null;
   // The draft form stays open, because the start fails. The app shows the error there.
   const host = {
-    draft: () => ({ ready: true, delivery: 'argument', label: 'Start session' }),
+    draft: () => ({ ready: true, delivery: 'argument', label: 'Start session', target: 'the session' }),
     start: async message => { starts.push(message); if (failure) throw failure; },
   };
   const { composer, nodes, saved, reports } = await fixture(t, () => Promise.resolve(), host);
@@ -526,4 +526,138 @@ test('a start with a message that fails turns the text on again, with its saved 
   await settle();
   assert.equal(nodes['composer-status'].textContent, 'Draft saved');
   assert.deepEqual([text.disabled, text.value, reports()], [false, 'Message with a problem', 0]);
+});
+
+const handoff = 'Continue the work of bbflow session one.';
+
+test('the handoff prompt is the start of the draft text, and a blank line comes before the rest', () => {
+  assert.equal(withHandoff(handoff, ''), handoff);
+  assert.equal(withHandoff(handoff, 'Run the tests.'), `${handoff}\n\nRun the tests.`);
+  assert.equal(handoffRest(handoff, handoff), '');
+  assert.equal(handoffRest(`${handoff}\n\nRun the tests.`, handoff), 'Run the tests.');
+  assert.equal(handoffRest(`${handoff} More.`, handoff), undefined, 'a changed prompt is plain text');
+  assert.equal(handoffRest(`Before\n\n${handoff}`, handoff), undefined);
+  assert.equal(handoffRest(handoff, ''), undefined);
+});
+
+test('the handoff block goes at the top of the message, and the editor keeps its text', async t => {
+  const { composer, nodes, saved } = await fixture(t, () => Promise.resolve());
+  type(nodes, 'Run the tests.');
+  assert.match(composer.addHandoff(), /not available/);
+  composer.handoff('one', handoff);
+  assert.equal(composer.addHandoff(), undefined);
+  assert.equal(nodes['composer-text'].value, 'Run the tests.');
+  assert.equal(nodes['composer-files'].children.length, 1);
+  // A second add changes nothing.
+  assert.equal(composer.addHandoff(), undefined);
+  type(nodes, 'Run the tests first.');
+  await composer.flush();
+  assert.equal(saved.at(-1).text, `${handoff}\n\nRun the tests first.`);
+  // The label shows the text of the prompt below the block, and a second click hides it.
+  nodes['composer-files'].children[0].children[0].onclick();
+  assert.equal(nodes['composer-files'].children[1].textContent, handoff);
+  nodes['composer-files'].children[0].children[0].onclick();
+  assert.equal(nodes['composer-files'].children.length, 1);
+  // The remove button of the block removes only the prompt.
+  nodes['composer-files'].children[0].children[1].onclick();
+  assert.equal(nodes['composer-files'].children.length, 0);
+  await composer.flush();
+  assert.equal(saved.at(-1).text, 'Run the tests first.');
+});
+
+test('a draft that starts with the handoff prompt shows the block, also when the prompt loads later', async t => {
+  const { composer, nodes, watch, advance } = await fixture(t, () => Promise.resolve());
+  advance(4);
+  watch().reply(pushed(4, `${handoff}\n\nFrom another view.`));
+  await settle();
+  assert.equal(nodes['composer-text'].value, `${handoff}\n\nFrom another view.`);
+  composer.handoff('one', handoff);
+  assert.equal(nodes['composer-text'].value, 'From another view.');
+  assert.equal(nodes['composer-files'].children.length, 1);
+  // The prompt of another session changes nothing.
+  composer.handoff('two', 'Other prompt.');
+  assert.equal(nodes['composer-text'].value, 'From another view.');
+});
+
+test('a send with the handoff block sends the prompt first, then the block goes away', async t => {
+  const { composer, nodes, saved, send } = await fixture(t, () => Promise.resolve());
+  composer.handoff('one', handoff);
+  composer.addHandoff();
+  // The block alone is a message.
+  assert.equal(nodes['composer-submit'].disabled, false);
+  await send('Run the tests.');
+  assert.deepEqual(saved.filter(draft => draft.pending).map(draft => draft.text), [`${handoff}\n\nRun the tests.`]);
+  assert.equal(nodes['composer-files'].children.length, 0);
+  assert.equal(nodes['composer-text'].value, '');
+  assert.equal(saved.at(-1).text, '');
+  // The next message has no prompt.
+  await send('Push.');
+  assert.deepEqual(saved.filter(draft => draft.pending).map(draft => draft.text), [`${handoff}\n\nRun the tests.`, 'Push.']);
+});
+
+test('a start passes the handoff block in the message', async t => {
+  const { starts, host } = draftHost('argument');
+  const { composer, nodes, saved } = await fixture(t, () => Promise.resolve(), host);
+  composer.controls(false, false);
+  composer.handoff('one', handoff);
+  composer.addHandoff();
+  await nodes['composer-submit'].onclick();
+  await settle();
+  assert.equal(saved.at(-1).text, handoff);
+  assert.deepEqual(starts, [saved.at(-1).revision]);
+});
+
+test('in an ended session, the button, its tooltip, and the help name the new terminal', async t => {
+  const starts = [];
+  const host = {
+    draft: () => ({ ready: true, delivery: 'argument', label: 'Start new terminal', target: 'a new terminal' }),
+    start: async message => { starts.push(message); },
+  };
+  const { composer, nodes } = await fixture(t, () => Promise.resolve(), host);
+  composer.controls(false, false);
+  assert.equal(nodes['composer-submit-label'].textContent, 'Start new terminal');
+  assert.equal(nodes['composer-submit'].title, 'Start a new terminal (⌘Enter or Ctrl+Enter)');
+  assert.equal(nodes['composer-help'].textContent, 'Enter adds a line. Command+Enter or Ctrl+Enter starts a new terminal.');
+});
+
+test('a start waits until the view applied the handoff offer, also for two reads', async t => {
+  const starts = [];
+  const host = {
+    draft: () => ({ ready: true, delivery: 'argument', label: 'Start new terminal', target: 'a new terminal' }),
+    start: async message => { starts.push(message); },
+  };
+  const { composer, nodes, watch, advance } = await fixture(t, () => Promise.resolve(), host);
+  composer.controls(false, false);
+  composer.holdStart(true);
+  composer.holdStart(true);
+  assert.equal(nodes['composer-submit'].disabled, true);
+  await nodes['composer-submit'].onclick();
+  assert.deepEqual(starts, [], 'a held start sends nothing');
+  composer.holdStart(false);
+  assert.equal(nodes['composer-submit'].disabled, true, 'the second read still holds');
+  // The reply of the server brings the draft with the prompt.
+  composer.handoff('one', handoff);
+  advance(3);
+  composer.pushed(pushed(3, handoff).composer);
+  composer.holdStart(false);
+  assert.equal(nodes['composer-submit'].disabled, false);
+  assert.equal(nodes['composer-files'].children.length, 1);
+  await nodes['composer-submit'].onclick();
+  await settle();
+  assert.equal(starts.length, 1);
+  void watch;
+});
+
+test('the handoff prompt does not go into a message that it would make too long', async t => {
+  const { composer, nodes, saved } = await fixture(t, () => Promise.resolve());
+  composer.handoff('one', handoff);
+  type(nodes, 'x'.repeat(64 * 1024 - handoff.length - 1));
+  assert.match(composer.addHandoff(), /does not fit/);
+  assert.equal(nodes['composer-files'].children.length, 0);
+  await composer.flush();
+  assert.equal(saved.at(-1).text.startsWith(handoff), false);
+  type(nodes, 'short');
+  assert.equal(composer.addHandoff(), undefined);
+  await composer.flush();
+  assert.equal(saved.at(-1).text, `${handoff}\n\nshort`);
 });

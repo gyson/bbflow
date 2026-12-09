@@ -1,4 +1,8 @@
-import { restartedMessage } from './restart.js';
+import { profileSummary } from './model-choice.js';
+import { hasProfiles } from './profile-row.js';
+import type { InputValues, PluginDescriptor, Tool } from './protocol.js';
+import { matchingProfile } from './settings-model.js';
+import type { ProfileChoices } from './settings-model.js';
 
 export interface ContinueTarget { status: string; archived?: boolean; run?: { id: string }; worktree?: { state: string } }
 interface ContinueAction { visible: boolean; problem: string }
@@ -11,25 +15,24 @@ export function continueAction(session: ContinueTarget | null, live: boolean, sh
   return { visible: true, problem: '' };
 }
 
-export function continueDialogProblem(action: ContinueAction, run: string | undefined, openedRun = run): string {
-  if (action.problem) return action.problem;
-  if (!action.visible || run !== openedRun) return 'This session changed. Open Continue in new terminal again when it is available.';
-  return '';
+// continueSummary tells the choices of a new terminal on one line: the matching
+// profile, the model, the effort, the permission mode, and the values of the launch
+// inputs. Shell and a tool without these options give no choices.
+export function continueSummary(tool: Tool | undefined, plugin: PluginDescriptor | undefined, choices: ProfileChoices, inputs: InputValues): string {
+  const parts: string[] = [];
+  if (tool && hasProfiles(tool)) {
+    const profile = matchingProfile(tool.profiles, choices);
+    if (profile) parts.push(profile.name);
+    parts.push(profileSummary(plugin, choices));
+  }
+  for (const input of plugin?.inputs ?? []) {
+    const value = Object.hasOwn(inputs, input.id) ? inputs[input.id] : '';
+    if (value) parts.push(`${input.label} ${value}`);
+  }
+  return parts.join(' · ');
 }
 
 export interface DialogError { text: string; hidden: boolean }
-
-// Return the error line and the start state of the open Continue dialog. A restart of
-// the server comes first, because this page must reload before it can start a terminal.
-// Otherwise a session change shows its reason and blocks the start. When continuation is
-// available again, that reason goes. Another error, such as a failed copy, stays. shown
-// is the session change reason that the dialog shows now, or empty.
-export function continueDialogError(error: DialogError, shown: string, problem: string, restarted: boolean): { error: DialogError; shown: string; blocked: boolean } {
-  if (restarted) return { error: { text: restartedMessage, hidden: false }, shown: '', blocked: true };
-  if (problem) return { error: { text: problem, hidden: false }, shown: problem, blocked: true };
-  if (shown && error.text === shown) return { error: { text: shown, hidden: true }, shown: '', blocked: false };
-  return { error, shown: '', blocked: false };
-}
 
 // previewDialogError returns the error of a dialog after the reply of a command preview.
 // problem is the error of the reply, or empty. shown is the error of the earlier reply.

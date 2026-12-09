@@ -107,8 +107,8 @@ func TestStartNeedsEachInputAndPassesItsFlag(t *testing.T) {
 	}
 }
 
-// Continue in new terminal needs a value for each input, as a start does. The terminal
-// list gives the values of the latest terminal, so the dialog can fill them in.
+// A new terminal needs a value for each input, as a start does. The terminal list gives
+// the values of the latest terminal, so the bar of a new terminal can fill them in.
 func TestContinueNeedsEachInput(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh")
 	s, session := handoffFixture(t)
