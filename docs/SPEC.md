@@ -398,6 +398,7 @@ so the server rejects it.
 - The checks do not authenticate local programs. Such a program can already use the
   loopback host.
 - A device with a Tailscale tag has no login, so the server rejects its requests.
+- A login with characters outside printable ASCII cannot be saved.
 - **Open in browser** and **Show in Finder** act on the computer of the server.
   `bbflow ui`, the menu bar, and the server start message use the `localhost` URL only.
 - The web UI does not work below a path of the proxy.
@@ -410,6 +411,9 @@ so the server rejects it.
 - A reverse proxy that sets no proxy header makes its requests with a loopback Host
   local. A TCP forwarder, such as `tailscale serve --tcp`, sets no header. The settings
   give no protection for a port that it exposes, also while remote access is off.
+- The checks with a real Tailscale Serve proxy used one Mac with Tailscale 1.104.7 and
+  one iPhone. No check used a real Funnel request, a device with a tag, or another
+  reverse proxy, and no check of the switch used a real Tailscale Serve proxy.
 
 ### macOS menu bar
 
@@ -775,9 +779,10 @@ save separately.
 
 #### Shell and startup command
 
-The server starts its `$SHELL` with `-i` for each session terminal. See
-[Architecture and build](#architecture-and-build) and
-[New sessions](PROTOCOL.md#new-sessions). Requests cannot override the shell or the
+The server starts its `$SHELL` with `-i` for each session terminal, or `/bin/sh` when
+`$SHELL` is unset. `$SHELL` must be an absolute path or a name on the PATH of the
+server, and a relative path with a folder fails. The terminal gets the environment of
+the server start, with `TERM=xterm-256color`. Requests cannot override the shell or the
 environment. The shell reads its normal startup files. After an agent exits, the shell
 stays.
 
@@ -1256,8 +1261,8 @@ The archive records this start as a send of the message editor:
 
 - The start names the draft revision that the view shows. The server starts the session
   only when that revision is the latest draft, has text or a file, is not pending, and
-  has no terminal control character that **Send** refuses. A failed check keeps the
-  draft.
+  has no terminal control character that [Send](#send) refuses. A failed check keeps
+  the draft.
 - The editor is off from the click, as during a send. A draft that another view saves
   then does not replace the message. A send from another view stops the start.
 - After the terminal starts and before the command goes to the PTY, the server saves the
@@ -1550,6 +1555,8 @@ session. When the server stopped no terminal, the status does not change.
 - `running` shows up to 1 second after the first change of a burst. A start screen in
   the 300 milliseconds after the command does not show `running`. Typed input at short
   intervals for more than 10 seconds can show `idle` while the application works.
+- The 10 second, 1 second, and 300 millisecond values are not verified with an agent
+  that works on a task.
 - **Copy workspace path** hides after the removal of the managed worktree of the
   session, but not for a sub-session or a fork that used the worktree of another
   session. bbflow does not check whether a folder that is not a worktree still exists.
@@ -1771,9 +1778,10 @@ of the ＋ menu, which hides a group without prompts. The **Prompts** category o
 file path in single quotes on its own line, then a carriage return. Line breaks become
 carriage returns, as in a terminal paste. When the application enables bracketed paste,
 the message uses its paste delimiters. Without bracketed paste, the editor rejects
-multiline text and tabs. It always rejects other terminal control characters. Send
-does not clear existing input at the prompt, and a shell treats the text as shell
-input.
+multiline text and tabs. It always rejects the other terminal control characters: the
+C0 controls except the tab and the line breaks, the delete character, and the C1
+controls. Send does not clear existing input at the prompt, and a shell treats the text
+as shell input.
 
 #### Draft save and sync
 

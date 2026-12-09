@@ -525,8 +525,8 @@ breaks a rule of these sections of SPEC.md:
 | `defaultTool`, `shellOff`, and the tools | [Tool types and models](SPEC.md#tool-types-and-models). `defaultTool` names a tool that is on. Its empty value is Shell, which `shellOff` turns off. A save that removes the default tool must select another default. |
 | `profiles` and `defaultProfile` | [Profiles](SPEC.md#profiles). `defaultProfile` is a profile of its tool. |
 | `firstMessage` | [Message at the start](SPEC.md#message-at-the-start). `argument` fails for a tool without startup first-message support. An omitted value saves `argument` for a plugin that declares `firstMessage`, and `manual` for other plugins. |
-| `port` | [Port selection](SPEC.md#port-selection). The port is from 1024 to 65535, or 0 for the automatic port. A saved port does not move the running server. |
-| `remoteOn`, `remoteHost`, and `remoteLogin` | [Remote access](SPEC.md#remote-access). The server saves `remoteHost` in lower case. It does not change `remoteOn` when a save changes a value. A change closes the [remote connections](#remote-host). |
+| `port` | [Port selection](SPEC.md#port-selection). The port is from 1024 to 65535, or 0 for the automatic port. A save of a new port fails when another program holds it at `127.0.0.1` or `::1`, and for a bad port of the Fetch Standard, which browsers refuse to open, such as 6000. A saved port does not move the running server. |
+| `remoteOn`, `remoteHost`, and `remoteLogin` | [Remote access](SPEC.md#remote-access). `remoteHost` is a DNS name with at least two labels and an optional port, and the server saves it in lower case. `remoteLogin` has at most 254 printable ASCII characters, without spaces. The server does not change `remoteOn` when a save changes a value. A change closes the [remote connections](#remote-host). |
 | `prompts` and `promptGroups` | [Saved prompts](SPEC.md#saved-prompts) and their [limits](SPEC.md#limits-of-saved-prompts). A save replaces each whole list, and an omitted list removes all of its items. In the top level and in each group, the prompts have the order of `prompts`. A prompt of a group that is not in `promptGroups` fails. The server removes the spaces around each name. A save with a list that breaks a limit fails and saves nothing. |
 
 `appearance` is `system`, `light`, or `dark`, and an empty or omitted value saves
@@ -653,8 +653,9 @@ sends nothing.
 The start saves the draft as pending, and then the clear draft after the PTY accepts the
 command. `composer-watch` pushes both drafts, and `composer-sent` lists the message as a
 confirmed send of that terminal. See
-[Message at the start](SPEC.md#message-at-the-start) for the characters that fail and
-for a draft that another view saves during the start.
+[Send](SPEC.md#send) for the characters that fail, and
+[Message at the start](SPEC.md#message-at-the-start) for a draft that another view
+saves during the start.
 
 ### Managed worktrees
 

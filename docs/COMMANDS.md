@@ -411,9 +411,9 @@ which the server can normalize.
 | `worktree` | `true` or `false`. `true` selects **Use worktree** for new drafts in Git folders. A new installation starts with `true`. |
 | `base` | The default starting branch or commit. `""` selects `HEAD`. |
 | `shell` | `true` or `false`. `false` turns off the built-in Shell. When Shell is the default tool, the first tool that is on becomes the default tool. |
-| `update-check` | `true` or `false`. `true` lets the server read the latest release from GitHub at its start and once a day. `false` stops only the daily check. See [Release check](SPEC.md#release-check). |
+| `update-check` | `true` or `false`. `true` lets the server read the latest release from GitHub at its start and once a day. `false` stops only the daily check, and **Check now** in Settings still checks. A new installation and an upgrade start with `true`. See [Release check](SPEC.md#release-check). |
 | `port` | A port from 1024 to 65535, or `0` for an automatic port. The server uses it from its next start. The save fails when another program holds the port, or when browsers refuse it, such as 6000. |
-| `remote` | `true` or `false`. The switch of remote access. `false` keeps the host and the login. |
+| `remote` | `true` or `false`. The switch of remote access. `false` keeps the host and the login. A new installation starts with `false`. |
 | `remote-host` | The host name of this computer in Tailscale Serve, with an optional port. `""` removes it. |
 | `remote-login` | The Tailscale login that can use remote access. `""` removes it. |
 
