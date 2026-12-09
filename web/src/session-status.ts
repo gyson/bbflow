@@ -24,9 +24,9 @@ export function statusIcon(status: string, runStatus = ''): string {
 }
 
 const meanings: Record<string, string> = {
-  running: 'Running: a screen change in the last 10 seconds',
-  idle: 'Idle: live, with no screen change in the last 10 seconds',
-  draft: 'Draft: not started',
+  running: 'Running',
+  idle: 'Idle',
+  draft: 'Draft',
 };
 
 type ListedStatus = { archived?: boolean; viewers?: number; runStatus?: string };

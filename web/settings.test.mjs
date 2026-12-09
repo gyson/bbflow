@@ -55,7 +55,7 @@ test('a running title test or title tool change keeps the title controls disable
 });
 
 test('the status names each entry that is not saved', () => {
-  assert.equal(statusText(false, []), 'All settings saved');
+  assert.equal(statusText(false, []), '');
   assert.equal(statusText(false, ['Port']), 'Not saved: Port');
   assert.equal(statusText(false, [defaultLabels.base, 'New plugin']), 'Not saved: Starting branch or commit, New plugin');
   // A running save has priority, because its entries are about to save.
@@ -213,7 +213,7 @@ test('a remote access change needs a save, and its status needs the switch and b
   assert.equal(remoteStatus(true, '', ''), 'The switch is on, but remote access needs both the host name and the login.');
   assert.match(remoteStatus(true, host, ''), /^The switch is on, but remote access needs both/);
   assert.match(remoteStatus(true, '', login), /^The switch is on, but remote access needs both/);
-  assert.equal(remoteStatus(true, host, login), 'Remote access is on for my-mac.example.ts.net and the Tailscale user user@example.com.');
+  assert.equal(remoteStatus(true, host, login), '');
   // A field shows the value that the server saves for its text.
   assert.equal(remoteValue('remoteHost', ' My-Mac.Example.ts.net '), host);
   assert.equal(remoteValue('remoteLogin', ' User@Example.com '), 'User@Example.com');
@@ -312,7 +312,7 @@ test('the Port field reads a whole number or an empty field', () => {
 });
 
 test('the port status tells when a saved port applies', () => {
-  assert.match(portStatus(0, 50000), /^Automatic\. The server uses port 50000 now\./);
+  assert.equal(portStatus(0, 50000), 'The server uses port 50000 now.');
   assert.equal(portStatus(50000, 50000), 'The server uses port 50000.');
   assert.match(portStatus(50001, 50000), /uses port 50000 now\. It uses port 50001 after the next server start/);
 });

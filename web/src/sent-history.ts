@@ -233,7 +233,6 @@ export class SentHistory {
     time.textContent = new Date(message.created).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
     const copy = document.createElement('button');
     copy.textContent = 'Copy';
-    copy.title = 'Copy the message text to the clipboard.';
     copy.disabled = !message.text;
     let reset: ReturnType<typeof setTimeout> | undefined;
     copy.onclick = async () => {
@@ -342,7 +341,6 @@ function terminalHeading(terminal: TerminalInfo | undefined, shown: boolean): HT
     const badge = document.createElement('span');
     badge.className = 'badge';
     badge.textContent = 'Shown';
-    badge.title = 'The session view shows this terminal.';
     row.append(badge);
   }
   return row;

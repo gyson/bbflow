@@ -61,12 +61,10 @@ test('an installed release needs only a restart', () => {
   const download = updateDialog(offer);
   assert.equal(download.title, 'Update bbflow');
   assert.equal(download.submit, 'Update and restart');
-  assert.match(download.help, /downloads and verifies 0\.0\.15/);
   assert.equal(download.notes, 'https://github.com/gyson/bbflow/releases/tag/v0.0.15');
   const restart = updateDialog({ ...offer, installed: true });
   assert.equal(restart.title, 'Restart bbflow');
   assert.equal(restart.submit, 'Restart');
-  assert.match(restart.help, /downloads nothing/);
 });
 
 test('the warning names the live sessions that the restart stops', () => {
@@ -103,7 +101,7 @@ class Dialog extends Node {
 function setup() {
   const ids = ['settings-updates', 'settings-updates-title', 'release-version', 'release-status', 'release-problem',
     'release-check', 'release-notes', 'settings-open', 'update-open', 'update-form', 'update-title', 'update-versions',
-    'update-help', 'update-sessions', 'update-notes', 'update-error', 'update-submit', 'update-cancel', 'update-close'];
+    'update-sessions', 'update-notes', 'update-error', 'update-submit', 'update-cancel', 'update-close'];
   const nodes = Object.fromEntries(ids.map(id => [id, new Node()]));
   nodes['update-dialog'] = new Dialog();
   globalThis.HTMLElement = globalThis.HTMLButtonElement = globalThis.HTMLDialogElement = globalThis.HTMLFormElement = globalThis.HTMLAnchorElement = Node;

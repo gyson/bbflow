@@ -44,9 +44,9 @@ Claude Code.
 
 bbflow keeps the name and the command of a built-in or plugin tool. If **NOT FOUND**
 shows for a CLI that you have, click **Edit** and enter its full path in **CLI path**,
-for example `/opt/homebrew/bin/codex`. bbflow then uses this path for sessions, the
-model list, the [usage check](#check-your-usage-limits), and automatic titles when that
-plugin provides them.
+for example `/opt/homebrew/bin/codex`. bbflow uses this path to check for the CLI and
+start sessions. It also uses the path for each model list, usage check, and automatic
+title command that the plugin provides.
 
 For a command with other options, such as `codex --search`, [add a CLI
 plugin](#add-a-cli-plugin) with these options in `session.presetArgs`. To run a
@@ -60,7 +60,7 @@ profile editor of Settings.
 
 **Permissions** chooses how the agent asks before it acts. The choices are the modes of
 each CLI, for example **Approve for me** of Codex or **Accept edits** of Claude Code.
-**New sessions submit** in the profile editor shows the options that bbflow adds.
+The command after `$` in the profile editor shows the options that bbflow adds.
 bbflow adds only these options. The CLI decides what each mode does. The help of each
 CLI says that **Full Access**, **Bypass Permissions**, and **Skip permissions** skip its
 approval or confirmation prompts. Pi has no approval prompts. Its **Read only** mode
@@ -150,13 +150,15 @@ You can also manage plugins with `bbflow plugin`. See
 ### Set up automatic titles
 
 bbflow can give each session a title after your first sent message. A title tool makes
-the title. A title that you set has priority.
+the title. A title that you set has priority. A title tool of an agent CLI, such as
+Claude, Codex, or Pi, needs that CLI on the PATH of the server, and you must be signed
+in to it.
 
 1. Click **Settings**, then **Sessions**.
 2. In **Session defaults**, select a tool in **Automatic titles**. You can also point
    to its row in **Tools** and click **Use for titles**.
-3. Read the note below the list. It tells what the tool needs and where it sends your
-   message. The note shows before bbflow runs the tool.
+3. Read the note below the list. It tells where the tool sends your message. The note
+   shows before bbflow runs the tool.
 4. For a tool with a model choice, such as Claude or Codex, select the **Model** and the
    **Thinking effort**.
 5. Click **Save and test**, and wait for the result. bbflow saves the title tool only
@@ -164,6 +166,7 @@ the title. A title that you set has priority.
    seconds.
 
 **Cancel** shows the saved title tool again. **Test** tries the saved title tool again.
+When the tool fails, sessions keep their current titles.
 **None** turns automatic titles off. See [Session titles](SPEC.md#session-titles) for
 the rules. To make titles with another command, [add a CLI plugin](#add-a-cli-plugin)
 with `title`.
@@ -204,8 +207,8 @@ See [Project menu](SPEC.md#project-menu) for the rules.
 3. Select a tool in the first box above the editor. The draft selects the choices of
    the default profile of the tool.
 4. Optional: click another profile in **Profile**, or select another **Model**,
-   **Thinking effort**, or **Permissions** for this session. **bbflow submits** shows
-   the command that starts the agent. To add or change the profiles of the tool, click
+   **Thinking effort**, or **Permissions** for this session. The command after `$`
+   is the command that starts the agent. To add or change the profiles of the tool, click
    **Manage…**. **Done** in Settings returns to the draft.
 5. If the first box has a field of the tool, such as **Issue**, enter its value, for
    example `XYZABCD-123`. **Start session** stays off until each such field has a value.
@@ -482,14 +485,20 @@ UI, do these steps:
      of bbflow can install it.
 4. Click **Update and restart**, or **Restart**.
 
-An update downloads the new version, replaces the executable, and restarts the server.
-A restart only restarts the server. The restart ends the live sessions. Their recorded
-history stays. Open tabs reload when the new server starts. **Check now** works also
-when **Check for a new version every day** is off.
+While **Check for a new version every day** is on, the server asks GitHub for the
+latest release at its start and once a day. **Check now** asks at once, also when the
+setting is off. bbflow updates only after you confirm.
+
+An update downloads and verifies the new version while the server continues. Then it
+replaces the executable and restarts the server. A restart only restarts the server.
+The restart ends the live sessions. Their recorded history stays. Open tabs reload when
+the new server starts, unless they have unsaved edits.
 
 If the dot is red, the card shows the version of the failed update and the reason. If
 the card also shows **Update…** or **Restart…**, you can try again. If it shows neither
 button, bbflow knows no newer version now. To check again, click **Check now**.
+
+To find the instance directory, read the path below the version in the **Updates** card.
 
 See [Update from the web UI](SPEC.md#update-from-the-web-ui) for the rules, and
 [Update bbflow](COMMANDS.md#update-bbflow) for the `bbflow update` command.
@@ -502,6 +511,9 @@ See [Update from the web UI](SPEC.md#update-from-the-web-ui) for the rules, and
   A long session can still exceed the scrollback of its terminal. The handoff transcript
   then omits the oldest rows. The original recording keeps them. See the limits of
   [Continue in a new terminal](SPEC.md#continue-in-a-new-terminal).
+- **Resize the panes.** Drag the edge of the sidebar, of the workspace pane, or of the
+  file list. When an edge has the focus, press Left or Right to resize. Double-click
+  the edge of the sidebar or of the file list to reset its width.
 - **Share a tool set.** To share a tool set with a team, write a setup script with
   `bbflow plugin add` and `bbflow settings set`. See
   [Manage plugins](COMMANDS.md#manage-plugins).

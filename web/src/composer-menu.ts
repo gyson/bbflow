@@ -96,7 +96,7 @@ export class ComposerMenu {
     if (this.failed && !this.loaded) note = 'Cannot read the saved prompts. Open the menu again to retry.';
     else if (!this.loaded) note = 'Loading the saved prompts…';
     else if (blocked) note = blocked;
-    else if (!this.prompts.length) note = 'No saved prompts yet. Add one with Manage prompts.';
+    else if (!this.prompts.length) note = 'No saved prompts yet.';
     if (this.note.textContent !== note) this.note.textContent = note;
     this.note.hidden = !note;
     this.keepFocus();

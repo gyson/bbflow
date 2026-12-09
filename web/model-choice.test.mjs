@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { effortChoices, fitEffort, forgetModelLists, modelChoices, ModelPicker, otherModel, permissionChoices, profileSummary } from './dist/model-choice.js';
-import { applyPluginsRevision, pathUsesDescription, setPlugins } from './dist/plugins.js';
+import { applyPluginsRevision, setPlugins } from './dist/plugins.js';
 
 const codexPlugin = {
   id: 'codex', name: 'Codex', origin: 'builtin', program: 'codex', hasSession: true,
@@ -139,13 +139,6 @@ test('a static list offers the efforts of the chosen model when it has them', ()
 test('a profile summary names the model, the effort, and the permission mode', () => {
   assert.equal(profileSummary(codexPlugin, { model: 'gpt-6-luna', effort: 'xhigh', permission: codexPlugin.permissions[0].value }), `gpt-6-luna · XHigh · ${codexPlugin.permissions[0].label}`);
   assert.equal(profileSummary(codexPlugin, { model: '', effort: '', permission: '' }), 'CLI defaults');
-});
-
-test('pathUsesDescription reflects plugin capabilities', () => {
-  assert.equal(pathUsesDescription(codexPlugin), 'Leave it empty to run codex from the PATH of the server. bbflow runs this program for sessions, the model list, the check for the CLI, automatic titles, and the usage check.');
-  assert.equal(pathUsesDescription(claudePlugin), 'Leave it empty to run claude from the PATH of the server. bbflow runs this program for sessions, the check for the CLI, automatic titles, and the usage check.');
-  assert.equal(pathUsesDescription(agyPlugin), 'Leave it empty to run agy from the PATH of the server. bbflow runs this program for sessions, the model list, the check for the CLI, and the usage check.');
-  assert.equal(pathUsesDescription(minimalExternal), 'Leave it empty to run acme-min from the PATH of the server. bbflow runs this program for sessions and the check for the CLI.');
 });
 
 test('ModelPicker hides controls per capability and refreshes open pickers on pluginsRevision update', async t => {

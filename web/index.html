@@ -11,17 +11,17 @@
 </head>
 <body>
   <aside id="sidebar" class="sidebar">
-    <a id="home-link" class="brand" href="/" title="Home" aria-label="bbflow home">bbflow</a>
+    <a id="home-link" class="brand" href="/" aria-label="bbflow home">bbflow</a>
     <label class="search-label"><span class="sr-only">Search projects and sessions</span><input id="filter" type="search" maxlength="200" placeholder="Search names and folders…"></label>
-    <div id="archived-heading" class="section-heading" hidden><span>ARCHIVED SESSIONS</span><button id="sessions-open" title="Back to sessions" aria-label="Back to sessions">← Back</button></div>
+    <div id="archived-heading" class="section-heading" hidden><span>ARCHIVED SESSIONS</span><button id="sessions-open" aria-label="Back to sessions">← Back</button></div>
     <p id="list-problem" role="status" hidden></p>
     <nav id="sessions" aria-label="Projects and sessions"><p class="muted">Connecting…</p></nav>
     <span id="row-menu-status" class="sr-only" role="status"></span>
-    <div class="sidebar-actions"><button id="add-project" aria-haspopup="dialog" aria-label="Add project" title="Add project">＋ Project</button><button id="archives-open" aria-pressed="false" title="Show archived sessions">Archived</button><span class="sidebar-group"><button id="usage-open" aria-haspopup="dialog" hidden title="Show the usage limits of the agent tools">Usage</button><button id="settings-open">Settings</button></span></div>
-    <div class="instance"><span id="connection" role="status">Connecting to server</span><span id="instance-dir" title="Instance directory"></span></div>
+    <div class="sidebar-actions"><button id="add-project" aria-haspopup="dialog" aria-label="Add project">＋ Project</button><button id="archives-open" aria-pressed="false">Archived</button><span class="sidebar-group"><button id="usage-open" aria-haspopup="dialog" hidden>Usage</button><button id="settings-open">Settings</button></span></div>
+    <p id="connection" role="status">Connecting to server</p>
   </aside>
   <div id="sidebar-scrim" hidden></div>
-  <div id="sidebar-divider" role="separator" tabindex="0" aria-label="Sidebar width" aria-orientation="vertical" aria-controls="sidebar" aria-valuemin="240" aria-valuemax="480" aria-valuenow="278" title="Drag to resize. Use Left and Right arrow keys when focused. Double-click to reset."></div>
+  <div id="sidebar-divider" role="separator" tabindex="0" aria-label="Sidebar width" aria-orientation="vertical" aria-controls="sidebar" aria-valuemin="240" aria-valuemax="480" aria-valuenow="278"></div>
   <main>
     <div id="page-bar" role="status" hidden><span id="page-bar-text"></span><button id="page-bar-reload" hidden>Reload page</button></div>
     <header class="toolbar">
@@ -63,7 +63,7 @@
         <div id="terminal" aria-label="Session terminal"></div>
         <div id="terminal-keys" class="key-bar" role="group" aria-label="Terminal keys"></div>
         <span id="terminal-announce" class="sr-only" role="status"></span>
-        <div class="terminal-footer"><span id="terminal-hint" hidden></span><button id="reconnect" hidden data-tip="Connect this view to the live terminal again.">Reconnect</button><button id="terminal-latest" hidden>Back to live terminal</button></div>
+        <div class="terminal-footer"><span id="terminal-hint" hidden></span><button id="reconnect" hidden>Reconnect</button><button id="terminal-latest" hidden>Back to live terminal</button></div>
       </div>
       <section id="preparation" aria-label="Session options" hidden>
         <form id="launch-form">
@@ -78,7 +78,7 @@
               <div class="model-field"><label for="launch-permission">Permissions</label><select id="launch-permission"></select></div>
             </div>
             <div id="launch-inputs" class="input-fields" hidden></div>
-            <p class="form-help launch-command">bbflow submits <code id="launch-command"></code></p>
+            <p class="form-help launch-command"><code id="launch-command"></code></p>
           </fieldset>
           <fieldset id="launch-workspace" class="launch-box">
             <legend><label id="launch-worktree-option" class="checkbox"><input id="launch-worktree" type="checkbox">Use worktree</label><span id="launch-place-title" class="launch-box-title" hidden>Workspace</span></legend>
@@ -110,7 +110,7 @@
             <div class="model-field"><label for="continue-permission">Permissions</label><select id="continue-permission"></select></div>
           </div>
           <div id="continue-inputs" class="input-fields" hidden></div>
-          <p class="form-help launch-command">bbflow submits <code id="continue-command"></code></p>
+          <p class="form-help launch-command"><code id="continue-command"></code></p>
         </fieldset>
         <p id="continue-warning" class="form-warning" role="alert" hidden>The latest terminal was interrupted. If the server stopped unexpectedly, its agent can still run and change files in this workspace. Check this before you continue.</p>
         <p id="continue-error" class="form-error" role="alert" hidden></p>
@@ -120,8 +120,8 @@
         <div id="composer-files" aria-label="Attached files"></div>
         <textarea id="composer-text" rows="1" placeholder="Write a message…" spellcheck="true" aria-label="Message" aria-describedby="composer-help" disabled></textarea>
         <p id="composer-help" class="sr-only">Enter adds a line. Command+Enter or Ctrl+Enter sends the message.</p>
-        <div class="composer-actions"><span id="composer-menu-box" class="action-menu-box"><span id="composer-menu-status" class="sr-only" role="status"></span><button id="composer-menu-open" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="composer-menu" aria-label="Add to message" title="Attach files, or insert a prompt at the cursor">＋</button>
-          <div id="composer-menu" class="action-menu" role="menu" aria-label="Add to message" hidden><div id="composer-menu-actions"><button id="composer-attach" type="button" role="menuitem" disabled title="You can also paste or drop files in the message editor.">Attach files…</button><button id="handoff-open" type="button" role="menuitem" hidden title="Put the prompt that points an agent to the earlier terminals of this session at the top of the message.">Handoff prompt</button><div role="separator"></div></div><p class="menu-label" id="composer-prompts-label">Saved prompts</p><div id="composer-prompts" role="group" aria-labelledby="composer-prompts-label"></div><p id="composer-prompts-note" class="menu-note" hidden></p><div role="separator"></div><button id="composer-prompts-manage" type="button" role="menuitem">Manage prompts…</button><div id="composer-flyout" class="action-menu" role="menu" aria-label="Prompts of the group" hidden></div></div></span><input id="composer-picker" type="file" multiple hidden><span id="composer-status" role="status"></span><button id="composer-review" hidden>I checked the terminal · edit draft</button><button id="composer-submit" class="primary" disabled title="Paste the message into the terminal prompt and press Enter (⌘Enter or Ctrl+Enter)"><span id="composer-submit-label">Send</span><span class="send-keys"> ⌘↵</span></button></div>
+        <div class="composer-actions"><span id="composer-menu-box" class="action-menu-box"><span id="composer-menu-status" class="sr-only" role="status"></span><button id="composer-menu-open" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="composer-menu" aria-label="Add to message">＋</button>
+          <div id="composer-menu" class="action-menu" role="menu" aria-label="Add to message" hidden><div id="composer-menu-actions"><button id="composer-attach" type="button" role="menuitem" disabled>Attach files…</button><button id="handoff-open" type="button" role="menuitem" hidden>Handoff prompt</button><div role="separator"></div></div><p class="menu-label" id="composer-prompts-label">Saved prompts</p><div id="composer-prompts" role="group" aria-labelledby="composer-prompts-label"></div><p id="composer-prompts-note" class="menu-note" hidden></p><div role="separator"></div><button id="composer-prompts-manage" type="button" role="menuitem">Manage prompts…</button><div id="composer-flyout" class="action-menu" role="menu" aria-label="Prompts of the group" hidden></div></div></span><input id="composer-picker" type="file" multiple hidden><span id="composer-status" role="status"></span><button id="composer-review" hidden>I checked the terminal · edit draft</button><button id="composer-submit" class="primary" disabled title="Send (⌘Enter or Ctrl+Enter)"><span id="composer-submit-label">Send</span><span class="send-keys"> ⌘↵</span></button></div>
       </section>
     </section>
     <section id="settings-view" aria-label="Settings" hidden>
@@ -143,11 +143,12 @@
               <section id="settings-updates" class="settings-card" aria-labelledby="settings-updates-title">
                 <h3 id="settings-updates-title" tabindex="-1">Updates</h3>
                 <p id="release-version" class="release-version"></p>
+                <p id="instance-dir" class="instance-dir"></p>
                 <p id="release-status" class="release-status" role="status"></p>
                 <p id="release-problem" class="form-warning" hidden></p>
                 <div class="release-actions"><button id="update-open" type="button" class="primary" aria-haspopup="dialog" hidden></button><button id="release-check" type="button">Check now</button><a id="release-notes" target="_blank" rel="noreferrer" hidden>Release notes ↗</a></div>
                 <label class="checkbox"><input id="settings-update-check" type="checkbox">Check for a new version every day</label>
-                <p class="form-help">While this setting is on, the server asks GitHub for the latest release at start and once a day. <strong>Check now</strong> asks at once. A request sends no history or settings. bbflow updates only after you confirm.</p>
+                <p class="form-help">A check sends no history or settings.</p>
               </section>
             </div>
             <div id="settings-pane-sessions" hidden>
@@ -167,9 +168,9 @@
                   <p id="title-builtin" class="title-command" hidden>Command <code id="title-tool-command"></code></p>
                   <p id="title-preview-error" class="form-error" role="alert" hidden></p>
                   <div id="title-notes" class="title-notes">
-                    <p id="title-note-claude" class="form-help" hidden><strong>Claude</strong> must be installed on the PATH of the server and signed in. It sends your first message to its provider, with paths masked and the tools of the CLI turned off. It can save each call in its own history.</p>
-                    <p id="title-note-codex" class="form-help" hidden><strong>Codex</strong> must be installed on the PATH of the server and signed in. It sends your first message to its provider, with paths masked and the tools of the CLI turned off.</p>
-                    <p id="title-note-pi" class="form-help" hidden><strong>Pi</strong> must be installed on the PATH of the server and signed in to a provider. It sends your first message to the provider of its model, with paths masked and the tools of the CLI turned off.</p>
+                    <p id="title-note-claude" class="form-help" hidden><strong>Claude</strong> sends your first message to its provider, with paths masked and the tools of the CLI turned off. It can save each call in its own history.</p>
+                    <p id="title-note-codex" class="form-help" hidden><strong>Codex</strong> sends your first message to its provider, with paths masked and the tools of the CLI turned off.</p>
+                    <p id="title-note-pi" class="form-help" hidden><strong>Pi</strong> sends your first message to the provider of its model, with paths masked and the tools of the CLI turned off.</p>
                     <p id="title-note-apple" class="form-help" hidden><strong>Apple</strong> uses the on-device model of macOS 27 and keeps your message on this Mac. Before you use Apple, run <code>sudo /usr/bin/fm license</code> and accept the terms.</p>
                     <p id="title-note-external" class="form-warning" hidden>bbflow cannot check that the title command of a plugin turns off the tools of its CLI or its access to files.<span id="title-note-arguments" hidden> This plugin gets your message in its command arguments, where other programs on this Mac can read it.</span></p>
                   </div>
@@ -179,7 +180,7 @@
                 <form id="settings-form" class="worktree-defaults">
                   <label class="checkbox"><input id="settings-worktree" type="checkbox">Start new Git sessions in a new worktree</label>
                   <label>Starting branch or commit<input id="settings-base" placeholder="HEAD" maxlength="250"></label>
-                  <p class="form-help">HEAD is the current commit of the project. Uncommitted changes are not included.</p>
+                  <p class="form-help">Uncommitted changes are not included.</p>
                 </form>
               </section>
               <section class="settings-card" aria-labelledby="settings-tools-title">
@@ -201,7 +202,6 @@
             <div id="settings-pane-prompts" hidden>
               <section id="settings-prompts" class="settings-card" aria-labelledby="settings-prompts-title">
                 <h3 id="settings-prompts-title" class="sr-only" tabindex="-1">Prompts</h3>
-                <p class="form-help">Saved prompts are in the ＋ menu of the message editor, in every session and in this order. A prompt goes in at the cursor. You still send the message.</p>
                 <div id="settings-prompt-groups" class="prompt-groups"></div>
                 <p id="prompt-error" class="form-error" role="alert" hidden></p>
                 <button id="prompt-group-add" type="button" class="tool-add">＋ Add group</button>
@@ -214,37 +214,36 @@
                   <label>Port<input id="settings-port" inputmode="numeric" placeholder="Automatic" spellcheck="false" autocomplete="off"></label>
                   <p id="settings-port-error" class="form-error" role="alert" hidden></p>
                   <p id="settings-port-status" class="form-help" role="status"></p>
-                  <p class="form-help">Enter a port from 1024 to 65535, or leave the field empty for an automatic port. A new port applies after a server restart, which stops all sessions.</p>
+                  <p class="form-help">A new port applies after a server restart, which stops all sessions.</p>
                 </section>
               </form>
               <section class="settings-card">
                 <div class="settings-heading"><h3>Remote access</h3><button id="settings-remote-switch" type="button" class="switch" role="switch" aria-checked="false" aria-label="Remote access"></button></div>
-                <p class="form-help">Remote access lets you open bbflow on another device, such as a phone, through Tailscale Serve on this Mac. It works only while the switch is on and both fields are saved. A person who can use remote access can run commands on this Mac as you.</p>
+                <p class="form-help">A person who can use remote access can run commands on this Mac as you.</p>
                 <p id="settings-remote-error" class="form-error" role="alert" hidden></p>
                 <label>Tailscale host name<input id="settings-remote-host" maxlength="259" placeholder="my-mac.example.ts.net" spellcheck="false" autocomplete="off" autocapitalize="off"></label>
                 <p id="settings-remote-host-error" class="form-error" role="alert" hidden></p>
                 <label>Tailscale login<input id="settings-remote-login" maxlength="254" placeholder="you@example.com" spellcheck="false" autocomplete="off" autocapitalize="off"></label>
                 <p id="settings-remote-login-error" class="form-error" role="alert" hidden></p>
                 <p id="settings-remote-status" class="form-help" role="status"></p>
-                <p class="form-help">A change closes the open remote connections. Thus a remote view that turns the switch off cannot turn it on again.</p>
+                <p class="form-help">A remote view that turns the switch off cannot turn it on again.</p>
               </section>
             </div>
           </div>
         </div>
       </div>
     </section>
-    <div id="workspace-divider" role="separator" tabindex="0" aria-label="Workspace pane width" aria-orientation="vertical" aria-controls="workspace-pane" title="Drag to resize. Use Left and Right arrow keys when focused." hidden></div>
+    <div id="workspace-divider" role="separator" tabindex="0" aria-label="Workspace pane width" aria-orientation="vertical" aria-controls="workspace-pane" hidden></div>
     <aside id="workspace-pane" aria-label="Workspace" hidden>
       <section id="search-pane" aria-label="Search history" hidden>
         <div class="side-toolbar">
           <span class="pane-title">Search history</span>
           <button id="search-close" type="button" class="icon-button" title="Close the pane" aria-label="Close the pane">×</button>
         </div>
-        <form id="search-form" class="search-form"><label class="sr-only" for="search-query">Search recorded output</label><input id="search-query" type="search" maxlength="512" placeholder="Search recorded output…" autocomplete="off">
+        <form id="search-form" class="search-form"><label class="sr-only" for="search-query">Search derived terminal output</label><input id="search-query" type="search" maxlength="512" placeholder="Search derived terminal output…" autocomplete="off">
           <div class="search-filters"><label for="search-scope">Search in <select id="search-scope"><option value="session">This session</option><option value="project">This project</option><option value="all">All sessions</option></select></label><label class="checkbox"><input id="search-case" type="checkbox">Match case</label></div></form>
         <p id="search-status" role="status"></p>
         <div id="search-results" class="search-results"><ol id="search-list" aria-label="Search results"></ol><button id="search-more" type="button" hidden>Show more results</button></div>
-        <p class="search-help">Derived terminal output</p>
       </section>
       <section id="diff-pane" aria-label="Changes">
       <div class="diff-toolbar">
@@ -254,7 +253,7 @@
           <span class="segmented" role="group" aria-label="Diff layout"><button id="diff-split" type="button" aria-pressed="true">Split</button><button id="diff-unified" type="button" aria-pressed="false">Unified</button></span>
           <span id="diff-total"></span>
         </span>
-        <button id="diff-refresh" type="button" class="icon-button" title="Read the changes and the files again" aria-label="Refresh">↻</button>
+        <button id="diff-refresh" type="button" class="icon-button" aria-label="Refresh">↻</button>
         <button id="diff-close" type="button" class="icon-button" title="Close the pane" aria-label="Close the pane">×</button>
         <div id="diff-scope-menu" class="scope-menu" role="dialog" aria-label="Changes to show" hidden></div>
       </div>
@@ -264,10 +263,10 @@
           <input id="diff-filter" type="search" maxlength="200" placeholder="Filter files" aria-label="Filter files">
           <ul id="diff-list"></ul>
         </nav>
-        <div id="diff-files-divider" role="separator" tabindex="0" aria-label="File list width" aria-orientation="vertical" aria-controls="diff-files" title="Drag to resize. Use Left and Right arrow keys when focused. Double-click to reset."></div>
+        <div id="diff-files-divider" role="separator" tabindex="0" aria-label="File list width" aria-orientation="vertical" aria-controls="diff-files"></div>
         <section class="diff-view" aria-label="File">
-          <div class="diff-file-header"><button id="diff-back" type="button" aria-label="Back to the file list">← Back</button><span class="diff-path-group"><span id="diff-path"></span><button id="diff-preview" type="button" title="Show the rendered Markdown of the current file" hidden>Preview</button></span><span id="diff-counts"></span><button id="diff-source" type="button" hidden>View source</button><button id="diff-toggle" type="button" hidden>View file</button><span id="diff-menu-box" class="action-menu-box"><span id="diff-menu-status" class="sr-only" role="status"></span><button id="diff-menu-open" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="diff-menu" aria-label="More file actions" data-tip="More file actions" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="4.5" cy="10" r="1.4"/><circle cx="10" cy="10" r="1.4"/><circle cx="15.5" cy="10" r="1.4"/></svg></button>
-            <div id="diff-menu" class="action-menu" role="menu" aria-label="More file actions" hidden><button id="diff-copy-path" type="button" role="menuitem" hidden>Copy path</button><button id="diff-copy-relative" type="button" role="menuitem" hidden>Copy relative path</button><div id="diff-reveal-line" role="separator" hidden></div><button id="diff-reveal" type="button" role="menuitem" hidden>Show in Finder</button><button id="diff-open" type="button" role="menuitem" title="Open the current file in your default browser" hidden>Open in browser</button></div></span></div>
+          <div class="diff-file-header"><button id="diff-back" type="button" aria-label="Back to the file list">← Back</button><span class="diff-path-group"><span id="diff-path"></span><button id="diff-preview" type="button" hidden>Preview</button></span><span id="diff-counts"></span><button id="diff-source" type="button" hidden>View source</button><button id="diff-toggle" type="button" hidden>View file</button><span id="diff-menu-box" class="action-menu-box"><span id="diff-menu-status" class="sr-only" role="status"></span><button id="diff-menu-open" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="diff-menu" aria-label="More file actions" data-tip="More file actions" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="4.5" cy="10" r="1.4"/><circle cx="10" cy="10" r="1.4"/><circle cx="15.5" cy="10" r="1.4"/></svg></button>
+            <div id="diff-menu" class="action-menu" role="menu" aria-label="More file actions" hidden><button id="diff-copy-path" type="button" role="menuitem" hidden>Copy path</button><button id="diff-copy-relative" type="button" role="menuitem" hidden>Copy relative path</button><div id="diff-reveal-line" role="separator" hidden></div><button id="diff-reveal" type="button" role="menuitem" hidden>Show in Finder</button><button id="diff-open" type="button" role="menuitem" hidden>Open in browser</button></div></span></div>
           <p id="diff-note" hidden></p>
           <div id="diff-editor"></div>
         </section>
@@ -302,7 +301,6 @@
       <label>Project name<input id="project-name" maxlength="200" placeholder="Folder name"></label>
       <label id="project-folder">Folder<input id="project-workspace" placeholder="~/projects/my-project" required></label>
       <div id="project-folder-view" class="folder-view" hidden><span>Folder</span><code id="project-folder-path"></code></div>
-      <p id="project-help" class="form-help"></p>
       <p id="project-error" class="form-error" role="alert" hidden></p>
       <button id="project-submit" type="submit" class="primary">Add project</button>
     </form>
@@ -311,7 +309,7 @@
     <form id="remove-project-form">
       <div class="dialog-heading"><h2 id="remove-project-title">Remove this project?</h2><button type="button" id="cancel-remove-project" class="text-button" aria-label="Close remove project">✕</button></div>
       <p id="remove-project-summary" class="form-help"></p>
-      <p id="remove-project-keep" class="form-help">bbflow keeps their history, running processes, and files. It does not delete the folder <code id="remove-project-folder"></code>.</p>
+      <p id="remove-project-keep" class="form-help">The folder and the session history stay.</p>
       <p id="remove-project-error" class="form-error" role="alert" hidden></p>
       <button id="remove-project-submit" type="submit" class="primary">Remove project</button>
     </form>
@@ -321,7 +319,6 @@
       <div class="dialog-heading"><h2 id="archive-title">Archive this family?</h2><button type="button" id="cancel-archive" class="text-button" aria-label="Close archive">✕</button></div>
       <p id="archive-summary" class="form-help"></p>
       <ul id="archive-members" class="archive-members"></ul>
-      <p class="form-help">Restore of the parent brings back all of its sub-sessions. Nothing is deleted.</p>
       <p id="archive-error" class="form-error" role="alert" hidden></p>
       <button id="archive-submit" type="submit" class="primary">Archive family</button>
     </form>
@@ -332,7 +329,7 @@
       <p id="stop-summary" class="form-help"></p>
       <ul id="stop-members" class="archive-members" hidden></ul>
       <p id="stop-note" class="form-help" hidden></p>
-      <p id="stop-help" class="form-help">A stop ends each terminal at once. A running session had a screen change in the last 10 seconds, so its agent can still work. The history stays, and side terminals continue.</p>
+      <p id="stop-help" class="form-help">The history stays, and side terminals continue.</p>
       <p id="stop-error" class="form-error" role="alert" hidden></p>
       <button id="stop-submit" type="submit" class="primary">Stop session</button>
     </form>
@@ -340,7 +337,6 @@
   <dialog id="tool-editor-dialog" class="tool-editor-dialog" aria-labelledby="tool-editor-title">
     <div class="dialog-heading"><h2 id="tool-editor-title">Add tool</h2><button type="button" id="tool-close" class="text-button" aria-label="Close the tool editor">✕</button></div>
     <form id="tool-editor" class="tool-editor">
-      <p id="tool-builtin-note" class="model-help"></p>
       <div class="model-field">
         <label for="tool-path">CLI path</label>
         <input id="tool-path" class="tool-command" maxlength="500" spellcheck="false" autocomplete="off">
@@ -350,7 +346,7 @@
         <label for="tool-first-message">First message of a session</label>
         <select id="tool-first-message"><option value="argument">Pass in the startup command</option><option value="manual">Keep in the message editor</option></select>
       </div>
-      <p class="tool-preview">New sessions submit <code id="tool-preview"></code></p>
+      <p class="tool-preview"><code id="tool-preview"></code></p>
       <p id="tool-editor-error" class="form-error" role="alert" hidden></p>
       <div class="tool-editor-actions">
         <div id="tool-plugin-actions" class="tool-plugin-actions" hidden><button id="tool-manifest" type="button">Update manifest…</button><button id="tool-plugin-remove" type="button">Remove plugin</button></div>
@@ -405,7 +401,7 @@
         <div class="model-field"><label for="profile-effort">Thinking effort</label><select id="profile-effort"></select><p id="profile-effort-help" class="model-help"></p></div>
         <div class="model-field"><label for="profile-permission">Permissions</label><select id="profile-permission"></select></div>
       </div>
-      <p class="tool-preview">New sessions submit <code id="profile-command"></code></p>
+      <p class="tool-preview"><code id="profile-command"></code></p>
       <p id="profile-editor-error" class="form-error" role="alert" hidden></p>
       <div class="tool-editor-actions"><button id="profile-cancel" type="button">Cancel</button><button id="profile-submit" type="submit" class="primary">Add profile</button></div>
     </form>
@@ -447,8 +443,7 @@
   <dialog id="rename-dialog" aria-labelledby="rename-title">
     <form id="rename-form">
       <div class="dialog-heading"><h2 id="rename-title">Rename session</h2><button type="button" id="cancel-rename" class="text-button" aria-label="Close rename">✕</button></div>
-      <label>Session title<input id="rename-name" maxlength="200"></label>
-      <p class="form-help">Leave the title empty to show the automatic title.</p>
+      <label>Session title<input id="rename-name" maxlength="200" placeholder="Automatic title"></label>
       <p id="rename-error" class="form-error" role="alert" hidden></p>
       <button id="rename-submit" type="submit" class="primary">Save title</button>
     </form>
@@ -457,16 +452,14 @@
     <form id="update-form">
       <div class="dialog-heading"><h2 id="update-title">Update bbflow</h2><button type="button" id="update-cancel" class="text-button" aria-label="Close update">✕</button></div>
       <p id="update-versions" class="update-versions"></p>
-      <p id="update-help" class="form-help"></p>
       <p id="update-sessions" class="form-warning"></p>
-      <p class="form-help">Open tabs reload when the new server starts, unless they have unsaved edits. <a id="update-notes" target="_blank" rel="noreferrer">Release notes ↗</a></p>
+      <p class="form-help"><a id="update-notes" target="_blank" rel="noreferrer">Release notes ↗</a></p>
       <p id="update-error" class="form-error" role="alert" hidden></p>
       <div class="dialog-actions"><button id="update-close" type="button">Cancel</button><button id="update-submit" type="submit" class="primary">Update and restart</button></div>
     </form>
   </dialog>
   <dialog id="usage-dialog" class="usage-dialog" aria-labelledby="usage-title">
     <div class="dialog-heading"><h2 id="usage-title">Usage</h2><button type="button" id="usage-close" class="text-button" aria-label="Close usage">✕</button></div>
-    <p class="form-help">Checking sends no prompt, so it does not use your limits.</p>
     <div id="usage-list" class="usage-list"></div>
     <div class="dialog-actions"><button id="usage-done" type="button">Close</button><button id="usage-check" type="button" class="primary">Check now</button></div>
   </dialog>

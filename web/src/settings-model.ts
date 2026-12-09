@@ -29,7 +29,7 @@ export const defaultLabels: Record<keyof Defaults, string> = {
 // saved, so that the user knows which field to complete or restore.
 export function statusText(saving: boolean, unsaved: string[]): string {
   if (saving) return 'Saving…';
-  return unsaved.length ? `Not saved: ${unsaved.join(', ')}` : 'All settings saved';
+  return unsaved.length ? `Not saved: ${unsaved.join(', ')}` : '';
 }
 
 // toolEdit is the change that saves an edit of original.
@@ -619,17 +619,15 @@ export class FieldEdit<T> {
 
 // portStatus tells which port the server uses now and when the saved port applies.
 export function portStatus(saved: number, current: number): string {
-  if (!saved) return `Automatic. The server uses port ${current} now. Later starts use it again when it is free.`;
+  if (!saved) return `The server uses port ${current} now.`;
   if (saved === current) return `The server uses port ${current}.`;
   return `The server uses port ${current} now. It uses port ${saved} after the next server start, when no other program uses that port.`;
 }
 
-// remoteStatus tells if the saved switch and values admit remote requests. The switch
-// and the values are independent, so the switch can be on without the values.
+// remoteStatus warns when the saved switch is on without both values. The switch and
+// the values are independent.
 export function remoteStatus(on: boolean, host: string, login: string): string {
-  if (!on) return '';
-  if (host && login) return `Remote access is on for ${host} and the Tailscale user ${login}.`;
-  return 'The switch is on, but remote access needs both the host name and the login.';
+  return on && !(host && login) ? 'The switch is on, but remote access needs both the host name and the login.' : '';
 }
 
 export function sameTools(a: Tool[], b: Tool[]): boolean {
