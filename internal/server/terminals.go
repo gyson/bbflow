@@ -20,7 +20,7 @@ func (s *Server) terminals(sid history.SessionID) ([]protocol.Terminal, error) {
 	result := make([]protocol.Terminal, 0, len(runs)+1)
 	for i, run := range runs {
 		result = append(result, protocol.Terminal{Number: i + 1, Run: run.ID, Tool: history.RunTool(run.Start, i == 0, session.Preparation),
-			ToolID: history.RunToolID(run.Start, i == 0, session.Preparation), Inputs: history.RunInputs(run.Start),
+			ToolID: history.RunToolID(run.Start, i == 0, session.Preparation), Choices: history.RunChoices(run.Start, i == 0, session.Preparation), Inputs: history.RunInputs(run.Start),
 			Status: run.Status, Started: run.Started, Ended: run.Ended})
 	}
 	if r := s.running(sid); r != nil {

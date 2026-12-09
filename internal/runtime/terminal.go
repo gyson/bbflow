@@ -29,14 +29,15 @@ type Control struct {
 	Ack func(error)
 }
 
-// Launch adds server-owned shell settings to a session request. Tool, ToolID, Inputs,
-// Continues, and Handoff describe the run in its start event.
+// Launch adds server-owned shell settings to a session request. Tool, ToolID, Choices,
+// Inputs, Continues, and Handoff describe the run in its start event.
 type Launch struct {
 	protocol.Run
 	Shell     string
 	Env       []string
 	Tool      string                    // The tool name, or Shell.
 	ToolID    string                    // The tool ID of Settings, or empty for Shell.
+	Choices   history.Choices           // The model, the effort, and the permission mode of the command.
 	Inputs    map[plugin.InputID]string // The values of the launch inputs of the plugin.
 	Continues history.RunID             // The previous run of the same session, for a new terminal.
 	Handoff   string                    // The handoff folder that bbflow wrote for a new terminal.
@@ -86,7 +87,7 @@ func Side(ctx context.Context, dataDir string, session history.Session, request 
 		save: func(*history.Run) error { return nil },
 	}
 	request.Command, request.Tool, request.ToolID, request.Continues, request.Handoff = "", "", "", "", ""
-	request.Inputs, request.Before, request.After = nil, nil, nil
+	request.Inputs, request.Choices, request.Before, request.After = nil, history.Choices{}, nil, nil
 	return runPTY(ctx, record, &history.Run{SessionID: session.ID}, dataDir, session, request, controls, publish)
 }
 
@@ -192,6 +193,7 @@ func runPTY(ctx context.Context, record recording, run *history.Run, dataDir str
 	// The empty tool ID is Shell, so the event always has the key. A new terminal selects
 	// the tool of the latest terminal by this ID, and the values of its inputs.
 	start["toolId"] = request.ToolID
+	start["choices"] = request.Choices
 	if len(request.Inputs) > 0 {
 		start["inputs"] = request.Inputs
 	}

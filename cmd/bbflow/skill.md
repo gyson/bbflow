@@ -122,7 +122,7 @@ Event kinds:
 | --- | --- | --- |
 | `output` | Bytes that the terminal wrote. | The output without terminal escapes. |
 | `input` | Bytes that a view sent to the terminal. | Empty. |
-| `start` | JSON with `command`, `startupCommand`, `workspace`, `cols`, `rows`, and optional `tool`, `toolId` (empty for Shell), `inputs` (the values of the launch inputs of a plugin tool, by input ID, such as an issue key), `continues` (the previous run, for a new terminal in an ended session), and `handoff` (the handoff folder of that terminal, or of the first terminal of a fork). | Empty. |
+| `start` | JSON with `command`, `startupCommand`, `workspace`, `cols`, `rows`, and optional `tool`, `toolId` (empty for Shell), `choices` (the `model`, `effort`, and `permission` of the launch, each empty for the default of the CLI), `inputs` (the values of the launch inputs of a plugin tool, by input ID, such as an issue key), `continues` (the previous run, for a new terminal in an ended session), and `handoff` (the handoff folder of that terminal, or of the first terminal of a fork). | Empty. |
 | `run` | JSON copy of the `runs` row after a status change. | Empty. |
 | `resize` | JSON with the new terminal size. | Empty. |
 | `notice` | Text that reports an interrupted terminal. | Empty. |

@@ -61,7 +61,7 @@ A plugin has sessions, automatic titles, or both.
 | Model and thinking effort | `models` | The **Model** and **Thinking effort** menus, and the model of the title tool. |
 | Permission modes | `session.permissions` | The **Permissions** menu. |
 | First message | `session.firstMessage` | The start passes the message of the draft in the startup command. |
-| Launch inputs | `session.inputs` | A required field in the draft and in **Continue in new terminal**. |
+| Launch inputs | `session.inputs` | A required field in the draft and in the bar of a new terminal. |
 | Automatic titles | `title` | A choice in **Automatic titles**. |
 | Usage check | `usage` | The tool in the **Usage** dialog. |
 
@@ -191,8 +191,8 @@ manifests use these formats, and an external manifest can use them too:
 
 A plugin can declare launch inputs in `session.inputs`, such as the issue that its CLI
 works on. A launch input is a text value that each start of the plugin tool needs. The
-draft and the **Continue in new terminal** dialog show a field for each input of the
-selected tool. See [Manifest reference](#manifest-reference) for the manifest rules.
+draft and the bar of a new terminal show a field for each input of the selected
+tool. See [Manifest reference](#manifest-reference) for the manifest rules.
 
 - Each input is required. **Start session** and **Start new terminal** stay off until
   each field has a value. The server checks this again at `session-start` and
@@ -205,7 +205,7 @@ selected tool. See [Manifest reference](#manifest-reference) for the manifest ru
   another field keeps the values, and a later install shows them again.
 - A plugin update can remove an input. The draft keeps the value until its next save,
   and a start before that save fails.
-- The start event records the values in `inputs`. **Continue in new terminal** fills
+- The start event records the values in `inputs`. The bar of a new terminal fills
   them in. See [Continue in a new terminal](SPEC.md#continue-in-a-new-terminal). A new
   draft, a sub-session, and a fork start with empty fields.
 - Shell has no inputs. A profile holds no input values. The title,

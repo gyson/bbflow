@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { continueAction, continueDialogError, continueDialogProblem, defaultContinueTool, previewDialogError } from './dist/continue.js';
-import { restartedMessage } from './dist/restart.js';
+import { continueAction, continueSummary, defaultContinueTool, previewDialogError } from './dist/continue.js';
+import { setPlugins } from './dist/plugins.js';
 import { insertProblem } from './dist/composer.js';
 
 const tools = [
@@ -34,51 +34,6 @@ test('an unavailable managed worktree keeps Continue visible with a reason', () 
   assert.deepEqual(continueAction({ ...session, worktree: { state: 'creating' } }, false), {
     visible: true, problem: 'Worktree unavailable. A new terminal cannot start here.',
   });
-});
-
-test('an open Continue dialog gives a reason when its session changes', () => {
-  const session = { status: 'ended', run: { id: 'run-1' } };
-  const available = continueAction(session, false);
-  assert.equal(continueDialogProblem(available, 'run-1', 'run-1'), '');
-  assert.match(continueDialogProblem(continueAction({ ...session, status: 'idle' }, false), 'run-1', 'run-1'), /session changed/);
-  assert.match(continueDialogProblem(available, 'run-2', 'run-1'), /session changed/);
-  const removed = continueAction({ ...session, worktree: { state: 'removed' } }, false);
-  assert.match(continueDialogProblem(removed, 'run-1', 'run-1'), /Worktree removed/);
-});
-
-test('an open Continue dialog has no reason after the session is available again', () => {
-  // Another view archives the session, then restores it. The latest run stays the same.
-  const session = { status: 'ended', run: { id: 'run-1' } };
-  assert.match(continueDialogProblem(continueAction({ ...session, archived: true }, false), 'run-1', 'run-1'), /session changed/);
-  assert.equal(continueDialogProblem(continueAction(session, false), 'run-1', 'run-1'), '');
-});
-
-test('an open Continue dialog keeps the restart message and a blocked start', () => {
-  const session = { status: 'ended', run: { id: 'run-1' } };
-  const changed = continueDialogProblem(continueAction({ ...session, archived: true }, false), 'run-1', 'run-1');
-  // Another view archives the session. The dialog shows the reason and blocks the start.
-  let state = continueDialogError({ text: '', hidden: true }, '', changed, false);
-  assert.deepEqual(state, { error: { text: changed, hidden: false }, shown: changed, blocked: true });
-  // The server restarts. The restart message replaces the reason, also after the next
-  // refresh, while the session change stays.
-  for (let refresh = 0; refresh < 2; refresh++) {
-    state = continueDialogError(state.error, state.shown, changed, true);
-    assert.deepEqual(state, { error: { text: restartedMessage, hidden: false }, shown: '', blocked: true });
-  }
-  // A restore does not remove the restart message, because the page must reload first.
-  state = continueDialogError(state.error, state.shown, '', true);
-  assert.deepEqual(state, { error: { text: restartedMessage, hidden: false }, shown: '', blocked: true });
-});
-
-test('an open Continue dialog removes only its own reason when the session is available again', () => {
-  const changed = 'This session changed. Open Continue in new terminal again when it is available.';
-  // A restore removes the reason and allows the start.
-  const shown = continueDialogError({ text: '', hidden: true }, '', changed, false);
-  assert.deepEqual(continueDialogError(shown.error, shown.shown, '', false), { error: { text: changed, hidden: true }, shown: '', blocked: false });
-  // A failed copy replaced the reason. That error stays.
-  const copy = { text: 'Cannot copy the prompt: denied', hidden: false };
-  assert.deepEqual(continueDialogError(copy, changed, '', false), { error: copy, shown: '', blocked: false });
-  assert.deepEqual(continueDialogError(copy, '', '', false), { error: copy, shown: '', blocked: false });
 });
 
 test('the form prefers the latest tool, then the original tool, then the default tool, then Shell', () => {
@@ -114,4 +69,19 @@ test('a passed preview hides only the error of the earlier preview', () => {
   assert.deepEqual(previewDialogError(error, 'Acme has no model "x"', ''), error);
   // A new problem replaces any error.
   assert.deepEqual(previewDialogError(error, '', 'Acme has no effort "y"'), { text: 'Acme has no effort "y"', hidden: false });
+});
+
+test('the line of a new terminal tells the profile, the choices, and the input values', () => {
+  const plugin = { id: 'acme/agent', name: 'Acme', origin: 'external', program: 'acme', hasSession: true,
+    models: { source: 'static', efforts: ['high'] }, permissions: [{ value: 'auto', label: 'Auto' }], inputs: [{ id: 'issue', label: 'Issue' }] };
+  setPlugins([plugin], 1);
+  const tool = { id: 'acme', name: 'Acme', type: 'acme/agent', profiles: [{ id: 'p1', name: 'Daily', model: 'opus', effort: 'high', permission: 'auto' }] };
+  const daily = { model: 'opus', effort: 'high', permission: 'auto' };
+  assert.equal(continueSummary(tool, plugin, daily, { issue: 'ORB-142' }), 'Daily · opus · High · Auto · Issue ORB-142');
+  // Choices that match no profile show without a profile name. An empty input shows nothing.
+  assert.equal(continueSummary(tool, plugin, { ...daily, permission: '' }, {}), 'opus · High');
+  assert.equal(continueSummary(tool, plugin, { model: '', effort: '', permission: '' }, {}), 'CLI defaults');
+  // Shell and a tool without options have no choices.
+  assert.equal(continueSummary(undefined, undefined, { model: '', effort: '', permission: '' }, {}), '');
+  setPlugins([], 2);
 });

@@ -367,3 +367,83 @@ func TestStartKeepsTheNewestDraftOfAView(t *testing.T) {
 		t.Fatalf("sent messages: %+v, %v", page, err)
 	}
 }
+
+// A new terminal in an ended session can pass the message of the editor in its startup
+// command, as a start of a draft does. The start event records the choices, and the view
+// offers the handoff prompt only until the draft changes after the end of a terminal.
+func TestContinuePassesTheMessageAndRecordsTheChoices(t *testing.T) {
+	t.Setenv("SHELL", "/bin/sh")
+	s, _ := composerServer(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	s.ctx = ctx
+	t.Cleanup(func() { cancel(); s.jobs.Wait() })
+	project, err := s.addProject("Continue project", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	program, arguments := standInClaude(t, s)
+	draft, err := s.prepareProject(ctx, project.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := protocol.Size{Rows: 24, Cols: 80}
+	session, run, err := s.launchPrepared(ctx, draft.ID, draft.Preparation.Revision, 0, size)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info, err := s.handoffInfo(draft.ID); err != nil || info.Offer {
+		t.Fatalf("a live terminal offers the handoff prompt: %+v, %v", info, err)
+	}
+	runUntilArguments(t, ctx, s, session, run, arguments)
+	if err = os.Remove(arguments); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := s.handoffInfo(draft.ID); err != nil || !info.Offer {
+		t.Fatalf("an ended terminal does not offer the handoff prompt: %+v, %v", info, err)
+	}
+	handoff := s.handoff(session)
+	message := handoff.Prompt + "\n\nRun the tests."
+	state, err := s.composer(draft.ID, &protocol.Draft{Text: message, Attachments: []int64{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info, err := s.handoffInfo(draft.ID); err != nil || info.Offer {
+		t.Fatalf("a changed draft still offers the handoff prompt: %+v, %v", info, err)
+	}
+	stored, err := s.store.Session(draft.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, err := s.store.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := &protocol.Request{Session: draft.ID, LatestRun: stored.Run.ID, Tool: settings.DefaultTool, Model: "opus", Message: state.Draft.Revision, Size: size}
+	stale := *request
+	stale.Message++
+	if _, _, err = s.prepareContinue(&stale); err == nil || !strings.Contains(err.Error(), "message changed") {
+		t.Fatalf("a new terminal with a stale message: %v", err)
+	}
+	session, run, err = s.prepareContinue(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(s.info.DataDir, firstMessageDirectory, string(draft.ID)+".txt")
+	if want := program + ` --model opus -- "$(cat '` + file + `')"`; run.Command != want {
+		t.Fatalf("startup command %q, want %q", run.Command, want)
+	}
+	if got, want := runUntilArguments(t, ctx, s, session, run, arguments), "--model\x00opus\x00--\x00"+message+"\x00"; got != want {
+		t.Fatalf("the agent got %q, want %q", got, want)
+	}
+	if latest, err := s.composer(draft.ID, nil); err != nil || latest.Draft.Text != "" || latest.Draft.Pending {
+		t.Fatalf("the draft after the start: %+v, %v", latest.Draft, err)
+	}
+	terminals, err := s.terminals(draft.ID)
+	if err != nil || len(terminals) != 2 || terminals[1].Choices == nil || *terminals[1].Choices != (history.Choices{Model: "opus"}) {
+		t.Fatalf("the terminals do not have the choices: %+v, %v", terminals, err)
+	}
+	// The first terminal recorded the choices of its draft.
+	if terminals[0].Choices == nil || *terminals[0].Choices != (history.Choices{Model: draft.Preparation.Model, Effort: draft.Preparation.Effort, Permission: draft.Preparation.Permission}) {
+		t.Fatalf("the first terminal: %+v", terminals[0].Choices)
+	}
+}

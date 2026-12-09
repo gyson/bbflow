@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -86,8 +87,10 @@ func TestContinueWorktreeSessionInNewTerminal(t *testing.T) {
 	}
 	var handoff protocol.Handoff
 	rpc(protocol.Request{Operation: "session-handoff", Session: session.ID}, &handoff)
-	if handoff.Available {
-		t.Fatal("handoff is available before the first continue", handoff)
+	// The next start writes the folder, so the prompt of the ended session is available,
+	// and a view puts it at the top of the message.
+	if !handoff.Available || !handoff.Offer {
+		t.Fatal("handoff is not offered before the first continue", handoff)
 	}
 	// The Fixture plugin has no models. The server rejects the request before it writes
 	// files.
@@ -95,9 +98,8 @@ func TestContinueWorktreeSessionInNewTerminal(t *testing.T) {
 	if message := <-rejected.done; message.Type != "error" {
 		t.Fatal("accepted a model for a tool without models", message)
 	}
-	rpc(protocol.Request{Operation: "session-handoff", Session: session.ID}, &handoff)
-	if handoff.Available {
-		t.Fatal("a rejected request wrote the handoff folder", handoff)
+	if _, err := os.Stat(handoff.Folder); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("a rejected request wrote the handoff folder", err)
 	}
 	second := openSessionView(t, protocol.Request{Operation: "session-continue", Session: session.ID, LatestRun: firstRun.ID, Tool: fixture, Size: size})
 	waitFor(t, func() bool { return strings.Contains(second.text(), "START_run") })

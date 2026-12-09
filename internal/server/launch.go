@@ -260,7 +260,7 @@ func (s *Server) launchPrepared(ctx context.Context, id history.SessionID, revis
 	// keeps the draft.
 	var first *firstMessage
 	if message != 0 {
-		if first, err = s.firstMessage(session, m, settings, message); err != nil {
+		if first, err = s.firstMessage(session, m, settings, p.ToolID, message); err != nil {
 			return session, nil, err
 		}
 		withMessage := plugin.WithMessage(m, command, first.file)
@@ -329,6 +329,7 @@ func (s *Server) launchPrepared(ctx context.Context, id history.SessionID, revis
 		run.Title = autoTitle
 	}
 	run.Tool, run.ToolID, run.Inputs = p.ToolName, p.ToolID, p.Inputs
+	run.Choices = history.Choices{Model: p.Model, Effort: p.Effort, Permission: p.Permission}
 	if err = s.store.SetLaunchWorkspace(id, autoTitle, run.Workspace); err != nil {
 		return session, nil, err
 	}

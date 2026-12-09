@@ -107,7 +107,7 @@ func TestDraftsTakeTheDefaultProfileAndLaunchWithTheChosenModelAndPermissions(t 
 		{script, "", "", "", "Script", "echo script"},
 		{"", "", "", "", "Shell", ""},
 	} {
-		name, command, err := s.continueTool(c.tool, c.model, c.effort, c.permission, nil, project.Workspace)
+		name, command, _, _, err := s.continueTool(c.tool, c.model, c.effort, c.permission, nil)
 		if err != nil || name != c.name || command != c.command {
 			t.Fatalf("continue %q %q %q %q: %q %q %v", c.tool, c.model, c.effort, c.permission, name, command, err)
 		}
@@ -116,7 +116,7 @@ func TestDraftsTakeTheDefaultProfileAndLaunchWithTheChosenModelAndPermissions(t 
 	// permission mode.
 	for _, invalid := range [][4]string{{"builtin-codex", "gpt; id", "", ""}, {"builtin-agy", "", "high", ""}, {script, "gpt-6-luna", "", ""}, {"", "gpt-6-luna", "", ""}, {"", "", "high", ""},
 		{"builtin-codex", "", "", "plan"}, {script, "", "", "approve-for-me"}, {"", "", "", "plan"}} {
-		if _, _, err = s.continueTool(invalid[0], invalid[1], invalid[2], invalid[3], nil, project.Workspace); err == nil {
+		if _, _, _, _, err = s.continueTool(invalid[0], invalid[1], invalid[2], invalid[3], nil); err == nil {
 			t.Fatalf("a new terminal accepted %q", invalid)
 		}
 	}

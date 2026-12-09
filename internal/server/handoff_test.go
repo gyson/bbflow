@@ -258,8 +258,9 @@ func TestPrepareContinueChecksSessionAndUsesStartupCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if info, err := s.handoffInfo(session.ID); err != nil || info.Available {
-		t.Fatal("handoff is available before the first continue", info, err)
+	// The next start writes the folder, so the prompt of an ended session is available.
+	if info, err := s.handoffInfo(session.ID); err != nil || !info.Available || !info.Offer {
+		t.Fatal("handoff is not available before the first continue", info, err)
 	}
 	handoff := s.handoff(session)
 	// The request carries the model, the effort, and the permission mode into the

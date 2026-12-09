@@ -34,7 +34,7 @@ export function summary(text: string, limit: number): string {
   return line.length > limit ? `${line.slice(0, limit - 1).trimEnd()}…` : line;
 }
 
-// The ＋ menu of the message editor attaches files, shows the handoff prompt, and puts a
+// The ＋ menu of the message editor attaches files, adds the handoff prompt, and puts a
 // saved prompt at the cursor of the editor. It never sends. The saved prompts come from
 // the settings. Another view can change them, so the menu reads them again each time it
 // opens. Until the reply, it shows the prompts of the last read.

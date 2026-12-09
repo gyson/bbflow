@@ -805,7 +805,7 @@ bbflow does not add the guide or a prompt to a new agent run. An agent finds the
 in these places:
 
 - The top-level help of `bbflow`.
-- The `README.md` of a handoff folder, after Continue in new terminal.
+- The `README.md` of a handoff folder, after a new terminal in an ended session.
 - The instruction file of the agent tool, if you add a line to it. For example, add this
   line to `AGENTS.md` or `CLAUDE.md`:
 
