@@ -94,10 +94,10 @@ func TestTitleToolCommandTestsBeforeItSaves(t *testing.T) {
 	// A failed test, a wrong argument, and an unknown tool save nothing.
 	fails("bbflow: Codex is not configured. The title tool is still Claude. The test failed: the command ended with exit status 1: not signed in", "set", "codex")
 	fails("after TOOL, give --model MODEL", "set", "codex", "codex exec -")
-	fails("title tool must be one of none, codex, claude, apple", "set", "custom")
+	fails("title tool must be one of none, codex, claude, pi, apple", "set", "custom")
 	// An empty tool is an error. Only none turns automatic titles off.
 	fails("provide one title tool", "set", " ")
-	fails("title tool must be one of none, codex, claude, apple", "set", "claude -p")
+	fails("title tool must be one of none, codex, claude, pi, apple", "set", "claude -p")
 	fails("provide one title tool", "set")
 	fails("title-tool list takes no arguments", "list", "all")
 	fails("unknown title-tool command", "use", "codex")

@@ -248,6 +248,7 @@ func TestTitleToolsMatchSettings(t *testing.T) {
 	starts := map[string]string{
 		"claude": "claude -p ",
 		"codex":  "codex exec ",
+		"pi":     "pi -p ",
 		"apple":  "/usr/bin/fm respond --model system ",
 	}
 	var ids []string

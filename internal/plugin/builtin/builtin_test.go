@@ -20,7 +20,7 @@ func TestBuiltinRegistryAndDescriptors(t *testing.T) {
 			t.Errorf("%s: origin %q", p.Manifest().ID, p.Origin())
 		}
 	}
-	if !slices.Equal(ids, []plugin.ID{CodexID, ClaudeID, AgyID, AppleID}) {
+	if !slices.Equal(ids, []plugin.ID{CodexID, ClaudeID, AgyID, PiID, AppleID}) {
 		t.Fatalf("unexpected built-in order: %v", ids)
 	}
 	// A built-in manifest is a valid external manifest. Only the form of the ID differs.
@@ -46,11 +46,11 @@ func TestBuiltinRegistryAndDescriptors(t *testing.T) {
 			sessions = append(sessions, p.Manifest().ID)
 		}
 	}
-	if !slices.Equal(sessions, []plugin.ID{CodexID, ClaudeID, AgyID}) {
-		t.Fatalf("session built-ins = %v, want codex, claude, agy", sessions)
+	if !slices.Equal(sessions, []plugin.ID{CodexID, ClaudeID, AgyID, PiID}) {
+		t.Fatalf("session built-ins = %v, want codex, claude, agy, pi", sessions)
 	}
-	if len(reg.TitlePlugins()) != 3 {
-		t.Fatalf("got %d title built-ins, want 3 (codex, claude, apple)", len(reg.TitlePlugins()))
+	if len(reg.TitlePlugins()) != 4 {
+		t.Fatalf("got %d title built-ins, want 4 (codex, claude, pi, apple)", len(reg.TitlePlugins()))
 	}
 	// Title-only Apple ignores any path override and stays pinned to /usr/bin/fm.
 	wantAppleTitle := "/usr/bin/fm respond --model system --guardrails permissive-content-transformations --greedy --no-stream"
@@ -92,6 +92,8 @@ func TestBuiltinCommandEquivalence(t *testing.T) {
 		{AgyID, "agy", "gemini-pro-orchestrator-neon", "", "", "agy --model gemini-pro-orchestrator-neon"},
 		{AgyID, "agy", "gemini-4-neon", "high", "plan", "agy --model gemini-4-neon-high --mode plan"},
 		{AgyID, "agy", "", "", "skip-permissions", "agy --dangerously-skip-permissions"},
+		{PiID, "pi --tui-mode regular", "openai/gpt-6-luna", "low", "", "pi --tui-mode regular --model openai/gpt-6-luna --thinking low"},
+		{PiID, "pi --tui-mode regular", "", "off", "read-only", "pi --tui-mode regular --thinking off --tools read,grep,find,ls"},
 	} {
 		m := get(tc.id)
 		if got := plugin.BuildCommand(m, tc.base, tc.model, tc.effort, tc.permission); got != tc.wantCommand {
@@ -99,7 +101,7 @@ func TestBuiltinCommandEquivalence(t *testing.T) {
 		}
 	}
 
-	// Title command equivalence for Claude and Codex.
+	// Title command equivalence for Claude, Codex, and Pi.
 	claude := reg.Get(ClaudeID)
 	if got := plugin.TitleCommand(claude.Manifest(), "", "haiku", ""); got != `claude -p --model haiku --restricted --tools "" --strict-mcp-config` {
 		t.Fatalf("claude title = %q", got)
@@ -108,6 +110,10 @@ func TestBuiltinCommandEquivalence(t *testing.T) {
 	if got := plugin.TitleCommand(codex.Manifest(), "/opt/codex", "gpt-6-luna", "low"); !strings.HasPrefix(got, "/opt/codex exec --skip-git-repo-check ") ||
 		!strings.HasSuffix(got, " -c web_search=disabled --model gpt-6-luna -c model_reasoning_effort=low -") {
 		t.Fatalf("codex title = %q", got)
+	}
+	pi := reg.Get(PiID)
+	if got := plugin.TitleCommand(pi.Manifest(), "", "openai/gpt-6-luna", "low"); got != "pi -p --no-session --no-tools --no-extensions --no-skills --no-prompt-templates --no-context-files --no-mcp --no-approve --offline --model openai/gpt-6-luna --thinking low" {
+		t.Fatalf("pi title = %q", got)
 	}
 }
 

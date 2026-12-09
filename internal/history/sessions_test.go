@@ -363,7 +363,7 @@ func TestTitleToolSettings(t *testing.T) {
 		settings = saved
 	}
 	for _, tool := range []string{"", "claude -p", "custom"} {
-		if _, err = choose(tool); err == nil || !strings.Contains(err.Error(), "none, codex, claude, apple") || strings.Contains(err.Error(), "custom") {
+		if _, err = choose(tool); err == nil || !strings.Contains(err.Error(), "none, codex, claude, pi, apple") || strings.Contains(err.Error(), "custom") {
 			t.Fatalf("set %q: %v", tool, err)
 		}
 	}

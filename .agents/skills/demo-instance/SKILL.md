@@ -102,6 +102,7 @@ The simulated data has these parts:
 | Tool **Codex** | The built-in tool. It runs the real `codex --no-alt-screen` CLI of the user. It is on. |
 | Tool **Claude Code** | The built-in tool. It runs the real `claude` CLI of the user. It is on. |
 | Tool **Antigravity** | The built-in tool of this CLI. It is off, whatever CLIs the computer has. It has no profiles. |
+| Tool **Pi** | The built-in tool of this CLI. It is off, whatever CLIs the computer has. It has no profiles. |
 | Setting **Profiles** | **Claude Code** has **Daily** (opus · High · Auto), **Deep work** (opus · Max · Auto), **Plan first** (opus · High · Plan), and **Quick fix** (sonnet · Low · Accept edits). **Daily** is its default profile. **Codex** has **Review** (High · Read Only) and **Full access** (Full Access), and no default profile. The seed never starts these tools. |
 | Setting **Prompts** | Six saved prompts for the ＋ menu of the message editor. **Summarize the branch** is at the top level and has two paragraphs. The group **Reviews** has **Review PR** and **Review for security**. The group **Checks** has **Run all checks** and **Run the race detector**. The group **Docs** has **Update SPEC.md**. |
 | Setting **Use worktree** | On. New drafts in Git folders select a managed worktree. The draft **Plan release notes** also has it. |

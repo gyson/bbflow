@@ -2228,6 +2228,7 @@ CLI:
 | **Codex** | `codex --no-alt-screen` | `codex` |
 | **Claude Code** | `claude` | `claude` |
 | **Antigravity** | `agy` | `agy` |
+| **Pi** | `pi --tui-mode regular` | `pi` |
 
 **Apple** (`/usr/bin/fm`) is a built-in **title-only** plugin. It has no session tool.
 It appears in the **Title only** group of **Tools**, in **Automatic titles**, and in
@@ -2275,11 +2276,11 @@ use its options. [PLUGIN.md](PLUGIN.md) has the purpose of the plugin system, th
 manifest format, the commands that bbflow builds and runs from a manifest, and launch
 inputs. This section and the next one have the server rules.
 
-Each built-in agent CLI (`codex`, `claude`, `agy`, and title-only `apple`) and each
-external CLI plugin is a JSON manifest in the same format. The bbflow binary includes the
-built-in manifests in `internal/plugin/builtin/`. External manifests are stored in SQLite
-in `settings.plugins`. [`bbflow plugin`](COMMANDS.md#manage-plugins) and the manifest
-editor of Settings manage them while the server runs.
+Each built-in agent CLI (`codex`, `claude`, `agy`, `pi`, and title-only `apple`) and
+each external CLI plugin is a JSON manifest in the same format. The bbflow binary
+includes the built-in manifests in `internal/plugin/builtin/`. External manifests are
+stored in SQLite in `settings.plugins`. [`bbflow plugin`](COMMANDS.md#manage-plugins)
+and the manifest editor of Settings manage them while the server runs.
 
 #### Plugin install, update, and removal
 
@@ -2358,8 +2359,8 @@ editor of Settings manage them while the server runs.
 A built-in or external plugin tool has an optional **CLI path**. The
 program of a plugin is this path (when the plugin supports sessions), or its manifest
 program when the path is empty or the plugin is title-only (`codex`, `claude`, `agy`,
-`/usr/bin/fm`, or the external plugin's `program`). bbflow runs the program in up to five
-places, depending on the plugin's capabilities:
+`pi`, `/usr/bin/fm`, or the external plugin's `program`). bbflow runs the program in up
+to five places, depending on the plugin's capabilities:
 
 - The sessions of a plugin tool. Its base command is the program followed by its
   `session.presetArgs` (for example `--no-alt-screen` for Codex). The launch adds any
@@ -2397,7 +2398,7 @@ again.
 #### Tool types and models
 
 Each session tool has a type. A built-in session tool has its plugin ID (`codex`,
-`claude`, or `agy`). An external plugin tool has its namespaced plugin ID
+`claude`, `agy`, or `pi`). An external plugin tool has its namespaced plugin ID
 (`namespace/name`). Shell has no type. A plugin tool keeps defaults only for the
 capabilities that its manifest declares. An empty value selects the default of the CLI
 and adds no option.
@@ -2410,6 +2411,7 @@ agent call:
 | Codex | `--model MODEL` | `-c model_reasoning_effort=EFFORT` |
 | Claude Code | `--model MODEL` | `--effort EFFORT` |
 | Antigravity | `--model MODEL-EFFORT`, or `--model MODEL` without an effort | Part of the model ID |
+| Pi | `--model PROVIDER/MODEL` | `--thinking EFFORT` |
 | External plugin | Manifest `models.flag`. See [Startup command](PLUGIN.md#startup-command). | Manifest `models.effort.flag` |
 
 The options of the [permission mode](#permission-modes) follow these options.
@@ -2440,6 +2442,15 @@ and does not save it in its settings file. The option applies to these launches:
 - The first terminal of a sub-session in the worktree of its parent.
 - **Continue in new terminal** in a session whose workspace is in a managed worktree.
 
+The Pi tool starts Pi with `--tui-mode regular`. In its default full-screen mode, Pi
+uses the alternate screen and draws each row at a cursor position, without line feeds.
+Its output then does not reach the scrollback. In the regular mode, Pi writes its output
+as lines.
+
+Pi asks whether the user trusts a folder when the folder has project resources of Pi,
+such as `.pi/settings.json`, or when the folder or a parent folder has `.agents/skills`.
+bbflow adds no trust option for Pi. Thus Pi can ask in each new managed worktree.
+
 #### Model lists
 
 The **Model** menus suggest the models of each type. The first choice is **CLI
@@ -2452,6 +2463,7 @@ folder:
 | --- | --- | --- |
 | Codex | `codex debug models`, with the format `codex-models` | The models with `visibility` `list`, with the efforts of each model and its default effort. |
 | Antigravity | `agy models`, with the format `agy-models` | Lines of an ID, a tab, and a name. IDs such as `gemini-4-neon-high` join to the model `gemini-4-neon` with its efforts. |
+| Pi | `pi --list-models --offline`, with the format `pi-models` | A table whose header names the columns. Each row gives the model ID `PROVIDER/MODEL`. A model with `yes` in the `thinking` column has the efforts `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`, with no default effort. |
 | Claude Code | None | A built-in static list of the aliases `fable`, `opus`, `sonnet`, and `haiku`, and full model names, each with five efforts. |
 | External plugin | `models.command` of the manifest | The [model list format](PLUGIN.md#output-formats), or the output of its `format`. A `static` list has `models.items` and runs no command. |
 
@@ -2507,6 +2519,17 @@ The **Thinking effort** menus follow the type and the chosen model:
   draft has no worktree path before Start. The start event records the option.
 - The trust option was verified with Antigravity CLI 1.5.18. Other versions can change
   `--settings` or the trust check.
+- `pi --list-models` lists the catalog models of each provider that has credentials. The
+  list can have models that the account cannot use. Pi then shows the error of the
+  provider in the terminal. The list ignores the `enabledModels` setting and the
+  `--models` option of Pi.
+- The list of Pi tells only whether a model thinks. Thus bbflow cannot tell which
+  efforts a model has, and each model that thinks lists all seven. The help of Pi 1.8.0
+  says that it clamps `--thinking` to the capabilities of the model.
+- bbflow does not answer the trust question of Pi. A first message waits until the user
+  answers it.
+- The Pi options were verified with Pi 1.8.0. Other versions can change the options or
+  the table of `--list-models`.
 
 #### Permission modes
 
@@ -2536,10 +2559,13 @@ the value of the table. The launch adds the options after the model and effort o
 | Antigravity | **Auto** | `auto` | `--mode auto` |
 | Antigravity | **Plan** | `plan` | `--mode plan` |
 | Antigravity | **Skip permissions** | `skip-permissions` | `--dangerously-skip-permissions` |
+| Pi | **Read only** | `read-only` | `--tools read,grep,find,ls` |
 
 - The Codex choices are those of its `/permissions` menu. **Ask for approval** and
   **Read Only** also select the user as the reviewer. Thus a saved `approvals_reviewer
   = "auto_review"` in the Codex configuration does not change them.
+- Pi has no approval prompts. **CLI default** gives Pi the tools of its settings.
+  **Read only** gives Pi only the built-in tools `read`, `grep`, `find`, and `ls`.
 - The server accepts only a mode of the type of the tool. It rejects a mode of another
   type, and a mode for Shell.
 - The permission menus show no note. The **New sessions submit** line of Settings and
@@ -2551,7 +2577,7 @@ the value of the table. The launch adds the options after the model and effort o
 #### Limits of permission modes
 
 - The table is fixed in the bbflow release. The help of Codex CLI 0.172.0, Claude Code
-  2.1.332, and Antigravity 1.5.18 lists these options. Another
+  2.1.332, Antigravity 1.5.18, and Pi 1.8.0 lists these options. Another
   version can rename or remove a mode. The CLI then shows its error in the terminal.
 - A mode change inside the agent, such as `/permissions` in Codex or Shift+Tab in Claude
   Code, is not recorded. The start event records only the startup command.
@@ -2561,6 +2587,8 @@ the value of the table. The launch adds the options after the model and effort o
 - bbflow does not limit the choice of a mode. The help of each CLI says that **Full
   Access**, **Bypass Permissions**, and **Skip permissions** skip its
   approval or confirmation prompts.
+- The help of Pi 1.8.0 says that `--tools` keeps the tools of MCP servers. Thus **Read
+  only** of Pi keeps them, also a tool that writes.
 
 #### Message at the start
 
@@ -2586,7 +2614,7 @@ command:
 
 | Type / Style | Text at the end of the command |
 | --- | --- |
-| Codex, Claude Code (`positional-after-dash`) | `-- "$(cat 'FILE')"` |
+| Codex, Claude Code, Pi (`positional-after-dash`) | `-- "$(cat 'FILE')"` |
 | Antigravity (`flag-equals`, `--prompt-interactive`) | `--prompt-interactive="$(cat 'FILE')"` |
 | External plugin (`flag-equals`, its own `flag`) | `FLAG="$(cat 'FILE')"` |
 
@@ -2665,13 +2693,16 @@ the handoff prompt after the agent is ready.
   command of the agent, as with **Send**.
 - Antigravity 1.5.24 refuses a message that is exactly one of its options, such as
   `--version`. It prints an error in the terminal and starts no session.
+- Pi 1.8.0 reads an argument that starts with `@` as the path of a file to include,
+  also after `--`. A message that starts with `@` thus names a file. When no such file
+  exists, Pi prints `File not found` and exits.
 - The message is an argument of the agent process. The file keeps it out of the typed
   command and out of the history of the shell. A program that lists the processes of
   the computer with their arguments, such as `ps`, can still show the message while the
   agent runs. To avoid this, select **Keep in the message editor** for the tool.
 - The prompt arguments come from the help text of Claude Code 2.1.336, Codex 0.172.0,
-  and Antigravity 1.5.24. A later CLI version can change them. bbflow cannot detect
-  that a CLI ignored or rejected the message.
+  Antigravity 1.5.24, and Pi 1.8.0. A later CLI version can change them. bbflow cannot
+  detect that a CLI ignored or rejected the message.
 - After a server that stopped without a normal end, a message file stays until the
   next server start.
 - The start of a session is the only start with a message. A new terminal of an ended
@@ -2936,6 +2967,8 @@ temporary folder. The command runs the [program](#tool-program) of the plugin to
 #### Limits
 
 - The checks were verified with Codex 0.174.0, Claude Code 2.1.337, and agy 1.5.25.
+  Pi 1.8.0 has no command that reports the limits of a plan, so the built-in Pi tool
+  has no check.
   `codex app-server` is an experimental interface of Codex. The output of `claude -p
   /usage` is text for people. Other versions can change either output. A changed output
   shows as an error.
@@ -3185,7 +3218,7 @@ clears its title.
 #### Title tool setting
 
 **Automatic titles** in Settings selects the title tool: None or a plugin with titles.
-The plugins with titles are Claude, Codex, Apple, and each external plugin with
+The plugins with titles are Claude, Codex, Pi, Apple, and each external plugin with
 `title`. The settings JSON stores `titleTool` as `none` or the ID of the plugin. None
 turns automatic titles off. This is the default. `bbflow title-tool`
 selects and tests the title tool from the CLI. See
@@ -3276,7 +3309,7 @@ The panel has these controls:
   test result does not repeat it. When the server rejects the chosen model or effort,
   its error shows under the command, and **Save and test** is off.
 - A note in the panel tells what the shown tool needs, or what bbflow cannot check.
-  Claude, Codex, and Apple each have a note about their installation and where the
+  Claude, Codex, Pi, and Apple each have a note about their installation and where the
   message goes. An external plugin has a note that bbflow cannot check that its title
   command turns off the tools of its CLI or its access to files. For a plugin with
   `title.prompt`, the note also tells that other programs on the Mac can read the
@@ -3289,15 +3322,16 @@ The panel has these controls:
 
 #### Title models
 
-Each title tool of a plugin with `models`, such as Claude and Codex, has **Model** and
-**Thinking effort** below the title tool list. They use the menus and model lists of
-[Tool types and models](#tool-types-and-models). Apple has no model choice.
+Each title tool of a plugin with `models`, such as Claude, Codex, and Pi, has **Model**
+and **Thinking effort** below the title tool list. They use the menus and model lists
+of [Tool types and models](#tool-types-and-models). Apple has no model choice.
 
 - A selection of one of these title tools shows its default model and effort, and
   **Save and test**. It saves nothing yet, and the status shows **Not saved: Automatic
   titles**. Thus the user can choose another model before the first test. The defaults
   come from `title` of the manifest: Haiku for Claude and Luna with low effort for
-  Codex.
+  Codex. Pi has no default model, because its models depend on the providers of the
+  user. Its command then uses the default model of Pi.
 - A failed test of a selection keeps the selection, its model, and the error, so the
   user can choose another model and test again. The saved title tool stays. A selection
   or a model edit that is not saved goes when the user leaves Settings, also when its
@@ -3345,6 +3379,7 @@ model replaces the model and effort options. See [Title models](#title-models).
 | --- | --- |
 | Claude | `claude -p --model haiku --restricted --tools "" --strict-mcp-config` |
 | Codex | `codex exec --skip-git-repo-check --ephemeral --ignore-user-config --ignore-rules --sandbox read-only --disable shell_tool --disable unified_exec --disable view_image --disable code_mode_host --disable apps --disable plugins --disable hooks --disable multi_agent --disable browser_use --disable computer_use --disable image_generation --disable mentions_v2 -c web_search=disabled --model gpt-6-luna -c model_reasoning_effort=low -` |
+| Pi | `pi -p --no-session --no-tools --no-extensions --no-skills --no-prompt-templates --no-context-files --no-mcp --no-approve --offline` |
 | Apple | `/usr/bin/fm respond --model system --guardrails permissive-content-transformations --greedy --no-stream` |
 
 By default, Claude uses Haiku and Codex uses Luna. Apple uses the on-device Apple
@@ -3359,6 +3394,12 @@ the model only the request text:
   features remove the tools that read files or run code. `--ephemeral` saves no
   session. `--skip-git-repo-check` is necessary, because the temporary folder is not a
   Git repository. Codex sets low reasoning effort.
+- Pi: `-p` reads the request from standard input and prints the answer. `--no-tools`
+  turns off all tools. `--no-extensions`, `--no-skills`, `--no-prompt-templates`,
+  `--no-context-files`, and `--no-mcp` skip the extensions, skills, prompt templates,
+  `AGENTS.md` files, and MCP servers. `--no-approve` ignores the project files of the
+  folder. `--no-session` saves no session. `--offline` skips the network operations of
+  the start, such as the update check.
 - Apple: `/usr/bin/fm` is the Apple Foundation Models CLI of macOS 27. It needs a Mac
   with Apple silicon and Apple Intelligence.
   - The command uses this full path, so no other program named `fm` on the PATH of the
@@ -3483,9 +3524,10 @@ reads the session list again.
 
 #### Data that leaves bbflow
 
-Claude and Codex send the first message to their provider. They use the installation
-and authentication of the user. Claude can save each call in its own history. Codex
-saves none. Apple keeps the message on the Mac. `fm respond` saves a transcript only
+Claude and Codex send the first message to their provider. Pi sends it to the provider
+of its model. They use the installation and authentication of the user. Claude can save
+each call in its own history. Codex and Pi save none, because Pi gets `--no-session`.
+Apple keeps the message on the Mac. `fm respond` saves a transcript only
 with `--save-transcript`, and the command does not use it. The title command of an
 external plugin gets the same first message. Its manifest decides where the message
 goes.
@@ -5924,8 +5966,8 @@ compacted archive is much smaller.
 ### Database upgrades
 
 The server upgrades the database by itself at start, in one transaction. A failed
-upgrade changes nothing and stops the start. The current format is 34. Formats 3
-through 34 are supported. Format 3 shipped in v0.0.1.
+upgrade changes nothing and stops the start. The current format is 35. Formats 3
+through 35 are supported. Format 3 shipped in v0.0.1.
 
 #### Upgrade transaction
 
@@ -5945,7 +5987,7 @@ loads them. The embedded files stay as released.
 
 #### Formats
 
-- Empty databases run the format 3 baseline, then migrations 4 through 34. In the same
+- Empty databases run the format 3 baseline, then migrations 4 through 35. In the same
   transaction, a new database sets `worktree` to true in the settings JSON, so new
   installations select **Use worktree** by default. Upgrades keep the saved value.
 - Format 3, shipped in v0.0.1, gains projects and a nullable session project reference.
@@ -6111,7 +6153,14 @@ loads them. The embedded files stay as released.
     Shell.
   - Preparations in the states `creating`, `interrupted`, and `launched` keep their
     values, because they record a start. Recorded `start` events keep their values too.
-- Format 34 opens without running scripts or rewriting history, settings, or metadata.
+- Format 34 gains the tool of the built-in Pi plugin through migration 35. The tool is
+  off. Its ID is `builtin-pi`, or a random ID when a saved tool has that ID. Its name
+  is **Pi**. When another tool has that name, without regard to case, the name gets
+  ` (built-in)`, and then the first free number, such as ` (built-in 2)`. The tool comes
+  after the last built-in tool. `checkTools` stays, so only a new database or an
+  earlier upgrade without a finished tool check turns the tool on. The other tools,
+  their order, and the settings revision stay.
+- Format 35 opens without running scripts or rewriting history, settings, or metadata.
 
 #### Preserved data
 
@@ -6894,19 +6943,20 @@ path starts the check and the title commands again.
 
 Model fixtures cover the options of each tool type, the inferred type of a command, and
 the rejection of model and effort names that are not safe in a shell line. They parse
-synthetic output of `codex debug models` and `agy models`, including hidden Codex
-models, Antigravity efforts in model IDs, and progress
-lines. Server fixtures verify that a draft copies the defaults of its tool, saves its
-own model and effort, and launches with their options. They verify that a new terminal
-launches with the model and the effort of its request, and that it rejects the choices
-that a draft rejects and a model or an effort for Shell. They verify that a model list
-runs once until a refresh, that a failed list command keeps no list, and that a
-missing CLI says so. Web fixtures cover the model and effort menus of each type, a
-model without efforts, the efforts of a model of a static list, and the merge of a tool
-edit. Interface inspection of Codex 0.171.0, Claude Code 2.1.330, and
-Antigravity 1.5.15 found the list commands and the options. A
-live run of each list command confirmed the output formats. No fixture starts a real
-agent with a chosen model.
+synthetic output of `codex debug models`, `agy models`, and `pi --list-models`,
+including hidden Codex models, Antigravity efforts in model IDs, progress lines, and Pi
+tables with another column order or without rows. Server fixtures verify that a draft
+copies the defaults of its tool, saves its own model and effort, and launches with their
+options. They verify that a new terminal launches with the model and the effort of its
+request, and that it rejects the choices that a draft rejects and a model or an effort
+for Shell. They verify that a model list runs once until a refresh, that a failed list
+command keeps no list, and that a missing CLI says so. Web fixtures cover the model and
+effort menus of each type, a model without efforts, the efforts of a model of a static
+list, and the merge of a tool edit. Interface inspection of Codex 0.171.0, Claude Code
+2.1.330, Antigravity 1.5.15, and Pi 1.8.0 found the list commands and the options. A
+live run of each list command confirmed the output formats. A live run of
+`pi --list-models` through the server gave 41 models with an OpenAI sign-in. No fixture
+starts a real agent with a chosen model.
 
 Permission fixtures cover the options of each mode, the order of the options after the
 model and effort options, and the rejection of a mode of another type and of a mode for
@@ -6974,7 +7024,9 @@ had quotes, backticks, `$`, `\`, tabs, line breaks, and non-ASCII text. Each mes
 arrived unchanged, as one argument.
 
 A manual start of Codex 0.172.0 from a draft in a demo instance, in an interactive zsh,
-passed the message `"hello, world"` in the startup command. No live start of Claude Code
+passed the message `"hello, world"` in the startup command. A manual start of Pi 1.8.0
+from a draft in a demo instance passed a message with a model, an effort, and **Read
+only** in the startup command, and Pi answered the message. No live start of Claude Code
 or Antigravity with a message was run. Their prompt arguments come from the help text
 of Claude Code 2.1.336 and Antigravity 1.5.24. fish was not available for a check.
 
@@ -7040,13 +7092,15 @@ Fixtures in `internal/plugin` and `internal/plugin/builtin` verify:
 - Command building and quoting for `sh`, `bash`, `zsh`, and `fish`, including tokens
   with `~` or a leading `=`.
 - The commands of the built-in plugins, unchanged from the earlier Go code, and the
-  title commands of Codex, Claude Code, and Apple.
+  title commands of Codex, Claude Code, Pi, and Apple.
 - That each built-in manifest file is valid as an external manifest with a namespaced
   ID.
 - The parsers of each format with synthetic outputs: hidden Codex models, Antigravity
   efforts in model IDs, Codex errors and missing limits, Claude Code limit lines with a
   model, reset times in the next year and on December 31 seen on January 1, unknown
-  lines, Antigravity groups without limits, and a failed Antigravity status.
+  lines, Antigravity groups without limits, a failed Antigravity status, and Pi tables
+  with a repeated row, an unsafe model name, a short row, another column order, and the
+  warning of Pi without a signed-in provider.
 - The runners of model and usage commands: the variables, the output of a format, the
   input that the Codex usage format keeps open, and a failed command that printed a
   valid output. A usage window without a number in `used` is an error, and an explicit
@@ -8683,7 +8737,7 @@ The final display kept its recorded width. This check did not run a real agent C
 
 ### Checks of storage and upgrades
 
-- Frozen schemas from repository history test upgrades from formats 3–32 to format 33
+- Frozen schemas from repository history test upgrades from formats 3–34 to format 35
   and verify that reopen preserves the upgraded data. The format 16 fixture has Codex
   and Code Puppy tools, and the upgrade gives them their types. A blocked preparation
   update rolls back migration 17. The format 17 fixture has both values of remote
@@ -8733,8 +8787,12 @@ The final display kept its recorded width. This check did not run a real agent C
   default tool to the fallback default tool, and it turns Shell on when no tool is on.
   It makes a draft of a custom tool a Shell draft, and it keeps the other preparations
   and the events. A blocked settings or preparation update rolls back migration 34.
+  Migration 35 adds the built-in Pi tool, off, after the last built-in tool. A taken ID
+  gives it a random ID, and taken names give it the first free numbered name. A
+  finished tool check stays finished, a later save keeps the order, and the revision
+  stays. A blocked settings update rolls back migration 35.
   Four concurrent opens upgrade a format 19, 20, 21, 23, 24, 26, 27, 28, 29, 30, 31,
-  32, or 33 archive once.
+  32, 33, or 34 archive once.
 - Concurrent appends from several terminals keep the order of each terminal. A failed
   write in a shared transaction undoes only its own changes. A panic in a write fails
   only that write.

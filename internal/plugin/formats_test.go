@@ -10,7 +10,7 @@ import (
 )
 
 // The outputs are synthetic. They have the shape of the output of Codex 0.172.0, Claude
-// Code 2.1.332, and agy 1.5.17.
+// Code 2.1.332, agy 1.5.17, and pi 1.8.0.
 
 func TestParseCodexModels(t *testing.T) {
 	output := `{"models":[
@@ -63,6 +63,42 @@ func TestParseAgyModels(t *testing.T) {
 	}
 	if _, err := parseAgyModels([]byte("Fetching available models...\n")); err == nil {
 		t.Fatal("accepted an empty list")
+	}
+}
+
+func TestParsePiModels(t *testing.T) {
+	output := "provider   model          context  max-out  thinking  images\n" +
+		"acme       fast-1         128K     16.4K    no        yes   \n" +
+		"acme       deep-2         400K     128K     yes       yes   \n" +
+		"other-lab  deep-2         1.0M     32.8K    yes       no    \n" +
+		"acme       deep-2         400K     128K     yes       yes   \n" +
+		"acme       bad'name       400K     128K     yes       yes   \n" +
+		"short row\n"
+	catalog, err := parsePiModels([]byte(output))
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}
+	want := []Model{
+		{ID: "acme/fast-1", Name: "acme/fast-1", Efforts: []string{}},
+		{ID: "acme/deep-2", Name: "acme/deep-2", Efforts: all},
+		{ID: "other-lab/deep-2", Name: "other-lab/deep-2", Efforts: all},
+	}
+	if !reflect.DeepEqual(catalog.Models, want) {
+		t.Fatalf("got %#v", catalog.Models)
+	}
+	// The header names the columns, so another order of the columns gives the same list.
+	reordered := "model   thinking  provider\nfast-1  no        acme\n"
+	if catalog, err := parsePiModels([]byte(reordered)); err != nil || !reflect.DeepEqual(catalog.Models, want[:1]) {
+		t.Fatalf("reordered columns: %#v %v", catalog.Models, err)
+	}
+	// Without a signed-in provider, pi prints a warning and no table.
+	_, err = parsePiModels([]byte("Warning: No models available. Use /login to log into a provider.\n"))
+	if err == nil || !strings.Contains(err.Error(), "No models available") {
+		t.Fatalf("an empty list: %v", err)
+	}
+	if _, err := parsePiModels([]byte("provider  model  context  max-out  thinking  images\n")); err == nil {
+		t.Fatal("accepted a table without rows")
 	}
 }
 

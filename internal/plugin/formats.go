@@ -17,6 +17,8 @@ const (
 	FormatCodexModels Format = "codex-models"
 	// FormatAgyModels is the output of `agy models`.
 	FormatAgyModels Format = "agy-models"
+	// FormatPiModels is the output of `pi --list-models`.
+	FormatPiModels Format = "pi-models"
 	// FormatCodexUsage is a JSON-RPC session with `codex app-server`. bbflow writes the
 	// requests to its standard input and keeps it open until the reply.
 	FormatCodexUsage Format = "codex-usage"
@@ -30,6 +32,7 @@ const (
 var modelFormats = map[Format]func(output []byte) (Catalog, error){
 	FormatCodexModels: parseCodexModels,
 	FormatAgyModels:   parseAgyModels,
+	FormatPiModels:    parsePiModels,
 }
 
 // usageFormats read the output of a usage.command in each usage format. now resolves a

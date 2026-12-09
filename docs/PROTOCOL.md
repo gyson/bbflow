@@ -868,8 +868,8 @@ current revision.
 - shellOff turns off the built-in Shell, the empty tool ID. defaultTool cannot be empty
   while shellOff is true. `session-config` and `session-continue` reject Shell that is
   off as a new choice.
-- type is the ID of a built-in plugin with sessions (`codex`, `claude`, or `agy`), or
-  the ID of an installed external plugin with sessions (`namespace/name`). Title-only
+- type is the ID of a built-in plugin with sessions (`codex`, `claude`, `agy`, or `pi`),
+  or the ID of an installed external plugin with sessions (`namespace/name`). Title-only
   plugins (such as `apple` or title-only external plugins) have no row in `tools`.
 - `profiles` is the ordered list of the [profiles](SPEC.md#profiles) of a plugin tool.
   Each profile has a stable `id` that the client makes, a `name`, and `model`, `effort`,
@@ -928,7 +928,7 @@ current revision.
 
 | Field | Value |
 | --- | --- |
-| `id` | The plugin ID (`codex`, `claude`, `agy`, `apple`, or `namespace/name`). |
+| `id` | The plugin ID (`codex`, `claude`, `agy`, `pi`, `apple`, or `namespace/name`). |
 | `name` | The display name of the plugin. |
 | `origin` | `builtin` or `external`. |
 | `program` | The default CLI executable name or path. |

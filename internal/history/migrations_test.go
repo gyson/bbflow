@@ -264,6 +264,9 @@ func assertSnapshot(t *testing.T, db *sql.DB, snapshot map[string][][]any, inclu
 				}
 			}
 			removeCustomTools(original)
+			// Migration 35 adds the built-in Pi tool, off, after the last built-in tool. The
+			// fixtures have no tool with the ID builtin-pi.
+			original["tools"] = withPiTool(original["tools"].([]any))
 			if !reflect.DeepEqual(saved, original) {
 				t.Fatal("migration changed existing settings", saved, original)
 			}
@@ -339,7 +342,40 @@ func presetTools() []Tool {
 		{ID: "builtin-codex", Name: "Codex", Command: "codex --no-alt-screen", Type: "codex", Origin: plugin.OriginBuiltin},
 		{ID: "builtin-claude", Name: "Claude Code", Command: "claude", Type: "claude", Origin: plugin.OriginBuiltin},
 		{ID: "builtin-agy", Name: "Antigravity", Command: "agy", Type: "agy", Origin: plugin.OriginBuiltin},
+		piTool(),
 	})
+}
+
+// piTool is the built-in Pi tool of migration 35, before FinishToolCheck.
+func piTool() Tool {
+	return Tool{ID: "builtin-pi", Name: "Pi", Command: "pi --tui-mode regular", Type: "pi", Origin: plugin.OriginBuiltin}
+}
+
+// withPiTool returns the tools with the Pi tool of migration 35 after the last built-in
+// tool. Its name is the first of Pi, Pi (built-in), Pi (built-in 2), and so on, that no
+// tool has without regard to case.
+func withPiTool(tools []any) []any {
+	names := map[string]bool{}
+	at := 0
+	for i, item := range tools {
+		tool := item.(map[string]any)
+		names[strings.ToLower(tool["name"].(string))] = true
+		if tool["origin"] == string(plugin.OriginBuiltin) {
+			at = i + 1
+		}
+	}
+	name := "Pi"
+	for n := 1; names[strings.ToLower(name)]; n++ {
+		name = "Pi (built-in)"
+		if n > 1 {
+			name = fmt.Sprintf("Pi (built-in %d)", n)
+		}
+	}
+	pi := map[string]any{
+		"id": "builtin-pi", "name": name, "command": "pi --tui-mode regular", "type": "pi", "origin": string(plugin.OriginBuiltin),
+		"profiles": []any{}, "defaultProfile": "", "enabled": false, "path": "", "firstMessage": string(plugin.FirstArgument),
+	}
+	return slices.Insert(slices.Clone(tools), at, any(pi))
 }
 
 // firstMessages gives each tool the first message choice of its type, as migration 28
@@ -420,7 +456,7 @@ func inferredType(command string) string {
 }
 
 func TestMigrationsPreserveReleasedArchives(t *testing.T) {
-	for _, version := range []int{3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33} {
+	for _, version := range []int{3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) {
 			path, db := oldDatabase(t, version)
 			before := snapshotDatabase(t, db)
@@ -495,7 +531,8 @@ func TestMigrationsPreserveReleasedArchives(t *testing.T) {
 				// the Antigravity command becomes its CLI path. Tools with other options
 				// stay tools of the user, which are custom, until migration 34 removes them.
 				// The saved Claude Code tool has another option, so a new built-in tool that
-				// is off gets another name. The built-in tools come first.
+				// is off gets another name. The built-in tools come first. Migration 35 adds
+				// the Pi tool, off, after them.
 				presets := presetTools()
 				claude := presets[1]
 				claude.Name = "Claude Code (built-in)"
@@ -503,6 +540,7 @@ func TestMigrationsPreserveReleasedArchives(t *testing.T) {
 					{ID: "codex", Name: "Codex", Command: "codex --no-alt-screen", Type: "codex", Origin: plugin.OriginBuiltin, Enabled: true},
 					{ID: "agy", Name: "Antigravity", Command: "/opt/tools/bin/agy", Type: "agy", Origin: plugin.OriginBuiltin, Enabled: true, Path: "/opt/tools/bin/agy"},
 					claude,
+					presets[3],
 				}
 				firstMessages(want)
 				if !reflect.DeepEqual(settings.Tools, want) || settings.Revision != 9 || !settings.CheckTools {
@@ -786,10 +824,10 @@ func TestPermissionUpgrade(t *testing.T) {
 	}
 	defer store.Close()
 	settings, err := store.Settings()
-	if err != nil || settings.Revision != 9 || len(settings.Tools) != 3 || settings.Tools[0].ID != "builtin-codex" {
+	if err != nil || settings.Revision != 9 || len(settings.Tools) != 4 || settings.Tools[0].ID != "builtin-codex" {
 		t.Fatal("wrong tools after the upgrade", settings, err)
 	}
-	if got := sqlRows(t, store.db, "SELECT json_extract(t.value, '$.id'), json_type(t.value, '$.permission') FROM settings, json_each(settings.data, '$.tools') AS t ORDER BY t.key"); len(got) != 3 || got[0][0] != "builtin-codex" {
+	if got := sqlRows(t, store.db, "SELECT json_extract(t.value, '$.id'), json_type(t.value, '$.permission') FROM settings, json_each(settings.data, '$.tools') AS t ORDER BY t.key"); len(got) != 4 || got[0][0] != "builtin-codex" {
 		t.Fatal("the upgrade changed the tool list", got)
 	} else {
 		for _, row := range got {
@@ -879,10 +917,10 @@ func TestCodeModeUpgrade(t *testing.T) {
 	}
 	defer store.Close()
 	settings, err := store.Settings()
-	if err != nil || settings.Revision != 9 || len(settings.Tools) != 3 || settings.Tools[1].Path != "/opt/tools/bin/claude" || len(settings.PromptGroups) != 1 || settings.Prompts[1].Group != "git" {
+	if err != nil || settings.Revision != 9 || len(settings.Tools) != 4 || settings.Tools[1].Path != "/opt/tools/bin/claude" || len(settings.PromptGroups) != 1 || settings.Prompts[1].Group != "git" {
 		t.Fatal("wrong settings after the upgrade", settings, err)
 	}
-	if got := sqlRows(t, store.db, "SELECT json_extract(t.value, '$.id'), json_type(t.value, '$.codeMode') FROM settings, json_each(settings.data, '$.tools') AS t ORDER BY t.key"); len(got) != 3 || got[0][0] != "builtin-codex" {
+	if got := sqlRows(t, store.db, "SELECT json_extract(t.value, '$.id'), json_type(t.value, '$.codeMode') FROM settings, json_each(settings.data, '$.tools') AS t ORDER BY t.key"); len(got) != 4 || got[0][0] != "builtin-codex" {
 		t.Fatal("the upgrade changed the tool list", got)
 	} else {
 		for _, row := range got {
@@ -939,12 +977,13 @@ func TestFirstMessageUpgrade(t *testing.T) {
 		{ID: "builtin-codex", Name: "Codex", Command: "codex --no-alt-screen", Type: "codex", Origin: plugin.OriginBuiltin, Enabled: true},
 		{ID: "claude", Name: "Claude Code", Command: "/opt/tools/bin/claude", Type: "claude", Origin: plugin.OriginBuiltin, Enabled: true, Path: "/opt/tools/bin/claude"},
 		{ID: "builtin-agy", Name: "Antigravity", Command: "agy", Type: "agy", Origin: plugin.OriginBuiltin},
+		piTool(),
 	})
 	if !reflect.DeepEqual(settings.Tools, want) {
 		t.Fatalf("wrong tools after the upgrade:\ngot  %+v\nwant %+v", settings.Tools, want)
 	}
 	got := sqlRows(t, store.db, "SELECT json_extract(t.value, '$.id'), json_type(t.value, '$.codeMode'), json_extract(t.value, '$.firstMessage') FROM settings, json_each(settings.data, '$.tools') AS t ORDER BY t.key")
-	if !reflect.DeepEqual(got, [][]any{{"builtin-codex", nil, "argument"}, {"claude", nil, "argument"}, {"builtin-agy", nil, "argument"}}) {
+	if !reflect.DeepEqual(got, [][]any{{"builtin-codex", nil, "argument"}, {"claude", nil, "argument"}, {"builtin-agy", nil, "argument"}, {"builtin-pi", nil, "argument"}}) {
 		t.Fatal("wrong tool data after the upgrade", got)
 	}
 	if got := sqlRows(t, store.db, "SELECT revision, json_type(data, '$.codeMode'), json_extract(data, '$.toolId') FROM preparations"); !reflect.DeepEqual(got, [][]any{{int64(7), nil, "removed-tool"}}) {
@@ -1183,13 +1222,14 @@ func TestBuiltinToolNamesUpgrade(t *testing.T) {
 		}
 		defer store.Close()
 		settings, err := store.Settings()
-		if err != nil || settings.Revision != 9 || len(settings.Tools) != 3 {
+		if err != nil || settings.Revision != 9 || len(settings.Tools) != 4 {
 			t.Fatal("wrong settings after the upgrade", settings, err)
 		}
 		want := []Tool{
 			{ID: "builtin-codex", Name: "Codex", Command: "codex --no-alt-screen", Type: "codex", Origin: plugin.OriginBuiltin, Enabled: true},
 			{ID: "claude", Name: "Claude Code", Command: "/opt/tools/bin/claude", Type: "claude", Origin: plugin.OriginBuiltin, Enabled: true, Path: "/opt/tools/bin/claude"},
 			{ID: "builtin-agy", Name: "Antigravity", Command: "agy", Type: "agy", Origin: plugin.OriginBuiltin},
+			piTool(),
 		}
 		firstMessages(want)
 		if !reflect.DeepEqual(settings.Tools, want) {
@@ -1237,7 +1277,7 @@ func TestBuiltinToolNamesUpgrade(t *testing.T) {
 		}
 		defer store.Close()
 		settings, err := store.Settings()
-		if err != nil || settings.DefaultTool != "claude" || len(settings.Tools) != 3 {
+		if err != nil || settings.DefaultTool != "claude" || len(settings.Tools) != 4 {
 			t.Fatal("wrong settings after the upgrade", settings, err)
 		}
 		// Codex collides on canonical, " (built-in)", and first numbered candidate " (built-in 2)".
@@ -1380,7 +1420,7 @@ INSERT INTO preparations VALUES('draft-16',2,'draft','{"toolId":"my-puppy","tool
 		}
 		defer store.Close()
 		settings, err := store.Settings()
-		if err != nil || len(settings.Tools) != 3 {
+		if err != nil || len(settings.Tools) != 4 {
 			t.Fatal("wrong settings after upgrading from format 16", settings, err)
 		}
 		if settings.Tools[0].ID != "my-claude" || settings.Tools[0].Name != "Claude Code" || settings.Tools[0].Origin != plugin.OriginBuiltin {
@@ -1456,7 +1496,7 @@ func TestUnsupportedDatabasesRemainUnchanged(t *testing.T) {
 }
 
 func TestConcurrentUpgrade(t *testing.T) {
-	for _, version := range []int{3, 6, 7, 8, 9, 11, 12, 17, 18, 19, 20, 21, 23, 24, 26, 27, 28, 29, 30, 31, 32, 33} {
+	for _, version := range []int{3, 6, 7, 8, 9, 11, 12, 17, 18, 19, 20, 21, 23, 24, 26, 27, 28, 29, 30, 31, 32, 33, 34} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) { concurrentUpgrade(t, version) })
 	}
 }
@@ -1622,13 +1662,13 @@ func TestPluginsUpgradePreservesExistingBuiltins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if settings.CheckTools || settings.Revision != 9 || len(settings.Tools) != 3 {
+	if settings.CheckTools || settings.Revision != 9 || len(settings.Tools) != 4 {
 		t.Fatalf("unexpected settings after the upgrade: %+v", settings)
 	}
 	// Existing built-in order (claude, codex, agy) stays intact, and title-only apple is not
-	// added to Tools. Migration 34 removes the custom tool.
-	gotOrder := []string{settings.Tools[0].ID, settings.Tools[1].ID, settings.Tools[2].ID}
-	wantOrder := []string{"custom-claude-id", "custom-codex-id", "builtin-agy"}
+	// added to Tools. Migration 34 removes the custom tool, and migration 35 adds pi.
+	gotOrder := []string{settings.Tools[0].ID, settings.Tools[1].ID, settings.Tools[2].ID, settings.Tools[3].ID}
+	wantOrder := []string{"custom-claude-id", "custom-codex-id", "builtin-agy", "builtin-pi"}
 	if !slices.Equal(gotOrder, wantOrder) {
 		t.Fatalf("the upgrade changed tool IDs or order: got %v, want %v", gotOrder, wantOrder)
 	}
@@ -1682,12 +1722,13 @@ func TestProfilesUpgrade(t *testing.T) {
 		{ID: "builtin-codex", Name: "Codex", Command: "codex --no-alt-screen", Type: "codex", Origin: plugin.OriginBuiltin, Enabled: true},
 		{ID: "claude", Name: "Claude Code", Command: "/opt/tools/bin/claude", Type: "claude", Origin: plugin.OriginBuiltin, Enabled: true, Path: "/opt/tools/bin/claude"},
 		{ID: "builtin-agy", Name: "Antigravity", Command: "agy", Type: "agy", Origin: plugin.OriginBuiltin},
+		piTool(),
 	})
 	if !reflect.DeepEqual(settings.Tools, want) {
 		t.Fatalf("wrong tools after the upgrade:\ngot  %+v\nwant %+v", settings.Tools, want)
 	}
 	got := sqlRows(t, store.db, "SELECT json_extract(t.value, '$.id'), json_type(t.value, '$.model'), json_type(t.value, '$.effort'), json_type(t.value, '$.permission'), json_type(t.value, '$.profiles'), json_extract(t.value, '$.defaultProfile') FROM settings, json_each(settings.data, '$.tools') AS t ORDER BY t.key")
-	if !reflect.DeepEqual(got, [][]any{{"builtin-codex", nil, nil, nil, "array", ""}, {"claude", nil, nil, nil, "array", ""}, {"builtin-agy", nil, nil, nil, "array", ""}}) {
+	if !reflect.DeepEqual(got, [][]any{{"builtin-codex", nil, nil, nil, "array", ""}, {"claude", nil, nil, nil, "array", ""}, {"builtin-agy", nil, nil, nil, "array", ""}, {"builtin-pi", nil, nil, nil, "array", ""}}) {
 		t.Fatal("wrong tool data after the upgrade", got)
 	}
 	if got := sqlRows(t, store.db, "SELECT revision, json_extract(data, '$.model'), json_extract(data, '$.permission') FROM preparations"); !reflect.DeepEqual(got, [][]any{{int64(7), "opus", "auto"}}) {
@@ -1767,7 +1808,7 @@ INSERT INTO preparations VALUES
 	if err != nil || settings.Revision != 9 || settings.DefaultTool != "" || settings.ShellOff || settings.TitleTool != "none" || settings.TitleModel != "gpt-6-luna" {
 		t.Fatal("wrong settings after the upgrade", settings, err)
 	}
-	if ids := []string{settings.Tools[0].ID, settings.Tools[1].ID, settings.Tools[2].ID}; len(settings.Tools) != 3 || !slices.Equal(ids, []string{"builtin-codex", "claude", "builtin-agy"}) {
+	if ids := []string{settings.Tools[0].ID, settings.Tools[1].ID, settings.Tools[2].ID, settings.Tools[3].ID}; len(settings.Tools) != 4 || !slices.Equal(ids, []string{"builtin-codex", "claude", "builtin-agy", "builtin-pi"}) {
 		t.Fatal("wrong tools after the upgrade", settings.Tools)
 	}
 	if got := sqlRows(t, store.db, "SELECT json_type(data, '$.titleCommand') FROM settings"); got[0][0] != nil {
@@ -1850,4 +1891,65 @@ INSERT INTO preparations VALUES('draft',3,'draft','{"toolId":"example","toolName
 			assertSnapshot(t, rawDatabase(t, path), before, true)
 		})
 	}
+}
+
+// Migration 35 adds the built-in Pi tool, off, after the last built-in tool. A taken ID
+// gives a random ID, and taken names give the first free numbered name. A finished tool check stays
+// finished, so the tool stays off until the user turns it on.
+func TestPiToolUpgrade(t *testing.T) {
+	path, db := oldDatabase(t, 34)
+	tools := `[
+{"id":"builtin-codex","name":"Codex","command":"codex --no-alt-screen","type":"codex","origin":"builtin","enabled":true,"path":"","firstMessage":"argument","profiles":[],"defaultProfile":""},
+{"id":"builtin-pi","name":"pi","command":"pi","type":"acme/pi","origin":"external","enabled":true,"path":"","firstMessage":"manual","profiles":[],"defaultProfile":""},
+{"id":"plugin-acme/pi-two","name":"Pi (built-in)","command":"pi","type":"acme/pi-two","origin":"external","enabled":false,"path":"","firstMessage":"manual","profiles":[],"defaultProfile":""}]`
+	plugins := `[{"apiVersion":1,"id":"acme/pi","name":"pi","program":"pi","session":{}},{"apiVersion":1,"id":"acme/pi-two","name":"Pi (built-in)","program":"pi","session":{}}]`
+	execSQL(t, db, `UPDATE settings SET revision=5, data=json_set(data,'$.tools',json('`+tools+`'),'$.plugins',json('`+plugins+`'),'$.checkTools',json('false'),'$.defaultTool','') WHERE id=1`)
+	db.Close()
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	settings, err := store.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids, names []string
+	for _, tool := range settings.Tools {
+		ids, names = append(ids, tool.ID), append(names, tool.Name)
+	}
+	if !slices.Equal(names, []string{"Codex", "Pi (built-in 2)", "pi", "Pi (built-in)"}) || ids[0] != "builtin-codex" || !slices.Equal(ids[2:], []string{"builtin-pi", "plugin-acme/pi-two"}) {
+		t.Fatalf("tools = %q %q", ids, names)
+	}
+	pi := settings.Tools[1]
+	if len(pi.ID) != 32 || strings.Trim(pi.ID, "0123456789abcdef") != "" || pi.Type != "pi" || pi.Origin != plugin.OriginBuiltin || pi.Enabled ||
+		pi.Command != "pi --tui-mode regular" || pi.FirstMessage != plugin.FirstArgument || pi.Path != "" || len(pi.Profiles) != 0 {
+		t.Fatalf("pi tool = %+v", pi)
+	}
+	if settings.Revision != 5 || settings.CheckTools {
+		t.Fatalf("revision %d, checkTools %v", settings.Revision, settings.CheckTools)
+	}
+	if settings, err = store.FinishToolCheck(func(string) bool { return true }); err != nil || settings.Tools[1].Enabled {
+		t.Fatal("a finished tool check turned the Pi tool on", err)
+	}
+	// A save keeps the order, and the tool can turn on.
+	settings.Tools[1].Enabled = true
+	if saved, err := store.SaveSettings(settings); err != nil || saved.Tools[1].ID != pi.ID || !saved.Tools[1].Enabled {
+		t.Fatal("cannot turn the Pi tool on", saved.Tools, err)
+	}
+}
+
+// A blocked settings update rolls back migration 35 and keeps format 34.
+func TestPiToolUpgradeRollsBack(t *testing.T) {
+	path, db := oldDatabase(t, 34)
+	execSQL(t, db, "CREATE TRIGGER reject_settings_update BEFORE UPDATE ON settings BEGIN SELECT RAISE(ABORT, 'fixture'); END")
+	before := snapshotDatabase(t, db)
+	db.Close()
+	if store, err := Open(path); err == nil {
+		store.Close()
+		t.Fatal("accepted a blocked Pi tool update")
+	} else if !strings.Contains(err.Error(), "apply history migration 35") {
+		t.Fatal(err)
+	}
+	assertSnapshot(t, rawDatabase(t, path), before, true)
 }
