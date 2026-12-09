@@ -194,7 +194,8 @@ there is no icon to click. Thus run `clean` before the worktree is removed.
 The label of a demo server has a tag, such as **Quit bbflow (demo-1a2b3)**. The
 tag comes from the path of the instance directory, so each checkout gets a different
 tag. The server of `~/.bbflow-dev` shows **Quit bbflow (dev)** with no tag. To make
-sure, click **Open UI**. The sidebar of the UI shows the instance directory.
+sure, click **Open UI**. The **Updates** card in **Settings** shows the instance
+directory.
 
 ### Real repositories
 

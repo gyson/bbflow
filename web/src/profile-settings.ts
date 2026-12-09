@@ -1,4 +1,4 @@
-import { element, revealCard } from './dom.js';
+import { element, revealCard, showCommand } from './dom.js';
 import { ModelPicker, profileSummary } from './model-choice.js';
 import { currentPluginsRevision, getPlugin, onPluginsChanged, PreviewRequester } from './plugins.js';
 import { hasProfiles } from './profile-row.js';
@@ -232,12 +232,12 @@ export class ProfileSettings {
   private editorChanged(): void {
     const entry = this.editing;
     if (!entry) return;
-    this.command.textContent = entry.tool.command || '(no startup command)';
+    showCommand(this.command, entry.tool.command);
     this.previewReq.request(
       this.host.server(),
       { toolType: entry.tool.type, path: entry.tool.path, ...this.models.options },
       preview => {
-        if (preview.command) this.command.textContent = preview.command;
+        if (preview.command) showCommand(this.command, preview.command);
         if (preview.error) {
           this.editorError.textContent = preview.error;
           this.editorError.hidden = false;

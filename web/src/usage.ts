@@ -148,7 +148,7 @@ export class UsageDialog {
   private render(): void {
     const now = new Date();
     if (!this.tools.length) {
-      this.list.replaceChildren(node('p', 'form-help', 'No tool with a usage check is on. Turn on a tool with a usage check in Settings.'));
+      this.list.replaceChildren(node('p', 'form-help', 'No tool with a usage check is on.'));
     } else {
       this.list.replaceChildren(...this.tools.map(tool => this.section(tool, now)));
     }

@@ -601,7 +601,7 @@ export class DiffPane {
       text.className = 'scope-text';
       text.dataset.item = String(item);
       text.setAttribute('aria-pressed', String(selected && range.newer === range.older && !all));
-      text.title = commit ? `Show only commit ${name}` : 'Show only the uncommitted changes in the current files, with untracked files';
+      if (commit) text.title = commit.subject;
       const subject = document.createElement('span');
       subject.className = 'scope-subject';
       if (commit) subject.append(textSpan('scope-id', shortId(commit.id)), ` ${commit.subject}`);
@@ -622,9 +622,6 @@ export class DiffPane {
     }
     parts.push(timeline);
     if (changes.moreCommits) parts.push(textSpan('scope-note', 'Older commits are not listed.'));
-    parts.push(textSpan('scope-hint', pending >= 0
-      ? 'Click a second dot to show all changes between the two dots. Click the same dot, or press Escape, to cancel.'
-      : 'Click a row to show one change. Click two dots to show all changes between them. Press [ or ] to step.'));
     this.scopeMenu.replaceChildren(...parts);
     if (!focused) return;
     for (const button of this.scopeMenu.querySelectorAll<HTMLElement>('button')) {
@@ -806,14 +803,10 @@ export class DiffPane {
     }
     this.toggleButton.hidden = !change;
     this.toggleButton.textContent = this.pick.preview ? 'View diff' : 'View file';
-    const to = this.changes?.repository ? this.changes.baseline.to : undefined;
-    this.toggleButton.title = this.scope === 'files' ? 'Show the diff of this file in Changes' :
-      this.pick.preview ? 'Show the diff' : to ? `Show the file at commit ${shortId(to)}` : 'Show the current file';
     this.previewButton.hidden = !this.previewFile();
     const file = this.file;
     this.sourceButton.hidden = !file || file.path !== this.selected || !hasSVG(file, this.mode(file) === 'diff', this.change(file.path)?.oldPath);
     this.sourceButton.textContent = this.svgSource ? 'View image' : 'View source';
-    this.sourceButton.title = this.svgSource ? 'Show the SVG file as an image' : 'Show the text of the SVG file';
     this.renderFileMenu();
   }
 

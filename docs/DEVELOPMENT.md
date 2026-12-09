@@ -171,7 +171,7 @@ change makes a screenshot incorrect, capture it again.
 
 | File | View | Viewport |
 | --- | --- | --- |
-| `session.png` | A Claude Code session in the demo project **Orbit API** | 1200 x 836 |
+| `session.png` | An agent session in the demo project **Orbit API** | 1200 x 836 |
 | `draft.png` | The demo draft **Plan release notes**, with the tool **Claude Code** | 1200 x 1000 |
 
 To capture the screenshots again, do these steps:
@@ -190,13 +190,12 @@ To capture the screenshots again, do these steps:
 2. Open the UI in the browser view that captures the pages, with the viewport of
    `session.png`, the dark color scheme, and a device scale factor of 2. Do steps 3 to
    7 in this view, and keep these settings until step 7 ends. A second view with a
-   different terminal width makes Claude Code draw its output again. A change of the
+   different terminal width makes the agent draw its output again. A change of the
    scale factor can also change the terminal width. An earlier copy of the message then
    stays in the terminal.
-3. In **Orbit API**, create a draft with the tool **Claude Code** and without **Use
-   worktree**. Name it **Explain the period formula**. Start the session.
-4. If Claude Code asks whether you trust the folder, accept. Claude Code saves this
-   answer in `~/.claude.json`, so a later capture in the same folder does not ask.
+3. In **Orbit API**, create a draft with an agent tool (such as **Antigravity**) and
+   without **Use worktree**. Name it **Explain the period formula**. Start the session.
+4. If the agent asks whether you trust the folder, accept.
 5. Send one short question about `internal/orbit/period.go` from the message editor.
    Ask for no file changes. Wait for the answer and the status **Idle**.
 6. Write a second message in the message editor. Do not send it.

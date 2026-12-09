@@ -74,7 +74,7 @@ export class HistorySearch {
     this.query.oninput = () => {
       this.invalidate();
       this.reset();
-      this.message(this.query.value.trim() ? 'Search text changed. Searching…' : 'Enter text to search recorded output.');
+      this.message(this.query.value.trim() ? 'Search text changed. Searching…' : '');
       this.timer = setTimeout(() => this.restart(), 250);
     };
     this.scope.onchange = () => { this.automatic = false; this.scopeOptions(); this.restart(); };
@@ -96,7 +96,7 @@ export class HistorySearch {
       event.preventDefault();
       this.items[Math.max(0, Math.min(this.items.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1)))]?.go.focus();
     });
-    this.message('Enter text to search recorded output.');
+    this.message('');
   }
 
   // Select the page of the browser tab. A search of This session follows the selected
@@ -244,7 +244,7 @@ export class HistorySearch {
     this.invalidate();
     this.reset();
     const scope = this.scope.value as HistoryScope;
-    if (!this.query.value.trim()) { this.message('Enter text to search recorded output.'); return; }
+    if (!this.query.value.trim()) { this.message(''); return; }
     if (Array.from(this.query.value).length > 256) { this.message('Use at most 256 characters.', true); return; }
     // A hidden view on a page without a session keeps This session. It searches when it
     // shows. See setShown.
@@ -338,7 +338,6 @@ export class HistorySearch {
     const badge = document.createElement('span');
     badge.className = 'badge';
     badge.textContent = 'Shown';
-    badge.title = 'The session view shows this terminal.';
     badge.hidden = true;
     row.append(names, badge);
     this.list.append(row);

@@ -416,6 +416,7 @@ The [status watch](PROTOCOL.md#release-check-state) sends the release check stat
 every view. The **Updates** card shows it:
 
 - The running version, for example **bbflow 0.0.14**.
+- The path of the instance directory, below the version.
 - A status line. It is one of these:
 
   | State | Status line |
@@ -453,8 +454,8 @@ it.
 
 #### Dialog
 
-- The dialog shows the two versions and the steps. It also links to the release notes
-  on GitHub. **Cancel** changes nothing.
+- The dialog shows the two versions and links to the release notes on GitHub.
+  **Cancel** changes nothing.
 - The dialog names up to five live sessions that the restart stops and counts the
   others. It takes the live sessions from the same status message as the offer. Their
   titles come from the current session list, even after a rename.
@@ -1133,8 +1134,7 @@ sidebar also has a search box, and a bottom row with **＋ Project**, **Archived
 - **Pinned** comes first when it has families. Projects then appear in name order. The
   order ignores the case of ASCII letters only. For example, **alpha** comes before
   **Beta**, but **Étoile** comes before **éclair**. Groups can be collapsed in each view.
-- With no projects and no sessions, the sidebar shows **No projects yet. Click ＋
-  Project to add a folder.**
+- With no projects and no sessions, the sidebar shows **No projects yet.**
 - A group lists [session families](#session-families): a top-level session and its
   sub-sessions count as one family.
 - Each group shows its 5 most recent families. **Show more** below a group shows 5 more
@@ -1282,8 +1282,8 @@ Below the list, a row holds **＋ Project**, **Archived**, **Usage**, and **Sett
 In a narrow sidebar, **Usage** and **Settings** go to a second line together. **Usage**
 opens the [Usage dialog](#usage-dialog), and it shows only when a tool with a
 [usage check](#usage-limits) is on. A newer release or a failed update shows as a
-[dot on Settings](#dot-on-settings). The instance directory shows below the row. The
-sidebar shows the server connection only while the server is unavailable.
+[dot on Settings](#dot-on-settings). The sidebar shows the server connection only while
+the server is unavailable.
 
 #### Limits of the sidebar
 
@@ -1322,8 +1322,7 @@ of its session, and a mark when the session has an unsent message.
 - Each group heading shows the number of its sessions. A group without a session shows
   only its heading, with **0**. Thus Home shows both headings when no session has a
   live terminal.
-- Home shows no text on the meaning of a status. The tooltip of a status icon gives it,
-  as in the sidebar, and `docs/GUIDE.md` explains it.
+- Home shows no text on the meaning of a status. `docs/GUIDE.md` explains it.
 - The status watch supplies the status, as for the sidebar. A status change moves a row
   to the other group at once.
 - **Running** sorts its rows by title. **Idle** shows the session with the latest
@@ -1639,7 +1638,7 @@ these items:
 | **Edit** | Opens the Edit project dialog. The dialog changes only the name. It shows the folder as text. |
 | **Copy folder path** | Copies the saved canonical folder of the project to the clipboard. |
 | **Search this project** | Shows the Search view of [Search history](#history-search) with the scope of this project. The scope option shows the project name. |
-| **Remove project** | Opens a dialog that asks before the removal. The dialog names the project and its folder. |
+| **Remove project** | Opens a dialog that asks before the removal. The dialog names the project. |
 
 - **Remove project** is the last item, below a line. Its text has the danger color.
 - The menu has the keys and the focus rules of a row menu. See
@@ -1957,8 +1956,8 @@ way:
 | Automatic titles | After a passed test. See [Title controls in Settings](#title-controls-in-settings). |
 | Remote access switch | At once, on a click. See [Remote access in Settings](#remote-access-in-settings). |
 
-The status shows **Saving…** during a save. It shows **All settings saved** when each
-entry is saved. Otherwise it names each entry that is not saved, for example
+The status shows **Saving…** during a save. It is empty when each entry is saved.
+Otherwise it names each entry that is not saved, for example
 **Not saved: Port, New plugin**. The names are **Starting branch or commit**, **Port**,
 **Tailscale host name**, **Tailscale login**, **Automatic titles**, **Title model**,
 **New plugin**, **New prompt**, **New group**,
@@ -2021,9 +2020,8 @@ name, **Manifest of** with the plugin name,
   input came after the save started. Then the field shows the saved value, with the host
   name in lower case. Enter and the blur after it save the text once. An input or Escape
   during a save makes the next Enter or blur save again.
-- While the switch is on, the status below the fields tells for which host name and
-  login remote access is on. When the switch is on without both values, the status tells
-  that remote access needs both. While the switch is off, the status is empty.
+- When the switch is on without both values, the status below the fields tells that
+  remote access needs both. In other cases, the status is empty.
 - To turn remote access off, the user clicks the switch. The fields keep their values.
 - A value that the server rejects stays in its field, with the server error below that
   field. Each field has its own error. New text in a field hides only its error, and a
@@ -2099,12 +2097,12 @@ dialog, so a long tool list needs no scroll to reach it:
 - **Edit** opens it with the values of a saved tool. Its title is **Edit of** with the
   tool name.
 - The editor of a plugin tool has **CLI path** and, when its plugin descriptor declares
-  it, **First message of a session**, with a note that bbflow
-  keeps its name and command. The model, the thinking effort, and the permission mode
+  it, **First message of a session**. bbflow keeps the name and the command of the
+  tool. The model, the thinking effort, and the permission mode
   are in the [profiles](#profiles) of the tool. The editor of an external plugin tool
   also has **Update manifest…** and **Remove plugin**. See [CLI plugins](#cli-plugins),
   [Tool program](#tool-program), and [Message at the start](#message-at-the-start).
-- **New sessions submit** shows the exact command built by the server through
+- The command preview shows the exact command built by the server through
   `tool-preview`, with the choices of the default profile.
 - **Save** saves the tool and closes the dialog. **Cancel**, **✕**, and
   Escape discard the entry. An error keeps the dialog and its values. The dialog stays
@@ -2517,8 +2515,8 @@ The **Thinking effort** menus follow the type and the chosen model:
   `agy`, and `agy` typed in Shell, still ask about the folder.
 - The launch leaves out the trust option when the option would make the command longer
   than 1000 bytes. Antigravity then asks about the folder.
-- **bbflow submits** in a draft and in the bar of a new terminal does not
-  show the trust option. **New sessions submit** in Settings does not show it either. A
+- The command preview in a draft and in the bar of a new terminal does not show the
+  trust option. The command preview in Settings does not show it either. A
   draft has no worktree path before Start. The start event records the option.
 - The trust option was verified with Antigravity CLI 1.5.18. Other versions can change
   `--settings` or the trust check.
@@ -2571,9 +2569,8 @@ the value of the table. The launch adds the options after the model and effort o
   **Read only** gives Pi only the built-in tools `read`, `grep`, `find`, and `ls`.
 - The server accepts only a mode of the type of the tool. It rejects a mode of another
   type, and a mode for Shell.
-- The permission menus show no note. The **New sessions submit** line of Settings and
-  the **bbflow submits** line of a draft and of the bar of a new terminal show the
-  command with its options.
+- The permission menus show no note. The command previews of Settings, of a draft, and
+  of the bar of a new terminal show the command with its options.
 - The title tools have no permission mode. Their commands set their own limits. See
   [Title models](#title-models).
 
@@ -2725,7 +2722,7 @@ and the options of that owner inside:
 
 - The tool box has the tool menu in its border. Inside are the
   [Profile row](#profile-row), **Model**, **Thinking effort**, **Permissions**, a field
-  for each [launch input](PLUGIN.md#launch-inputs), and the **bbflow submits** line.
+  for each [launch input](PLUGIN.md#launch-inputs), and the command preview.
 - The workspace box has **Use worktree** in its border. Inside are **Starting branch
   or commit** and **New branch**, then a line about the repository. A sub-session draft
   has **Workspace** in the border, and its two workspace choices inside. See
@@ -2757,8 +2754,8 @@ for the saved tool of a draft that is off.
 - **Manage…** opens the group of the tool in the **Profiles** card. **Done** returns to
   the draft, or to the bar of a new terminal with its tool and choices.
 
-**bbflow submits** and **New sessions submit** show the exact command from
-`tool-preview`. For Shell, **bbflow submits** shows **(no startup command)**. A choice
+The command previews show the exact command from `tool-preview`, after a `$` that a
+copy leaves out. For Shell, the preview shows **(no startup command)**. A choice
 that the plugin no longer has stays in the draft, also in a save of another field. Its
 preview fails, so Start is off until the user selects another choice. When the plugin of
 a draft is missing or has no sessions, or the preview fails, the draft shows the reason
@@ -2881,7 +2878,7 @@ no history.
   **Codex**, **Claude Code**, and **Antigravity**, and each external plugin tool whose
   plugin declares `usage`, sorted by name. Shell, title-only plugins (such as Apple),
   and plugins without a usage check have no section. Without such a tool, the dialog
-  tells the user to turn one on in Settings.
+  tells that no tool with a usage check is on.
 - Without a tool that has a check, **Usage** is hidden. The page reads the settings
   when it loads. A read or a save of the settings in the tab, in Settings or in the
   dialog, shows or hides **Usage** again. If the read at load fails, **Usage** stays
@@ -3063,8 +3060,8 @@ project, or its workspace without a saved project. The icon has a different shap
 
 The sidebar shows the status with these rules:
 
-- The tooltip of the icon gives the status text, for example **Idle: live, with no
-  screen change in the last 10 seconds** or **Ended · stopped**. It adds **Archived**, the
+- The tooltip of the icon gives the status text, for example **Idle** or **Ended ·
+  stopped**. It adds **Archived**, the
   view count, and the place of a sub-session.
 - The tooltip of the row adds the same text to the title, workspace, ID, and update
   time.
@@ -3118,9 +3115,10 @@ later terminal, each view shows the stored status of the later run.
 
 #### Hint below the terminal
 
-A hint below the terminal shows only when the view cannot send input. This occurs when
-the process ended, when the view shows an earlier terminal, or when the connection is
-lost. A view of the live terminal has no hint. A lost connection of a live terminal
+A hint below the terminal shows only when the view cannot send input and the status
+does not tell why. This occurs when the process ended with an error, when the view shows
+an earlier terminal, or when the connection is lost. A view of the live terminal has no
+hint. A lost connection of a live terminal
 also shows the reason, and **Reconnect** shows next to the hint.
 
 #### More actions menu
@@ -3307,9 +3305,9 @@ The panel has these controls:
 - Settings shows the exact command from the server under the list. The
   test result does not repeat it. When the server rejects the chosen model or effort,
   its error shows under the command, and **Save and test** is off.
-- A note in the panel tells what the shown tool needs, or what bbflow cannot check.
-  Claude, Codex, Pi, and Apple each have a note about their installation and where the
-  message goes. An external plugin has a note that bbflow cannot check that its title
+- A note in the panel tells where the message goes or what bbflow cannot check.
+  The note for Apple also gives its license requirement. An external plugin has a
+  note that bbflow cannot check that its title
   command turns off the tools of its CLI or its access to files. For a plugin with
   `title.prompt`, the note also tells that other programs on the Mac can read the
   message in the command arguments. The note of the selected tool shows before its
@@ -3574,7 +3572,7 @@ Direct terminal interaction remains available.
 #### Action row
 
 The editor has no visible label or help text. Its action row holds **＋**, the draft
-status, and **Send ⌘↵**. The tooltips of these buttons explain them. The row wraps when
+status, and **Send ⌘↵**. The tooltip of **Send** gives its keys. The row wraps when
 the editor is narrow, for example while the workspace pane is open. **Send** stays at
 the right end of its line. A device without a pointer that hovers, such as a phone,
 shows **Send** without the key symbols. A device whose main pointer is a finger shows a
@@ -6575,8 +6573,8 @@ Each check sends the requests of such a proxy to the loopback port:
   sent no save, and showed **Off**. A second click turned remote access on. The card
   also fit a view 375 pixels wide.
 - In the card without **Save**, Tab from **Tailscale host name** saved the host name in
-  lower case, and Enter in **Tailscale login** saved the login. The status then showed
-  **All settings saved**. A save of the host name while the switch was off kept it off.
+  lower case, and Enter in **Tailscale login** saved the login. The status then named
+  no unsaved entry. A save of the host name while the switch was off kept it off.
   Escape in the login field restored the saved login.
 - In the browser pane of the desktop app, a mouse click on the switch kept the focus in
   the login field with an edit. With access on, the click saved Off first, and the saved

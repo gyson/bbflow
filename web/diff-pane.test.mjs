@@ -279,7 +279,6 @@ test('two dots select a range, the same dot cancels, and the keys step', async (
   assert.deepEqual(pending[2].request.diff, { baseline: 'commit', from: newest, to: newest });
   assert.equal(nodes['diff-scope-menu'].hidden, false);
   assert.match(rows(nodes)[1].className, /pending/);
-  assert.match(nodes['diff-scope-menu'].textContent, /Click a second dot/);
   // The same dot cancels the range and keeps the selection. One selected item has only
   // a highlighted row. Its dot does not fill.
   dot(nodes, 1).onclick();

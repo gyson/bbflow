@@ -123,8 +123,8 @@ The startup command of a session has these parts, in this order:
    private file with the message. See [Message at the
    start](SPEC.md#message-at-the-start).
 
-bbflow types this command into the shell of the session. **bbflow submits** shows
-parts 1 to 5 before the start. The start event records the whole command.
+bbflow types this command into the shell of the session. The command preview of a
+draft shows parts 1 to 5 before the start. The start event records the whole command.
 
 ### Title command
 
@@ -202,7 +202,7 @@ tool. See [Manifest reference](#manifest-reference) for the manifest rules.
 - A value has the rules of a model name, so the shell reads it without quotes. The view
   removes the spaces at the ends of a value. An empty value is the same as no value.
 - The [startup command](#startup-command) has the `flag` of each input with `{value}`
-  replaced. **bbflow submits** shows the command with the values that the form has.
+  replaced. The command preview shows the command with the values that the form has.
 - A draft saves its values in its preparation. While the plugin is missing, a save of
   another field keeps the values, and a later install shows them again.
 - A plugin update can remove an input. The draft keeps the value until its next save,

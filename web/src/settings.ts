@@ -1,9 +1,9 @@
-import { element, revealCard } from './dom.js';
+import { element, revealCard, showCommand } from './dom.js';
 import { ProfileSettings } from './profile-settings.js';
 import { PromptSettings } from './prompt-settings.js';
 import { compareNames, fillToolMenu, sortedBuiltins } from './tool-menu.js';
 import { forgetModelLists, ModelPicker } from './model-choice.js';
-import { allPlugins, applyPluginsRevision, getPlugin, loadPlugins, pathUsesDescription, PreviewRequester } from './plugins.js';
+import { allPlugins, applyPluginsRevision, getPlugin, loadPlugins, PreviewRequester } from './plugins.js';
 import { call, ConnectionError, errorMessage } from './protocol.js';
 import type { PluginCheck, PluginDescriptor, ServerInfo, Settings, TitleTool, Tool } from './protocol.js';
 import { defaultLabels, defaultProfileChoices, failedTitleChange, FieldEdit, parsePort, portStatus, portText, remoteStatus, remoteValue, fallbackTool, sameTools, SettingsSaves, statusText, titleControls, toolEdit, toolSwitch } from './settings-model.js';
@@ -167,8 +167,6 @@ export class SettingsView {
   // the choice.
   private readonly toolFirstField = element('tool-first-message-field', HTMLElement);
   private readonly toolFirst = element('tool-first-message', HTMLSelectElement);
-  // A note tells that bbflow keeps the name and the command of the tool.
-  private readonly toolBuiltinNote = element('tool-builtin-note', HTMLElement);
   private readonly toolPreview = element('tool-preview', HTMLElement);
   private readonly toolSubmit = element('tool-submit', HTMLButtonElement);
   private readonly toolCancel = element('tool-cancel', HTMLButtonElement);
@@ -801,15 +799,12 @@ export class SettingsView {
     this.pluginEditor.hidden = true;
     this.toolPluginActions.hidden = original.origin !== 'external';
     const plugin = getPlugin(original.type);
-    this.toolBuiltinNote.textContent = original.origin === 'external'
-      ? 'bbflow keeps the name and the command of this plugin tool. Update its manifest for other options.'
-      : 'bbflow keeps the name and the command of this built-in tool.';
     this.toolPath.value = original.path;
     this.toolPath.placeholder = plugin?.program ?? original.type;
-    this.toolPathHelp.textContent = plugin ? pathUsesDescription(plugin) : '';
+    this.toolPathHelp.textContent = plugin ? `When empty, bbflow runs ${plugin.program}${plugin.program.includes('/') ? '' : ' from the PATH of the server'}.` : '';
     this.toolFirstField.hidden = !plugin?.firstMessage;
     this.toolFirst.value = original.firstMessage;
-    this.toolPreview.textContent = original.command || '(no startup command)';
+    showCommand(this.toolPreview, original.command);
     if (!this.editorDialog.open) this.editorDialog.showModal();
     this.renderTools();
     this.editorChanged();
@@ -836,7 +831,7 @@ export class SettingsView {
       this.server(),
       { toolType: editing.type, path: this.toolPath.value.trim(), ...defaultProfileChoices(latest) },
       preview => {
-        if (preview.command) this.toolPreview.textContent = preview.command;
+        if (preview.command) showCommand(this.toolPreview, preview.command);
         if (preview.error) {
           this.editorError.textContent = preview.error;
           this.editorError.hidden = false;
@@ -1343,7 +1338,7 @@ export class SettingsView {
       }
     } catch (error) {
       if (runNumber === this.titleRun && tool === this.titleTool.value) {
-        this.showTest('failed', `✕ Test failed: ${errorMessage(error)}`, 'Sessions keep their current title when the tool fails.');
+        this.showTest('failed', `✕ Test failed: ${errorMessage(error)}`);
       }
     } finally {
       if (runNumber === this.titleRun) {

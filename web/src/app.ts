@@ -15,7 +15,7 @@ import { Watch } from './watch.js';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import './style.css';
-import { element } from './dom.js';
+import { element, showCommand } from './dom.js';
 import { Composer } from './composer.js';
 import { ActionMenu } from './action-menu.js';
 import { RowMenus } from './row-menu.js';
@@ -76,14 +76,12 @@ const elements = {
   'project-folder': element('project-folder', HTMLElement),
   'project-folder-view': element('project-folder-view', HTMLElement),
   'project-folder-path': element('project-folder-path', HTMLElement),
-  'project-help': element('project-help', HTMLElement),
   'project-error': element('project-error', HTMLElement),
   'project-submit': element('project-submit', HTMLButtonElement),
   'cancel-project': element('cancel-project', HTMLButtonElement),
   'remove-project-dialog': element('remove-project-dialog', HTMLDialogElement),
   'remove-project-form': element('remove-project-form', HTMLFormElement),
   'remove-project-summary': element('remove-project-summary', HTMLElement),
-  'remove-project-folder': element('remove-project-folder', HTMLElement),
   'remove-project-error': element('remove-project-error', HTMLElement),
   'remove-project-submit': element('remove-project-submit', HTMLButtonElement),
   'cancel-remove-project': element('cancel-remove-project', HTMLButtonElement),
@@ -1024,7 +1022,7 @@ function renderSessions() {
     const label = document.createElement('span');
     label.className = 'project-name';
     label.textContent = name;
-    label.title = group.pinned ? 'Pinned sessions of all projects' : project?.workspace ?? 'Sessions without a saved project';
+    if (!group.pinned) label.title = project?.workspace ?? 'Sessions without a saved project';
     const list = document.createElement('div');
     list.id = `project-sessions-${id || 'standalone'}`;
     list.className = 'project-sessions';
@@ -1091,7 +1089,7 @@ function renderSessions() {
   if (!groups.length) {
     const empty = document.createElement('p');
     empty.className = 'muted';
-    empty.textContent = archivedList ? 'No archived sessions found.' : query.trim() ? 'No matching projects or sessions.' : 'No projects yet. Click ＋ Project to add a folder.';
+    empty.textContent = archivedList ? 'No archived sessions found.' : query.trim() ? 'No matching projects or sessions.' : 'No projects yet.';
     $('sessions').append(empty);
   }
   showListStatuses();
@@ -1613,8 +1611,7 @@ async function showSession(session: SessionView, open: number, launch?: Launch, 
           if (message.active) { if (!live(selected.status)) selected.status = 'running'; }
           else if (!terminalPicker.shownRun) selected.status = 'ended';
           $('status').textContent = 'Restoring';
-          hint(message.active ? '' : terminalPicker.shownRun ? earlierHint(terminalPicker.shown()) :
-            'Recorded output of the latest terminal. No process was started.');
+          hint(!message.active && terminalPicker.shownRun ? earlierHint(terminalPicker.shown()) : '');
           terminalsLoad = loadTerminals(message.session, true);
           view.options.disableStdin = true;
           history.replaceState(null, '', sessionURL(message.session));
@@ -1642,7 +1639,7 @@ async function showSession(session: SessionView, open: number, launch?: Launch, 
           view.options.disableStdin = true;
           showStatus();
           if (message.error) hint(`Process ended with an error: ${message.error}`, 'error');
-          else hint('Process ended. Showing saved terminal output.');
+          else hint();
           // The view now sets its own rows. The first fit applies at once, also when the
           // size does not change.
           requestFit();
@@ -1844,7 +1841,7 @@ function previewContinue(): void {
   $('continue-summary-tool').textContent = tool?.name ?? 'Shell';
   $('continue-summary-choices').textContent = continueSummary(tool, getPlugin(type), continueModels.options, continueInputs.values);
   const base = tool?.command ?? '';
-  $('continue-command').textContent = base || '(no startup command)';
+  showCommand($('continue-command'), base);
   if (!type) {
     continuePreviewReq.cancel();
     setContinuePreviewProblem('');
@@ -1854,7 +1851,7 @@ function previewContinue(): void {
     server,
     { toolType: type, base, ...continueModels.options, inputs: continueInputs.values },
     preview => {
-      $('continue-command').textContent = preview.command || '(no startup command)';
+      showCommand($('continue-command'), preview.command);
       setContinuePreviewProblem(preview.error ?? '');
     },
   );
@@ -2075,8 +2072,6 @@ function showProject(project: Project | null = null) {
   $('project-folder').hidden = !!project;
   $('project-folder-view').hidden = !project;
   $('project-folder-path').textContent = project?.workspace ?? '';
-  $('project-help').textContent = project ? 'The folder of a project cannot change. To use another folder, add a new project.' : '';
-  $('project-help').hidden = !project;
   $('project-error').hidden = true;
   $('project-submit').textContent = project ? 'Save' : 'Add project';
   showDialog($('project-dialog'));
@@ -2095,7 +2090,6 @@ async function copyFolder(project: Project): Promise<void> {
 function showRemoveProject(project: Project, keyboard: boolean): void {
   removingProject = { project, keyboard };
   $('remove-project-summary').textContent = `The sessions of “${project.name}” move to Standalone. Pinned sessions stay in Pinned.`;
-  $('remove-project-folder').textContent = project.workspace;
   $('remove-project-error').hidden = true;
   showDialog($('remove-project-dialog'));
 }
@@ -2563,7 +2557,6 @@ async function initialize() {
     if (info.protocol !== VERSION) throw new Error('Unsupported server protocol. Rebuild and restart bbflow.');
     server = info;
     $('instance-dir').textContent = server.dataDir;
-    $('instance-dir').title = server.dataDir;
     await loadPlugins(info).catch(() => {});
     await refreshSessions();
     void call(info, { operation: 'settings-get' }).then(showUsageButton, () => {});

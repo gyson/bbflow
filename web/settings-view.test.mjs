@@ -78,6 +78,7 @@ function previewReply(req) {
 class Node {
   hidden = false;
   disabled = false;
+  classList = { names: new Set(), toggle(name, on) { if (on) this.names.add(name); else this.names.delete(name); }, contains(name) { return this.names.has(name); } };
   value = '';
   checked = false;
   open = false;
@@ -145,7 +146,7 @@ const ids = ['settings-view', 'settings-form', 'settings-appearance', 'settings-
   'plugin-open', 'plugin-file', 'plugin-preview', 'plugin-reset-reason', 'plugin-reset-field', 'plugin-reset', 'plugin-enable-field', 'plugin-enable',
   'plugin-editor-error', 'plugin-cancel', 'plugin-submit', 'tool-remove-titles',
   'title-panel', 'title-notes', 'title-note-codex', 'title-note-pi', 'title-note-apple', 'title-note-external', 'title-note-arguments', 'title-cancel',
-  'tool-editor-title', 'tool-path', 'tool-path-help', 'tool-builtin-note',
+  'tool-editor-title', 'tool-path', 'tool-path-help',
   'tool-first-message-field', 'tool-first-message',
   'tool-preview', 'tool-submit', 'tool-cancel', 'tool-editor-error', 'tool-remove-dialog', 'tool-remove-form',
   'cancel-tool-remove', 'tool-remove-summary', 'tool-remove-default', 'title-tool', 'title-spinner',
@@ -317,14 +318,13 @@ test('Add tool opens the manifest editor in a dialog, and Edit opens the editor 
   let prevented = false;
   nodes['tool-editor-dialog'].oncancel({ preventDefault() { prevented = true; } });
   assert.ok(prevented && !nodes['tool-editor-dialog'].open);
-  assert.equal(nodes['settings-status'].textContent, 'All settings saved');
+  assert.equal(nodes['settings-status'].textContent, '');
   assert.ok(!nodes['tool-add'].disabled);
 
   // An edit opens the editor of the tool with its saved values.
   document.getElementById('tool-edit-a').onclick();
   assert.equal(nodes['tool-editor-title'].textContent, 'Edit of Agent');
   assert.ok(!nodes['tool-editor'].hidden && nodes['plugin-editor'].hidden);
-  assert.equal(nodes['tool-builtin-note'].textContent, 'bbflow keeps the name and the command of this built-in tool.');
 });
 
 test('a corrected port that saves after Done gives no toast', async () => {
@@ -390,7 +390,7 @@ test('a default that the server rejects does not stay after Escape or Done', asy
   assert.equal(nodes['settings-status'].textContent, 'Not saved: Starting branch or commit');
   nodes['settings-base'].onkeydown({ key: 'Escape' });
   assert.equal(nodes['settings-base'].value, 'HEAD');
-  assert.equal(nodes['settings-status'].textContent, 'All settings saved');
+  assert.equal(nodes['settings-status'].textContent, '');
   assert.ok(nodes['settings-error'].hidden);
 
   // The reply comes after the click on Done.
@@ -463,7 +463,7 @@ test('each remote access field saves on Enter or blur, and the switch saves at o
   // The saves do not turn the switch on.
   assert.equal(nodes['settings-remote-status'].textContent, '');
   assert.deepEqual(switchState(nodes), ['false', '']);
-  assert.equal(nodes['settings-status'].textContent, 'All settings saved');
+  assert.equal(nodes['settings-status'].textContent, '');
   assert.ok(!view.unsaved);
 
   // The switch saves at once, with the saved values.
@@ -474,7 +474,7 @@ test('each remote access field saves on Enter or blur, and the switch saves at o
   assert.deepEqual([switched.remoteOn, switched.remoteHost, switched.remoteLogin], [true, 'my-mac.example.ts.net', 'user@example.com']);
   await reply('settings-save');
   assert.deepEqual(switchState(nodes), ['true', '']);
-  assert.equal(nodes['settings-remote-status'].textContent, 'Remote access is on for my-mac.example.ts.net and the Tailscale user user@example.com.');
+  assert.equal(nodes['settings-remote-status'].textContent, '');
   assert.ok(!nodes['settings-remote-switch'].disabled);
 
   // An empty login stops remote access, and the switch stays on.
@@ -524,7 +524,7 @@ test('the remote switch does not turn on for values that another view saved', as
   assert.ok(nodes['settings-remote-error'].hidden);
   const sent = await reply('settings-save');
   assert.deepEqual([sent.settings.remoteOn, sent.settings.remoteLogin], [true, 'other@example.com']);
-  assert.equal(nodes['settings-remote-status'].textContent, 'Remote access is on for my-mac.example.ts.net and the Tailscale user other@example.com.');
+  assert.equal(nodes['settings-remote-status'].textContent, '');
 
   // A failed switch after Done gives a toast.
   nodes['settings-remote-switch'].onclick();
@@ -625,7 +625,7 @@ test('an edit during a running save of a remote field makes the next blur save a
   assert.equal(second.remoteHost, 'My-Mac.Example.ts.net');
   await reply('settings-save', { ...second, remoteHost: 'my-mac.example.ts.net', revision: second.revision + 1 });
   assert.equal(nodes['settings-remote-host'].value, 'my-mac.example.ts.net');
-  assert.equal(nodes['settings-status'].textContent, 'All settings saved');
+  assert.equal(nodes['settings-status'].textContent, '');
   assert.ok(!view.unsaved);
 
   // A rejected value shows its error after the same steps.
@@ -660,7 +660,7 @@ test('turning the switch on first saves a field that still has focus', async () 
   await tick();
   const switched = await reply('settings-save');
   assert.deepEqual([switched.settings.remoteOn, switched.settings.remoteHost, switched.settings.remoteLogin], [true, 'my-mac.example.ts.net', 'user@example.com']);
-  assert.equal(nodes['settings-remote-status'].textContent, 'Remote access is on for my-mac.example.ts.net and the Tailscale user user@example.com.');
+  assert.equal(nodes['settings-remote-status'].textContent, '');
   assert.ok(!nodes['settings-remote-switch'].disabled);
 });
 
@@ -928,7 +928,7 @@ test('a title tool of an agent CLI waits for Save and test, with its default mod
   await tick();
   const set = await reply('title-tool-set', { settings: { ...view.saves.saved, revision: 5, titleTool: 'codex', titleModel: 'gpt-6-luna', titleEffort: 'low' }, title: 'Fix login' });
   assert.deepEqual(set.settings, { titleTool: 'codex', titleModel: 'gpt-6-luna', titleEffort: 'low' });
-  assert.equal(nodes['settings-status'].textContent, 'All settings saved');
+  assert.equal(nodes['settings-status'].textContent, '');
   assert.ok(nodes['title-model-save'].hidden);
 
   // A model change of the saved tool waits for Save and test too. Test runs only the
@@ -944,7 +944,7 @@ test('a title tool of an agent CLI waits for Save and test, with its default mod
   await tick();
   const saved = await reply('title-tool-set', { settings: { ...view.saves.saved, revision: 6, titleModel: 'gpt-6-sol' }, title: 'Fix login' });
   assert.equal(saved.settings.titleModel, 'gpt-6-sol');
-  assert.equal(nodes['settings-status'].textContent, 'All settings saved');
+  assert.equal(nodes['settings-status'].textContent, '');
 });
 
 test('a built-in tool shows its CLI path, and its save keeps its profiles', async () => {
@@ -954,7 +954,6 @@ test('a built-in tool shows its CLI path, and its save keeps its profiles', asyn
   view.saves.update({ ...view.saves.saved, revision: 9, tools: [builtin, agent] });
   document.getElementById('tool-edit-builtin-codex').onclick();
   // bbflow keeps the name, the type, and the command.
-  assert.equal(nodes['tool-builtin-note'].textContent, 'bbflow keeps the name and the command of this built-in tool.');
   assert.equal(nodes['tool-path'].placeholder, 'codex');
   type('tool-path', ' /opt/homebrew/bin/codex ');
   assert.equal(nodes['settings-status'].textContent, 'Not saved: Edit of Codex');
@@ -975,7 +974,7 @@ test('a built-in tool shows its CLI path, and its save keeps its profiles', asyn
   assert.ok(pending.some(call => call.request.operation === 'title-tools'));
 });
 
-test('the editor of a plugin tool tells what bbflow runs its CLI path for, including an absolute program and external plugins', async () => {
+test('the editor of a plugin tool tells what an empty CLI path runs, including an absolute program and external plugins', async () => {
   // New sessions of Claude Code start with its default profile, so the preview has its
   // choices.
   const daily = { id: 'daily', name: 'Daily', model: 'opus', effort: 'high', permission: '' };
@@ -988,19 +987,19 @@ test('the editor of a plugin tool tells what bbflow runs its CLI path for, inclu
   view.saves.update({ ...view.saves.saved, revision: 9, tools: [codex, claude, agy, local, ext, agent] });
   assert.match(nodes['settings-tools'].textContent, /Acme DemoPLUGIN.*acme\/demo/);
   document.getElementById('tool-edit-builtin-codex').onclick();
-  assert.equal(nodes['tool-path-help'].textContent, 'Leave it empty to run codex from the PATH of the server. bbflow runs this program for sessions, the model list, the check for the CLI, automatic titles, and the usage check.');
+  assert.equal(nodes['tool-path-help'].textContent, 'When empty, bbflow runs codex from the PATH of the server.');
   nodes['tool-cancel'].onclick();
   document.getElementById('tool-edit-builtin-agy').onclick();
-  assert.equal(nodes['tool-path-help'].textContent, 'Leave it empty to run agy from the PATH of the server. bbflow runs this program for sessions, the model list, the check for the CLI, and the usage check.');
+  assert.equal(nodes['tool-path-help'].textContent, 'When empty, bbflow runs agy from the PATH of the server.');
   nodes['tool-cancel'].onclick();
   document.getElementById('tool-edit-builtin-claude').onclick();
   await tick();
-  assert.equal(nodes['tool-path-help'].textContent, 'Leave it empty to run claude from the PATH of the server. bbflow runs this program for sessions, the check for the CLI, automatic titles, and the usage check.');
+  assert.equal(nodes['tool-path-help'].textContent, 'When empty, bbflow runs claude from the PATH of the server.');
   assert.equal(nodes['tool-preview'].textContent, 'claude --model opus --effort high');
   nodes['tool-cancel'].onclick();
   document.getElementById('tool-edit-plugin-acme/local').onclick();
   await tick();
-  assert.equal(nodes['tool-path-help'].textContent, 'Leave it empty to run /opt/acme/local. bbflow runs this program for sessions and the check for the CLI.');
+  assert.equal(nodes['tool-path-help'].textContent, 'When empty, bbflow runs /opt/acme/local.');
   assert.equal(nodes['tool-preview'].textContent, '/opt/acme/local');
   assert.ok(nodes['tool-first-message-field'].hidden);
   nodes['tool-cancel'].onclick();
@@ -1087,7 +1086,7 @@ test('an unsaved title model goes after a close, and a newer model from another 
   // Another view saves model B. This view has no edit, so it shows B.
   view.saves.update({ ...view.saves.saved, revision: 10, titleModel: 'gpt-6-sol' });
   assert.equal(nodes['title-model'].value, 'gpt-6-sol');
-  assert.equal(nodes['settings-status'].textContent, 'All settings saved');
+  assert.equal(nodes['settings-status'].textContent, '');
   assert.ok(!view.unsaved);
   // A model edit fails its test after the user left Settings. The edit goes, so it does
   // not block a reload, and the controls show the saved model again.
@@ -1166,7 +1165,7 @@ test('Add prompt saves a new prompt at the end, and an edit saves only the chang
     [['Review PR', 'Review PR #'], ['Run checks', 'Run make test.'], ['Summarize', 'Summarize the branch.\nList the risks.']]);
   assert.ok(added.settings.prompts[2].id);
   assert.ok(!nodes['prompt-editor-dialog'].open);
-  assert.equal(nodes['settings-status'].textContent, 'All settings saved');
+  assert.equal(nodes['settings-status'].textContent, '');
   assert.equal(document.activeElement.id, `prompt-edit-${added.settings.prompts[2].id}`);
 
   // Another view renames the first prompt while this view edits its text. The save
@@ -1474,7 +1473,7 @@ test('the rows mark the default tool and the title tool, and their quick actions
   nodes['title-cancel'].onclick();
   assert.equal(nodes['title-tool'].value, 'apple');
   assert.ok(nodes['title-model-save'].hidden && nodes['title-cancel'].hidden);
-  assert.equal(nodes['settings-status'].textContent, 'All settings saved');
+  assert.equal(nodes['settings-status'].textContent, '');
 
   // A selection of the saved tool after another tool shows it again, with nothing to
   // save.
@@ -1482,7 +1481,7 @@ test('the rows mark the default tool and the title tool, and their quick actions
   nodes['title-tool'].onchange();
   nodes['title-tool'].value = 'apple';
   nodes['title-tool'].onchange();
-  assert.equal(nodes['settings-status'].textContent, 'All settings saved');
+  assert.equal(nodes['settings-status'].textContent, '');
   assert.ok(nodes['title-cancel'].hidden && !nodes['title-test'].hidden);
   // None hides the panel.
   nodes['title-tool'].value = 'none';
@@ -1539,7 +1538,7 @@ test('Add tool installs a CLI plugin after the server checks its manifest', asyn
   assert.ok(!nodes['tool-editor-dialog'].open);
   assert.match(nodes['settings-tools'].textContent, /Acme AgentPLUGIN.*acme\/agent/);
   assert.equal(document.activeElement, document.getElementById('tool-edit-plugin-acme/agent'));
-  assert.equal(nodes['settings-status'].textContent, 'All settings saved');
+  assert.equal(nodes['settings-status'].textContent, '');
   await reply('tool-check', { installed: { 'acme/agent': true } });
   assert.doesNotMatch(nodes['settings-tools'].textContent, /Acme AgentPLUGINNOT FOUND/);
 });
@@ -1557,7 +1556,7 @@ test('the manifest of an installed plugin updates, and an update that makes a pr
   assert.equal(nodes['tool-editor-title'].textContent, 'Manifest of Acme Demo');
   assert.ok(nodes['tool-editor'].hidden && !nodes['plugin-editor'].hidden);
   assert.equal(nodes['plugin-json'].value, JSON.stringify(manifest, null, 2));
-  assert.equal(nodes['settings-status'].textContent, 'All settings saved');
+  assert.equal(nodes['settings-status'].textContent, '');
   await reply('plugin-check', { plugin: fixturePlugins[4], update: true, session: 'acme-demo' });
   assert.equal(nodes['plugin-submit'].textContent, 'Update plugin');
   // An update keeps the switch of the tool.
@@ -1682,7 +1681,7 @@ test('the Profiles card has a group for each tool with options, and it adds, edi
   const added = request.settings.tools[0].profiles[0];
   assert.deepEqual({ ...added, id: '' }, { id: '', name: 'daily', model: '', effort: '', permission: 'approve-for-me' });
   assert.ok(added.id && !nodes['profile-editor-dialog'].open);
-  assert.equal(nodes['settings-status'].textContent, 'All settings saved');
+  assert.equal(nodes['settings-status'].textContent, '');
   // The other tools keep their profiles.
   assert.deepEqual(request.settings.tools[1].profiles, [daily]);
 

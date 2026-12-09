@@ -44,12 +44,9 @@ export function releaseText(release: Release | undefined, now: Date, locale?: st
 }
 
 // The dialog text of an offer. An installed release needs only a restart.
-export function updateDialog(update: Update): { title: string; help: string; submit: string; notes: string } {
+export function updateDialog(update: Update): { title: string; submit: string; notes: string } {
   return {
     title: update.installed ? 'Restart bbflow' : 'Update bbflow',
-    help: update.installed
-      ? `This executable already has bbflow ${update.available}. bbflow downloads nothing and restarts the server with it.`
-      : `bbflow downloads and verifies ${update.available} while the server continues. Then it replaces the executable and restarts the server with the new version.`,
     submit: update.installed ? 'Restart' : 'Update and restart',
     notes: `https://github.com/gyson/bbflow/releases/tag/v${encodeURIComponent(update.available)}`,
   };
@@ -85,7 +82,6 @@ export class UpdatePanel {
   private readonly form = element('update-form', HTMLFormElement);
   private readonly title = element('update-title', HTMLElement);
   private readonly versions = element('update-versions', HTMLElement);
-  private readonly help = element('update-help', HTMLElement);
   private readonly sessions = element('update-sessions', HTMLElement);
   private readonly notes = element('update-notes', HTMLAnchorElement);
   private readonly error = element('update-error', HTMLElement);
@@ -224,7 +220,6 @@ export class UpdatePanel {
     const text = updateDialog(update);
     this.title.textContent = text.title;
     this.versions.textContent = `bbflow ${update.version} → ${update.available}`;
-    this.help.textContent = text.help;
     const names = this.live.flatMap(id => {
       const title = this.host.title(id);
       return title === undefined ? [] : [title];

@@ -79,22 +79,6 @@ export async function applyPluginsRevision(server: ServerInfo, revision: number,
   return true;
 }
 
-// pathUsesDescription returns the help text for the CLI path field of a plugin tool.
-export function pathUsesDescription(plugin: PluginDescriptor): string {
-  const uses: string[] = ['sessions'];
-  if (hasDynamicModels(plugin)) uses.push('the model list');
-  uses.push('the check for the CLI');
-  if (plugin.titleUsesPath) uses.push('automatic titles');
-  if (plugin.hasUsage) uses.push('the usage check');
-  const joined = uses.length === 2
-    ? `${uses[0]} and ${uses[1]}`
-    : `${uses.slice(0, -1).join(', ')}, and ${uses[uses.length - 1]}`;
-  const defaultSource = plugin.program.includes('/')
-    ? `Leave it empty to run ${plugin.program}.`
-    : `Leave it empty to run ${plugin.program} from the PATH of the server.`;
-  return `${defaultSource} bbflow runs this program for ${joined}.`;
-}
-
 export type PreviewRequest = Omit<ToolPreviewRequest, 'operation'>;
 
 // PreviewRequester requests exact command previews from the server's tool-preview RPC.

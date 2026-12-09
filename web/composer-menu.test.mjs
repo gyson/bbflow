@@ -126,7 +126,7 @@ test('the items wait while text cannot go into the editor, and the note tells wh
   toggle();
   await settle();
   assert.deepEqual(items(), []);
-  assert.equal(nodes['composer-prompts-note'].textContent, 'No saved prompts yet. Add one with Manage prompts.');
+  assert.equal(nodes['composer-prompts-note'].textContent, 'No saved prompts yet.');
 });
 
 test('a failed first read tells that the prompts are not available, and a later failure keeps the list', async t => {
@@ -173,7 +173,7 @@ test('an open menu follows the lock of the draft, also with an empty list', asyn
   assert.equal(nodes['composer-prompts-note'].textContent, 'Wait for the current action to finish.');
   host.blocked = undefined;
   menu.update();
-  assert.equal(nodes['composer-prompts-note'].textContent, 'No saved prompts yet. Add one with Manage prompts.');
+  assert.equal(nodes['composer-prompts-note'].textContent, 'No saved prompts yet.');
 });
 
 test('the lock keeps the focus in the menu when it turns off Attach files', async t => {
