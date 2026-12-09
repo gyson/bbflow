@@ -3,13 +3,11 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"bbflow/internal/client"
 	"bbflow/internal/history"
 	"bbflow/internal/protocol"
 )
@@ -27,7 +25,7 @@ func (c *sessionView) shellID() string {
 
 func sideCall(t *testing.T, request protocol.Request) (map[string]bool, error) {
 	t.Helper()
-	output, err := (client.Target{Dir: os.Getenv("BBFLOW_DIR")}).Call(request)
+	output, err := testTarget(t).Call(request)
 	if err != nil {
 		return nil, err
 	}
@@ -53,6 +51,7 @@ func noSide(t *testing.T, id history.SessionID) {
 }
 
 func TestSideTerminalIsSeparateFromTheSession(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	startTestServer(t, dataDir)
 	store := archive(t, dataDir)
@@ -179,6 +178,7 @@ func TestSideTerminalIsSeparateFromTheSession(t *testing.T) {
 // A side terminal takes the size of each view that joins it, unlike a session terminal.
 // A web view counts the size of its request as sent, so it would not ask for it again.
 func TestSideTerminalTakesTheSizeOfAJoiningView(t *testing.T) {
+	t.Parallel()
 	startTestServer(t, t.TempDir())
 	newShell(t, t.TempDir(), "side size fixture")
 	id := sessionInfos(t, 10)[0].ID
@@ -197,6 +197,7 @@ func TestSideTerminalTakesTheSizeOfAJoiningView(t *testing.T) {
 }
 
 func TestSideTerminalNeedsAStartedSession(t *testing.T) {
+	t.Parallel()
 	startTestServer(t, t.TempDir())
 	request := shellStartRequest(t, t.TempDir(), "draft", protocol.Size{Rows: 24, Cols: 80})
 	refused := sideView(t, "side-terminal-open", request.Session)

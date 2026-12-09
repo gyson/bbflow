@@ -12,6 +12,7 @@ import (
 func TestStorageCLIPrintsReportAndRedactsNames(t *testing.T) {
 	directory := t.TempDir()
 	startTestServer(t, directory)
+	t.Setenv("BBFLOW_DIR", directory)
 	store := archive(t, directory)
 	project, err := store.CreateProject("Private Orbit", t.TempDir())
 	if err != nil {

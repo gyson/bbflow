@@ -11,13 +11,13 @@ import (
 	"testing"
 	"time"
 
-	"bbflow/internal/client"
 	"bbflow/internal/history"
 	"bbflow/internal/protocol"
 )
 
 // Views, size changes, and output do not move a session in the session list. Input does.
 func TestOnlyInputMovesASession(t *testing.T) {
+	t.Parallel()
 	directory := t.TempDir()
 	startTestServer(t, directory)
 	store := archive(t, directory)
@@ -122,8 +122,9 @@ func TestOnlyInputMovesASession(t *testing.T) {
 // Stop session and Stop family end terminals. The end of a terminal is not a recency
 // event, so the stopped sessions keep their places and their update times.
 func TestStopDoesNotMoveSessions(t *testing.T) {
+	t.Parallel()
 	startTestServer(t, t.TempDir())
-	target := client.Target{Dir: os.Getenv("BBFLOW_DIR")}
+	target := testTarget(t)
 	newShell(t, t.TempDir(), "Parent")
 	parent := sessionInfos(t, 10)[0].ID
 	data, err := target.Call(protocol.Request{Operation: "project-draft", Parent: parent})
@@ -160,6 +161,7 @@ func TestStopDoesNotMoveSessions(t *testing.T) {
 }
 
 func TestSessionStatusFollowsApplicationOutput(t *testing.T) {
+	t.Parallel()
 	startTestServer(t, t.TempDir())
 	trigger := filepath.Join(t.TempDir(), "emit")
 	view := launchAgent(t, t.TempDir(), "activity", trigger)
@@ -201,6 +203,7 @@ func TestSessionStatusFollowsApplicationOutput(t *testing.T) {
 // The session becomes idle anyway. That output and a focus report of a view are quiet
 // events. Like other output, they do not move the session in the session list.
 func TestOutputThatChangesNothingKeepsTheSessionIdle(t *testing.T) {
+	t.Parallel()
 	directory := t.TempDir()
 	startTestServer(t, directory)
 	store := archive(t, directory)
@@ -268,6 +271,7 @@ func TestOutputThatChangesNothingKeepsTheSessionIdle(t *testing.T) {
 // A view that reconnects sends its size again. The runtime ignores an unchanged size, so
 // the application does not redraw. The output that follows is application activity.
 func TestUnchangedResizeDoesNotHideApplicationOutput(t *testing.T) {
+	t.Parallel()
 	startTestServer(t, t.TempDir())
 	trigger := filepath.Join(t.TempDir(), "emit")
 	view := launchAgent(t, t.TempDir(), "activity", trigger)
@@ -290,6 +294,7 @@ func TestUnchangedResizeDoesNotHideApplicationOutput(t *testing.T) {
 // An agent CLI can show a notice while it waits and erase it soon after. The session
 // stays idle, and both frames are quiet.
 func TestNoticeThatIsErasedKeepsTheSessionIdle(t *testing.T) {
+	t.Parallel()
 	directory := t.TempDir()
 	startTestServer(t, directory)
 	store := archive(t, directory)
@@ -350,7 +355,7 @@ type statusWatch struct {
 
 func watchStatuses(t *testing.T) *statusWatch {
 	t.Helper()
-	conn, err := (client.Target{Dir: os.Getenv("BBFLOW_DIR")}).Connect(protocol.Request{Operation: "status-watch"})
+	conn, err := testTarget(t).Connect(protocol.Request{Operation: "status-watch"})
 	if err != nil {
 		t.Fatal(err)
 	}

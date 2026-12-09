@@ -79,6 +79,7 @@ func TestSkillTablesMatchSchema(t *testing.T) {
 
 // Each example runs through a shell, the same as an agent runs it.
 func TestSkillExamplesRun(t *testing.T) {
+	t.Parallel()
 	directory := t.TempDir()
 	startTestServer(t, directory)
 	store := archive(t, directory)

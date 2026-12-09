@@ -26,6 +26,7 @@ func TestTitleToolCommandTestsBeforeItSaves(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	startTestServer(t, directory)
+	t.Setenv("BBFLOW_DIR", directory)
 	run := func(args ...string) (stdout, stderr string, err error) {
 		t.Helper()
 		var out, errors bytes.Buffer

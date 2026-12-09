@@ -224,7 +224,7 @@ func TestUpdateRestartsConfirmedServer(t *testing.T) {
 	if err != nil || !strings.Contains(string(log), "to bbflow 0.0.2") {
 		t.Fatalf("update log: %s %v", log, err)
 	}
-	t.Setenv("BBFLOW_DIR", directory)
+	useInstance(t, directory)
 	// The fixture wrapper is a script, so the shell has its default prompt. The shell can
 	// discard input that comes before its prompt.
 	shell := openSessionView(t, shellStartRequest(t, t.TempDir(), "", protocol.Size{Rows: 24, Cols: 80}))
@@ -250,6 +250,7 @@ func TestUpdateRestartsConfirmedServer(t *testing.T) {
 }
 
 func TestUpdateNeedsConfirmationBeforeDownload(t *testing.T) {
+	t.Parallel()
 	f := newUpdateFixture(t)
 	directory := filepath.Join(f.root, "instance")
 	target := f.startServer(directory)
@@ -290,6 +291,7 @@ func TestUpdateWithoutServerOnlyInstalls(t *testing.T) {
 }
 
 func TestUpdaterStopsOnlyConfirmedServer(t *testing.T) {
+	t.Parallel()
 	directory := t.TempDir()
 	startTestServer(t, directory)
 	before, err := (client.Target{Dir: directory}).Health()
@@ -314,6 +316,7 @@ func TestUpdaterStopsOnlyConfirmedServer(t *testing.T) {
 }
 
 func TestUpdatePromptCancelChangesNothing(t *testing.T) {
+	t.Parallel()
 	f := newUpdateFixture(t)
 	directory := filepath.Join(f.root, "instance")
 	target := f.startServer(directory)
@@ -369,6 +372,7 @@ func (b *lockedBuffer) String() string {
 // Another update can install a newer version while the question waits. This update must
 // keep that version and leave the server unchanged.
 func TestUpdateKeepsNewerVersionInstalledDuringPrompt(t *testing.T) {
+	t.Parallel()
 	f := newUpdateFixture(t)
 	directory := filepath.Join(f.root, "instance")
 	target := f.startServer(directory)
@@ -577,6 +581,7 @@ func TestServerUpdateInstallsAndRestarts(t *testing.T) {
 // A failed download keeps the executable and the server. The offer shows the reason
 // that the installer gave.
 func TestServerUpdateReportsFailedDownload(t *testing.T) {
+	t.Parallel()
 	f := newUpdateFixture(t)
 	if err := os.Remove(filepath.Join(f.assets, "release.tar.gz")); err != nil {
 		t.Fatal(err)
@@ -603,6 +608,7 @@ func TestServerUpdateReportsFailedDownload(t *testing.T) {
 // Another instance can update the shared executable. This server then runs an earlier
 // version than the executable. Its update only restarts the server.
 func TestServerUpdateRestartsForInstalledRelease(t *testing.T) {
+	t.Parallel()
 	f := newUpdateFixture(t)
 	target := startBehindExecutable(t, f)
 	before, err := target.Health()
@@ -649,6 +655,7 @@ func startBehindExecutable(t *testing.T, f *updateFixture) client.Target {
 // once and offers the download, which the user must confirm. A second tab that also
 // confirmed the restart cannot start that download.
 func TestServerRestartOfferNeverDownloads(t *testing.T) {
+	t.Parallel()
 	f := newUpdateFixture(t)
 	target := startBehindExecutable(t, f)
 	before, err := target.Health()
@@ -679,6 +686,7 @@ func TestServerRestartOfferNeverDownloads(t *testing.T) {
 // A server stop ends a release check at once. The installer removes its temporary
 // files.
 func TestServerStopEndsReleaseCheck(t *testing.T) {
+	t.Parallel()
 	f := newUpdateFixture(t)
 	f.env = append(f.env, "TEST_CURL_HANG=1")
 	directory := filepath.Join(f.root, "instance")

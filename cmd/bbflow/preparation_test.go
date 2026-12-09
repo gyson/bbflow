@@ -20,7 +20,7 @@ func preparationConfig(p history.Preparation) protocol.PreparationConfig {
 
 func projectStartRequest(t *testing.T, project history.ProjectID, title string, size protocol.Size) protocol.Request {
 	t.Helper()
-	target := client.Target{Dir: os.Getenv("BBFLOW_DIR")}
+	target := testTarget(t)
 	data, err := target.Call(protocol.Request{Operation: "project-draft", Project: project})
 	if err != nil {
 		t.Fatal(err)
@@ -51,7 +51,7 @@ func shellStartRequest(t *testing.T, workspace, title string, size protocol.Size
 	if err != nil {
 		t.Fatal(err)
 	}
-	target := client.Target{Dir: os.Getenv("BBFLOW_DIR")}
+	target := testTarget(t)
 	data, err := target.Call(protocol.Request{Operation: "project-list"})
 	if err != nil {
 		t.Fatal(err)
@@ -177,6 +177,7 @@ func TestPreparedStartupCommandRunsOnceAndKeepsDraft(t *testing.T) {
 func TestProjectDraftSurvivesRestartAndBecomesSession(t *testing.T) {
 	directory := t.TempDir()
 	startTestServer(t, directory)
+	t.Setenv("BBFLOW_DIR", directory)
 	target := client.Target{Dir: directory}
 	rpc := func(request protocol.Request, result any) {
 		t.Helper()

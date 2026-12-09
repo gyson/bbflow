@@ -25,6 +25,7 @@ func TestContinueWorktreeSessionInNewTerminal(t *testing.T) {
 		}
 	}
 	startTestServer(t, directory)
+	t.Setenv("BBFLOW_DIR", directory)
 	target := client.Target{Dir: directory}
 	rpc := func(request protocol.Request, result any) {
 		t.Helper()

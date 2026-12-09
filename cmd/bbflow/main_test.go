@@ -137,6 +137,9 @@ func TestMain(m *testing.M) {
 	os.Setenv("SHELL", "/bin/sh")
 	os.Setenv("ENV", "")
 	os.Setenv("PS1", "BBFLOW_SHELL_PROMPT> ")
+	// No instance can be in this path, so a CLI command without --dir fails. A test that
+	// needs BBFLOW_DIR sets it.
+	os.Setenv("BBFLOW_DIR", filepath.Join(os.DevNull, "no-instance"))
 	os.Exit(runTests(m))
 }
 
