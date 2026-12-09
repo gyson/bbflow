@@ -12,7 +12,7 @@ export function hasProfiles(tool: Pick<Tool, 'type'> | undefined): boolean {
   return hasModels(plugin) || hasPermissions(plugin);
 }
 
-// ProfileRow is the Profile row of a draft and of Continue in new terminal. It shows the
+// ProfileRow is the Profile row of a draft and of the bar of a new terminal. It shows the
 // profiles of the selected tool, then Manage…, which opens Settings at the profiles of
 // the tool. A profile is selected when the choices of the view match it, so a change in a
 // menu can leave no profile selected. A click on a profile applies its choices. The row

@@ -87,8 +87,8 @@ export interface PromptGroup { id: string; name: string }
 // ID.
 export interface Profile { id: string; name: string; model: string; effort: string; permission: string }
 // profiles are the profiles of a plugin tool, in the order of the Profile row of a draft.
-// defaultProfile is the ID of the profile that new drafts and new terminals of the tool
-// start with, or empty for the defaults of the CLI. Shell has no profiles.
+// defaultProfile is the ID of the profile that new drafts start with, and new terminals
+// of another tool than the latest terminal, or empty for the defaults of the CLI. Shell has no profiles.
 // firstMessage tells what a session start does with the message of the message editor.
 // argument passes it in the startup command of the tool. manual keeps it in the editor,
 // and the user sends it.

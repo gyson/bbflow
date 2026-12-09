@@ -21,8 +21,8 @@ import (
 //
 // Type is the plugin.ID. Profiles are the named choices of the tool, in the order of the
 // Profile row of a draft.
-// DefaultProfile is the ID of the profile that new drafts and new terminals of the tool
-// start with, or empty for the defaults of the CLI. The server owns Origin, Name, Type,
+// DefaultProfile is the ID of the profile that new drafts start with, and new terminals
+// of another tool than the latest terminal, or empty for the defaults of the CLI. The server owns Origin, Name, Type,
 // and builds Command from Path via plugin.BaseCommand. Enabled turns a tool on or off; a
 // tool that is off is not a choice for new drafts and new terminals.
 //

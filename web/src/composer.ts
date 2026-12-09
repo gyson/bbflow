@@ -81,10 +81,10 @@ interface Host {
   controls?(): void;
   // The draft form of the session, while the session did not start. The button of the
   // editor then starts the session. ready tells that the form can start now. label is
-  // the text of the button. delivery tells what the start does with the message: it
+  // the text of the button. target names what the button starts, such as "the session". delivery tells what the start does with the message: it
   // passes the message in the startup command, or it keeps the message in the editor,
   // and the user sends it.
-  draft?(): { ready: boolean; delivery: 'argument' | 'manual'; label: string } | null;
+  draft?(): { ready: boolean; delivery: 'argument' | 'manual'; label: string; target: string } | null;
   // Start the session of the draft form. message names the draft revision that the
   // startup command passes to the agent, or zero.
   start?(message: number): Promise<void>;
@@ -209,8 +209,8 @@ export class Composer {
     if (draft) this.submit.disabled = unavailable || !draft.ready || this.state.draft.pending;
     else this.submit.disabled = unavailable || !active || this.state.draft.pending || (!this.state.draft.text.trim() && !this.state.attachments.length);
     this.submitLabel.textContent = draft ? draft.label : 'Send';
-    this.help.textContent = `Enter adds a line. Command+Enter or Ctrl+Enter ${draft ? 'starts the session' : 'sends the message'}.`;
-    this.submit.title = draft ? 'Start the session (⌘Enter or Ctrl+Enter)' : 'Paste the message into the terminal prompt and press Enter (⌘Enter or Ctrl+Enter)';
+    this.help.textContent = `Enter adds a line. Command+Enter or Ctrl+Enter ${draft ? `starts ${draft.target}` : 'sends the message'}.`;
+    this.submit.title = draft ? `Start ${draft.target} (⌘Enter or Ctrl+Enter)` : 'Paste the message into the terminal prompt and press Enter (⌘Enter or Ctrl+Enter)';
     this.review.hidden = !this.state.draft.pending;
     this.review.disabled = unavailable;
     for (const button of this.files.querySelectorAll('button')) button.disabled = this.filesOff;
@@ -252,7 +252,7 @@ export class Composer {
     // draft is newer than the revision of this start, so the server refuses the start.
     // A send from another view replaces the draft, and the start then stops here.
     const generation = this.generation;
-    const progress = 'Starting the session with this message…';
+    const progress = `Starting ${draft.target} with this message…`;
     this.starting = true;
     this.controls();
     let started = false;

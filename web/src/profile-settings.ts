@@ -155,8 +155,8 @@ export class ProfileSettings {
     name.id = headingId(tool.id);
     name.tabIndex = -1;
     name.textContent = tool.name;
-    // The default profile of the tool. New drafts and new terminals of the tool start with
-    // it. CLI defaults adds no option.
+    // The default profile of the tool. New drafts start with it, and new terminals of
+    // another tool than the latest terminal. CLI defaults adds no option.
     const label = document.createElement('label');
     label.className = 'profile-default';
     label.textContent = 'Default profile';

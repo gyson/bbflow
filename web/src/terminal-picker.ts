@@ -136,7 +136,7 @@ export class TerminalPicker {
   }
 
   // Show the selector with the label of this new latest terminal before the list of a
-  // session arrives. A new terminal from Continue in new terminal gives the session two
+  // session arrives. A new terminal in an ended session gives the session two
   // or more terminals, and the first fit of that terminal must count the selector. In a
   // narrow window, the width of the label decides whether the selector takes a row of its
   // own. The next list ends it.

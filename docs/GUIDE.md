@@ -376,8 +376,9 @@ prompt** at the top.
    **Permissions**, as in a new session. Click **Done** to hide the choices.
 2. If the tool has a field such as **Issue**, check its value. The line fills in the
    value of the latest terminal.
-3. Optional: below **Handoff prompt**, type your next request.
-4. Click **Start new terminal**.
+3. On a phone, tap **✎** to open the message editor.
+4. Optional: below **Handoff prompt**, type your next request.
+5. Click **Start new terminal**.
 
 bbflow writes a read-only handoff folder with the earlier terminals and messages. Then
 it starts the tool. A tool that takes a first message, such as Codex, gets the prompt

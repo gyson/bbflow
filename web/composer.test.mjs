@@ -420,7 +420,7 @@ function draftHost(delivery) {
   const starts = [];
   const form = { open: true };
   return { starts, form, host: {
-    draft: () => form.open ? { ready: true, delivery, label: 'Start session' } : null,
+    draft: () => form.open ? { ready: true, delivery, label: 'Start session', target: 'the session' } : null,
     start: async message => { starts.push(message); form.open = false; },
   } };
 }
@@ -507,7 +507,7 @@ test('a start with a message that fails turns the text on again, with its saved 
   let failure = null;
   // The draft form stays open, because the start fails. The app shows the error there.
   const host = {
-    draft: () => ({ ready: true, delivery: 'argument', label: 'Start session' }),
+    draft: () => ({ ready: true, delivery: 'argument', label: 'Start session', target: 'the session' }),
     start: async message => { starts.push(message); if (failure) throw failure; },
   };
   const { composer, nodes, saved, reports } = await fixture(t, () => Promise.resolve(), host);
@@ -605,4 +605,17 @@ test('a start passes the handoff block in the message', async t => {
   await settle();
   assert.equal(saved.at(-1).text, handoff);
   assert.deepEqual(starts, [saved.at(-1).revision]);
+});
+
+test('in an ended session, the button, its tooltip, and the help name the new terminal', async t => {
+  const starts = [];
+  const host = {
+    draft: () => ({ ready: true, delivery: 'argument', label: 'Start new terminal', target: 'a new terminal' }),
+    start: async message => { starts.push(message); },
+  };
+  const { composer, nodes } = await fixture(t, () => Promise.resolve(), host);
+  composer.controls(false, false);
+  assert.equal(nodes['composer-submit-label'].textContent, 'Start new terminal');
+  assert.equal(nodes['composer-submit'].title, 'Start a new terminal (⌘Enter or Ctrl+Enter)');
+  assert.equal(nodes['composer-help'].textContent, 'Enter adds a line. Command+Enter or Ctrl+Enter starts a new terminal.');
 });

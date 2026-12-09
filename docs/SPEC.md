@@ -972,6 +972,10 @@ in the mobile layout. These rules apply there to a session with a terminal:
 - A start of a draft can keep its message in the editor. See
   [Message at the start](#message-at-the-start). The terminal then shows, and the
   editor is hidden with that message. The mark on **✎** shows that the message waits.
+- An ended session shows the [bar of a new terminal](#bar-of-a-new-terminal) below the
+  terminal. **✎** opens the pop-up with **Start new terminal**. The pop-up covers the
+  bar, so the tool, the warning, and the reason of a disabled button show only after
+  **✕**.
 
 #### On-screen keyboard
 
@@ -4135,6 +4139,9 @@ the next request below it and sends both with one Send. bbflow sends nothing by 
   such as Codex CLI 0.160.0 without `--no-alt-screen`.
 - The prompt gives the new agent a record of earlier work. It does not restore the
   internal state of the earlier agent.
+- The handoff block with a request is a message of more than one line. **Send** refuses
+  it in a terminal without bracketed paste, such as the Demo agent. See [Send](#send).
+  A start that passes the message in the startup command has no such limit.
 
 ### Session forks
 
@@ -6595,8 +6602,8 @@ at window widths of 1200, 1600, and 1920 pixels.
   no error. A second click on the same row gave the same view.
 - The check also ran at a width of 1300 pixels, with and without the proxy. A jump from
   the Messages view to an earlier terminal, **Back to live terminal**, Settings and
-  **Done**, a row of Home, **Start session**, and **Continue in new terminal** each
-  showed their view without an error. A change of the window size after an open sent
+  **Done**, a row of Home, and **Start session** each showed their view without an
+  error. A change of the window size after an open sent
   one `resize`.
 - A second browser check held chosen replies in the page and released them in a set
   order. It replaced the open of the page address before the first `session-config`
@@ -7175,12 +7182,6 @@ from `plugin-check`, and removed it. **Use for titles** selected Claude and star
 test, and **Cancel** showed Apple again. The editor of an external plugin tool opened
 its manifest with **Update plugin**.
 
-A headless Chrome check of a demo instance opened **Continue in new terminal** with an
-external plugin tool whose command was `/bin/echo first`. While the dialog stayed open,
-`bbflow plugin add` changed the command to `/bin/echo second`, and the dialog showed the
-new command with the same tool. After `bbflow plugin remove`, the dialog selected the
-default tool, and the menu no longer had the plugin tool.
-
 Browser checks with a temporary instance verified settings, project drafts, saved
 preparations after refresh, and startup in a timestamped worktree. They verified
 preservation of the message draft and worktree after stop. No browser errors were
@@ -7383,7 +7384,6 @@ tab continued the session and stopped the new terminal. Both tabs then showed
 - Command-Enter sent the saved draft, and the terminal printed the reply of the demo
   agent.
 - An earlier terminal showed the selector, the hint, and **Back to live terminal**.
-- An ended session showed **Continue in new terminal** in the toolbar.
 - The home page, a draft, Settings, and two dialogs also showed correctly.
 - With the Files pane open in a window 1,152 pixels wide, the action row of the message
   editor wrapped, and **Send** stayed inside the editor.
@@ -7398,11 +7398,9 @@ tab continued the session and stopped the new terminal. Both tabs then showed
   The menu had **Stop session** as its last item, and the focus went to the first item
   when the menu opened.
 - **Stop session** in the menu ended the session with **Ended · stopped**. The focus
-  went back to the menu button. **Continue in new terminal** then showed in the
-  toolbar, and the menu no longer had **Stop session**.
+  went back to the menu button. The menu then no longer had **Stop session**.
 - A view of an earlier terminal had no **Stop session** in the menu.
-- At a width of 375 pixels, the menu of a live session had **Stop session** last. The
-  menu of an ended session had **Continue in new terminal** first.
+- At a width of 375 pixels, the menu of a live session had **Stop session** last.
 - The browser console had no errors. The check used a desktop browser with a mouse.
 - A web fixture checks the visibility rules of **Copy workspace path** across draft,
   creating, running, idle, ended, removed worktree, and empty workspace states.
@@ -7569,8 +7567,6 @@ sampled the editor each 2 ms:
   **Send** stayed off until the terminal attached.
 - The focus stayed in the editor when the terminal attached. Text typed after that
   also went into the editor. A reload showed the same draft.
-- **Continue in new terminal** in the ended session **Add orbit period endpoint** kept
-  the text of the editor on, with its draft, until the new terminal attached.
 - A switch to another live session loaded the draft of that session. The text was off
   for 74 ms.
 - Real agent CLIs, a touch device, and **Reconnect** were not used for this check.
@@ -7618,11 +7614,9 @@ A check with headless Chrome 158 and the demo instance used the dark appearance 
 1200 x 836 and the light appearance at 390 x 844:
 
 - **＋** opened the menu above the button, outside the clip of the editor. The menu
-  listed **Attach files…**, **Handoff prompt…**, the three demo prompts, and
-  **Manage prompts…**. The menu fit the phone width.
+  listed **Attach files…**, the three demo prompts, and **Manage prompts…**. The menu fit the phone width.
 - A prompt went in at the cursor after typed text, and in place of a selected word.
-  Undo removed it, and the draft saved. The handoff prompt went in at the start of a
-  draft, and the draft kept its text.
+  Undo removed it, and the draft saved.
 - **Manage prompts…** opened Settings with the Prompts card below the bar of
   Settings, and the page did not move. A name that differed only in letter case did not
   save. A new prompt saved at the end of the list. **↑** moved it and kept the focus.
@@ -7658,15 +7652,11 @@ A later check with headless Chrome 158 and the demo instance found these results
 A second check with headless Chrome 158 and the demo instance used a second connection
 as another view:
 
-- **Insert in message** replaced a selected word with the handoff prompt. The editor
-  had the focus, and Undo restored the word.
 - With the menu open, a pending draft from the other view turned off **Attach files…**
   and the four saved prompts, and the note told why. The menu stayed open. The release
   of the lock turned the items on again and hid the note.
 - The lock turned off **Attach files…** while it had the focus. The focus moved to
   **Manage prompts…**, and Escape then closed the menu.
-- With the lock, Down moved from **Handoff prompt…** to **Manage prompts…**, and Up
-  moved back.
 
 These checks did not use Safari or a real agent CLI. The pending drafts came from the
 other connection. No send in these checks lost its receipt.
@@ -7852,7 +7842,6 @@ run, steps at both ends, labels, local times, and a reconnect that keeps an earl
 - **Back to live terminal** joined the third terminal, and Send then reached it.
 - After a server restart, the button was **Back to latest terminal**, and Escape closed
   the list.
-- **Continue in new terminal** then started a fourth terminal.
 - No browser errors were reported.
 - No real agent CLI was used.
 
@@ -7911,8 +7900,8 @@ agent versions, permission modes, and results.
 - A check with headless Chrome used a demo instance at a width of 1,280 pixels, with
   the Demo agent. The row menu of an ended session had **Fork session**, and the menu
   of a draft did not. The action opened the draft **Fork of Add orbit period endpoint**
-  with **Source workspace** and **New worktree**. **Handoff prompt…** put the prompt
-  in the message of the draft. No folder existed before the start. The start in the source
+  with **Source workspace** and **New worktree**. The message of the draft had the
+  handoff prompt. No folder existed before the start. The start in the source
   workspace wrote the folder with the terminal and the messages of the source. The
   message stayed in the editor, because the Demo agent does not take the first message
   in its startup command, and Send submitted it.
@@ -8295,9 +8284,8 @@ repository, and a folder outside Git, each with a shell session.
   terminal is gone. The sidebar of the regular layout does not make the main area inert.
 - A browser check of the mobile layout used a demo instance at a width of 390 pixels.
   It checked that the page does not scroll, the drawer with its three ways to close, the
-  four views of the switch, the file list and **← Back**, **Stop session** and
-  **Continue in new terminal** in the More actions menu, a draft, Settings, and
-  Home. The browser console was empty. The check used a desktop browser with a
+  four views of the switch, the file list and **← Back**, **Stop session** in the More
+  actions menu, a draft, Settings, and Home. The browser console was empty. The check used a desktop browser with a
   mouse. It did not use a phone, touch input, or an on-screen keyboard.
 - Web fixtures check the parts of the touch scroll: the whole rows of a drag and the
   rest for the next movement, the release speed from the last 100 milliseconds, no
@@ -8426,8 +8414,8 @@ repository, and a folder outside Git, each with a shell session.
   - A touch on **Send** sent the draft to the terminal, closed the pop-up, and removed
     the mark. New text in the pop-up set the mark again after a close.
   - With the pop-up open, a click on another session in the sidebar closed it at once.
-    A click on the session of the view, **Continue in new terminal** in an ended
-    session, and **Show in terminal 1** of the Messages view also closed it. Each time,
+    A click on the session of the view and **Show in terminal 1** of the Messages view
+    also closed it. Each time,
     the terminal pane was not inert, and the terminal had the focus.
   - With a viewport height of 380 pixels and the button of a pending draft, the **＋**
     menu started 1 pixel below the top of the pop-up, and a hit test found **Attach
@@ -8522,11 +8510,13 @@ repository, and a folder outside Git, each with a shell session.
     showed beside the last column, also in a phone viewport where the terminal was
     wider than its area. Before the change, the ruler covered the last two columns
     there.
-  - **Continue in new terminal** in an ended Shell session started terminals of 27 × 42
-    at 400 × 800, 24 × 57 at 768 × 812, and 30 × 130 at 1400 × 900. Each terminal fitted
-    its area after the list of terminals arrived. **Fit to this view** stayed hidden, and
-    no `resize` was recorded. Before the selector showed at the first fit, the starts at
-    400 × 800 and 768 × 812 had more rows than the area.
+  - **Start new terminal** in an ended Shell session started terminals of 27 × 42 at
+    400 × 800, 24 × 57 at 768 × 812, and 30 × 130 at 1400 × 900, also with the tool box
+    of the bar open. Each terminal fitted its area after the list of terminals arrived.
+    **Fit to this view** stayed hidden, and no `resize` was recorded. Before the
+    selector showed at the first fit, the starts at 400 × 800 and 768 × 812 had more
+    rows than the area. Before the bar hid at the first fit, a start had fewer rows than
+    the area.
 - A connection fixture checks **Fit to this view**. A fit sends its size at once, and a
   size that waited before it is not sent after it. The fit size counts as sent.
 - Fixtures with the xterm.js engine check a full frame. At the end of the task that

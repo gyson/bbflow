@@ -29,7 +29,7 @@ import { fitSize } from './terminal-fit.js';
 import { exactWidths } from './terminal-width.js';
 import { onTerminalInput } from './terminal-input.js';
 import { KeyBar } from './key-bar.js';
-import { Sidebar, mobileQuery, nearestRow } from './sidebar.js';
+import { Sidebar, nearestRow } from './sidebar.js';
 import { FileListWidth } from './file-list-width.js';
 import { familyGroup, mergeSessions, pinLimit, pinnedGroup, placeText, sessionGroups, sessionWindow, shownChildren } from './projects.js';
 import { HomeView, serverReads } from './home.js';
@@ -261,8 +261,8 @@ const composer = new Composer({
   // The button of the editor starts the session of an open draft form, or a new terminal
   // in an ended session.
   draft: () => {
-    if (!showingSettings && selected?.status === 'draft' && preparation.visible) return { ready: preparation.canStart, delivery: preparation.delivery, label: preparation.startLabel };
-    if (continueShown()) return { ready: continueReady && !continueProblem() && !continueInputs.missing, delivery: continueDelivery(), label: 'Start new terminal' };
+    if (!showingSettings && selected?.status === 'draft' && preparation.visible) return { ready: preparation.canStart, delivery: preparation.delivery, label: preparation.startLabel, target: 'the session' };
+    if (continueShown()) return { ready: continueReady && !continueProblem() && !continueInputs.missing, delivery: continueDelivery(), label: 'Start new terminal', target: 'a new terminal' };
     return null;
   },
   async start(message) {
@@ -456,7 +456,6 @@ const home = new HomeView({
   addProject: () => showProject(),
 });
 home.show(parseRoute(location.pathname).page === 'home');
-const mobileLayout = matchMedia(mobileQuery);
 new FileListWidth();
 
 let showingSettings = false;
@@ -1764,7 +1763,9 @@ let continueLast: { tool: string | undefined; choices: ProfileChoices | undefine
 // continueKey names the session and the latest run of the bar, or is empty. The bar loads
 // again for another run. continueReady tells that the load ended. continueOpen tells
 // that the user opened the tool box. continueLoadProblem is the error of the last load.
-let continueKey = '', continueReady = false, continueOpen = false, continueLoadProblem = '';
+// continueStarting tells that the bar starts a new terminal. The bar then hides before the
+// first fit, so that the size of the request is the size after the start.
+let continueKey = '', continueReady = false, continueOpen = false, continueLoadProblem = '', continueStarting = false;
 const continueProfiles = new ProfileRow('continue', {
   apply: profile => {
     continueModels.set(continueTool()?.type ?? '', profile.model, profile.effort, profile.permission);
@@ -1862,7 +1863,8 @@ function continueProblem(): string {
 // value or the command has a problem, so that the user sees the field to fix.
 function renderContinueBar(): void {
   const shown = continueShown();
-  $('continue-bar').hidden = !shown;
+  $('continue-bar').hidden = !shown || continueStarting;
+  if (continueStarting) return;
   if (!shown) {
     continueKey = '';
     return;
@@ -1932,7 +1934,14 @@ async function startContinue(message: number): Promise<void> {
   const tool = $('continue-tool').value;
   const name = continueTool()?.name ?? 'Shell';
   const { model, effort, permission } = continueModels.options;
-  await openSession(selected, { kind: 'continue', tool, name, model, effort, permission, inputs: continueInputs.values, message });
+  continueStarting = true;
+  controls();
+  try {
+    await openSession(selected, { kind: 'continue', tool, name, model, effort, permission, inputs: continueInputs.values, message });
+  } finally {
+    continueStarting = false;
+    controls();
+  }
 }
 
 async function showLaunch(projectId: string): Promise<void> {
@@ -2476,7 +2485,6 @@ async function initialize() {
     searchTimer = setTimeout(() => { void refreshSessions(); }, 200);
   };
   $('reconnect').onclick = () => action(async () => { if (selected) await openSession(selected); }, failed('reconnect to', selected), true);
-  mobileLayout.addEventListener('change', controls);
   $('handoff-open').onclick = () => action(async () => {
     if (!selected?.id) return;
     await loadHandoff(selected.id);
