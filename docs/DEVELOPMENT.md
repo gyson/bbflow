@@ -67,6 +67,7 @@ make check
 make race
 make web-check
 make skill-check
+make screenshot-check
 ```
 
 | Command | Check |
@@ -76,11 +77,12 @@ make skill-check
 | `make race` | Go tests with the race detector. |
 | `make web-check` | Frontend fixtures. It compiles modules into the ignored `web/dist/`. |
 | `make skill-check` | Fixture checks of the project skill scripts. It needs `jq` and no network access. |
+| `make screenshot-check` | The [view records](#screenshots) of the screenshots. It builds both executables, then starts a demo instance and Google Chrome. |
 
 - `make test`, `make check`, and `make race` build the frontend first.
 - The Checks workflow runs for each pull request and each push to `main`. Its `make`
-  job runs `make -k test race check web-check skill-check` on one macOS runner. With
-  `-k`, a failed target does not stop the other targets. See
+  job runs `make -k test race check web-check skill-check screenshot-check` on one macOS
+  runner. With `-k`, a failed target does not stop the other targets. See
   `.github/workflows/checks.yml`.
 - The `checks` job of the workflow passes only when the `make` job passes. The "Protect
   main" ruleset of the GitHub repository requires the `checks` job to pass before a pull
@@ -148,57 +150,47 @@ shape and colors of the source.
 
 ## Screenshots
 
-The README and `GUIDE.md` show screenshots of the web UI from `docs/images/`. The
-screenshots use only the dark appearance. They are the only committed PNG files. When a
-change makes a screenshot incorrect, capture it again.
+The README and `GUIDE.md` show screenshots of the web UI from `docs/images/`. They are
+the only committed PNG files. `scripts/screenshots.mjs` captures them in the dark
+appearance from a new demo instance in a temporary folder. It needs `bin/bbflow`,
+`bin/bbflow-demo`, and Google Chrome in `/Applications`. It calls no model and uses no
+network.
 
-| File | View | Viewport |
-| --- | --- | --- |
-| `session.png` | An agent session in the demo project **Orbit API** | 1200 x 836 |
-| `draft.png` | The demo draft **Plan release notes**, with the tool **Claude Code** | 1200 x 1000 |
+| File | View |
+| --- | --- |
+| `session.png` | The session **Explain the period formula** of the demo project **Orbit API**, with the **Answer agent**. The script starts it from its draft, sends one message, and writes a second message that it does not send. |
+| `draft.png` | The demo draft **Plan release notes**. The script selects the tool **Claude Code**. |
+
+The script sets the viewport, the device scale factor, and the steps of each view.
 
 To capture the screenshots again, do these steps:
 
-1. Start a [demo instance](#demo-instance) in `/Users/Shared/bbflow-demo`, then add the
-   demo data. Use a shell that is not inside an agent session.
+1. Run `make screenshots`.
+2. Look at each new image. Make sure that it shows the change.
+3. Commit the images.
 
-   ```sh
-   make build
-   ./bin/bbflow-demo --dir /Users/Shared/bbflow-demo start
-   ./bin/bbflow-demo --dir /Users/Shared/bbflow-demo seed
-   ```
+Each image holds a view record in a PNG `iTXt` chunk with the keyword `bbflow view`.
+The record describes what the image shows:
 
-   The UI shows the instance path, so the path must not contain a user name. Each
-   session inherits the environment of the server.
-2. Open the UI in the browser view that captures the pages, with the viewport of
-   `session.png`, the dark color scheme, and a device scale factor of 2. Do steps 3 to
-   7 in this view, and keep these settings until step 7 ends. A second view with a
-   different terminal width makes the agent draw its output again. A change of the
-   scale factor can also change the terminal width. An earlier copy of the message then
-   stays in the terminal.
-3. In **Orbit API**, create a draft with an agent tool (such as **Antigravity**) and
-   without **Use worktree**. Name it **Explain the period formula**. Start the session.
-4. If the agent asks whether you trust the folder, accept.
-5. Send one short question about `internal/orbit/period.go` from the message editor.
-   Ask for no file changes. Wait for the answer and the status **Idle**.
-6. Write a second message in the message editor. Do not send it.
-7. If the terminal does not show the question, click **Earlier message** above the
-   terminal. The question is then at the top of the terminal. Wait two seconds, until
-   the highlight of the row is gone.
-8. Open the draft **Plan release notes**. Select the tool **Claude Code**. The seed selects
-   **Demo agent** for this draft.
-9. Capture each view with the viewport of the table. Use the dark color scheme and a
-   device scale factor of 2. Hide the scroll bars, because headless Chrome draws them
-   in each scroll area. In the DevTools protocol, use `Emulation.setScrollbarsHidden`.
-10. Remove the demo instance.
+- The elements, their text, and their accessibility and SVG attributes.
+- The values of the controls.
+- The styles that do not depend on the fonts, such as colors, padding, borders, and
+  font sizes.
 
-   ```sh
-   ./bin/bbflow-demo --dir /Users/Shared/bbflow-demo clean
-   ```
+The record has no widths, heights, margins, or positions, because they depend on the
+fonts of the computer. It also leaves out text for screen readers, the empty rows at the
+end of the terminal, and the IDs of projects and sessions.
 
-Before you commit a screenshot, make sure that it shows no account name, no home
-folder, and no real session. The agent session uses the account of the person who
-captures it, and it calls the model one time.
+`make screenshot-check` captures the views again and compares their records with the
+records in the committed images. It does not compare pixels. When a record differs, it
+prints the difference and fails. Then capture the screenshots again. The Checks workflow
+runs this check.
+
+- A change of only a width, a height, a margin, or a position does not fail the check.
+  After such a change, capture the screenshots again.
+- A change of the demo seed or of the Answer agent can fail the check.
+- When a step can no longer find its element, the script stops and names the step.
+  Then update the step in `scripts/screenshots.mjs`.
 
 ## Database migrations
 

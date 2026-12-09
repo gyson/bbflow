@@ -8,10 +8,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"bbflow/internal/client"
 	"bbflow/internal/history"
@@ -171,7 +174,7 @@ func TestDemo(t *testing.T) {
 		t.Fatalf("docs/large.png must be above 1 MiB and at most 5 MiB: %v, %v", info, err)
 	}
 	expect("SELECT name FROM projects ORDER BY name", "[[Orbit API] [Tide Web]]")
-	expect("SELECT archived, count(*) FROM sessions GROUP BY archived ORDER BY archived", "[[0 8] [1 1]]")
+	expect("SELECT archived, count(*) FROM sessions GROUP BY archived ORDER BY archived", "[[0 9] [1 1]]")
 	// Pinned shows two sessions of different projects, the newest pin first.
 	expect("SELECT title FROM sessions WHERE pinned_at IS NOT NULL ORDER BY pinned_at DESC", "[[Plan release notes] [Refactor orbit in a worktree]]")
 	// The reviewer draft is a sub-session of the worktree session. Its base is the branch
@@ -192,16 +195,27 @@ func TestDemo(t *testing.T) {
 	if status := git(worktrees[0], "status", "--porcelain"); status != "?? demo-agent-notes.md" {
 		t.Fatalf("worktree status: %q", status)
 	}
+	// Each commit has the same date, so each demo has the same commit IDs.
+	fixed, err := time.Parse(time.RFC3339, commitDate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, repository := range []string{orbit, filepath.Join(demo, "demo", "projects", "tide-web")} {
+		dates := strings.Fields(git(repository, "log", "--all", "--format=%at %ct"))
+		if len(dates) == 0 || slices.ContainsFunc(dates, func(date string) bool { return date != strconv.FormatInt(fixed.Unix(), 10) }) {
+			t.Fatalf("commit dates of %s: %v", repository, dates)
+		}
+	}
 	expect("SELECT count(*) FROM events WHERE kind='draft' AND CAST(data AS TEXT)->>'pending'=1", "[[14]]")
 	expect("SELECT count(*) FROM events WHERE kind='draft' AND CAST(data AS TEXT)->>'text'='List the changes since the last release.'", "[[1]]")
 	expect("SELECT group_concat(value->>'name', ','), data->>'$.defaultTool'=data->>'$.tools[4].id', data->>'$.worktree' FROM settings, json_each(data, '$.tools')",
-		"[[Codex,Claude Code,Antigravity,Pi,Demo agent,Detail agent,Busy agent 1 1]]")
+		"[[Codex,Claude Code,Antigravity,Pi,Demo agent,Detail agent,Busy agent,Answer agent 1 1]]")
 	// The simulated tools are external plugin tools.
 	expect("SELECT group_concat(value->>'type' || ':' || (value->>'origin'), ',') FROM settings, json_each(data, '$.tools') WHERE value->>'origin'='external'",
-		"[[demo/agent:external,demo/detail:external,demo/busy:external]]")
+		"[[demo/agent:external,demo/detail:external,demo/busy:external,demo/answer:external]]")
 	// Claude Code and Codex are on, whatever CLIs this computer has.
 	expect("SELECT group_concat(value->>'name', ',') FROM settings, json_each(data, '$.tools') WHERE value->>'enabled'",
-		"[[Codex,Claude Code,Demo agent,Detail agent,Busy agent]]")
+		"[[Codex,Claude Code,Demo agent,Detail agent,Busy agent,Answer agent]]")
 	// Claude Code and Codex have profiles. Daily is the default profile of Claude Code.
 	expect(`SELECT t.value->>'name', group_concat(p.value->>'name', ','), t.value->>'defaultProfile' FROM settings, json_each(data, '$.tools') AS t, json_each(t.value, '$.profiles') AS p
 		GROUP BY t.key ORDER BY t.key`, "[[Codex Review,Full access ] [Claude Code Daily,Deep work,Plan first,Quick fix daily]]")
@@ -218,11 +232,11 @@ func TestDemo(t *testing.T) {
 		JOIN events AS start ON start.run_id=input.run_id AND start.kind='start'
 		WHERE input.kind='input' AND CAST(start.data AS TEXT)->>'continues' IS NOT NULL`, "[[3]]")
 	expect("SELECT s.title, CAST(p.data AS TEXT)->>'worktree' FROM preparations p JOIN sessions s ON s.id=p.session_id WHERE p.state='draft' ORDER BY s.title",
-		"[[Plan release notes 1] [Review the refactor 1]]")
+		"[[Explain the period formula 0] [Plan release notes 1] [Review the refactor 1]]")
 
 	// A second seed adds nothing and prints each session.
 	output := pass("bbflow-demo", demo, "seed")
-	expect("SELECT count(*) FROM sessions", "[[9]]")
+	expect("SELECT count(*) FROM sessions", "[[10]]")
 	for _, state := range []string{"running", "ended", "draft", "archived"} {
 		if !strings.Contains(output, "\n  "+state+" ") {
 			t.Errorf("seed output has no %s session:\n%s", state, output)
@@ -231,7 +245,7 @@ func TestDemo(t *testing.T) {
 
 	// A restart keeps the demo data.
 	pass("bbflow-demo", demo, "restart")
-	expect("SELECT count(*) FROM sessions", "[[9]]")
+	expect("SELECT count(*) FROM sessions", "[[10]]")
 	expect("SELECT count(*) FROM runs WHERE status='running'", "[[0]]")
 
 	// seed refuses an instance with other files or data, and writes no marker. clean

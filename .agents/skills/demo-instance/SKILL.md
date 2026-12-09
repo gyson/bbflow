@@ -96,9 +96,10 @@ The simulated data has these parts:
 | --- | --- |
 | Project **Orbit API** | A repository with three commits. Its working files have two modified, one deleted, one renamed, and two untracked files for the Changes pane. One modified file is six folders deep and has a long name, for the width of the file list. Image samples in `docs/` are for the image view: a modified PNG file, a modified SVG file with only a `viewBox`, an added PNG file of about 1.8 MiB, and an added SVG file `unsafe.svg` with a script, an `onload` attribute, and an external image. The image view must not run that script or load that image. Two more untracked files are `reports/test-report.html` and its style sheet, for **Open in browser**. The script of the report shows that it ran, and it shows the page origin. |
 | Project **Tide Web** | A repository with clean working files and a second branch, `feature/tide-chart`. |
-| Tool **Demo agent** | The default tool. It prints a fixed reply to each message. The simulated tools are external plugin tools, `demo/agent`, `demo/detail`, and `demo/busy`. They follow the built-in tools in the list. |
+| Tool **Demo agent** | The default tool. It prints a fixed reply to each message. The simulated tools are external plugin tools, `demo/agent`, `demo/detail`, `demo/busy`, and `demo/answer`. They follow the built-in tools in the list. |
 | Tool **Detail agent** | The Demo agent with a reply of 38 lines to each message, so that a reply is longer than one screen. |
 | Tool **Busy agent** | It prints one line each second until it stops. |
+| Tool **Answer agent** | The Demo agent with the same written answer about `Period` to each message. At its start, it clears the screen, as a full-screen agent does. Thus the terminal does not show the startup command or the instance path. |
 | Tool **Codex** | The built-in tool. It runs the real `codex --no-alt-screen` CLI of the user. It is on. |
 | Tool **Claude Code** | The built-in tool. It runs the real `claude` CLI of the user. It is on. |
 | Tool **Antigravity** | The built-in tool of this CLI. It is off, whatever CLIs the computer has. It has no profiles. |
@@ -107,6 +108,9 @@ The simulated data has these parts:
 | Setting **Prompts** | Six saved prompts for the ＋ menu of the message editor. **Summarize the branch** is at the top level and has two paragraphs. The group **Reviews** has **Review PR** and **Review for security**. The group **Checks** has **Run all checks** and **Run the race detector**. The group **Docs** has **Update SPEC.md**. |
 | Setting **Use worktree** | On. New drafts in Git folders select a managed worktree. The draft **Plan release notes** also has it. |
 | Setting **Title tool** | None. Each built-in title tool runs a real agent CLI, which calls a model. |
+
+Each commit of the seed has the same fixed date. Thus each demo has the same commit
+IDs.
 
 The seed never selects a title tool. To try automatic titles, select one in Settings of
 the demo. The tool then uses the installation, authentication, and account of the user.
@@ -125,6 +129,7 @@ error of the shell.
 | Review test failures | Orbit API | Live, with no new output. It has one sent message and one saved message that is not sent. |
 | Tune the orbit solver | Orbit API | Live, with the Detail agent. It has eight sent messages for the message bar and the Messages view. One message is longer than a terminal row. Two messages have the same text. |
 | Build tide chart | Tide Web | Live, with continuous output. |
+| Explain the period formula | Orbit API | A draft that did not start, with the Answer agent and without **Use worktree**. `scripts/screenshots.mjs` starts it for `docs/images/session.png`. |
 | Plan release notes | Tide Web | A draft that did not start, pinned after **Refactor orbit in a worktree**. Thus it comes first in **Pinned**. It has a saved message, **Use worktree**, and the base `feature/tide-chart`. |
 | Old layout spike | Tide Web | Ended and archived. A Shell session. |
 | Scratch shell | Tide Web | Ended. A Shell session. |

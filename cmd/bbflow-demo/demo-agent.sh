@@ -5,6 +5,8 @@
 # Usage:
 #   sh demo-agent.sh                    Chat mode.
 #   sh demo-agent.sh --detail           Chat mode. Each reply has many lines.
+#   sh demo-agent.sh --answer           Chat mode. Each reply is a written answer about
+#                                       Period. The screen shows no startup command.
 #   sh demo-agent.sh --busy             Print one progress line each second.
 set -u
 
@@ -12,8 +14,18 @@ say() {
     printf '%s\n' "$*"
 }
 
+answer=
+if [ "${1:-}" = --answer ]; then
+    answer=1
+    # Clear the screen and the scrollback, as a full-screen agent does. Thus the shell
+    # prompt and the startup command, with the path of the instance, do not show.
+    printf '\033[H\033[2J\033[3J'
+fi
+
 say 'demo-agent (simulated). No model. No network.'
-say "Workspace: $(pwd)"
+if [ -z "$answer" ]; then
+    say "Workspace: $(pwd)"
+fi
 
 if [ "${1:-}" = --busy ]; then
     say 'Busy mode. Press Ctrl+C to stop.'
@@ -42,6 +54,30 @@ detail_reply() {
         0) say "    $((step / 4)) matches" ;;
         esac
     done
+}
+
+# answer_reply prints a fixed answer about Period in the Orbit API project. Each line
+# is short, so that the answer does not wrap in a narrow terminal.
+answer_reply() {
+    bold=$(printf '\033[1m') code=$(printf '\033[36m') plain=$(printf '\033[0m')
+    say "${code}Period${plain} in ${code}internal/orbit/period.go${plain} returns the time of one orbit:"
+    say ''
+    say "    ${code}2 * math.Pi * math.Sqrt(axis*axis*axis/mu)${plain}"
+    say ''
+    say "${bold}Parameters${plain}"
+    say "  ${code}axis${plain}  semi-major axis, in meters"
+    say "  ${code}mu${plain}    gravitational parameter of the central body, in m³/s²"
+    say "  The result is in seconds."
+    say ''
+    say "${bold}Steps${plain}"
+    say '  1. Cube the axis.'
+    say '  2. Divide by mu.'
+    say '  3. Take the square root, and multiply by 2π.'
+    say ''
+    say "${bold}Edge cases${plain}"
+    say "  - ${code}mu == 0${plain} gives +Inf, or NaN when the axis is also 0."
+    say '  - A negative axis or mu gives NaN.'
+    say '  - A very large axis overflows float64 when cubed.'
 }
 
 # read_byte prints one input byte as two hexadecimal digits. It prints nothing at the
@@ -117,7 +153,9 @@ choose() {
     fi
 }
 
-say 'Commands: /work, /edit, /choose, /exit. Other text gets a fixed reply.'
+if [ -z "$answer" ]; then
+    say 'Commands: /work, /edit, /choose, /exit. Other text gets a fixed reply.'
+fi
 turn=0
 while :; do
     printf 'demo> '
@@ -145,6 +183,10 @@ while :; do
         ;;
     *)
         sleep 0.2
+        if [ -n "$answer" ]; then
+            answer_reply
+            continue
+        fi
         say "Turn $turn. Simulated reply to: $line"
         if [ -n "$detail" ]; then
             detail_reply

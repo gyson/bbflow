@@ -1,4 +1,4 @@
-.PHONY: build release release-assets test race check skill-check web-build web-check
+.PHONY: build release release-assets test race check skill-check web-build web-check screenshots screenshot-check
 
 VERSION ?= dev
 
@@ -32,6 +32,12 @@ check: web-build
 
 skill-check:
 	sh .agents/skills/review-loop/scripts/wait-for-pr.test.sh
+
+screenshots: build
+	node scripts/screenshots.mjs
+
+screenshot-check: build
+	node scripts/screenshots.mjs --check
 
 web-build:
 	npm --prefix web run build
