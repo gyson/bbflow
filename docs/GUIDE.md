@@ -199,7 +199,7 @@ See [Project menu](SPEC.md#project-menu) for the rules.
 
 ## Start a session
 
-<img src="images/draft.png" alt="A draft. The name of the draft is in the toolbar. The message editor is at the bottom, with a message and the Start session button. Above the editor are two boxes. The first box has the tool Claude Code in its border. Inside are the profiles of Claude Code with Daily selected and Manage…, then its model, its thinking effort, its permissions, and the command that bbflow submits. The second box has Use worktree in its border, and the starting branch and the new branch inside.">
+<img src="images/draft.png" alt="A draft. The name of the draft is in the toolbar. The message editor is at the bottom, with a message and the Start session button. Above the editor are two boxes. The first box has the tool Claude Code in its border. Inside are the profiles of Claude Code with Daily selected and Manage…, then its model, its thinking effort, its permissions, and the startup command. The second box has Use worktree in its border, and the starting branch and the new branch inside.">
 
 1. Click **＋** beside a project to create a draft. As an alternative, click
    **＋ New session** on Home, then select the project.
