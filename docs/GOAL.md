@@ -94,7 +94,8 @@ these principles.
 - **Use ordinary terminal access.** Run each agent through its normal interactive CLI
   and preserve its arguments, authentication, and approval prompts. Do not depend on an
   SDK, structured output, or a native session API, although richer integrations can
-  come later.
+  come later. A chat session is the one exception: it runs the print mode of the CLI
+  with structured output, and it resumes the native session of the same tool.
 - **Continue with a history reference.** A new agent gets a reference to the recorded
   history and instructions to read it. Continuation must not need a summary from the
   earlier agent, because that agent's quota can be exhausted. Evaluate this approach
@@ -141,7 +142,7 @@ these principles.
 
 ## Open decisions
 
-- Native CLI session mapping and resume after a process ends.
+- Native CLI session mapping and resume after a process ends, outside chat sessions.
 - Import source formats and refresh behavior. Codex is the first import target.
 - Memory across sessions and agents.
 - Summaries for continuation, to be decided after continuation with history references

@@ -29,7 +29,8 @@
         "args": ["--sandbox", "danger-full-access", "--ask-for-approval", "never"]
       }
     ],
-    "firstMessage": {"style": "positional-after-dash"}
+    "firstMessage": {"style": "positional-after-dash"},
+    "chat": {"format": "codex-json", "args": ["exec", "--json"], "resume": ["resume", "{id}"]}
   },
   "title": {
     "name": "Codex",

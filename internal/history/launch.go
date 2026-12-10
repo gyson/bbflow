@@ -164,6 +164,9 @@ type Settings struct {
 	RemoteOn    bool   `json:"remoteOn"`
 	RemoteHost  string `json:"remoteHost"`
 	RemoteLogin string `json:"remoteLogin"`
+	// Chat is the mode of a new draft: the mode that the user chose last in a draft. Only
+	// SetDraftMode changes it.
+	Chat bool `json:"chat,omitempty"`
 	// Prompts are the saved prompts. Inside the top level and inside each group, the
 	// prompts have the order of this list.
 	Prompts []Prompt `json:"prompts"`
@@ -297,9 +300,12 @@ type Preparation struct {
 	Effort     string                    `json:"effort"`
 	Permission string                    `json:"permission"`
 	Inputs     map[plugin.InputID]string `json:"inputs,omitempty"`
-	Worktree   bool                      `json:"worktree"`
-	Base       string                    `json:"base"`
-	Branch     string                    `json:"branch"`
+	// Chat is the mode of the session: true for a chat, false for a terminal session.
+	// It stays fixed after the start. See plugin.ChatSpec.
+	Chat     bool   `json:"chat,omitempty"`
+	Worktree bool   `json:"worktree"`
+	Base     string `json:"base"`
+	Branch   string `json:"branch"`
 }
 
 type Worktree struct {
@@ -423,8 +429,8 @@ func sortToolsByOrigin(tools []Tool) {
 }
 
 // SaveSettings saves the settings from their current revision. It preserves TitleTool,
-// TitleModel, TitleEffort, CheckTools, and Plugins; only SetTitleTool,
-// FinishToolCheck, AddPlugin, and RemovePlugin change those fields.
+// TitleModel, TitleEffort, CheckTools, Chat, and Plugins; only SetTitleTool,
+// FinishToolCheck, SetDraftMode, AddPlugin, and RemovePlugin change those fields.
 func (s *Store) SaveSettings(settings Settings) (Settings, error) {
 	switch settings.Appearance {
 	case "":
@@ -529,7 +535,7 @@ func (s *Store) SaveSettings(settings Settings) (Settings, error) {
 	}
 	// Preserve server-owned fields not writable through settings-save.
 	settings.Plugins = saved.Plugins
-	settings.TitleTool, settings.CheckTools = saved.TitleTool, saved.CheckTools
+	settings.TitleTool, settings.CheckTools, settings.Chat = saved.TitleTool, saved.CheckTools, saved.Chat
 	settings.TitleModel, settings.TitleEffort = saved.TitleModel, saved.TitleEffort
 	data, err := json.Marshal(settings)
 	if err != nil {
@@ -611,6 +617,13 @@ func (s *Store) FinishToolCheck(installed func(kind string) bool) (Settings, err
 			return settings, err
 		}
 	}
+}
+
+// SetDraftMode saves the mode of new drafts. It does not change the revision of the
+// settings, so a view that saves the settings later keeps the value.
+func (s *Store) SetDraftMode(chat bool) error {
+	_, err := s.db.Exec("UPDATE settings SET data=json_set(data,'$.chat',json(?)) WHERE id=1", strconv.FormatBool(chat))
+	return err
 }
 
 // InvalidDefaultsError tells that a plugin update makes saved settings invalid. Reason

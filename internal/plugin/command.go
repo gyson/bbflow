@@ -136,6 +136,32 @@ func WithInputs(m Manifest, command string, values map[InputID]string) string {
 	return base + " " + strings.Join(parts, " ")
 }
 
+// ChatManifest returns m with the message style of its chat turns, which can differ from
+// the style of its first message.
+func ChatManifest(m Manifest) Manifest {
+	if m.Session == nil || m.Session.Chat == nil || m.Session.Chat.Message == nil {
+		return m
+	}
+	session := *m.Session
+	session.FirstMessage = session.Chat.Message
+	m.Session = &session
+	return m
+}
+
+// WithChat appends the chat options of the plugin to command. A turn that continues a
+// native session gets the resume options with its ID. Another turn with a handoff folder
+// gets the handoff options with the path of the folder.
+func WithChat(m Manifest, command, nativeID, folder string) string {
+	chat := m.Session.Chat
+	command = strings.TrimRight(command, " ") + " " + FormatArgs(chat.Args)
+	if nativeID != "" {
+		command += " " + formatTemplate(chat.Resume, "{id}", nativeID)
+	} else if folder != "" && len(chat.Handoff) > 0 {
+		command += " " + formatTemplate(chat.Handoff, "{folder}", folder)
+	}
+	return command
+}
+
 // WithMessage appends the first draft message to the end of the startup command of a
 // plugin with Session.FirstMessage. quotedFile is the shell-quoted path of a private
 // file holding the message.

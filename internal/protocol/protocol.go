@@ -13,7 +13,7 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-const Version = "bbflow/64"
+const Version = "bbflow/65"
 const Path = "/ws"
 const maxMessage = 16 << 20
 
@@ -60,6 +60,7 @@ type PreparationConfig struct {
 	Effort     string                    `json:"effort"`
 	Permission string                    `json:"permission"`
 	Inputs     map[plugin.InputID]string `json:"inputs,omitempty"`
+	Chat       bool                      `json:"chat,omitempty"`
 	Worktree   bool                      `json:"worktree"`
 	Base       string                    `json:"base"`
 	Branch     string                    `json:"branch"`
@@ -351,6 +352,56 @@ type Terminal struct {
 	Status  history.RunStatus         `json:"status"`
 	Started string                    `json:"started"`
 	Ended   string                    `json:"ended"`
+}
+
+// NativeSessionID is the ID of a session of an agent CLI, such as the session ID of
+// Claude Code or the thread ID of Codex. It is independent of the bbflow session ID.
+type NativeSessionID string
+
+// ChatStepKind is the kind of a step of a chat turn.
+type ChatStepKind string
+
+const (
+	ChatThinking ChatStepKind = "thinking"
+	ChatText     ChatStepKind = "text"
+	ChatTool     ChatStepKind = "tool"
+)
+
+// ChatStep is one step of a chat turn, derived from the recorded output of the turn. A
+// tool step has the name and a short form of the input of the call, and the output of
+// its result when the result arrived. Text and Output are cut at a length limit.
+type ChatStep struct {
+	Kind   ChatStepKind `json:"kind"`
+	Text   string       `json:"text,omitempty"`
+	Name   string       `json:"name,omitempty"`
+	Input  string       `json:"input,omitempty"`
+	Output string       `json:"output,omitempty"`
+	Done   bool         `json:"done,omitempty"`
+	Error  bool         `json:"error,omitempty"`
+}
+
+// ChatTurn is one turn of a chat session: one run of the CLI. Tool and ToolID name the
+// tool of the run. Message is the sent message of the turn, or nil. Reply is the result of the turn, and Ended tells that the CLI
+// printed it. Problem holds the output lines that are not in the chat format, for
+// example an error of the CLI, when the turn has no result.
+type ChatTurn struct {
+	Number     int               `json:"number"`
+	Run        history.RunID     `json:"run"`
+	Status     history.RunStatus `json:"status"`
+	Started    string            `json:"started"`
+	Ended      string            `json:"ended"`
+	Tool       string            `json:"tool"`
+	ToolID     string            `json:"toolId"`
+	Choices    *history.Choices  `json:"choices,omitempty"`
+	Message    *SentMessage      `json:"message,omitempty"`
+	Native     NativeSessionID   `json:"native,omitempty"`
+	Steps      []ChatStep        `json:"steps"`
+	Reply      string            `json:"reply"`
+	Result     bool              `json:"result"`
+	ReplyError bool              `json:"replyError,omitempty"`
+	Denials    []string          `json:"denials,omitempty"`
+	DurationMS int64             `json:"durationMs,omitempty"`
+	Problem    string            `json:"problem,omitempty"`
 }
 
 // SessionDetail is a session with its Status.

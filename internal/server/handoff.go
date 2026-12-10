@@ -84,7 +84,11 @@ func (s *Server) handoffInfo(sid history.SessionID) (protocol.Handoff, error) {
 	if err != nil || len(runs) == 0 {
 		return handoff, err
 	}
-	handoff.Offer = draft.Seq < runs[len(runs)-1].Last
+	latest := runs[len(runs)-1]
+	if isChat(session) {
+		return handoff, nil
+	}
+	handoff.Offer = draft.Seq < latest.Last
 	return handoff, nil
 }
 
@@ -180,9 +184,23 @@ func (s *Server) prepareContinue(request *protocol.Request) (history.Session, *a
 	if plug != nil {
 		m = plug.Manifest()
 	}
+	chat, native := isChat(session), protocol.NativeSessionID("")
+	if chat {
+		if native, err = s.chatSessionID(session, request.Tool); err != nil {
+			return session, nil, err
+		}
+		folder := ""
+		if native == "" {
+			folder = s.handoff(session).Folder
+		}
+		if command, err = chatCommand(m, command, native, folder, request.Message); err != nil {
+			return session, nil, err
+		}
+		m = plugin.ChatManifest(m)
+	}
 	var first *firstMessage
 	if request.Message != 0 {
-		if first, err = s.firstMessage(session, m, settings, request.Tool, request.Message); err != nil {
+		if first, err = s.firstMessage(session, m, settings, request.Tool, request.Message, chat); err != nil {
 			return session, nil, err
 		}
 		if err = plugin.ValidateCommand(plugin.WithMessage(m, command, first.file)); err != nil {
@@ -193,15 +211,22 @@ func (s *Server) prepareContinue(request *protocol.Request) (history.Session, *a
 	if err != nil {
 		return session, nil, err
 	}
-	if err = s.writeHandoff(session); err != nil {
-		return session, nil, fmt.Errorf("write the handoff folder: %w", err)
+	// A chat turn that resumes the native session of the CLI needs no handoff folder.
+	if !chat || native == "" {
+		if err = s.writeHandoff(session); err != nil {
+			return session, nil, fmt.Errorf("write the handoff folder: %w", err)
+		}
+		run.Handoff = s.handoff(session).Folder
 	}
 	if first != nil {
 		if err = s.sendAtStart(run, m, command, first); err != nil {
 			return session, nil, err
 		}
 	}
-	run.Tool, run.ToolID, run.Inputs, run.Continues, run.Handoff = tool, request.Tool, inputs, session.Run.ID, s.handoff(session).Folder
+	if chat {
+		run.Command = chatExec(run.Command)
+	}
+	run.Tool, run.ToolID, run.Inputs, run.Continues = tool, request.Tool, inputs, session.Run.ID
 	run.Choices = history.Choices{Model: request.Model, Effort: request.Effort, Permission: request.Permission}
 	return session, run, nil
 }
@@ -336,7 +361,16 @@ func (s *Server) sessionHistory(session history.Session, folder string, cutoff i
 		if t.Cut = inherited && (run.Last > cutoff || !run.Status.Ended()); t.Cut {
 			t.Status, t.Ended, t.Detail, t.Last = "", "", "", cutoff
 		}
-		if run.First != 0 {
+		if run.First != 0 && isChat(session) && !t.Cut {
+			output, err := s.runOutput(context.Background(), session.ID, run.ID)
+			if err != nil {
+				return result, fmt.Errorf("terminal %d: %w", t.Number, err)
+			}
+			var turn protocol.ChatTurn
+			parseChatTurn(output, &turn)
+			t.Text = chatTranscript(turn)
+			t.File = fmt.Sprintf("%sterminals/%d-%s.md", folder, t.Number, run.ID)
+		} else if run.First != 0 {
 			load := s.loadScreen
 			if t.Cut {
 				load = func(id history.SessionID, runID history.RunID) (*terminal.View, error) {
@@ -528,6 +562,7 @@ func handoffReadme(histories []handoffHistory, info protocol.ServerInfo, now tim
 	b.WriteString("\n## Limits\n\n")
 	b.WriteString("- A transcript is the text of the final screen of a terminal and the history rows above it that the terminal kept. A terminal keeps 10,000 to 50,000 history rows, more when it is narrower. Older output is only in the original recording.\n")
 	b.WriteString("- When a program used only the alternate screen, the transcript shows only its last screen.\n")
+	b.WriteString("- The transcript of a chat turn is a Markdown file with the steps and the reply of the turn, derived from its recorded output.\n")
 	b.WriteString("- Transcripts have no colors or styles. Text typed directly in the terminal is in the transcripts, not in `messages.md`.\n")
 	executable := info.Executable
 	if executable == "" {

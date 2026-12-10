@@ -199,27 +199,36 @@ See [Project menu](SPEC.md#project-menu) for the rules.
 
 ## Start a session
 
-<img src="images/draft.png" alt="A draft. The name of the draft is in the toolbar. The message editor is at the bottom, with a message and the Start session button. Above the editor are two boxes. The first box has the tool Claude Code in its border. Inside are the profiles of Claude Code with Daily selected and Manage…, then its model, its thinking effort, its permissions, and the startup command. The second box has Use worktree in its border, and the starting branch and the new branch inside.">
+<img src="images/draft.png" alt="A draft. The name of the draft is in the toolbar. Below it are the mode cards Terminal and Chat, with Terminal selected. Below them is a card with the tool cards: Antigravity, Busy agent, Claude Code, Codex, Demo agent, Detail agent, and Shell. Claude Code is selected, with opus, High, and Auto. A panel below the tools has the profiles of Claude Code with Daily selected and Manage…, then its model, its thinking effort, its permissions, and the startup command. The last row has Use worktree, from feature/tide-chart, and branch automatic. The message editor is at the bottom, with a message and the Start session button.">
 
 1. Click **＋** beside a project to create a draft. As an alternative, click
    **＋ New session** on Home, then select the project.
-2. Write the first message in the message editor. bbflow saves it as a draft.
-3. Select a tool in the first box above the editor. The draft selects the choices of
-   the default profile of the tool.
-4. Optional: click another profile in **Profile**, or select another **Model**,
+2. Select **Terminal** or **Chat** at the top of the draft. A terminal session runs the
+   agent in a terminal. A chat runs the agent once for each message and shows its
+   steps and its reply. See [Work in a chat](#work-in-a-chat). A new draft has the mode
+   that you selected last.
+3. Write the first message in the message editor. bbflow saves it as a draft. A chat
+   needs a message.
+4. Click a tool. Each tool shows its current choices below its name. The draft selects
+   the choices of the default profile of the tool. **Chat** shows only the tools that
+   have chat, and no Shell.
+5. Optional: click another profile in **Profile**, or select another **Model**,
    **Thinking effort**, or **Permissions** for this session. The command after `$`
-   is the command that starts the agent. To add or change the profiles of the tool, click
-   **Manage…**. **Done** in Settings returns to the draft.
-5. If the first box has a field of the tool, such as **Issue**, enter its value, for
+   is the command that starts the agent. To add or change the profiles of the tool,
+   click **Manage…**. **Done** in Settings returns to the draft.
+6. If the panel has a field of the tool, such as **Issue**, enter its value, for
    example `XYZABCD-123`. **Start session** stays off until each such field has a value.
-6. To give the session independent files, select **Use worktree** in the second box.
-7. Optional: click the name in the toolbar and type a name for the session.
-8. Click **Start session** in the message editor, or press Command+Enter.
+7. To give the session independent files, select **Use worktree**. Optional: enter the
+   starting branch or commit after **from**, and the name of the new branch after
+   **branch**.
+8. Optional: click the name in the toolbar and type a name for the session.
+9. Click **Start session** or **Start chat** in the message editor, or press
+   Command+Enter.
 
-A tool that declares a startup prompt option gets the message when it starts. To change
-this, see **First message of a session** in [Add your tools](#add-your-tools). For Shell
-or a plugin without a startup prompt option, the message stays in the editor. Click
-**Send** after the agent is ready.
+In a terminal session, a tool that declares a startup prompt option gets the message
+when it starts. To change this, see **First message of a session** in
+[Add your tools](#add-your-tools). For Shell or a plugin without a startup prompt
+option, the message stays in the editor. Click **Send** after the agent is ready.
 
 ## Work in a session
 
@@ -338,6 +347,34 @@ project, click **Unpin** in the same menu. **Pin** and **Unpin** are also in the
 **More actions** (⋯) menu of the toolbar. Archive removes the pin. See
 [Pinned sessions](SPEC.md#pinned-sessions) for the rules and limits.
 
+## Work in a chat
+
+A chat shows each message that you sent, the work of the agent, and its reply. It has
+no terminal. Codex, Claude Code, Antigravity, and Pi have chat.
+
+1. Write the next message in the message editor and click **Send**.
+2. While the agent works, the toolbar shows **Working**. Click **Working** in the turn
+   to see each step, such as a thought or a tool call. After the turn, the same line
+   shows the time and the tool calls, for example **Worked for 12 s · 3 tool calls**.
+3. Read the reply below the steps. The last line of a turn shows the tool, the model,
+   the thinking effort, the permissions, and the time.
+
+The next message uses the tool and the choices of the line above the message editor. To
+change them, click **Change**, select a tool, a profile, or other options, and click
+**Done**. With the same tool, the agent continues its own conversation. With another
+tool, the message gets **Handoff prompt** at the top, so that the new agent can read the
+earlier work. To send without it, click its **×**.
+
+A chat cannot show the approval prompts of an agent. The agent denies each action that
+needs an approval, and the turn lists these actions under **Denied without a prompt**.
+To allow them, click **Change permissions**, select other **Permissions**, and send the
+message again. To end a turn that takes too long, click **Stop session** in the
+**More actions** (⋯) menu.
+
+A chat has no **Messages** view, because the chat shows your messages. **Changes**,
+**Files**, **Terminal**, and search work as in a terminal session. See
+[Chat sessions](SPEC.md#chat-sessions) for the rules and the limits.
+
 ## See the live sessions on Home
 
 Click the bbflow name in the sidebar to open Home.
@@ -375,18 +412,17 @@ is red. If a section shows an error, sign in to the agent in a terminal, or set 
 
 ## Continue with a different agent
 
-Use this procedure after a session ends, for example when an agent reaches a usage
-limit. To find an agent with usage left, first [check your usage
+Use this procedure after a terminal session ends, for example when an agent reaches a
+usage limit. In a chat, see [Work in a chat](#work-in-a-chat). To find an agent with usage left, first [check your usage
 limits](#check-your-usage-limits).
 
-When the latest terminal ends, a line above the message editor shows **New terminal**
-with the tool and the choices of that terminal. The message editor shows **Handoff
-prompt** at the top.
+When the latest terminal ends, a line above the message editor shows the tool and the
+choices of that terminal. The message editor shows **Handoff prompt** at the top.
 
-1. If that agent reached its usage limit, click **Change** and select another **Tool**.
-   You can also click another profile, or change **Model**, **Thinking effort**, and
+1. If that agent reached its usage limit, click **Change** and click another tool. You
+   can also click another profile, or change **Model**, **Thinking effort**, and
    **Permissions**, as in a new session. Click **Done** to hide the choices.
-2. If the tool has a field such as **Issue**, check its value. The line fills in the
+2. If the tool has a field such as **Issue**, check its value. bbflow fills in the
    value of the latest terminal.
 3. On a phone, tap **✎** to open the message editor.
 4. Optional: below **Handoff prompt**, type your next request.
@@ -414,7 +450,7 @@ another approach in a different folder. The first session can be live.
    the **More actions** (⋯) button in the toolbar of the session.
 2. Click **Fork session**. bbflow opens a draft with the name **Fork of** and the title
    of the session.
-3. Select the **Tool**, as in a new session.
+3. Select the mode and the tool, as in a new session.
 4. Under **Workspace**, select where the fork works:
    - **Source workspace** uses the folder of the first session. Both sessions then
      change the same files.

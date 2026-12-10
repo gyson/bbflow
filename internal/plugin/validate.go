@@ -209,6 +209,9 @@ func ValidateManifest(m Manifest, origin Origin) error {
 				return err
 			}
 		}
+		if err := validateChat(m.Session); err != nil {
+			return err
+		}
 	}
 	if m.Title != nil {
 		if err := validateTitleSpec(m); err != nil {
@@ -632,4 +635,30 @@ func ValidateUsageReport(report UsageReport) (UsageReport, error) {
 		return UsageReport{}, errors.New("usage command printed no usage limits")
 	}
 	return out, nil
+}
+
+func validateChat(session *SessionSpec) error {
+	chat := session.Chat
+	if chat == nil {
+		return nil
+	}
+	if !slices.Contains(ChatFormats, chat.Format) {
+		return fmt.Errorf("session.chat.format must be one of %v", ChatFormats)
+	}
+	if session.FirstMessage == nil {
+		return errors.New("session.chat requires session.firstMessage")
+	}
+	if len(chat.Args) == 0 {
+		return errors.New("session.chat.args is required")
+	}
+	if strings.Count(strings.Join(chat.Resume, " "), "{id}") != 1 {
+		return errors.New("session.chat.resume must contain {id} once")
+	}
+	if len(chat.Handoff) > 0 && strings.Count(strings.Join(chat.Handoff, " "), "{folder}") != 1 {
+		return errors.New("session.chat.handoff must contain {folder} once")
+	}
+	if chat.Message != nil {
+		return validateMessageArgSpec("chat.message", chat.Message)
+	}
+	return nil
 }
