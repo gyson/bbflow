@@ -593,7 +593,7 @@ export function call(server: ServerInfo, request: HandoffAddRequest): Promise<Co
 export function call(server: ServerInfo, request: SentRequest): Promise<SentPage>;
 export function call(server: ServerInfo, request: HistorySearchRequest, signal?: AbortSignal): Promise<HistoryPage>;
 export function call(server: ServerInfo, request: HistoryContextRequest, signal?: AbortSignal): Promise<HistoryContext>;
-export function call(server: ServerInfo, request: UploadRequest): Promise<Attachment>;
+export function call(server: ServerInfo, request: UploadRequest, signal?: AbortSignal): Promise<Attachment>;
 export function call(server: ServerInfo, request: ChangesRequest, signal?: AbortSignal): Promise<WorkspaceChanges>;
 export function call(server: ServerInfo, request: FilesRequest, signal?: AbortSignal): Promise<WorkspaceFiles>;
 export function call(server: ServerInfo, request: FoldersRequest, signal?: AbortSignal): Promise<WorkspaceFolders>;
