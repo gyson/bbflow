@@ -170,7 +170,8 @@ To capture the screenshots again, do these steps:
 3. Commit the images.
 
 Each image holds a view record in a PNG `iTXt` chunk with the keyword `bbflow view`.
-The record describes what the image shows:
+Another chunk, with the keyword `bbflow chrome`, holds the version of Chrome that
+captured the image. The record describes what the image shows:
 
 - The elements, their text, and their accessibility and SVG attributes.
 - The values of the controls.
@@ -179,7 +180,9 @@ The record describes what the image shows:
 
 The record has no widths, heights, margins, or positions, because they depend on the
 fonts of the computer. It also leaves out text for screen readers, the empty rows at the
-end of the terminal, and the IDs of projects and sessions.
+end of the terminal, and the IDs of projects and sessions. The record has the values as
+Chrome writes them, and the default styles of Chrome for form controls. Thus it depends
+on the version of Chrome.
 
 `make screenshot-check` captures the views again and compares their records with the
 records in the committed images. It does not compare pixels. When a record differs, it
@@ -191,6 +194,23 @@ runs this check.
 - A change of the demo seed or of the Answer agent can fail the check.
 - When a step can no longer find its element, the script stops and names the step.
   Then update the step in `scripts/screenshots.mjs`.
+- A new version of Chrome can fail the check with no change of the UI. For example, it
+  can write a value with a different keyword.
+
+When a record differs, the check also prints the Chrome version of the committed image
+and the Chrome version of the check. In the Checks workflow, the second version is the
+Chrome of the runner. When the check fails with no change of the UI, do these steps:
+
+1. Compare the two Chrome versions.
+2. Capture the screenshots with a Chrome of the same major version as the runner.
+3. If you cannot get that version, change `viewRecord` in `scripts/screenshots.mjs` to
+   leave out the value. Then capture the screenshots again.
+
+When the script ends, fails, or gets `SIGINT`, `SIGTERM`, or `SIGHUP`, it stops Chrome
+and the demo instance. It also removes its temporary folder. After `SIGKILL`, stop the
+server with `bin/bbflow --dir FOLDER/demo server stop`. `FOLDER` is the
+`bbflow-screenshots-` folder in the temporary directory of the system. Then remove
+`FOLDER`.
 
 ## Database migrations
 

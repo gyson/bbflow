@@ -8,7 +8,7 @@
 
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { constants, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -16,8 +16,8 @@ import { crc32, deflateSync, inflateSync } from 'node:zlib';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const chromePath = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-// The keyword of the PNG text chunk that holds the view record.
-const keyword = 'bbflow view';
+// The keywords of the PNG text chunks.
+const keywords = { view: 'bbflow view', chrome: 'bbflow chrome' };
 const scale = 2;
 
 // Each scene opens a session of the demo, prepares its view, and captures it. The demo
@@ -57,7 +57,8 @@ async function prepareDraft(page) {
 
 // viewRecord runs in the page. It describes what a capture shows: the elements, their
 // text, the state of the controls, and the styles that do not depend on the fonts of the
-// computer. It has no sizes or positions, because those depend on the fonts.
+// computer. It has no sizes or positions, because those depend on the fonts. It has the
+// values as Chrome writes them, so it depends on the version of Chrome.
 function viewRecord() {
   // An inherited property shows when it differs from the parent.
   const inherited = ['color', 'fill', 'stroke', 'stroke-width', 'font-family', 'font-size', 'font-style', 'font-weight',
@@ -145,18 +146,20 @@ function chunk(type, data) {
   return Buffer.concat([head, data, crc]);
 }
 
-// withRecord adds the record to a PNG image as a compressed iTXt chunk before IEND.
-function withRecord(png, record) {
+// withTexts adds texts to a PNG image as compressed iTXt chunks before IEND. texts maps
+// each keyword to its text.
+function withTexts(png, texts) {
   const end = png.length - 12;
   if (png.toString('latin1', end + 4, end + 8) !== 'IEND') throw new Error('the PNG image does not end with IEND');
   // Keyword, compression flag and method, an empty language tag, an empty translated
   // keyword, and the text.
-  const data = Buffer.concat([Buffer.from(`${keyword}\0\x01\x00\0\0`, 'latin1'), deflateSync(record)]);
-  return Buffer.concat([png.subarray(0, end), chunk('iTXt', data), png.subarray(end)]);
+  const chunks = Object.entries(texts).map(([keyword, text]) =>
+    chunk('iTXt', Buffer.concat([Buffer.from(`${keyword}\0\x01\x00\0\0`, 'latin1'), deflateSync(text)])));
+  return Buffer.concat([png.subarray(0, end), ...chunks, png.subarray(end)]);
 }
 
-// readRecord returns the record of a PNG image, or undefined.
-function readRecord(png) {
+// readText returns the text of a keyword in a PNG image, or undefined.
+function readText(png, keyword) {
   for (let offset = 8; offset + 12 <= png.length;) {
     const length = png.readUInt32BE(offset);
     const data = png.subarray(offset + 8, offset + 8 + length);
@@ -180,6 +183,7 @@ async function openPage(port) {
     socket.addEventListener('error', () => reject(new Error('cannot connect to Chrome')), { once: true });
   });
   let last = 0;
+  let closed;
   const waiting = new Map();
   socket.addEventListener('message', (event) => {
     const message = JSON.parse(event.data);
@@ -189,7 +193,14 @@ async function openPage(port) {
     if (message.error) reply.reject(new Error(`${reply.method}: ${message.error.message}`));
     else reply.resolve(message.result);
   });
+  // When Chrome exits, each call fails.
+  socket.addEventListener('close', () => {
+    closed = new Error('Chrome closed the connection');
+    for (const reply of waiting.values()) reply.reject(closed);
+    waiting.clear();
+  });
   const send = (method, params = {}) => new Promise((resolve, reject) => {
+    if (closed) throw closed;
     last++;
     waiting.set(last, { method, resolve, reject });
     socket.send(JSON.stringify({ id: last, method, params }));
@@ -207,7 +218,10 @@ async function openPage(port) {
     close: () => socket.close(),
     async waitFor(description, fn, timeout = 20000) {
       for (const start = Date.now(); Date.now() - start < timeout; await sleep(200)) {
-        if (await run(fn).catch(() => false)) return;
+        if (await run(fn).catch((error) => {
+          if (closed) throw error;
+          return false;
+        })) return;
       }
       throw new Error(`timed out while waiting for ${description}`);
     },
@@ -243,7 +257,7 @@ async function startChrome(profile) {
   throw new Error(`Google Chrome at ${chromePath} did not start`);
 }
 
-// capture opens the view of a scene and returns its PNG image with the view record.
+// capture opens the view of a scene. It returns its PNG image and its view record.
 async function capture(page, scene, url) {
   await page.send('Emulation.setDeviceMetricsOverride', { width: scene.width, height: scene.height, deviceScaleFactor: scale, mobile: false });
   await page.send('Page.navigate', { url });
@@ -262,7 +276,7 @@ async function capture(page, scene, url) {
     }
     const { data } = await page.send('Page.captureScreenshot', { format: 'png' });
     if (await page.run(viewRecord) === record) {
-      return withRecord(Buffer.from(data, 'base64'), `${scene.file} ${scene.width}x${scene.height}, scale ${scale}, dark\n${record}`);
+      return { image: Buffer.from(data, 'base64'), record: `${scene.file} ${scene.width}x${scene.height}, scale ${scale}, dark\n${record}` };
     }
   }
   throw new Error(`the view of ${scene.file} did not stop its changes`);
@@ -283,25 +297,35 @@ const env = { ...process.env, SHELL: '/bin/sh' };
 delete env.ENV;
 const demo = (...args) => execFileSync(join(root, 'bin', 'bbflow-demo'), ['--dir', dir, ...args], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
 let chrome;
+let cleaning;
+let stopped = false;
 
 // cleanUp stops Chrome and the server with its sessions, and removes the temporary folder.
-async function cleanUp() {
-  if (chrome && chrome.exitCode === null && chrome.signalCode === null) {
-    const exited = new Promise((resolve) => chrome.once('exit', resolve));
-    chrome.kill();
-    await Promise.race([exited, sleep(5000)]);
-  }
-  try {
-    execFileSync(join(root, 'bin', 'bbflow'), ['--dir', dir, 'server', 'stop'], { stdio: 'ignore' });
-  } catch {
-    // No server runs.
-  }
-  rmSync(work, { recursive: true, force: true, maxRetries: 5 });
+// It does this one time.
+function cleanUp() {
+  cleaning ??= (async () => {
+    if (chrome && chrome.exitCode === null && chrome.signalCode === null) {
+      const exited = new Promise((resolve) => chrome.once('exit', resolve));
+      chrome.kill();
+      await Promise.race([exited, sleep(5000)]);
+    }
+    try {
+      execFileSync(join(root, 'bin', 'bbflow'), ['--dir', dir, 'server', 'stop'], { stdio: 'ignore' });
+    } catch {
+      // No server runs.
+    }
+    rmSync(work, { recursive: true, force: true, maxRetries: 5 });
+  })();
+  return cleaning;
 }
-process.on('SIGINT', async () => {
-  await cleanUp();
-  process.exit(130);
-});
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  process.on(signal, async () => {
+    stopped = true;
+    console.error(`screenshots: stopped by ${signal}`);
+    await cleanUp();
+    process.exit(128 + constants.signals[signal]);
+  });
+}
 
 let failed = false;
 try {
@@ -309,29 +333,31 @@ try {
   const urls = new Map([...demo('seed').matchAll(/^ {2}\S+ +(.+?) +(http:\S+)$/gm)].map((match) => [match[1], match[2]]));
   const browser = await startChrome(join(work, 'chrome'));
   chrome = browser.chrome;
+  const version = (await (await fetch(`http://127.0.0.1:${browser.port}/json/version`)).json()).Browser;
   const page = await openPage(browser.port);
   for (const scene of scenes) {
     const url = urls.get(scene.session);
     if (!url) throw new Error(`the demo has no session ${scene.session}`);
     const path = join(root, 'docs', 'images', scene.file);
-    let png;
+    let image, record;
     try {
-      png = await capture(page, scene, url);
+      ({ image, record } = await capture(page, scene, url));
     } catch (error) {
       throw new Error(`${scene.file}: ${error.message}`);
     }
     if (!check) {
-      writeFileSync(path, png);
+      writeFileSync(path, withTexts(image, { [keywords.view]: record, [keywords.chrome]: version }));
       console.log(`Wrote docs/images/${scene.file}.`);
       continue;
     }
-    let committed;
+    let committed, committedVersion;
     try {
-      committed = readRecord(readFileSync(path));
+      const png = readFileSync(path);
+      committed = readText(png, keywords.view);
+      committedVersion = readText(png, keywords.chrome);
     } catch {
-      // The record is missing.
+      // The image is missing.
     }
-    const record = readRecord(png);
     if (committed === record) {
       console.log(`docs/images/${scene.file} is up to date.`);
       continue;
@@ -346,12 +372,13 @@ try {
       writeFileSync(after, record);
       console.error(`docs/images/${scene.file} is out of date. The view changed:`);
       console.error(spawnSync('diff', ['-u', before, after], { encoding: 'utf8' }).stdout);
+      console.error(`The committed image is from ${committedVersion ?? 'an unknown version of Chrome'}. This check used ${version}.`);
     }
   }
   page.close();
   if (failed) console.error('Run make screenshots. Then look at the new images, and commit them.');
 } catch (error) {
-  console.error(`screenshots: ${error.message}`);
+  if (!stopped) console.error(`screenshots: ${error.message}`);
   failed = true;
 } finally {
   await cleanUp();
