@@ -52,6 +52,16 @@ func (s *Server) prepareProject(ctx context.Context, projectID history.ProjectID
 	return s.store.CreateSubPreparation(parent.ID, workspace, projectID, p)
 }
 
+// hasChat tells if tool is on and its plugin has chat.
+func hasChat(reg *plugin.Registry, tool history.Tool) bool {
+	plug, err := history.SessionPlugin(reg, tool.Type)
+	if err != nil || !tool.Enabled {
+		return false
+	}
+	m := plug.Manifest()
+	return m.Session != nil && m.Session.Chat != nil
+}
+
 // chatTool returns the default tool when it has chat, or else the first enabled tool
 // with chat in the order of the tool menu.
 func (s *Server) chatTool(settings history.Settings) (string, bool) {
@@ -61,11 +71,7 @@ func (s *Server) chatTool(settings history.Settings) (string, bool) {
 	}
 	var first *history.Tool
 	for i, tool := range settings.Tools {
-		plug, err := history.SessionPlugin(reg, tool.Type)
-		if err != nil || !tool.Enabled {
-			continue
-		}
-		if m := plug.Manifest(); m.Session == nil || m.Session.Chat == nil {
+		if !hasChat(reg, tool) {
 			continue
 		}
 		if tool.ID == settings.DefaultTool {
@@ -315,8 +321,7 @@ func (s *Server) launchPrepared(ctx context.Context, id history.SessionID, revis
 		if first, err = s.firstMessage(session, m, settings, p.ToolID, message, p.Chat); err != nil {
 			return session, nil, err
 		}
-		withMessage := plugin.WithMessage(m, command, first.file)
-		if err = plugin.ValidateCommand(withMessage); err != nil {
+		if err = plugin.ValidateCommand(plugin.WithMessage(m, command, first.file) + commandEnd(p.Chat)); err != nil {
 			return session, nil, err
 		}
 	}
@@ -366,12 +371,9 @@ func (s *Server) launchPrepared(ctx context.Context, id history.SessionID, revis
 		run.Handoff = s.handoff(session).Folder
 	}
 	if first != nil {
-		if err = s.sendAtStart(run, m, command, first); err != nil {
+		if err = s.sendAtStart(run, m, command, first, commandEnd(p.Chat)); err != nil {
 			return session, nil, errors.Join(err, s.store.SetPreparationState(id, revision, history.PreparationCreating, history.PreparationInterrupted))
 		}
-	}
-	if p.Chat {
-		run.Command = chatExit(run.Command)
 	}
 	// Each launch records the derived title, also under a user title. A session from
 	// before the upgrade has none, so it never gets an automatic title. The title names

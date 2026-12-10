@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -40,10 +41,16 @@ func isChat(session history.Session) bool {
 	return session.Preparation != nil && session.Preparation.Chat
 }
 
-// chatExit makes the shell of a turn exit after the CLI, so that the run ends with the
-// CLI, also when the CLI cannot start. The shell runs the command as typed, so an alias
-// or a shell function works as in a terminal session.
-func chatExit(command string) string { return command + "; exit" }
+// commandEnd returns the end of the startup command after the message. In a chat, it
+// makes the shell of a turn exit after the CLI, so that the run ends with the CLI, also
+// when the CLI cannot start. The shell runs the command as typed, so an alias or a
+// shell function works as in a terminal session.
+func commandEnd(chat bool) string {
+	if chat {
+		return "; exit"
+	}
+	return ""
+}
 
 // startupCommand reads the command that the start event of a run typed into its shell.
 func startupCommand(start []byte) string {
@@ -62,6 +69,70 @@ const (
 	chatInputText  = 300
 	chatProblem    = 2000
 )
+
+// Limits of a chat-turns page, in bytes of JSON. A page holds at least one turn, so the
+// limit of a turn keeps a page below the limit of a WebSocket message.
+const (
+	chatPageSize = 4 << 20
+	chatTurnSize = 1 << 20
+	chatReply    = 100000
+)
+
+// chatTurnPage returns the latest turns of a chat session that fit in a page. With a
+// run, it returns the turns before that run.
+func (s *Server) chatTurnPage(ctx context.Context, sid history.SessionID, before history.RunID) (protocol.ChatTurns, error) {
+	turns, err := s.chatTurns(ctx, sid)
+	if err != nil {
+		return protocol.ChatTurns{}, err
+	}
+	if before != "" {
+		end := slices.IndexFunc(turns, func(turn protocol.ChatTurn) bool { return turn.Run == before })
+		if end < 0 {
+			return protocol.ChatTurns{}, errors.New("this turn is not in the chat")
+		}
+		turns = turns[:end]
+	}
+	return pageTurns(turns), nil
+}
+
+// pageTurns returns the latest turns that fit in chatPageSize, and at least one turn. A
+// turn larger than chatTurnSize keeps its latest steps, and its reply is cut.
+func pageTurns(turns []protocol.ChatTurn) protocol.ChatTurns {
+	start, size := len(turns), 0
+	page := []protocol.ChatTurn{}
+	for start > 0 {
+		turn := fitTurn(turns[start-1])
+		n := jsonSize(turn)
+		if len(page) > 0 && size+n > chatPageSize {
+			break
+		}
+		page = append(page, turn)
+		size += n
+		start--
+	}
+	slices.Reverse(page)
+	return protocol.ChatTurns{Turns: page, More: start > 0}
+}
+
+// fitTurn cuts the reply of a turn, and leaves out its earliest steps until the turn
+// fits in chatTurnSize.
+func fitTurn(turn protocol.ChatTurn) protocol.ChatTurn {
+	turn.Reply = cut(turn.Reply, chatReply)
+	for size := jsonSize(turn); size > chatTurnSize && len(turn.Steps) > 0; {
+		size -= jsonSize(turn.Steps[0]) + 1
+		turn.Steps = turn.Steps[1:]
+		turn.Omitted++
+	}
+	return turn
+}
+
+func jsonSize(value any) int {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return 0
+	}
+	return len(data)
+}
 
 // chatTurns lists the turns of a chat session in start order. Each run is a turn. A
 // session that is not a chat has no turns.
@@ -130,20 +201,42 @@ func (s *Server) chatTurns(ctx context.Context, sid history.SessionID) ([]protoc
 
 // chatResume returns the tool of the latest chat turns and the native session ID that
 // the next turn with that tool resumes. Only the turns of that tool since the last turn
-// of another tool count. Both are empty when the latest run is not a chat turn, and when
-// no such turn printed an ID. A turn with another tool starts a new native session.
+// of another tool count. Both are empty when the latest run is not a chat turn, when
+// that tool is off or has no chat now, and when no such turn printed an ID. A turn with
+// another tool starts a new native session.
 func (s *Server) chatResume(session history.Session) (string, protocol.NativeSessionID, error) {
 	turns, err := s.chatTurns(context.Background(), session.ID)
 	if err != nil || len(turns) == 0 || session.Run == nil || turns[len(turns)-1].Run != session.Run.ID {
 		return "", "", err
 	}
 	tool := turns[len(turns)-1].ToolID
+	if !s.chatReady(tool) {
+		return "", "", nil
+	}
 	for i := len(turns) - 1; i >= 0 && turns[i].ToolID == tool; i-- {
 		if turns[i].Native != "" {
 			return tool, turns[i].Native, nil
 		}
 	}
 	return "", "", nil
+}
+
+// chatReady tells if the tool with the ID id is on and has chat.
+func (s *Server) chatReady(id string) bool {
+	settings, err := s.store.Settings()
+	if err != nil {
+		return false
+	}
+	reg, err := settings.Registry()
+	if err != nil {
+		return false
+	}
+	for _, tool := range settings.Tools {
+		if tool.ID == id {
+			return hasChat(reg, tool)
+		}
+	}
+	return false
 }
 
 // runOutput returns the recorded output bytes of a run.

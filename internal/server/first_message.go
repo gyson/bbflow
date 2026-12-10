@@ -80,10 +80,10 @@ func (s *Server) firstMessage(session history.Session, m plugin.Manifest, settin
 	return &firstMessage{session: session.ID, draft: state.Draft, text: editorMessage(state.Draft.Text, paths), file: shellQuote(file)}, nil
 }
 
-// sendAtStart adds the first message to the startup command of run. command is the
-// command without the trust option of a managed worktree. When the command with that
-// option and the message is too long, the launch leaves the trust option out, as
-// trustWorktree does.
+// sendAtStart adds the first message and then end to the startup command of run.
+// command is the command without the trust option of a managed worktree. When the
+// command with that option, the message, and end is too long, the launch leaves the
+// trust option out, as trustWorktree does.
 //
 // The launch records the send as the message editor does. Before the command goes to the
 // PTY, the draft becomes pending. After the PTY accepts the command, the draft clears,
@@ -100,13 +100,13 @@ func (s *Server) firstMessage(session history.Session, m plugin.Manifest, settin
 // them. A view can unlock the pending draft and save its own draft while the command
 // goes to the PTY, or it can save a draft after the clear. That newest draft then stays,
 // and the server saves nothing over it.
-func (s *Server) sendAtStart(run *agent.Launch, m plugin.Manifest, command string, first *firstMessage) error {
+func (s *Server) sendAtStart(run *agent.Launch, m plugin.Manifest, command string, first *firstMessage, end string) error {
 	if err := s.writeFirstMessage(first); err != nil {
 		return fmt.Errorf("write the first message: %w", err)
 	}
-	withMessage := plugin.WithMessage(m, run.Command, first.file)
+	withMessage := plugin.WithMessage(m, run.Command, first.file) + end
 	if plugin.ValidateCommand(withMessage) != nil {
-		withMessage = plugin.WithMessage(m, command, first.file)
+		withMessage = plugin.WithMessage(m, command, first.file) + end
 	}
 	run.Command = withMessage
 	sid := first.session

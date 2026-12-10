@@ -1,5 +1,5 @@
 import { call, errorMessage, sessionTitle, VERSION } from './protocol.js';
-import type { Handoff, InputValues, PreparedSession, Project, Preparation, Run, Settings, TerminalInfo, Tool, Worktree, ServerInfo, SessionInfo, Size, StreamRequest } from './protocol.js';
+import type { Handoff, HistoryHit, InputValues, PreparedSession, Project, Preparation, Run, Settings, TerminalInfo, Tool, Worktree, ServerInfo, SessionInfo, Size, StreamRequest } from './protocol.js';
 import { ChatView } from './chat.js';
 import { ComposerMenu } from './composer-menu.js';
 import { HistorySearch } from './history-search.js';
@@ -259,7 +259,7 @@ const composer = new Composer({
   bracketed: () => !!terminal?.modes.bracketedPasteMode,
   action,
   sent: () => messageNav.reload(),
-  controls: () => { composerMenu.update(); markEditorKey(); },
+  controls: () => { composerMenu.update(); markEditorKey(); showContinueProblem(); },
   // The button of the editor starts the session of an open draft form, or a new terminal
   // in an ended session.
   draft: () => {
@@ -323,6 +323,7 @@ const terminalPicker = new TerminalPicker({
 // also in another session.
 const historySearch = new HistorySearch(() => server, {
   show: target => { void rowJump.show(target); },
+  showTurn: hit => { void showChatTurn(hit); },
   reveal: () => workspacePane.show('search'),
   terminals: () => terminalPicker.all,
   shown: () => terminalPicker.shown(),
@@ -376,6 +377,20 @@ function markEditorKey(): void {
   editorKey.classList.toggle('marked', waiting);
   editorKey.setAttribute('aria-label', waiting ? 'Message editor, with a draft' : 'Message editor');
 }
+// Open the session of a search result in a chat, and scroll the chat to its turn.
+async function showChatTurn(hit: HistoryHit): Promise<void> {
+  const id = hit.anchor.session;
+  if (selected?.id !== id) {
+    const session: SessionView = sessions.find(item => item.id === id) ?? { id, title: hit.title, workspace: hit.workspace, status: 'unknown' };
+    workspacePane.follow(id);
+    await action(async () => { await openSession(session); }, failed('show the chat of', session));
+    await settled;
+  }
+  if (selected?.id !== id || !chatActive()) return;
+  showTerminal();
+  await chatView.reveal(id, hit.anchor.run);
+}
+
 // Show the session terminal for a jump to one of its rows. A narrow main area shows
 // the workspace pane in place of the page, and the pop-up editor of a phone covers
 // the terminal.
@@ -1741,7 +1756,6 @@ async function loadDraft(id: string): Promise<void> {
   if (composer.holds(id)) return;
   await composer.select(id);
   if (handoff?.session === id) composer.handoff(id, handoff.info.prompt);
-  syncChatHandoff(false);
 }
 
 // A missing handoff only hides the button. It does not block the session view.
@@ -1753,7 +1767,6 @@ async function loadHandoff(id: string): Promise<void> {
       handoff = { session: id, info };
       composer.handoff(id, info.prompt);
       void chatView.refresh();
-      syncChatHandoff(false);
     }
   } catch { if (handoff?.session === id) handoff = null; }
   controls();
@@ -1876,17 +1889,25 @@ function chatResumes(): boolean {
   return chatActive() && continueReady && !!resume && $('continue-tool').value === resume;
 }
 
-// The message of a chat turn that resumes has no handoff prompt, so the view removes the
-// block. When the user selects another tool, the view adds the block. The user can then
-// remove it. Without a turn that can resume, the server offers the block.
-function syncChatHandoff(changed: boolean): void {
+// When the user selects the tool of a chat turn that resumes, the view removes the
+// handoff block. When the user selects another tool, the view adds the block. The draft
+// is shared by all views, but the tool belongs to one view, so only a selection by the
+// user changes the draft. Without a turn that can resume, the server offers the block.
+function chatToolChanged(): void {
   const id = selected?.id ?? '';
   if (!chatActive() || !continueReady || handoff?.session !== id || !composer.holds(id)) return;
   if (chatResumes()) composer.dropHandoff();
-  else if (changed && !composer.hasHandoff) {
+  else if (!composer.hasHandoff) {
     const problem = composer.addHandoff();
     if (problem) composer.problem(problem);
   }
+}
+
+// A chat turn that resumes writes no handoff folder, so its message must not have the
+// handoff prompt.
+function chatHandoffProblem(): string {
+  if (!chatResumes() || !composer.hasHandoff) return '';
+  return `${continueTool()?.name ?? 'This tool'} resumes its session, so the message needs no handoff prompt. Remove the prompt, or choose another tool.`;
 }
 
 // The tool that the bar selects. Shell has no tool.
@@ -1900,7 +1921,7 @@ function continueTool(): Tool | undefined {
 function selectContinueTool(): void {
   const tool = continueTool();
   const latest = $('continue-tool').value === continueLast.tool;
-  syncChatHandoff(true);
+  chatToolChanged();
   const choices = latest && continueLast.choices ? continueLast.choices : defaultProfileChoices(tool);
   continueModels.set(tool?.type ?? '', choices.model, choices.effort, choices.permission);
   continueInputs.set(getPlugin(tool?.type ?? '')?.inputs, latest ? continueLast.inputs : undefined);
@@ -1979,7 +2000,7 @@ function continueShown(): boolean {
 // The reason that the bar cannot start a new terminal now, or empty.
 function continueProblem(): string {
   if (restarted) return restartedMessage;
-  return continueAction(selected, !!connection?.peer?.active, terminalPicker.shownRun).problem || continueLoadProblem || continuePreviewProblem;
+  return continueAction(selected, !!connection?.peer?.active, terminalPicker.shownRun).problem || continueLoadProblem || continuePreviewProblem || chatHandoffProblem();
 }
 
 // The bar shows its tool box when the user opened it, and when a launch input has no
@@ -1998,10 +2019,14 @@ function renderContinueBar(): void {
   $('continue-box').hidden = !open;
   $('continue-change').textContent = open ? 'Done' : 'Change';
   $('continue-change').setAttribute('aria-expanded', String(open));
+  showContinueProblem();
+  $('continue-change').disabled = !continueReady;
+}
+
+function showContinueProblem(): void {
   const problem = continueProblem();
   $('continue-error').textContent = problem;
   $('continue-error').hidden = !problem;
-  $('continue-change').disabled = !continueReady;
 }
 
 // The start of the new terminal passes the message in the startup command of a tool
@@ -2048,7 +2073,6 @@ async function loadContinue(restore?: { tool: string; model: string; effort: str
     }
     $('continue-warning').hidden = selected.run?.status !== 'interrupted';
     continueReady = true;
-    syncChatHandoff(false);
   } catch (error) {
     if (continueKey === key) continueLoadProblem = `Cannot read the tools for a new terminal. ${errorMessage(error)}`;
   }

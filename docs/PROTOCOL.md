@@ -385,6 +385,8 @@ instructions, and it is derived output, not an exact transcript.
 - Each match has two rows on each side. The `row` of its anchor is the row where the
   match starts, in the row log of its run. `offset` counts Unicode characters within
   that row.
+- `chat` is true for a match in a turn of a chat session. `terminal` is then the
+  number of the turn.
 - `created` is the time of the output event that moved the row out of the screen. A row
   that a live screen still shows has the time of the search. `tool` uses the fallback of
   the terminal selector for an older first terminal, and it is empty for other missing
@@ -743,11 +745,18 @@ from the start event of the run.
 
 ### chat-turns
 
-`chat-turns` lists the turns of a [chat session](SPEC.md#chat-sessions) in start order.
-Each run is one turn. The reply is a list of `ChatTurn` objects, and a session that is
-not a chat has an empty list. The server derives each turn from the recorded output of
-its run at each request. It starts no process and writes no files. A disconnect cancels
-the read.
+`chat-turns` lists turns of a [chat session](SPEC.md#chat-sessions) in start order.
+Each run is one turn. The server derives each turn from the recorded output of its run
+at each request. It starts no process and writes no files. A disconnect cancels the
+read.
+
+- The reply has `turns`, a list of `ChatTurn` objects, and `more`, which is true when
+  earlier turns exist. A session that is not a chat has no turns.
+- Without `run`, the reply has the latest turns. With `run`, it has the turns before
+  the turn of that run. The server rejects a run that is not a turn of the session.
+- The turns of a reply have at most 4 MiB of JSON, and a reply has at least one turn
+  when the range has one. A turn keeps at most 1 MiB: the server leaves out its earliest
+  steps, and it cuts its reply.
 
 | Field | Meaning |
 | --- | --- |
@@ -760,6 +769,7 @@ the read.
 | `denials` | The actions that the CLI denied without a prompt. |
 | `durationMs` | The duration of the turn, when it is known. |
 | `problem` | The output lines that are not events, for a turn that ended without a result. |
+| `omitted` | The number of the earliest steps that the reply leaves out, or absent. |
 
 ## Side terminals
 
@@ -1191,8 +1201,8 @@ starts at protocol 15.
   `session-terminals`, `offer` to `session-handoff`, and `composer-handoff`.
   `available` is also true after the latest terminal ended.
 - 65: Adds chat sessions: `chat-turns`, `chat` in preparations, in `session-config`, in
-  the settings, and in plugin descriptors, and `resume` in `session-handoff`. SQLite
-  format 36.
+  the settings, and in plugin descriptors, `resume` in `session-handoff`, and `chat` in
+  the matches of `history-search`. SQLite format 36.
 
 ## Source files
 

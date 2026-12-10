@@ -399,7 +399,7 @@ func (s *Server) answer(ctx context.Context, c call, request *protocol.Request) 
 		result, err := s.terminals(request.Session)
 		c.reply(result, err)
 	case "chat-turns":
-		c.read(func(ctx context.Context) (any, error) { return s.chatTurns(ctx, request.Session) })
+		c.read(func(ctx context.Context) (any, error) { return s.chatTurnPage(ctx, request.Session, request.Run) })
 	case "session-handoff":
 		result, err := s.handoffInfo(request.Session)
 		c.reply(result, err)

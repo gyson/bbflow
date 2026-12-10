@@ -1,15 +1,21 @@
 import { renderMarkdown } from './markdown.js';
 import { call, errorMessage } from './protocol.js';
-import type { ChatStep, ChatTurn, ServerInfo } from './protocol.js';
+import type { ChatStep, ChatTurn, ChatTurns, SentMessage, ServerInfo } from './protocol.js';
 
 // The chat view shows the turns of a chat session: each sent message, the steps of the
-// CLI, and its reply. The server derives the turns from the recorded output. While a
-// turn runs, the view reads the turns again each second.
+// CLI, and its reply. The server derives the turns from the recorded output. A read gives
+// the latest turns that fit in one reply, and Earlier turns reads the turns before them.
+// While a turn runs, the view reads the latest turns again each second.
 export class ChatView {
   private session = '';
   private generation = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private shown = '';
+  // The latest page, and the earlier pages that the user read, in start order.
+  private latest: ChatTurns = { turns: [], more: false };
+  private earlier: ChatTurns = { turns: [], more: false };
+  // The run of a turn to scroll to after the next render.
+  private target = '';
   // The runs whose steps the user opened.
   private readonly open = new Set<string>();
 
@@ -26,6 +32,7 @@ export class ChatView {
       const target = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-action]') : null;
       if (!target) return;
       if (target.dataset.action === 'change') this.host.change();
+      if (target.dataset.action === 'earlier') void this.readEarlier();
     });
     root.addEventListener('toggle', event => {
       const details = event.target;
@@ -41,6 +48,8 @@ export class ChatView {
     if (session === this.session) return;
     this.session = session;
     this.shown = '';
+    this.target = '';
+    this.latest = this.earlier = { turns: [], more: false };
     this.open.clear();
     this.root.replaceChildren();
     void this.refresh();
@@ -57,16 +66,67 @@ export class ChatView {
     if (!server || !session) return;
     const generation = ++this.generation;
     clearTimeout(this.timer);
-    let turns: ChatTurn[];
+    let page: ChatTurns;
     try {
-      turns = await call(server, { operation: 'chat-turns', session });
+      page = await call(server, { operation: 'chat-turns', session });
     } catch (error) {
       if (generation === this.generation) this.problem(errorMessage(error));
       return;
     }
     if (generation !== this.generation) return;
-    this.render(turns);
-    if (turns.some(turn => !turn.ended)) this.timer = setTimeout(() => void this.refresh(), 1000);
+    this.latest = page;
+    this.render();
+    if (page.turns.some(turn => !turn.ended)) this.timer = setTimeout(() => void this.refresh(), 1000);
+  }
+
+  // Scroll to the turn of a run. The view reads earlier turns until it has that turn.
+  async reveal(session: string, run: string): Promise<void> {
+    this.show(session);
+    this.target = run;
+    if (!this.reach()) await this.refresh();
+    while (this.target === run && this.session === session && !this.reach() && this.more()) {
+      if (!await this.readEarlier()) return;
+    }
+  }
+
+  // The turns that the view has: the earlier pages, then the latest page.
+  private turns(): ChatTurn[] {
+    const first = this.latest.turns[0]?.number ?? Infinity;
+    return [...this.earlier.turns.filter(turn => turn.number < first), ...this.latest.turns];
+  }
+
+  private more(): boolean {
+    return this.earlier.turns.length ? this.earlier.more : this.latest.more;
+  }
+
+  // Read the turns before the first turn that the view has. The view keeps the turns
+  // that it shows in place. Return false after a failure.
+  private async readEarlier(): Promise<boolean> {
+    const server = this.host.server(), session = this.session, first = this.turns()[0];
+    if (!server || !first) return false;
+    let page: ChatTurns;
+    try {
+      page = await call(server, { operation: 'chat-turns', session, run: first.run });
+    } catch (error) {
+      if (session === this.session) this.problem(errorMessage(error));
+      return false;
+    }
+    if (session !== this.session) return false;
+    this.earlier = { turns: [...page.turns, ...this.earlier.turns], more: page.more };
+    const height = this.root.scrollHeight, keep = !this.target;
+    this.render(false);
+    if (keep) this.root.scrollTop += this.root.scrollHeight - height;
+    return true;
+  }
+
+  // Scroll to the target turn when the view shows it.
+  private reach(): boolean {
+    if (!this.target) return true;
+    const node = [...this.root.querySelectorAll<HTMLElement>('[data-turn]')].find(item => item.dataset.turn === this.target);
+    if (!node) return false;
+    this.target = '';
+    node.scrollIntoView({ block: 'start' });
+    return true;
   }
 
   private problem(text: string): void {
@@ -77,38 +137,34 @@ export class ChatView {
     this.shown = '';
   }
 
-  private render(turns: ChatTurn[]): void {
-    const key = JSON.stringify([this.host.handoff(), turns]);
-    if (key === this.shown) return;
-    this.shown = key;
-    const atEnd = this.root.scrollTop + this.root.clientHeight >= this.root.scrollHeight - 40;
-    const list = document.createElement('div');
-    list.className = 'chat-turns';
-    turns.forEach((turn, i) => list.append(...this.turn(turn, i === turns.length - 1)));
-    this.root.replaceChildren(list);
-    if (atEnd) requestAnimationFrame(() => { this.root.scrollTop = this.root.scrollHeight; });
+  // A render of the latest turns keeps the view at the end when it was there. A render
+  // after earlier turns keeps the turns that the view shows in place.
+  private render(follow = true): void {
+    const turns = this.turns(), more = this.more();
+    const key = JSON.stringify([this.host.handoff(), more, turns]);
+    if (key !== this.shown) {
+      this.shown = key;
+      const atEnd = this.root.scrollTop + this.root.clientHeight >= this.root.scrollHeight - 40;
+      const list = document.createElement('div');
+      list.className = 'chat-turns';
+      if (more) {
+        const button = add(list, 'button', 'chat-earlier', 'Earlier turns');
+        button.dataset.action = 'earlier';
+      }
+      turns.forEach((turn, i) => list.append(...this.turn(turn, i === turns.length - 1)));
+      this.root.replaceChildren(list);
+      if (follow && atEnd && !this.target) requestAnimationFrame(() => { this.root.scrollTop = this.root.scrollHeight; });
+    }
+    this.reach();
   }
 
   private turn(turn: ChatTurn, latest: boolean): HTMLElement[] {
     const nodes: HTMLElement[] = [];
     const live = !turn.ended;
-    if (turn.message) {
-      const message = add(null, 'div', 'chat-user');
-      const prompt = this.host.handoff(), text = turn.message.text;
-      if (prompt && text.startsWith(prompt)) {
-        const block = add(message, 'details', 'chat-handoff');
-        add(block, 'summary', '', 'Handoff prompt');
-        add(block, 'div', '', prompt);
-        const rest = text.slice(prompt.length).replace(/^\n+/, '');
-        if (rest) add(message, 'div', '', rest);
-      } else {
-        message.textContent = text;
-      }
-      for (const file of turn.message.attachments) add(message, 'div', 'chat-file', file.name);
-      nodes.push(message);
-    }
+    if (turn.message) nodes.push(messageNode(turn.message, this.host.handoff()));
     const reply = add(null, 'div', 'chat-assistant');
     nodes.push(reply);
+    (nodes[0] ?? reply).dataset.turn = turn.run;
     if (turn.steps.length || live) {
       const work = add(reply, 'details', 'chat-work') as HTMLDetailsElement;
       work.dataset.run = turn.run;
@@ -117,6 +173,7 @@ export class ChatView {
       if (live) add(summary, 'span', 'chat-spinner');
       add(summary, 'span', '', workText(turn));
       const steps = add(work, 'div', 'chat-steps');
+      if (turn.omitted) add(steps, 'div', 'chat-note', `${turn.omitted} earlier ${turn.omitted === 1 ? 'step is' : 'steps are'} not shown.`);
       for (const step of turn.steps) steps.append(stepNode(step));
       const last = turn.steps[turn.steps.length - 1];
       if (live && !work.open && last) {
@@ -149,6 +206,27 @@ export class ChatView {
     }
     return nodes;
   }
+}
+
+// messageNode shows the message of a turn. prompt is the handoff prompt of the session,
+// and a message that starts with it shows it as a block. A message without a receipt of
+// its delivery gets the badge of the Messages view.
+export function messageNode(message: SentMessage, prompt: string): HTMLElement {
+  const node = add(null, 'div', 'chat-user');
+  if (!message.confirmed) {
+    const state = add(node, 'span', 'badge unconfirmed', 'Not confirmed');
+    state.title = 'bbflow did not get a receipt for this message. Check the terminal output.';
+  }
+  let text = message.text;
+  if (prompt && text.startsWith(prompt)) {
+    const block = add(node, 'details', 'chat-handoff');
+    add(block, 'summary', '', 'Handoff prompt');
+    add(block, 'div', '', prompt);
+    text = text.slice(prompt.length).replace(/^\n+/, '');
+  }
+  if (text) add(node, 'div', '', text);
+  for (const file of message.attachments) add(node, 'div', 'chat-file', file.name);
+  return node;
 }
 
 function add(parent: HTMLElement | null, tag: string, className: string, text?: string): HTMLElement {

@@ -471,6 +471,33 @@ func TestChatTurnsThroughTheServer(t *testing.T) {
 			t.Fatalf("turn %d: %+v", i+1, turn)
 		}
 	}
+	// A page before a turn has the turns before it.
+	if page, err := s.chatTurnPage(ctx, draft.ID, ""); err != nil || len(page.Turns) != 4 || page.More {
+		t.Fatalf("the latest page: %+v, %v", page, err)
+	}
+	if page, err := s.chatTurnPage(ctx, draft.ID, turns[2].Run); err != nil || len(page.Turns) != 2 || page.Turns[1].Number != 2 || page.More {
+		t.Fatalf("the page before turn 3: %+v, %v", page, err)
+	}
+	if _, err := s.chatTurnPage(ctx, draft.ID, "unknown"); err == nil {
+		t.Fatal("a page before an unknown run")
+	}
+	// When the tool of the latest turns is off, no turn can resume, and the server offers
+	// the handoff prompt.
+	settings, err := s.store.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range settings.Tools {
+		if settings.Tools[i].ID == codex {
+			settings.Tools[i].Enabled = false
+		}
+	}
+	if _, err = s.store.SaveSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := s.handoffInfo(draft.ID); err != nil || info.Resume != "" || !info.Offer {
+		t.Fatalf("the handoff after Codex is off: %+v, %v", info, err)
+	}
 	// Each turn got its message as its last argument.
 	for file, want := range map[string]string{claudeArgs: "--resume|c-new|--|second|\n", codexArgs: "resume|x-new|--|fourth|\n"} {
 		if got, err := os.ReadFile(file); err != nil || !strings.HasSuffix(string(got), want) {
@@ -551,4 +578,112 @@ func failedChatTurn(t *testing.T, cols uint16) protocol.ChatTurn {
 		t.Fatalf("the handoff after a turn without an ID: %+v, %v", info, err)
 	}
 	return turns[0]
+}
+
+// The limit of a startup command counts the end of a chat command. A start whose command
+// fits only without that end fails, and the draft stays.
+func TestChatCommandLimitCountsTheEnd(t *testing.T) {
+	s, _ := composerServer(t)
+	// The file of the message is in the data folder, so a long folder makes the command long.
+	s.info.DataDir = filepath.Join(s.info.DataDir, strings.Repeat("d", 200))
+	if err := os.Mkdir(s.info.DataDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	s.ctx = ctx
+	t.Cleanup(func() { cancel(); s.jobs.Wait() })
+	project, err := s.addProject("Long command project", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	claude, _ := standInChatTool(t, s, builtin.ClaudeID, "")
+	setPath := func(path string) {
+		settings, err := s.store.Settings()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range settings.Tools {
+			if settings.Tools[i].ID == claude {
+				settings.Tools[i].Path = path
+			}
+		}
+		if _, err = s.store.SaveSettings(settings); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := func() (*agent.Launch, error) {
+		draft, err := s.prepareProject(ctx, project.ID, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if draft, err = s.savePreparation(&protocol.Request{Session: draft.ID, Preparation: &protocol.PreparationConfig{Revision: draft.Preparation.Revision, ToolID: claude, Model: strings.Repeat("m", 200), Chat: true}}); err != nil {
+			t.Fatal(err)
+		}
+		state, err := s.composer(draft.ID, &protocol.Draft{Text: "Hello", Attachments: []int64{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, run, err := s.launchPrepared(ctx, draft.ID, draft.Preparation.Revision, state.Draft.Revision, protocol.Size{Rows: 24, Cols: 80})
+		return run, err
+	}
+	short := "/c"
+	setPath(short)
+	run, err := start()
+	if err != nil || !strings.HasSuffix(run.Command, "; exit") {
+		t.Fatalf("the start with a short path: %+v, %v", run, err)
+	}
+	// This path makes the command 3 bytes shorter than the limit without its end.
+	long := "/" + strings.Repeat("c", len(short)-1+1000-3-len(run.Command)+len("; exit"))
+	if len(long) > 500 {
+		t.Fatalf("the path needs %d bytes", len(long))
+	}
+	setPath(long)
+	if run, err = start(); err == nil {
+		t.Fatalf("the start with a long path: %d bytes, %q", len(run.Command), run.Command)
+	}
+}
+
+// A chat larger than the limit of a WebSocket message comes in pages. Each page fits, and
+// the pages before each other give each turn once.
+func TestChatTurnPages(t *testing.T) {
+	var turns []protocol.ChatTurn
+	for i := range 300 {
+		turns = append(turns, protocol.ChatTurn{Number: i + 1, Run: history.RunID(fmt.Sprint("run-", i+1)), Steps: []protocol.ChatStep{}, Reply: strings.Repeat("r", 64<<10), Result: true})
+	}
+	if size := jsonSize(turns); size <= 16<<20 {
+		t.Fatalf("the fixture has only %d bytes", size)
+	}
+	next, pages := 301, 0
+	for rest := turns; ; pages++ {
+		page := pageTurns(rest)
+		if size := jsonSize(page); size > chatPageSize {
+			t.Fatalf("page %d has %d bytes", pages+1, size)
+		}
+		for i := len(page.Turns) - 1; i >= 0; i-- {
+			if next--; page.Turns[i].Number != next || len(page.Turns[i].Reply) != 64<<10 {
+				t.Fatalf("page %d: turn %d, not %d", pages+1, page.Turns[i].Number, next)
+			}
+		}
+		rest = rest[:len(rest)-len(page.Turns)]
+		if page.More != (len(rest) > 0) {
+			t.Fatalf("page %d: more is %v with %d turns left", pages+1, page.More, len(rest))
+		}
+		if !page.More {
+			break
+		}
+	}
+	if next != 1 || pages < 4 {
+		t.Fatalf("the pages end at turn %d after %d pages", next, pages+1)
+	}
+
+	// A turn larger than its limit keeps its latest steps, and its reply is cut.
+	large := protocol.ChatTurn{Number: 1, Run: "run-1", Reply: strings.Repeat("r", 200000)}
+	for i := range 3000 {
+		large.Steps = append(large.Steps, protocol.ChatStep{Kind: protocol.ChatTool, Name: "Shell", Input: fmt.Sprint("step ", i), Output: strings.Repeat("o", 4000), Done: true})
+	}
+	page := pageTurns([]protocol.ChatTurn{large})
+	turn := page.Turns[0]
+	if size := jsonSize(turn); size > chatTurnSize || turn.Omitted == 0 || turn.Omitted+len(turn.Steps) != 3000 || turn.Steps[len(turn.Steps)-1].Input != "step 2999" || len(turn.Reply) > chatReply+10 {
+		t.Fatalf("the large turn: %d bytes, %d steps, %d left out, a reply of %d bytes", size, len(turn.Steps), turn.Omitted, len(turn.Reply))
+	}
 }

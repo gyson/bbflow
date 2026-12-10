@@ -191,7 +191,8 @@ export interface SentPage { messages: SentMessage[]; more: boolean }
 // A chat turn is one run of the CLI. Its steps and reply are derived from the recorded
 // output. result tells that the CLI printed its result. See protocol.ChatTurn.
 export interface ChatStep { kind: 'thinking' | 'text' | 'tool'; text?: string; name?: string; input?: string; output?: string; done?: boolean; error?: boolean }
-export interface ChatTurn { number: number; run: string; status: string; started: string; ended: string; tool: string; toolId: string; choices?: { model: string; effort: string; permission: string }; message?: SentMessage; native?: string; steps: ChatStep[]; reply: string; result: boolean; replyError?: boolean; denials?: string[]; durationMs?: number; problem?: string }
+export interface ChatTurn { number: number; run: string; status: string; started: string; ended: string; tool: string; toolId: string; choices?: { model: string; effort: string; permission: string }; message?: SentMessage; native?: string; steps: ChatStep[]; reply: string; result: boolean; replyError?: boolean; denials?: string[]; durationMs?: number; problem?: string; omitted?: number }
+export interface ChatTurns { turns: ChatTurn[]; more: boolean }
 export type HistoryScope = 'session' | 'project' | 'all';
 export interface HistoryFilter { query: string; scope: HistoryScope; session?: string; project?: string; matchCase: boolean; cursor?: HistoryCursor; limit?: number }
 // A match in the row log of one terminal. row is the row where the match starts. offset
@@ -200,7 +201,7 @@ export interface HistoryFilter { query: string; scope: HistoryScope; session?: s
 export interface HistoryAnchor { session: string; run: string; row: number; offset: number; length: number; text: string }
 // The text around a match. A line break separates two rows of the terminal.
 export interface HistoryContext { before: string; match: string; after: string; moreBefore: boolean; moreAfter: boolean }
-export interface HistoryHit { anchor: HistoryAnchor; title: string; workspace: string; terminal: number; tool: string; created: string; context: HistoryContext }
+export interface HistoryHit { anchor: HistoryAnchor; title: string; workspace: string; terminal: number; tool: string; created: string; context: HistoryContext; chat?: boolean }
 // The next row to scan. The client sends a cursor back as it got it.
 export interface HistoryCursor { run: number; row: number; matched?: boolean }
 // preparing tells that the scope has an earlier terminal that the server did not read
@@ -301,7 +302,7 @@ type ConfigRequest = { operation: 'session-config'; session: string; preparation
 type RemoveWorktreeRequest = { operation: 'worktree-remove'; session: string };
 type HandoffRequest = { operation: 'session-handoff'; session: string };
 type TerminalsRequest = { operation: 'session-terminals'; session: string };
-type ChatTurnsRequest = { operation: 'chat-turns'; session: string };
+type ChatTurnsRequest = { operation: 'chat-turns'; session: string; run?: string };
 // shell stops only that shell. Without shell, the request stops the live shell.
 type StopSideRequest = { operation: 'side-terminal-stop'; session: string; shell?: string };
 type RPCRequest = PluginListRequest | PluginCheckRequest | PluginAddRequest | PluginRemoveRequest | ToolPreviewRequest | ToolCheckRequest | ToolModelsRequest | ToolUsageRequest | UpdateRequest | UpdateCheckRequest | DiffRPC | TitleTestRequest | TitleToolSetRequest | TitleToolsRequest | StopSideRequest | HistorySearchRequest | HistoryContextRequest | HandoffRequest | TerminalsRequest | ChatTurnsRequest | ArchiveRequest | PinRequest | SettingsRequest | InspectRequest | PrepareRequest | ForkRequest | ConfigRequest | RemoveWorktreeRequest | ListRequest | StopSessionRequest | DraftRequest | HandoffAddRequest | SentRequest | UploadRequest | ProjectListRequest | ProjectAddRequest | RenameRequest | ProjectRemoveRequest;
@@ -576,7 +577,7 @@ export function call(server: ServerInfo, request: PrepareRequest | ForkRequest |
 export function call(server: ServerInfo, request: RemoveWorktreeRequest): Promise<{ removed: boolean }>;
 export function call(server: ServerInfo, request: HandoffRequest): Promise<Handoff>;
 export function call(server: ServerInfo, request: TerminalsRequest): Promise<TerminalInfo[]>;
-export function call(server: ServerInfo, request: ChatTurnsRequest): Promise<ChatTurn[]>;
+export function call(server: ServerInfo, request: ChatTurnsRequest): Promise<ChatTurns>;
 export function call(server: ServerInfo, request: ProjectListRequest): Promise<Project[]>;
 export function call(server: ServerInfo, request: ProjectAddRequest): Promise<Project>;
 export function call(server: ServerInfo, request: RenameRequest): Promise<{ renamed: boolean }>;

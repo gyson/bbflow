@@ -383,10 +383,18 @@ type ChatStep struct {
 	Error  bool         `json:"error,omitempty"`
 }
 
+// ChatTurns is a page of chat-turns: turns in start order, and More when earlier turns
+// exist.
+type ChatTurns struct {
+	Turns []ChatTurn `json:"turns"`
+	More  bool       `json:"more"`
+}
+
 // ChatTurn is one turn of a chat session: one run of the CLI. Tool and ToolID name the
 // tool of the run. Message is the sent message of the turn, or nil. Result tells that the
 // CLI printed its result, and Reply is that result. Problem holds the output lines that
 // are not events, for example an error of the CLI, when the run ended without a result.
+// Omitted counts the earliest steps that a page leaves out of a large turn.
 type ChatTurn struct {
 	Number     int               `json:"number"`
 	Run        history.RunID     `json:"run"`
@@ -405,6 +413,7 @@ type ChatTurn struct {
 	Denials    []string          `json:"denials,omitempty"`
 	DurationMS int64             `json:"durationMs,omitempty"`
 	Problem    string            `json:"problem,omitempty"`
+	Omitted    int               `json:"omitted,omitempty"`
 }
 
 // SessionDetail is a session with its Status.

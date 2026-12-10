@@ -361,9 +361,10 @@ no terminal. Codex, Claude Code, Antigravity, and Pi have chat.
 
 The next message uses the tool and the choices of the line above the message editor. To
 change them, click **Change**, select a tool, a profile, or other options, and click
-**Done**. With the same tool, the agent continues its own conversation. With another
-tool, the message gets **Handoff prompt** at the top, so that the new agent can read the
-earlier work. To send without it, click its **×**.
+**Done**. With the same tool, the agent continues its own conversation. When you select
+another tool, the message gets **Handoff prompt** at the top, so that the new agent can
+read the earlier work. To send without it, click its **×**. When you select the same tool
+again, the prompt goes away.
 
 A chat cannot show the approval prompts of an agent. The agent denies each action that
 needs an approval, and the turn lists these actions under **Denied without a prompt**.
@@ -371,8 +372,12 @@ To allow them, click **Change permissions**, select other **Permissions**, and s
 message again. To end a turn that takes too long, click **Stop session** in the
 **More actions** (⋯) menu.
 
+A long chat first shows its latest turns. To read earlier turns, click **Earlier turns**
+at the top.
+
 A chat has no **Messages** view, because the chat shows your messages. **Changes**,
-**Files**, **Terminal**, and search work as in a terminal session. See
+**Files**, and **Terminal** work as in a terminal session. In search, a result of a chat
+has **Show in chat**, which scrolls the chat to the turn of the result. See
 [Chat sessions](SPEC.md#chat-sessions) for the rules and the limits.
 
 ## See the live sessions on Home

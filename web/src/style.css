@@ -331,6 +331,7 @@ h1 { margin: 0; font-size: 18px; font-weight: 600; overflow: hidden; text-overfl
 #chat-view { z-index: 1; overflow-y: auto; scrollbar-gutter: stable both-edges; background: var(--workspace); padding: 4px 4px 24px; }
 #session-view.chat-mode :is(#terminal-keys, #terminal-picker, #message-bar), #chat-view[hidden] { display: none; }
 .chat-turns { max-width: var(--content-width); margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+.chat-user .badge.unconfirmed { display: inline-block; margin-bottom: 6px; white-space: nowrap; }
 .chat-user { align-self: flex-end; max-width: 85%; padding: 9px 13px; border: 1px solid var(--selected-border); border-radius: 14px 14px 4px 14px; background: var(--selected); white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-handoff { margin-bottom: 6px; color: var(--text-muted); font-size: 13px; }
 .chat-handoff > summary { cursor: pointer; }
@@ -363,6 +364,7 @@ h1 { margin: 0; font-size: 18px; font-weight: 600; overflow: hidden; text-overfl
 .chat-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; color: var(--text-muted); font-size: 12px; }
 .chat-meta .link-button { font-size: 12px; }
 .chat-problem { color: var(--danger); }
+.chat-earlier { align-self: center; }
 /* A vertical finger drag scrolls the terminal. See terminal-touch.ts. Thus the browser
    does not pan the page for it. The drag shifts the rows by a part of a row, and the
    terminal clips the rows at its top and bottom edges. The marks of the sent messages

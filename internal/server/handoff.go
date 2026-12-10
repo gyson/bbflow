@@ -209,7 +209,7 @@ func (s *Server) prepareContinue(request *protocol.Request) (history.Session, *a
 		if first, err = s.firstMessage(session, m, settings, request.Tool, request.Message, chat); err != nil {
 			return session, nil, err
 		}
-		if err = plugin.ValidateCommand(plugin.WithMessage(m, command, first.file)); err != nil {
+		if err = plugin.ValidateCommand(plugin.WithMessage(m, command, first.file) + commandEnd(chat)); err != nil {
 			return session, nil, err
 		}
 	}
@@ -225,12 +225,9 @@ func (s *Server) prepareContinue(request *protocol.Request) (history.Session, *a
 		run.Handoff = s.handoff(session).Folder
 	}
 	if first != nil {
-		if err = s.sendAtStart(run, m, command, first); err != nil {
+		if err = s.sendAtStart(run, m, command, first, commandEnd(chat)); err != nil {
 			return session, nil, err
 		}
-	}
-	if chat {
-		run.Command = chatExit(run.Command)
 	}
 	run.Tool, run.ToolID, run.Inputs, run.Continues = tool, request.Tool, inputs, session.Run.ID
 	run.Choices = history.Choices{Model: request.Model, Effort: request.Effort, Permission: request.Permission}

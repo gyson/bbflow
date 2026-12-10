@@ -1178,8 +1178,8 @@ or a server restart. A failed command keeps no list. See
 - Only the built-in Antigravity tool gets the trust option. An external plugin that
   runs `agy`, and `agy` typed in Shell, still ask about the folder.
 - The launch leaves out the trust option when it would make the command longer than
-  1,000 bytes, also with a [message at the start](#message-at-the-start). Antigravity
-  then asks about the folder.
+  1,000 bytes, also with a [message at the start](#message-at-the-start) and the end of
+  a [chat command](#chat-commands). Antigravity then asks about the folder.
 - `pi --list-models` lists the catalog models of each provider that has credentials,
   also models that the account cannot use. It ignores the `enabledModels` setting and
   the `--models` option of Pi.
@@ -2121,8 +2121,9 @@ The startup command of a turn is the command of the tool with its options, the c
 arguments of the plugin, the resume or handoff options, the message, and `; exit`. The
 shell exits after the CLI, so the run ends with the CLI, also when the CLI cannot start.
 The shell runs the command as typed, so an alias or a shell function works as in a
-terminal session. See [Chat sessions](PLUGIN.md#chat-sessions) in PLUGIN.md for the
-options of each plugin.
+terminal session. The limit of 1,000 bytes of a startup command applies to the whole
+command. See [Chat sessions](PLUGIN.md#chat-sessions) in PLUGIN.md for the options of
+each plugin.
 
 - The message goes in the startup command, as a
   [message at the start](#message-at-the-start) does, and the archive records it as a
@@ -2151,10 +2152,15 @@ and the options of the next turn. The button of the message editor is **Send**.
   A turn with the same tool that has no ID to resume starts a new native session in the
   same way.
 - A turn that resumes writes no handoff folder, and its start event has no `handoff`.
-- `session-handoff` names in `resume` the tool whose next turn resumes. While the bar
-  selects that tool, the view removes the [handoff block](#handoff-block) from the
-  message, and the ＋ menu has no **Handoff prompt**. When the user selects another
-  tool, the view adds the block. The user sees the block and can remove it.
+- `session-handoff` names in `resume` the tool whose next turn resumes. No tool
+  resumes when the tool of the latest turns is off or has no chat now.
+- When the user selects the `resume` tool, the view removes the
+  [handoff block](#handoff-block) from the message. When the user selects another tool,
+  the view adds the block. The user sees the block and can remove it.
+- The draft is shared by all views, and the tool belongs to one view. Thus only a
+  selection by the user changes the draft. The open of a view changes nothing.
+- While the bar selects the `resume` tool, the ＋ menu has no **Handoff prompt**. When
+  the message still has the block then, the bar names the problem, and **Send** is off.
 - When no turn can resume, the server offers the block after a turn, as after the end of
   a terminal.
 - The handoff folder stores each turn as `terminals/<number>-<run-id>.md`: a Markdown
@@ -2196,11 +2202,20 @@ bar, and no terminal keys. The terminal under the chat view takes no focus and n
 so that a key does not reach the CLI of a turn. The [workspace pane](#workspace-pane) has
 no **Messages** view, because the chat shows the messages.
 
+- A message without a receipt of its delivery has the **Not confirmed** badge of the
+  **Messages** view. See [Sent messages](#sent-messages).
+- The view reads the latest turns that fit in one reply of
+  [`chat-turns`](PROTOCOL.md#chat-turns). **Earlier turns** at the top reads the turns
+  before them. A large turn shows its latest steps and the number of the steps that it
+  leaves out.
+- In [History search](#history-search), the heading of a result of a chat names its
+  turn. **Show in chat** opens the chat and scrolls it to that turn, also when the view
+  must read earlier turns first.
 - Between turns, the session is `ended`. The toolbar hides the status then, and it shows
   **Working** during a turn.
 - **Stop session** ends a running turn.
-- The [side terminal](#side-terminal), the Changes and Files views, and search work as
-  in a terminal session.
+- The [side terminal](#side-terminal) and the Changes and Files views work as in a
+  terminal session.
 
 #### Limits of chat sessions
 
@@ -3574,8 +3589,11 @@ handoff folder and its transcripts after another tool, `resume` of `session-hand
 the message of each turn, and the turns that `chat-turns` returns. Another test runs a
 turn whose CLI cannot start, in sh, bash, and zsh at five widths. It checks that the turn
 ends, that its problem has no echo of the command, and that the server offers the
-handoff block. Manifest fixtures check the rules of
-`session.chat`. Web fixtures check the tool cards.
+handoff block. A server test checks that the limit of a startup command counts the
+`; exit` of a chat. A page fixture checks that a chat larger than the limit of a
+WebSocket message comes in pages that each fit, and that a large turn keeps its latest
+steps. Manifest fixtures check the rules of `session.chat`. Web fixtures check the tool
+cards, the **Not confirmed** badge of a message in a chat, and **Show in chat**.
 
 After a change of the chat options or of a chat format, run a chat with each installed
 CLI. Send a second turn with the same tool, and check that it resumes the native

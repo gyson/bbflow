@@ -13,6 +13,8 @@ export interface SearchPage { session?: string; project?: string; projectName?: 
 export interface SearchHost {
   // Show a result in its terminal.
   show(target: RowTarget): void;
+  // Show a result of a chat session: scroll the chat to the turn of the result.
+  showTurn(hit: HistoryHit): void;
   // Show the Search view in the workspace pane.
   reveal(): void;
   // The terminals of the selected session in start order.
@@ -28,7 +30,7 @@ const contextRows = 12;
 const jumpLines = 2;
 
 // The heading above the results of one terminal.
-interface Heading { session: string; run: string; badge: HTMLElement }
+interface Heading { session: string; run: string; chat: boolean; badge: HTMLElement }
 // The recorded rows of a result, and the read that loads them.
 interface Rows { box: HTMLElement; text: HTMLPreElement; status: HTMLElement; read: AbortController | null }
 interface Item { hit: HistoryHit; entry: HTMLLIElement; go: HTMLButtonElement; rows: Rows | null }
@@ -178,7 +180,7 @@ export class HistorySearch {
   // selected session gets a button that names its terminal.
   mark(): void {
     const terminals = this.host.terminals(), shown = this.page.session ? this.host.shown() : undefined;
-    for (const heading of this.headings) heading.badge.hidden = !shown || heading.session !== this.page.session || heading.run !== shown.run;
+    for (const heading of this.headings) heading.badge.hidden = heading.chat || !shown || heading.session !== this.page.session || heading.run !== shown.run;
     for (const item of this.items) {
       const button = showButton(item.hit, this.page.session, terminals, shown);
       item.go.textContent = button.text;
@@ -324,7 +326,7 @@ export class HistorySearch {
     row.className = 'search-terminal';
     const names = document.createElement('span');
     names.className = 'search-terminal-names';
-    const terminal = `Terminal ${hit.terminal} · ${hit.tool || 'Tool not recorded'}`;
+    const terminal = `${hit.chat ? 'Turn' : 'Terminal'} ${hit.terminal} · ${hit.tool || 'Tool not recorded'}`;
     const first = document.createElement('strong');
     names.append(first);
     if (scope === 'session') first.textContent = terminal;
@@ -341,7 +343,7 @@ export class HistorySearch {
     badge.hidden = true;
     row.append(names, badge);
     this.list.append(row);
-    return { session: hit.anchor.session, run: hit.anchor.run, badge };
+    return { session: hit.anchor.session, run: hit.anchor.run, chat: !!hit.chat, badge };
   }
 
   // Show in terminal. The jump looks for the line of the match and its nearest lines. A
@@ -359,7 +361,8 @@ export class HistorySearch {
     item.entry.classList.add('current');
     item.entry.setAttribute('aria-current', 'true');
     this.current = { item, target };
-    this.host.show(target);
+    if (hit.chat) this.host.showTurn(hit);
+    else this.host.show(target);
   }
 
   // Read the recorded rows around the match of a result, and show them below its
@@ -428,6 +431,10 @@ export class HistorySearch {
 // The Show in terminal button of a result. A result of another terminal of the selected
 // session names that terminal. A result of another session opens that session.
 export function showButton(hit: HistoryHit, session: string | undefined, terminals: readonly TerminalInfo[], shown: TerminalInfo | undefined): { text: string; title: string } {
+  if (hit.chat) {
+    const title = hit.anchor.session === session ? `Scroll the chat to turn ${hit.terminal}.` : `Open “${hit.title || 'Untitled session'}” and scroll its chat to turn ${hit.terminal}.`;
+    return { text: 'Show in chat', title };
+  }
   if (hit.anchor.session !== session) return { text: 'Show in terminal', title: `Open “${hit.title || 'Untitled session'}” and scroll its terminal to this row.` };
   if (!shown || hit.anchor.run === shown.run) return { text: 'Show in terminal', title: 'Scroll the session terminal to this row. The position comes from the terminal text.' };
   const terminal = terminals.find(item => item.run === hit.anchor.run);
