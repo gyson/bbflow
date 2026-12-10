@@ -106,12 +106,13 @@ make skill-check
 - The `cmd/bbflow` tests set `GORACE` for these reports. The value also removes the
   one-second sleep at the exit of each subprocess. A `GORACE` value that you set
   replaces both options.
-- The `cmd/bbflow` tests that start a server run in parallel. Each of these tests has
-  its own server in a temporary instance directory. The test helpers find that server
-  by the name of the test.
+- A `cmd/bbflow` test that starts a server runs in parallel, unless it changes the
+  process environment or a package variable. Each test has its own server in a
+  temporary instance directory. The test helpers find that server by the name of the
+  test.
 - In a new `cmd/bbflow` test that starts a server, call `t.Parallel()` first. If the
-  test changes the process environment, do not call `t.Parallel()`. Go does not permit
-  `t.Setenv` in a parallel test.
+  test changes the process environment or a package variable, do not call
+  `t.Parallel()`. Go does not permit `t.Setenv` in a parallel test.
 - The `cmd/bbflow` tests set `BBFLOW_DIR` to a path that cannot hold an instance. Thus
   a CLI command without `--dir` cannot reach an instance of the computer. If a test
   runs a CLI command without `--dir`, set `BBFLOW_DIR` in that test with `t.Setenv`.
