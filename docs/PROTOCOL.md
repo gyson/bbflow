@@ -20,7 +20,7 @@ binary messages, malformed JSON, and several JSON values in one message. Termina
 use base64 in `data`, which keeps arbitrary bytes and control codes. The Go client of
 the CLI sends `&`, `<`, and `>` without escapes such as `\u0026`.
 
-The greeting and the first request verify the protocol version `bbflow/64`, without a
+The greeting and the first request verify the protocol version `bbflow/65`, without a
 WebSocket subprotocol header. Session operations, queries, and health checks reject
 another version. Shutdown uses the version that the verified server advertises, so
 `server restart` can replace a server after a protocol change with the same greeting and
@@ -547,7 +547,9 @@ These descriptor fields need a note:
 | `titleUsesPath` | The plugin has sessions and titles, so its CLI path override also applies to its title command. It is false for a title-only plugin, such as `apple`. |
 | `titleInArguments` | The title command passes the request in its arguments, because the manifest has `title.prompt`. |
 | `inputs` | The [launch inputs](PLUGIN.md#launch-inputs), in the order of the manifest. |
-| `firstMessage` | The plugin accepts the first draft message in its startup command. |
+| `firstMessage` | The plugin takes the first draft message at a start: in its startup command, or with a startup step. |
+| `startupSteps` | The plugin has [startup steps](PLUGIN.md#startup-steps). |
+| `messageStep` | A startup step types the first message, so the message is not in the startup command. |
 | `hasUsage` | The plugin supports `tool-usage`. |
 
 The `plugin` field of `plugin-check` and `plugin-add` is a JSON object. The server
@@ -643,19 +645,23 @@ After a lost start reply, read `session-config` or `session-list`, and use
 
 ### First message
 
-With `message`, `session-start` passes that draft revision of the message editor in the
-startup command, as the first message of the agent. The revision must be the latest
-draft, with text or a file, not pending, and without a terminal control character. The
-tool must declare `firstMessage`, with the saved `firstMessage` `argument`. A rejected
-`message` keeps the draft, and the session does not start. Without `message`, the start
-sends nothing.
+With `message`, `session-start` gives that draft revision of the message editor to the
+agent as its first message. The revision must be the latest draft, with text or a file,
+not pending, and without a terminal control character. The plugin of the tool must take
+a first message, with the saved `firstMessage` `argument`. A rejected `message` keeps
+the draft, and the session does not start. Without `message`, the start sends nothing.
 
-The start saves the draft as pending, and then the clear draft after the PTY accepts the
+For a plugin with `session.firstMessage`, the message is in the startup command. The
+start saves the draft as pending, and then the clear draft after the PTY accepts the
 command. `composer-watch` pushes both drafts, and `composer-sent` lists the message as a
 confirmed send of that terminal. See
 [Send](SPEC.md#send) for the characters that fail, and
 [Message at the start](SPEC.md#message-at-the-start) for a draft that another view
 saves during the start.
+
+For a plugin with a `{message}` step, the draft stays as it is after the start. The step
+saves the pending draft and the clear draft when it types the message. See
+[Startup steps](#startup-steps).
 
 ### Managed worktrees
 
@@ -865,10 +871,31 @@ is not a report, is written and recorded without change. See
 | Server → client | `pong` | Reply to `ping` |
 | Server → client | `frame` | Base64 rendered ANSI in `data`, `size`, `revision`, and optional `full` |
 | Server → client | `status` | The session `status` of a live process: `running` or `idle` |
+| Server → client | `startup` | The state of the [startup steps](#startup-steps) of the terminal in `status`, and an optional `notice` |
 | Server → client | `input-ack` | Matching `id`. An optional `error` indicates uncertain delivery. A message editor send uses the `id` `draft-REVISION`, with its pending draft revision. A receipt without `error` for such an `id` can start the [automatic title](SPEC.md#session-titles), when the accepted bytes are exactly the editor input for that revision. |
 | Server → client | `exit` | Exit `code`, the recorded run `status` (`exited`, `stopped`, or `failed`), the `run` ID, and optional `error`. `status` and `run` are absent when the terminal failed before its run started. Each view gets the same message. Follows the final frame acknowledgment. |
 | Server → client | `history-end` | End of a read-only ended-session view |
 | Server → client | `error` | Error description in `error` |
+
+### Startup steps
+
+A terminal of a plugin with [startup steps](PLUGIN.md#startup-steps) sends `startup`
+messages. `status` has the state of the steps:
+
+| `status` | Meaning | `notice` |
+| --- | --- | --- |
+| `waiting` | The steps wait for the CLI. | With a `{message}` step, a sentence that tells that the message waits. |
+| `done` | Each step typed its value. | Empty. |
+| `stopped` | The steps stopped before the last step, and they do not run again. | The cause, and whether the message was sent. |
+
+- A view gets `waiting` when it joins the terminal while the steps wait. It gets `done`
+  or `stopped` only when it joined before that change.
+- Input of a view stops the steps before the input goes to the PTY. A focus report, a
+  mouse report, and a `resize` do not stop them. A `signal` stops them.
+- The steps record each typed line as input before the write, as `input` does.
+- A `{message}` step sends the draft revision that `message` of `session-start` or
+  `session-continue` named. It stops when the latest draft has another revision. See
+  [Message of a startup step](SPEC.md#message-of-a-startup-step).
 
 ### Frames
 
@@ -1155,6 +1182,9 @@ starts at protocol 15.
 - 64: Adds `message` to `session-continue`, `choices` to start events and
   `session-terminals`, `offer` to `session-handoff`, and `composer-handoff`.
   `available` is also true after the latest terminal ended.
+- 65: Adds the `startup` stream message, and `startupSteps` and `messageStep` to plugin
+  descriptors. A manifest can have `session.env`, `title.env`, and `session.startup`.
+  SQLite format 36.
 
 ## Source files
 

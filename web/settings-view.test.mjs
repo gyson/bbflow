@@ -53,6 +53,7 @@ const fixturePlugins = [
     firstMessage: true,
   },
   { id: 'acme/local', name: 'Acme Local', origin: 'external', program: '/opt/acme/local', hasSession: true },
+  { id: 'acme/steps', name: 'Acme Steps', origin: 'external', program: 'acme-steps', hasSession: true, firstMessage: true, startupSteps: true, messageStep: true },
 ];
 
 function previewReply(req) {
@@ -147,7 +148,7 @@ const ids = ['settings-view', 'settings-form', 'settings-appearance', 'settings-
   'plugin-editor-error', 'plugin-cancel', 'plugin-submit', 'tool-remove-titles',
   'title-panel', 'title-notes', 'title-note-codex', 'title-note-pi', 'title-note-apple', 'title-note-external', 'title-note-arguments', 'title-cancel',
   'tool-editor-title', 'tool-path', 'tool-path-help',
-  'tool-first-message-field', 'tool-first-message',
+  'tool-first-message-field', 'tool-first-message', 'tool-first-message-start',
   'tool-preview', 'tool-submit', 'tool-cancel', 'tool-editor-error', 'tool-remove-dialog', 'tool-remove-form',
   'cancel-tool-remove', 'tool-remove-summary', 'tool-remove-default', 'title-tool', 'title-spinner',
   'title-builtin', 'title-tool-command', 'title-preview-error', 'title-test',
@@ -188,7 +189,7 @@ async function setup(titleTools = [{ id: 'codex', name: 'Codex', command: 'codex
   for (const [id, node] of Object.entries(nodes)) node.id = id;
   // The notes of the title tools are in one block, as in index.html.
   nodes['title-notes'].append(...['codex', 'pi', 'apple', 'external'].map(note => nodes[`title-note-${note}`]));
-  for (const name of ['HTMLElement', 'HTMLFormElement', 'HTMLInputElement', 'HTMLSelectElement', 'HTMLButtonElement', 'HTMLDialogElement', 'HTMLTextAreaElement']) globalThis[name] = Node;
+  for (const name of ['HTMLElement', 'HTMLFormElement', 'HTMLInputElement', 'HTMLSelectElement', 'HTMLOptionElement', 'HTMLButtonElement', 'HTMLDialogElement', 'HTMLTextAreaElement']) globalThis[name] = Node;
   globalThis.Option = class extends Node {
     constructor(text, value) { super('option'); this.text = text; this.value = value; }
   };
@@ -1022,6 +1023,7 @@ test('the editor of a built-in tool has the choice of the first message', async 
   const choice = nodes['tool-first-message'];
   assert.ok(!nodes['tool-first-message-field'].hidden);
   assert.equal(choice.value, 'argument');
+  assert.equal(nodes['tool-first-message-start'].textContent, 'Pass in the startup command');
   assert.equal(nodes['settings-status'].textContent.includes('Edit of Claude Code'), false);
   choice.value = 'manual';
   choice.onchange();
@@ -1030,6 +1032,16 @@ test('the editor of a built-in tool has the choice of the first message', async 
   await tick();
   const request = await reply('settings-save');
   assert.deepEqual(request.settings.tools.map(tool => tool.firstMessage), ['manual', agent.firstMessage]);
+});
+
+test('the first message choice of a plugin with a message step names the prompt of the CLI', async () => {
+  const steps = { id: 'plugin-acme/steps', name: 'Acme Steps', command: 'acme-steps', type: 'acme/steps', origin: 'external', profiles: [], defaultProfile: '', enabled: true, path: '', firstMessage: 'argument' };
+  const { nodes, view } = await setup();
+  view.saves.update({ ...view.saves.saved, revision: 9, tools: [steps, agent] });
+  document.getElementById('tool-edit-plugin-acme/steps').onclick();
+  assert.ok(!nodes['tool-first-message-field'].hidden);
+  assert.equal(nodes['tool-first-message-start'].textContent, 'Send at the prompt of the CLI');
+  assert.equal(nodes['tool-first-message'].value, 'argument');
 });
 
 test('Shell has a switch in the built-in tools, and turning it off removes it from Default tool', async () => {
@@ -1511,10 +1523,11 @@ test('Add tool installs a CLI plugin after the server checks its manifest', asyn
   t.mock.timers.tick(1);
   t.mock.timers.reset();
   assert.equal(nodes['settings-status'].textContent, 'Not saved: New plugin');
-  const descriptor = { id: 'acme/agent', name: 'Acme Agent', origin: 'external', program: 'acme', hasSession: true, models: { source: 'command' } };
+  // The list names startup steps, because such a plugin types in the terminal.
+  const descriptor = { id: 'acme/agent', name: 'Acme Agent', origin: 'external', program: 'acme', hasSession: true, models: { source: 'command' }, startupSteps: true };
   const check = await reply('plugin-check', { plugin: descriptor, session: 'acme chat', models: 'acme models' });
   assert.deepEqual(check.plugin, manifest);
-  assert.equal(nodes['plugin-preview'].textContent, 'PluginAcme Agent (acme/agent)SupportsSessions, modelsSession commandacme chatModel list commandacme models');
+  assert.equal(nodes['plugin-preview'].textContent, 'PluginAcme Agent (acme/agent)SupportsSessions, models, startup stepsSession commandacme chatModel list commandacme models');
   assert.ok(!nodes['plugin-preview'].hidden);
   assert.ok(!nodes['plugin-enable-field'].hidden && nodes['plugin-enable'].checked);
   assert.ok(nodes['plugin-reset-field'].hidden);

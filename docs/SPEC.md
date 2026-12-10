@@ -116,6 +116,8 @@ the place of another. Their values in SQLite and in JSON are plain strings.
 | `plugin.ID`, `plugin.Origin` | The identifier (`codex`, `namespace/name`) and origin (`builtin`, `external`) of a CLI plugin or tool. |
 | `plugin.ModelSource`, `plugin.EffortStyle`, `plugin.MessageArgStyle` | The model list source, the thinking effort style, and the style of a message argument (`firstMessage`, `title.prompt`) of a CLI plugin. |
 | `plugin.InputID` | The ID of a [launch input](PLUGIN.md#launch-inputs) of a CLI plugin. |
+| `plugin.StepKind` | What a [startup step](PLUGIN.md#startup-steps) of a CLI plugin types. |
+| `protocol.StartupState` | The state of the startup steps of a terminal. |
 
 ### Build
 
@@ -794,8 +796,10 @@ shell. For a plugin tool, the launch adds the options of the chosen model, effor
 launch also adds an option that trusts the workspace. See
 [Tool types and models](#tool-types-and-models).
 
-A start can also add the [first message](#message-at-the-start) of the user. bbflow
-adds no prompts of its own.
+A start can also add the [first message](#message-at-the-start) of the user. A plugin
+with [startup steps](PLUGIN.md#startup-steps) types values of the start at prompts of
+its CLI: launch inputs, the model, and the first message. bbflow adds no prompts of its
+own.
 
 A workspace path is absolute, `~`, or `~/path`. The server expands `~` with its `HOME`
 from startup. It does not support other relative paths, `~user`, or environment
@@ -1235,17 +1239,25 @@ limits. See [Title models](#title-models).
 
 #### Message at the start
 
-A start can pass the message of the message editor to the agent as its first message.
-A plugin tool whose plugin declares `session.firstMessage` saves this choice as
-`firstMessage`. With `argument` (**Pass in the startup command**), the default, the
-start adds the message to the command as the prompt argument of the agent. With `manual`
+A start can give the message of the message editor to the agent as its first message.
+A plugin tool whose plugin takes a first message saves this choice as `firstMessage`.
+With `argument`, the default, the start gives the message to the agent. With `manual`
 (**Keep in the message editor**), the message stays in the editor for the user to send.
 Shell and other plugins always keep the message in the editor. The choice applies also
 to a tool that is off, which an earlier draft can keep.
 
-bbflow never sends the message by itself after the start. A start with an empty editor
-sends nothing. **Start new terminal** in an ended session follows the same rules. See
-[Bar of a new terminal](#bar-of-a-new-terminal).
+The manifest of the plugin decides how the agent gets the message:
+
+| Manifest | Label of `argument` | Delivery |
+| --- | --- | --- |
+| `session.firstMessage` | **Pass in the startup command** | The start adds the message to the command as the prompt argument of the agent. |
+| A startup step with `{message}` | **Send at the prompt of the CLI** | The step types the message when the CLI shows the prompt of the step. See [Message of a startup step](#message-of-a-startup-step). |
+
+Without such a step, bbflow never sends the message by itself after the start. A start
+with an empty editor sends nothing. **Start new terminal** in an ended session follows
+the same rules. See [Bar of a new terminal](#bar-of-a-new-terminal).
+
+A message in the startup command has these rules:
 
 - The server writes the message to `start-message/SESSION.txt` in the instance
   directory, where `SESSION` is the session ID. Only the user can read the file. The
@@ -1262,7 +1274,8 @@ sends nothing. **Start new terminal** in an ended session follows the same rules
 - The server removes the file when the terminal ends, and all message files at its
   start.
 
-The archive records this start as a send of the message editor:
+The archive records a start with a message in its command as a send of the message
+editor:
 
 - The start names the draft revision that the view shows. The server starts the session
   only when that revision is the latest draft, has text or a file, is not pending, and
@@ -1281,8 +1294,31 @@ The archive records this start as a send of the message editor:
   and saves its own draft first, the message is **Not confirmed**. See [First
   message](PROTOCOL.md#first-message).
 
+#### Message of a startup step
+
+A [startup step](PLUGIN.md#startup-steps) with `{message}` types the first message at a
+prompt of the CLI, some time after the start. The start checks the draft revision as
+for a message in the startup command. The draft stays in the editor until the step
+runs, and the editor stays on.
+
+- The step sends only the revision that the start named. A later draft of a view stops
+  the steps, and that draft stays.
+- The archive records the send as [Send](#send) does. The server saves the draft as
+  pending before it writes the input. It saves the clear draft after the PTY accepts
+  the input. The message is then a confirmed entry of the
+  [sent messages](#sent-messages), and the [first message](#first-message) for an
+  automatic title.
+- A failed write leaves the draft pending, because the delivery is not known.
+- The server never sends the message a second time, also after a stop of the steps or
+  a server restart.
+- Each view of the terminal shows that the message waits, and the cause of a stop. See
+  [Startup steps](PROTOCOL.md#startup-steps).
+
 #### Limits of the message at the start
 
+- These limits apply to a message in the startup command. A message of a startup step
+  has the limits of [Send](#send) and the
+  [limits of startup steps](PLUGIN.md#limits-of-startup-steps).
 - The shell of the session must accept `"$(command)"`, as sh, bash, zsh, and fish 3.4
   do. In another shell, the agent gets no message, but the message is in the sent
   messages. For such a shell, select **Keep in the message editor**.
@@ -1337,6 +1373,11 @@ Start creates an interactive shell and records the configured command as input b
 it writes the command once to the PTY. The shell remains after an ordinary command
 exits. Shell startup files that read or discard standard input can affect queued input.
 bbflow does not detect prompt readiness or retry this input.
+
+After the command, the server runs the [startup steps](PLUGIN.md#startup-steps) of the
+plugin, when its manifest has them. A step waits for output that the manifest names,
+then types one value of the start. The server records each typed line as input before
+the write, and it never writes a line again.
 
 #### Managed worktrees
 
@@ -3059,8 +3100,8 @@ reader reads the blocks and the rows of a run together.
 ### Database upgrades
 
 The server upgrades the database by itself at start, in one transaction. A failed
-upgrade changes nothing and stops the start. The current format is 35, and formats 3
-through 35 are supported. See [Database migrations](DEVELOPMENT.md#database-migrations)
+upgrade changes nothing and stops the start. The current format is 36, and formats 3
+through 36 are supported. See [Database migrations](DEVELOPMENT.md#database-migrations)
 for the procedure of a new migration.
 
 - The server opens the archive after it takes the exclusive instance lock, before
@@ -3084,7 +3125,7 @@ for the procedure of a new migration.
 
 #### Formats
 
-An empty database runs the format 3 baseline and migrations 4 through 35. A new database
+An empty database runs the format 3 baseline and migrations 4 through 36. A new database
 also sets `worktree` to true, so new installations select **Use worktree**. In the
 table, a format is the format before its migration. Unless the table says otherwise, an
 upgrade keeps existing records, IDs, order, and revisions, and each launch submits the
@@ -3125,6 +3166,7 @@ changes.
 | 32 | 33 | No data change. A saved manifest can then have `title.prompt`, so a bbflow that supports only format 32 rejects the database. |
 | 33 | 34 | Removes the custom tools and the custom title tool. A custom default tool becomes Shell, or the first tool that is on, and Shell turns on when no tool is on. A `draft` preparation of a custom tool becomes a Shell draft. Preparations that record a start keep their values. |
 | 34 | 35 | The tool of the built-in Pi plugin, off, after the last built-in tool. `checkTools` stays. |
+| 35 | 36 | No data change. A saved manifest can then have `session.env`, `title.env`, and `session.startup`, and it can leave out `models.flag` and the `flag` of an input. Thus a bbflow that supports only format 35 rejects the database. |
 
 Format 33 can also hold `session.inputs` in a saved manifest and `inputs` in a
 preparation, for [launch inputs](PLUGIN.md#launch-inputs), without a new format. bbflow
@@ -3325,8 +3367,19 @@ length limits of commands, launch inputs, and the built-in model lists and usage
 with fake CLIs. CLI fixtures check `bbflow tool`, `bbflow settings`, and
 `bbflow plugin`. Web fixtures check the plugin controls and the manifest editor.
 
+Plugin fixtures also check the rules of startup steps and of environment variables.
+Runtime tests run startup steps against a fake CLI in a real PTY: each value at its
+prompt, a stop without a confirmation, a stop at input of a view, and no line for the
+shell. Server tests through a real shell check the message of a startup step: the
+recorded send, a changed draft, and a message that needs bracketed paste. A test of a
+real temporary server checks the steps of a start and of a new terminal, and the
+`startup` messages of each view.
+
 After a change of the Antigravity trust option, start Antigravity in a managed worktree,
 and check that it asks no trust question and keeps its settings file unchanged.
+
+After a change of the startup steps, start a CLI with steps from bbflow, and check that
+each value goes to its prompt and that a refused value stops the steps.
 
 After a change of the options of a model, an effort, or a permission mode, compare them
 with the help of the installed CLI, and check each Codex mode in `/status`.

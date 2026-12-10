@@ -17,7 +17,8 @@ import (
 
 // The startup command can pass the first message of a session to its agent. The agent
 // then shows its own startup questions first, and takes the message when it is ready.
-// bbflow thus does not guess when the agent can take input.
+// bbflow thus does not guess when the agent can take input. A CLI without such an
+// argument can get the message from a startup step of its plugin. See sendAtPrompt.
 //
 // The message goes into a private file, and the command reads it: "$(cat FILE)". Thus
 // the command stays one short line, and the message is not in the shell history. The
@@ -36,12 +37,13 @@ type firstMessage struct {
 
 // firstMessage reads the draft revision that the start names. The revision must be the
 // latest draft of the session, so that the start sends what the view shows. Only a
-// tool type with a prompt argument takes a first message, and only when Settings does
-// not keep the message of its tool in the message editor. m is the manifest of the
-// plugin of the tool, or the zero manifest for Shell. toolID is the tool of Settings. A
-// draft keeps a tool that Settings removed. Such a tool has the default of its type.
+// tool type with a prompt argument or a startup step for the message takes a first
+// message, and only when Settings does not keep the message of its tool in the message
+// editor. m is the manifest of the plugin of the tool, or the zero manifest for Shell.
+// toolID is the tool of Settings. A draft keeps a tool that Settings removed. Such a
+// tool has the default of its type.
 func (s *Server) firstMessage(session history.Session, m plugin.Manifest, settings history.Settings, toolID string, revision int64) (*firstMessage, error) {
-	if m.Session == nil || m.Session.FirstMessage == nil {
+	if !plugin.TakesFirstMessage(m) {
 		return nil, errors.New("this tool takes no first message at its start; start the session, then send the message")
 	}
 	for _, tool := range settings.Tools {
@@ -77,6 +79,12 @@ func (s *Server) firstMessage(session history.Session, m plugin.Manifest, settin
 	}
 	file := filepath.Join(s.info.DataDir, firstMessageDirectory, string(session.ID)+".txt")
 	return &firstMessage{session: session.ID, draft: state.Draft, text: editorMessage(state.Draft.Text, paths), file: shellQuote(file)}, nil
+}
+
+// inCommand reports that a start of the plugin passes the first message in the startup
+// command. Otherwise a startup step types the message. See sendAtPrompt.
+func inCommand(m plugin.Manifest) bool {
+	return m.Session != nil && m.Session.FirstMessage != nil
 }
 
 // sendAtStart adds the first message to the startup command of run. command is the
@@ -139,30 +147,36 @@ func (s *Server) sendAtStart(run *agent.Launch, m plugin.Manifest, command strin
 		}
 	}
 	run.After = func(err error) {
-		if err != nil {
-			return
-		}
-		// The agent got the message, so it is the first message for the title, also when
-		// a view changed the draft in the meantime.
-		defer s.titleAfterStart(sid, pending, first.draft.Text)
-		cleared, err := s.saveComposer(sid, &protocol.Draft{Revision: pending, Attachments: []int64{}}, s.store.SaveLatestDraft)
-		if errors.Is(err, history.ErrDraftChanged) {
-			return
-		}
-		if err != nil {
-			log.Printf("session %s: clear the draft after the first message: %v", sid, err)
-			return
-		}
-		if later == nil {
-			return
-		}
-		draft := *later
-		draft.Revision = cleared.Draft.Revision
-		if _, err = s.saveComposer(sid, &draft, s.store.SaveLatestDraft); err != nil && !errors.Is(err, history.ErrDraftChanged) {
-			log.Printf("session %s: keep the later draft after the first message: %v", sid, err)
+		if err == nil {
+			s.clearSent(sid, pending, first.draft.Text, later)
 		}
 	}
 	return nil
+}
+
+// clearSent clears the pending draft revision of a first message that went to the PTY.
+// The agent got the message, so it is the first message for the title, also when a view
+// changed the draft in the meantime. later is a draft that a view saved after the start
+// named its revision, or nil. The server saves it again after the clear draft. A newer
+// draft of a view stays, and the server saves nothing over it.
+func (s *Server) clearSent(sid history.SessionID, pending int64, text string, later *protocol.Draft) {
+	defer s.titleAfterStart(sid, pending, text)
+	cleared, err := s.saveComposer(sid, &protocol.Draft{Revision: pending, Attachments: []int64{}}, s.store.SaveLatestDraft)
+	if errors.Is(err, history.ErrDraftChanged) {
+		return
+	}
+	if err != nil {
+		log.Printf("session %s: clear the draft after the first message: %v", sid, err)
+		return
+	}
+	if later == nil {
+		return
+	}
+	draft := *later
+	draft.Revision = cleared.Draft.Revision
+	if _, err = s.saveComposer(sid, &draft, s.store.SaveLatestDraft); err != nil && !errors.Is(err, history.ErrDraftChanged) {
+		log.Printf("session %s: keep the later draft after the first message: %v", sid, err)
+	}
 }
 
 // writeFirstMessage replaces the message file of the session. Use os.Root so a replaced

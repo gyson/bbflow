@@ -1,7 +1,9 @@
 package plugin
 
 import (
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -41,15 +43,34 @@ func ResolveProgram(m Manifest, path string) string {
 	return m.Program
 }
 
+// formatEnv returns the NAME=value words of env, sorted by name.
+func formatEnv(env map[string]string) []string {
+	names := slices.Sorted(maps.Keys(env))
+	words := make([]string, len(names))
+	for i, name := range names {
+		words[i] = name + "=" + FormatArg(env[name])
+	}
+	return words
+}
+
+// withEnv puts the NAME=value words of env before command. sh, bash, zsh, and fish 3.1
+// set these variables for the one command.
+func withEnv(env map[string]string, command string) string {
+	return strings.Join(append(formatEnv(env), command), " ")
+}
+
 // BaseCommand returns the startup command of a plugin with sessions before model,
-// effort, and permission options: its CLI path (or default program) followed by its fixed
-// preset arguments.
+// effort, and permission options: the environment variables of the session, its CLI path
+// (or default program), and its fixed preset arguments.
 func BaseCommand(m Manifest, path string) string {
 	program := ResolveProgram(m, path)
-	if m.Session == nil || len(m.Session.PresetArgs) == 0 {
+	if m.Session == nil {
 		return program
 	}
-	return program + " " + FormatArgs(m.Session.PresetArgs)
+	if len(m.Session.PresetArgs) > 0 {
+		program += " " + FormatArgs(m.Session.PresetArgs)
+	}
+	return withEnv(m.Session.Env, program)
 }
 
 func findPermission(m Manifest, value string) (Permission, bool) {
@@ -64,26 +85,26 @@ func findPermission(m Manifest, value string) (Permission, bool) {
 	return Permission{}, false
 }
 
+// modelValue returns the value of {model} for a chosen model and effort. With the
+// model-suffix style, the effort is a part of the value.
+func modelValue(m Manifest, model, effort string) string {
+	if model != "" && effort != "" && m.Models != nil && m.Models.Effort != nil && m.Models.Effort.Style == EffortModelSuffix {
+		return model + "-" + effort
+	}
+	return model
+}
+
 // BuildOptions returns the formatted option fragment for model, effort, and permission
-// choices, without the base command. An empty choice adds no option.
+// choices, without the base command. An empty choice adds no option. A plugin without
+// Models.Flag adds no model option, because a startup step types the model.
 func BuildOptions(m Manifest, model, effort, permission string) string {
 	var parts []string
 	if m.Models != nil {
-		if m.Models.Effort != nil && m.Models.Effort.Style == EffortModelSuffix {
-			if model != "" {
-				value := model
-				if effort != "" {
-					value += "-" + effort
-				}
-				parts = append(parts, formatTemplate(m.Models.Flag, "{model}", value))
-			}
-		} else {
-			if model != "" {
-				parts = append(parts, formatTemplate(m.Models.Flag, "{model}", model))
-			}
-			if effort != "" && m.Models.Effort != nil {
-				parts = append(parts, formatTemplate(m.Models.Effort.Flag, "{effort}", effort))
-			}
+		if model != "" && len(m.Models.Flag) > 0 {
+			parts = append(parts, formatTemplate(m.Models.Flag, "{model}", modelValue(m, model, effort)))
+		}
+		if effort != "" && m.Models.Effort != nil && m.Models.Effort.Style != EffortModelSuffix {
+			parts = append(parts, formatTemplate(m.Models.Effort.Flag, "{effort}", effort))
 		}
 	}
 	if permission != "" {
@@ -115,14 +136,15 @@ func BuildCommand(m Manifest, base, model, effort, permission string) string {
 }
 
 // WithInputs appends the flags of the launch inputs to command, in the order of the
-// manifest. An input without a value adds nothing.
+// manifest. An input without a value adds nothing. An input without a flag adds
+// nothing, because a startup step types its value.
 func WithInputs(m Manifest, command string, values map[InputID]string) string {
 	if m.Session == nil {
 		return command
 	}
 	var parts []string
 	for _, input := range m.Session.Inputs {
-		if value := values[input.ID]; value != "" {
+		if value := values[input.ID]; value != "" && len(input.Flag) > 0 {
 			parts = append(parts, formatTemplate(input.Flag, "{value}", value))
 		}
 	}
@@ -154,16 +176,16 @@ func withMessageArg(spec MessageArgSpec, command, reader string) string {
 	return base + " -- " + argument
 }
 
-// TitleCommand builds the automatic title command of a plugin with Title. With
-// Title.Prompt, its last argument reads the request from standard input. A plugin
-// without Session capability (such as Apple or a title-only external plugin) ignores
-// program and always runs m.Program.
+// TitleCommand builds the automatic title command of a plugin with Title. It starts
+// with the environment variables of Title.Env. With Title.Prompt, its last argument
+// reads the request from standard input. A plugin without Session capability (such as
+// Apple or a title-only external plugin) ignores program and always runs m.Program.
 func TitleCommand(m Manifest, program, model, effort string) string {
 	exe := m.Program
 	if m.HasSession() {
 		exe = ResolveProgram(m, program)
 	}
-	prefix := exe
+	prefix := withEnv(m.Title.Env, exe)
 	if len(m.Title.ArgsPrefix) > 0 {
 		prefix += " " + FormatArgs(m.Title.ArgsPrefix)
 	}

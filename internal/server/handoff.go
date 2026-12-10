@@ -145,8 +145,8 @@ func (s *Server) continueSession(ctx context.Context, conn *protocol.Conn, reque
 }
 
 // prepareContinue requires launchMu. It checks the session and writes the handoff
-// folder before it creates a process. A request with a message passes that draft
-// revision in the startup command, as a start of a draft does. See sendAtStart.
+// folder before it creates a process. A request with a message gives that draft
+// revision to the agent, as a start of a draft does. See sendAtStart and sendAtPrompt.
 func (s *Server) prepareContinue(request *protocol.Request) (history.Session, *agent.Launch, error) {
 	if s.running(request.Session) != nil {
 		return history.Session{}, nil, errors.New("this session already has a live terminal; reload the session")
@@ -180,14 +180,21 @@ func (s *Server) prepareContinue(request *protocol.Request) (history.Session, *a
 	if plug != nil {
 		m = plug.Manifest()
 	}
+	choices := history.Choices{Model: request.Model, Effort: request.Effort, Permission: request.Permission}
 	var first *firstMessage
 	if request.Message != 0 {
 		if first, err = s.firstMessage(session, m, settings, request.Tool, request.Message); err != nil {
 			return session, nil, err
 		}
-		if err = plugin.ValidateCommand(plugin.WithMessage(m, command, first.file)); err != nil {
-			return session, nil, err
+		if inCommand(m) {
+			if err = plugin.ValidateCommand(plugin.WithMessage(m, command, first.file)); err != nil {
+				return session, nil, err
+			}
 		}
+	}
+	startup, err := s.startup(session.ID, m, choices, inputs, first)
+	if err != nil {
+		return session, nil, err
 	}
 	run, err := prepareRun(&protocol.Run{Workspace: session.Workspace, Title: session.DisplayTitle(), Command: s.trustWorktree(plug, command, session.Workspace), Size: request.Size})
 	if err != nil {
@@ -196,13 +203,14 @@ func (s *Server) prepareContinue(request *protocol.Request) (history.Session, *a
 	if err = s.writeHandoff(session); err != nil {
 		return session, nil, fmt.Errorf("write the handoff folder: %w", err)
 	}
-	if first != nil {
+	if first != nil && inCommand(m) {
 		if err = s.sendAtStart(run, m, command, first); err != nil {
 			return session, nil, err
 		}
 	}
+	run.Startup = startup
 	run.Tool, run.ToolID, run.Inputs, run.Continues, run.Handoff = tool, request.Tool, inputs, session.Run.ID, s.handoff(session).Folder
-	run.Choices = history.Choices{Model: request.Model, Effort: request.Effort, Permission: request.Permission}
+	run.Choices = choices
 	return session, run, nil
 }
 

@@ -183,6 +183,11 @@ func (s *State) Size() protocol.Size {
 	return protocol.Size{Rows: uint16(s.term.Rows()), Cols: uint16(s.term.Cols())}
 }
 
+// BracketedPaste reports that the application turned on bracketed paste.
+func (s *State) BracketedPaste() bool {
+	return s.term.DecPrivateModes().BracketedPasteMode
+}
+
 func (s *State) trackBuffer() {
 	lines := s.term.NormalBuffer().Lines
 	if lines == s.lines {

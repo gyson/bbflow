@@ -30,7 +30,8 @@ type Control struct {
 }
 
 // Launch adds server-owned shell settings to a session request. Tool, ToolID, Choices,
-// Inputs, Continues, and Handoff describe the run in its start event.
+// Inputs, Continues, and Handoff describe the run in its start event. Startup holds the
+// startup steps of the plugin of the tool, or nil.
 type Launch struct {
 	protocol.Run
 	Shell     string
@@ -45,8 +46,9 @@ type Launch struct {
 	// error stops the launch, and the command does not go out. After runs after the write
 	// of the command, with its error. Both can be nil. The server uses them to record a
 	// first message that the command passes to the agent.
-	Before func() error
-	After  func(error)
+	Before  func() error
+	After   func(error)
+	Startup *Startup
 }
 
 // recording commits terminal events and run states. save also commits the run event of
@@ -87,7 +89,7 @@ func Side(ctx context.Context, dataDir string, session history.Session, request 
 		save: func(*history.Run) error { return nil },
 	}
 	request.Command, request.Tool, request.ToolID, request.Continues, request.Handoff = "", "", "", "", ""
-	request.Inputs, request.Choices, request.Before, request.After = nil, history.Choices{}, nil, nil
+	request.Inputs, request.Choices, request.Before, request.After, request.Startup = nil, history.Choices{}, nil, nil, nil
 	return runPTY(ctx, record, &history.Run{SessionID: session.ID}, dataDir, session, request, controls, publish)
 }
 
@@ -240,6 +242,19 @@ func runPTY(ctx context.Context, record recording, run *history.Run, dataDir str
 		}
 	}
 	report(status())
+	// A startup step types only while a program other than the shell is the foreground
+	// job. The shell is the leader of its process group.
+	steps := newStartup(request.Startup, request.Tool, func(data []byte) error {
+		err := appendEvent(history.EventInput, data, "", false)
+		if err == nil {
+			err = write(data)
+		}
+		report(err)
+		return err
+	}, func() bool {
+		group := foregroundGroup(tty)
+		return group > 0 && group != cmd.Process.Pid
+	})
 	outputDone = make(chan error, 1)
 	ended := outputDone
 	guard.Go(task+" output", func() {
@@ -258,6 +273,7 @@ func runPTY(ctx context.Context, record recording, run *history.Run, dataDir str
 						report(fmt.Errorf("record terminal output: %w", result))
 						return
 					}
+					steps.push(text)
 				}
 				if err != nil {
 					if !errors.Is(err, io.EOF) && !errors.Is(err, syscall.EIO) && !errors.Is(err, os.ErrClosed) {
@@ -300,6 +316,9 @@ func runPTY(ctx context.Context, record recording, run *history.Run, dataDir str
 			request.After(err)
 		}
 		report(err)
+		if err == nil {
+			steps.begin()
+		}
 	}
 	var waitErr, captureErr error
 	var deadline <-chan time.Time
@@ -341,6 +360,10 @@ wait:
 		case <-ctx.Done():
 			stop(syscall.SIGHUP)
 			ctx = context.Background()
+		case <-steps.done():
+			steps.advance()
+		case <-steps.expired():
+			steps.timeout()
 		case control, ok := <-controls:
 			if !ok {
 				stop(syscall.SIGHUP)
@@ -349,7 +372,11 @@ wait:
 			}
 			switch control.Type {
 			case "input":
-				// A focus report or a mouse report of a view is quiet.
+				// Input of the user ends the startup steps before it goes to the PTY. A
+				// focus report or a mouse report of a view is quiet, and it ends nothing.
+				if !control.Report {
+					steps.cancel()
+				}
 				if err := appendEvent(history.EventInput, control.Data, "", control.Report); err != nil {
 					if control.Ack != nil {
 						control.Ack(err)
@@ -374,6 +401,7 @@ wait:
 				// The PTY notifies its foreground process when dimensions change.
 				report(resize(tty, size))
 			case "signal":
+				steps.cancel()
 				if syscall.Signal(control.Signal) == syscall.SIGINT {
 					group := foregroundGroup(tty)
 					if group <= 0 {

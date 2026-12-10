@@ -268,7 +268,9 @@ const composer = new Composer({
     const session = await preparation.starting();
     await openSession({ ...session, status: 'draft' }, { kind: 'start', message });
   },
-  delivered: () => closeEditor(),
+  // A send of this view reached the terminal, so a note about a message that the
+  // startup steps did not send is over.
+  delivered: () => { closeEditor(); startupHint(); },
 });
 const sessionMenu = new ActionMenu('session-menu');
 const rowMenus = new RowMenus(() => renderSessions(), $('row-menu-status'));
@@ -643,6 +645,17 @@ function hint(text = '', kind: '' | 'error' | 'info' = '') {
   // The focus can stay in the terminal, so a screen reader also announces an error or
   // information hint. The live region always exists, so that a change is announced.
   $('terminal-announce').textContent = kind ? text : '';
+}
+
+// startupNote is the hint of the startup steps that the terminal shows, or empty.
+let startupNote = '';
+
+// Show the state of the startup steps as the hint of the terminal. Without a text, the
+// hint of the steps goes away. Another hint stays.
+function startupHint(text = '', kind: '' | 'error' | 'info' = '') {
+  if (!text && (!startupNote || $('terminal-hint').textContent !== startupNote)) return;
+  startupNote = text;
+  hint(text, kind);
 }
 
 function controls() {
@@ -1629,6 +1642,17 @@ async function showSession(session: SessionView, open: number, launch?: Launch, 
           selected.status = message.status;
           if (connection?.ready) showStatus();
           renderSessions();
+          break;
+        case 'startup':
+          // The steps wait to type a value, such as the message. A stop sent no message.
+          if (message.status === 'stopped') {
+            startupHint(message.notice ?? '', 'error');
+            composer.startupStopped();
+          } else if (message.status === 'waiting' && message.notice) {
+            startupHint(message.notice, 'info');
+          } else {
+            startupHint();
+          }
           break;
         case 'exit':
           selected.status = 'ended';

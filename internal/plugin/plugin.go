@@ -12,8 +12,9 @@ import (
 // CurrentAPIVersion is the supported manifest schema version.
 const CurrentAPIVersion = 1
 
-// FirstMessage choices for a tool: pass the draft message in the startup command, or keep
-// it in the message editor for the user to send.
+// FirstMessage choices for a tool: give the draft message to the CLI at the start, or
+// keep it in the message editor for the user to send. FirstArgument gives the message
+// in the startup command, or with the startup step of the manifest that types it.
 const (
 	FirstArgument = "argument"
 	FirstManual   = "manual"
@@ -162,41 +163,62 @@ func (m Manifest) TitleDisplayName() string {
 	return m.Name
 }
 
-// SessionSpec describes interactive session launch options for a plugin.
+// SessionSpec describes interactive session launch options for a plugin. Env holds the
+// environment variables that the startup command sets before the program. Startup holds
+// the startup steps. See Step.
 type SessionSpec struct {
-	PresetArgs   []string        `json:"presetArgs,omitempty"`
-	Permissions  []Permission    `json:"permissions,omitempty"`
-	FirstMessage *MessageArgSpec `json:"firstMessage,omitempty"`
-	Inputs       []Input         `json:"inputs,omitempty"`
+	PresetArgs   []string          `json:"presetArgs,omitempty"`
+	Env          map[string]string `json:"env,omitempty"`
+	Permissions  []Permission      `json:"permissions,omitempty"`
+	FirstMessage *MessageArgSpec   `json:"firstMessage,omitempty"`
+	Inputs       []Input           `json:"inputs,omitempty"`
+	Startup      []Step            `json:"startup,omitempty"`
 }
 
 // Input is a text value that each start of the plugin needs, such as the issue that the
 // CLI works on. A draft and a new terminal cannot start without it. Flag is an
-// argument list with {value} once.
+// argument list with {value} once. An input without Flag has a startup step that types
+// its value.
 type Input struct {
 	ID    InputID  `json:"id"`
 	Label string   `json:"label"`
-	Flag  []string `json:"flag"`
+	Flag  []string `json:"flag,omitempty"`
+}
+
+// Step is one startup step of a plugin, for a CLI that asks for a value after it
+// starts. The step waits until the output of the terminal matches Expect. Then it types
+// Send and a carriage return. Send is one line with one placeholder: {input.ID} for a
+// launch input, {model} for the chosen model, or {message} alone for the first message.
+// A step that types an input or the model then waits until the output matches Confirm,
+// which can have the placeholder of Send. Expect and Confirm are regular expressions of
+// the Go regexp package. See StartupSteps.
+type Step struct {
+	Expect  string `json:"expect"`
+	Send    string `json:"send"`
+	Confirm string `json:"confirm,omitempty"`
 }
 
 // TitleSpec describes an automatic session title command for a plugin. The server sends
 // the request on standard input and parses a line starting with "bbflow-title:" on
 // standard output. Model and effort flags from Models are placed between ArgsPrefix and
 // ArgsSuffix. With Prompt, the command ends with an argument that reads the request from
-// standard input with "$(cat)".
+// standard input with "$(cat)". Env holds the environment variables that the command
+// sets before the program.
 type TitleSpec struct {
-	Name          string          `json:"name,omitempty"`
-	ArgsPrefix    []string        `json:"argsPrefix,omitempty"`
-	ArgsSuffix    []string        `json:"argsSuffix,omitempty"`
-	Prompt        *MessageArgSpec `json:"prompt,omitempty"`
-	DefaultModel  string          `json:"defaultModel,omitempty"`
-	DefaultEffort string          `json:"defaultEffort,omitempty"`
+	Name          string            `json:"name,omitempty"`
+	Env           map[string]string `json:"env,omitempty"`
+	ArgsPrefix    []string          `json:"argsPrefix,omitempty"`
+	ArgsSuffix    []string          `json:"argsSuffix,omitempty"`
+	Prompt        *MessageArgSpec   `json:"prompt,omitempty"`
+	DefaultModel  string            `json:"defaultModel,omitempty"`
+	DefaultEffort string            `json:"defaultEffort,omitempty"`
 }
 
-// ModelSpec describes model selection and optional thinking effort for a plugin.
+// ModelSpec describes model selection and optional thinking effort for a plugin. A
+// plugin without Flag has a startup step that types the model.
 type ModelSpec struct {
 	Source  ModelSource `json:"source"`
-	Flag    []string    `json:"flag"`
+	Flag    []string    `json:"flag,omitempty"`
 	Items   []ModelItem `json:"items,omitempty"`
 	Command string      `json:"command,omitempty"`
 	Format  Format      `json:"format,omitempty"`
@@ -270,7 +292,12 @@ type Descriptor struct {
 	Permissions      []PermissionDescriptor `json:"permissions,omitempty"`
 	Inputs           []InputDescriptor      `json:"inputs,omitempty"`
 	FirstMessage     bool                   `json:"firstMessage,omitempty"`
-	HasUsage         bool                   `json:"hasUsage,omitempty"`
+	// StartupSteps reports that the plugin has startup steps, which type values in the
+	// terminal after the CLI starts. MessageStep reports that a step types the first
+	// message, so the message is not in the startup command.
+	StartupSteps bool `json:"startupSteps,omitempty"`
+	MessageStep  bool `json:"messageStep,omitempty"`
+	HasUsage     bool `json:"hasUsage,omitempty"`
 }
 
 // Describe returns the client-facing Descriptor of a plugin.
@@ -285,7 +312,9 @@ func Describe(p *Plugin) Descriptor {
 		HasTitle:         m.HasTitle(),
 		TitleUsesPath:    m.HasTitle() && m.HasSession(),
 		TitleInArguments: m.Title != nil && m.Title.Prompt != nil,
-		FirstMessage:     m.Session != nil && m.Session.FirstMessage != nil,
+		FirstMessage:     TakesFirstMessage(m),
+		StartupSteps:     m.Session != nil && len(m.Session.Startup) > 0,
+		MessageStep:      hasMessageStep(m),
 		HasUsage:         m.Usage != nil,
 	}
 	if m.Models != nil {

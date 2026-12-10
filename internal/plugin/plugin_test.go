@@ -343,7 +343,7 @@ func TestInputs(t *testing.T) {
 		"bad id":         {`[{"id":"Issue","label":"Issue","flag":["--issue","{value}"]}]`, `invalid input id "Issue"`},
 		"duplicate":      {`[{"id":"issue","label":"Issue","flag":["{value}"]},{"id":"issue","label":"Other","flag":["{value}"]}]`, `duplicate input id "issue"`},
 		"no label":       {`[{"id":"issue","label":"","flag":["{value}"]}]`, `input "issue" label`},
-		"no flag":        {`[{"id":"issue","label":"Issue"}]`, `input "issue" flag is required`},
+		"no flag":        {`[{"id":"issue","label":"Issue"}]`, `input "issue" needs a flag or a startup step`},
 		"no placeholder": {`[{"id":"issue","label":"Issue","flag":["--issue"]}]`, `input "issue" flag must contain {value} exactly once`},
 		"two values":     {`[{"id":"issue","label":"Issue","flag":["{value}","{value}"]}]`, `exactly once`},
 		"quote in flag":  {`[{"id":"issue","label":"Issue","flag":["--issue='{value}'"]}]`, "single quotes"},

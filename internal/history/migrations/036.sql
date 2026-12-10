@@ -1,0 +1,4 @@
+-- A saved plugin manifest can have session.env, title.env, and session.startup, and it
+-- can leave out models.flag and the flag of an input. The upgrade changes no data. A
+-- bbflow that supports only format 35 or earlier rejects format 36. Thus it cannot drop
+-- these fields when it saves the settings.

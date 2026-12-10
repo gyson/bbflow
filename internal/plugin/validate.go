@@ -39,6 +39,7 @@ var (
 	permissionPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,49}$`)
 	inputIDPattern    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,49}$`)
 	flagNamePattern   = regexp.MustCompile(`^-[A-Za-z0-9_-]+$`)
+	envNamePattern    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,99}$`)
 )
 
 var (
@@ -195,6 +196,9 @@ func ValidateManifest(m Manifest, origin Origin) error {
 				return fmt.Errorf("session.presetArgs: %w", err)
 			}
 		}
+		if err := validateEnv("session.env", m.Session.Env); err != nil {
+			return err
+		}
 		if err := ValidateCommand(BaseCommand(m, "")); err != nil {
 			return fmt.Errorf("base command: %w", err)
 		}
@@ -209,6 +213,11 @@ func ValidateManifest(m Manifest, origin Origin) error {
 				return err
 			}
 		}
+		if err := validateStartup(m); err != nil {
+			return err
+		}
+	} else if m.Models != nil && len(m.Models.Flag) == 0 {
+		return errors.New("models.flag is required")
 	}
 	if m.Title != nil {
 		if err := validateTitleSpec(m); err != nil {
@@ -238,6 +247,9 @@ func validateTitleSpec(m Manifest) error {
 		if err := validManifestName(spec.Name); err != nil {
 			return fmt.Errorf("title.name: %w", err)
 		}
+	}
+	if err := validateEnv("title.env", spec.Env); err != nil {
+		return err
 	}
 	for _, arg := range spec.ArgsPrefix {
 		if err := validateArgToken(arg); err != nil {
@@ -312,8 +324,11 @@ func validateModelSpec(spec *ModelSpec) error {
 	default:
 		return fmt.Errorf("models.source must be %q or %q", SourceStatic, SourceCommand)
 	}
-	if err := validateTemplateFlag("models.flag", spec.Flag, "{model}"); err != nil {
-		return err
+	// A plugin without models.flag needs a startup step with {model}. See validateStartup.
+	if len(spec.Flag) > 0 {
+		if err := validateTemplateFlag("models.flag", spec.Flag, "{model}"); err != nil {
+			return err
+		}
 	}
 	if spec.Effort != nil {
 		switch spec.Effort.Style {
@@ -395,8 +410,25 @@ func validateInputs(inputs []Input) error {
 		if err := validManifestName(input.Label); err != nil {
 			return fmt.Errorf("input %q label: %w", input.ID, err)
 		}
-		if err := validateTemplateFlag(fmt.Sprintf("input %q flag", input.ID), input.Flag, "{value}"); err != nil {
-			return err
+		// An input without a flag needs a startup step. See validateStartup.
+		if len(input.Flag) > 0 {
+			if err := validateTemplateFlag(fmt.Sprintf("input %q flag", input.ID), input.Flag, "{value}"); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// validateEnv checks the environment variables of the manifest field with the name
+// field. A value has the rules of an argument token.
+func validateEnv(field string, env map[string]string) error {
+	for name, value := range env {
+		if !envNamePattern.MatchString(name) {
+			return fmt.Errorf("%s: invalid variable name %q", field, name)
+		}
+		if err := validateArgToken(value); err != nil {
+			return fmt.Errorf("%s %s: %w", field, name, err)
 		}
 	}
 	return nil
@@ -508,13 +540,14 @@ func findInput(inputs []Input, id InputID) (Input, bool) {
 }
 
 // ValidateFirstMessage normalizes and checks the firstMessage setting of a plugin.
+// FirstArgument selects the way of the manifest: the startup command, or a startup step.
 func ValidateFirstMessage(m Manifest, value string) (string, error) {
-	hasFirst := m.Session != nil && m.Session.FirstMessage != nil
+	hasFirst := TakesFirstMessage(m)
 	switch {
 	case value != "" && value != FirstArgument && value != FirstManual:
 		return "", errors.New("the first message is argument or manual")
 	case !hasFirst && value == FirstArgument:
-		return "", fmt.Errorf("%s does not take the first message in its startup command", m.Name)
+		return "", fmt.Errorf("%s does not take the first message at its start", m.Name)
 	case !hasFirst || value == FirstManual:
 		return FirstManual, nil
 	}

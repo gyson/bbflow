@@ -68,6 +68,12 @@ type runningSession struct {
 	// published is the sequence of the latest event that apply completed.
 	published int64
 	shell     string // Identifies the shell of a side terminal.
+	// startup is the state of the startup steps of the terminal, with a notice for the
+	// user. It is empty for a terminal without steps. startupChange counts its changes.
+	// They require mu.
+	startup       protocol.StartupState
+	startupNotice string
+	startupChange int64
 }
 
 type attachment struct {
@@ -575,6 +581,22 @@ func (s *Server) resumeSession(conn *protocol.Conn, id history.SessionID, runID 
 	}
 }
 
+// setStartup records the state of the startup steps. Each view gets it at its next
+// status check. See attach.
+func (r *runningSession) setStartup(state protocol.StartupState, notice string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.startup, r.startupNotice = state, notice
+	r.startupChange++
+}
+
+// bracketedPaste reports that the application of the terminal turned on bracketed paste.
+func (r *runningSession) bracketedPaste() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.terminal != nil && r.terminal.BracketedPaste()
+}
+
 // Only one frame can be outstanding. Capture continues to update the emulator while the
 // client renders. After acknowledgment, compare the latest state with the accepted
 // baseline. A non-empty notice goes to this view in its session message.
@@ -602,6 +624,29 @@ func (s *Server) attach(conn *protocol.Conn, r *runningSession, size protocol.Si
 		return conn.Send(protocol.Message{Type: "status", Status: string(status)})
 	}
 	if sendStatus() != nil {
+		return
+	}
+	// A view gets the state of the startup steps while they wait, and each later change.
+	// A view that joins after the steps ended gets no report of them.
+	startupSent := func() int64 {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if r.startup == protocol.StartupWaiting {
+			return 0
+		}
+		return r.startupChange
+	}()
+	sendStartup := func() error {
+		r.mu.Lock()
+		state, notice, change := r.startup, r.startupNotice, r.startupChange
+		r.mu.Unlock()
+		if change == startupSent {
+			return nil
+		}
+		startupSent = change
+		return conn.Send(protocol.Message{Type: "startup", Status: string(state), Notice: notice})
+	}
+	if sendStartup() != nil {
 		return
 	}
 	// A side terminal fits each view that joins it. A session terminal keeps its size
@@ -672,7 +717,7 @@ func (s *Server) attach(conn *protocol.Conn, r *runningSession, size protocol.Si
 			if sent != acked && time.Since(sentAt) > 30*time.Second {
 				return
 			}
-			if sendStatus() != nil {
+			if sendStatus() != nil || sendStartup() != nil {
 				return
 			}
 			// Combine output while a frame is outstanding. Render at most 20 times per second.

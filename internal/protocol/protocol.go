@@ -13,7 +13,7 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-const Version = "bbflow/64"
+const Version = "bbflow/65"
 const Path = "/ws"
 const maxMessage = 16 << 20
 
@@ -28,6 +28,16 @@ const (
 	StatusRunning SessionStatus = "running"
 	StatusIdle    SessionStatus = "idle"
 	StatusEnded   SessionStatus = "ended"
+)
+
+// StartupState is the state of the startup steps of a terminal, in a startup message.
+// See plugin.Step.
+type StartupState string
+
+const (
+	StartupWaiting StartupState = "waiting" // The steps wait for the CLI.
+	StartupDone    StartupState = "done"    // Each step typed its value.
+	StartupStopped StartupState = "stopped" // The steps stopped before the last one.
 )
 
 // UpdateState is the state of an update offer. See Update.

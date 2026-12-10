@@ -256,17 +256,23 @@ func (s *Server) launchPrepared(ctx context.Context, id history.SessionID, revis
 		}
 		command = plugin.WithInputs(m, plugin.BuildCommand(m, p.Command, p.Model, p.Effort, p.Permission), p.Inputs)
 	}
-	// Check the message and the length of its command before the claim. A failure then
-	// keeps the draft.
+	// Check the message, the length of its command, and the startup steps before the
+	// claim. A failure then keeps the draft.
+	choices := history.Choices{Model: p.Model, Effort: p.Effort, Permission: p.Permission}
 	var first *firstMessage
 	if message != 0 {
 		if first, err = s.firstMessage(session, m, settings, p.ToolID, message); err != nil {
 			return session, nil, err
 		}
-		withMessage := plugin.WithMessage(m, command, first.file)
-		if err = plugin.ValidateCommand(withMessage); err != nil {
-			return session, nil, err
+		if inCommand(m) {
+			if err = plugin.ValidateCommand(plugin.WithMessage(m, command, first.file)); err != nil {
+				return session, nil, err
+			}
 		}
+	}
+	startup, err := s.startup(id, m, choices, p.Inputs, first)
+	if err != nil {
+		return session, nil, err
 	}
 	run, err := prepareRun(&protocol.Run{Workspace: workspace, Title: session.Title, Command: command, Size: size})
 	if err != nil {
@@ -313,11 +319,12 @@ func (s *Server) launchPrepared(ctx context.Context, id history.SessionID, revis
 		}
 		run.Handoff = s.handoff(session).Folder
 	}
-	if first != nil {
+	if first != nil && inCommand(m) {
 		if err = s.sendAtStart(run, m, command, first); err != nil {
 			return session, nil, errors.Join(err, s.store.SetPreparationState(id, revision, history.PreparationCreating, history.PreparationInterrupted))
 		}
 	}
+	run.Startup = startup
 	// Each launch records the derived title, also under a user title. A session from
 	// before the upgrade has none, so it never gets an automatic title. The title names
 	// the project folder, also for a sub-session in the workspace of its parent.
@@ -329,7 +336,7 @@ func (s *Server) launchPrepared(ctx context.Context, id history.SessionID, revis
 		run.Title = autoTitle
 	}
 	run.Tool, run.ToolID, run.Inputs = p.ToolName, p.ToolID, p.Inputs
-	run.Choices = history.Choices{Model: p.Model, Effort: p.Effort, Permission: p.Permission}
+	run.Choices = choices
 	if err = s.store.SetLaunchWorkspace(id, autoTitle, run.Workspace); err != nil {
 		return session, nil, err
 	}

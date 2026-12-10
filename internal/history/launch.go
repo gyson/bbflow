@@ -27,7 +27,8 @@ import (
 // tool that is off is not a choice for new drafts and new terminals.
 //
 // FirstMessage tells what a session start does with the message of the message editor:
-// pass it in the startup command ("argument") or keep it in the editor ("manual").
+// give it to the CLI ("argument") or keep it in the editor ("manual"). The manifest of
+// the plugin decides how the CLI gets it: in the startup command, or from a startup step.
 type Tool struct {
 	ID             string        `json:"id"`
 	Name           string        `json:"name"`
@@ -708,7 +709,7 @@ func applyPlugin(settings *Settings, m plugin.Manifest, enable, resetInvalidDefa
 			if err := plugin.ValidateCommand(row.Command); err != nil {
 				return false, fmt.Errorf("the startup command of %q with its CLI path: %w", row.Name, err)
 			}
-			if m.Session.FirstMessage == nil {
+			if !plugin.TakesFirstMessage(m) {
 				row.FirstMessage = plugin.FirstManual
 			}
 			names, err := fitProfiles(row, m, resetInvalidDefaults)

@@ -2,7 +2,7 @@ import { replaces, restartedMessage, serverReplaced } from './restart.js';
 
 // The browser and Go CLI use the same protocol. A stream uses a connection of its own.
 // The other calls of a page share one connection. See SharedCalls.
-export const VERSION = 'bbflow/64';
+export const VERSION = 'bbflow/65';
 
 // After a lost connection, a view tries again with increasing delays up to this limit.
 // A short limit lets open tabs find a restarted server soon.
@@ -60,6 +60,11 @@ export interface PluginDescriptor {
   permissions?: PermissionDescriptor[];
   inputs?: InputDescriptor[];
   firstMessage?: boolean;
+  // The plugin has startup steps, which type values in the terminal after the CLI
+  // starts. With messageStep, a step types the first message, so the message is not in
+  // the startup command.
+  startupSteps?: boolean;
+  messageStep?: boolean;
   hasUsage?: boolean;
 }
 export interface PluginList { revision: number; plugins: PluginDescriptor[] }
@@ -324,6 +329,8 @@ export type ServerMessage =
   | { type: 'session'; session: string; active?: boolean; status?: string; shell?: string; notice?: string }
   // A live view gets running or idle after it joins and after each change.
   | { type: 'status'; status: string }
+  // The state of the startup steps of the terminal. notice is a sentence for the user.
+  | { type: 'startup'; status: 'waiting' | 'done' | 'stopped'; notice?: string }
   | { type: 'frame'; data?: string; size: Size; revision: number; full?: boolean }
   | { type: 'pong' }
   | { type: 'input-ack'; id: string; error?: string }
