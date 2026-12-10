@@ -498,6 +498,20 @@ func TestChatTurnsThroughTheServer(t *testing.T) {
 	if info, err := s.handoffInfo(draft.ID); err != nil || info.Resume != "" || !info.Offer {
 		t.Fatalf("the handoff after Codex is off: %+v, %v", info, err)
 	}
+	// A message that the user wrote keeps the offer, and the prompt goes above it. A
+	// removal of the prompt ends the offer.
+	message("my next request")
+	info, err := s.handoffInfo(draft.ID)
+	if err != nil || !info.Offer {
+		t.Fatalf("the handoff after a written message: %+v, %v", info, err)
+	}
+	if state, err := s.addHandoff(draft.ID, mustDraft(t, s, draft.ID).Revision); err != nil || state.Draft.Text != info.Prompt+"\n\nmy next request" {
+		t.Fatalf("the draft with the prompt: %q, %v", state.Draft.Text, err)
+	}
+	message("my next request")
+	if info, err := s.handoffInfo(draft.ID); err != nil || info.Offer {
+		t.Fatalf("the handoff after a removal: %+v, %v", info, err)
+	}
 	// Each turn got its message as its last argument.
 	for file, want := range map[string]string{claudeArgs: "--resume|c-new|--|second|\n", codexArgs: "resume|x-new|--|fourth|\n"} {
 		if got, err := os.ReadFile(file); err != nil || !strings.HasSuffix(string(got), want) {
@@ -686,4 +700,27 @@ func TestChatTurnPages(t *testing.T) {
 	if size := jsonSize(turn); size > chatTurnSize || turn.Omitted == 0 || turn.Omitted+len(turn.Steps) != 3000 || turn.Steps[len(turn.Steps)-1].Input != "step 2999" || len(turn.Reply) > chatReply+10 {
 		t.Fatalf("the large turn: %d bytes, %d steps, %d left out, a reply of %d bytes", size, len(turn.Steps), turn.Omitted, len(turn.Reply))
 	}
+
+	// The limit holds also for a turn with many long denials and the largest message.
+	// The turn keeps its first denials and counts the others.
+	denied := protocol.ChatTurn{Number: 1, Run: "run-1", Message: &protocol.SentMessage{Text: strings.Repeat("m", 64<<10)}, Reply: strings.Repeat("r", 200000), Problem: strings.Repeat("p", chatProblem), Steps: large.Steps}
+	for i := range 4000 {
+		denied.Denials = append(denied.Denials, fmt.Sprint(i, " ", strings.Repeat("d", 303)))
+	}
+	turn = fitTurn(denied)
+	if size := jsonSize(turn); size > chatTurnSize || len(turn.Denials) != chatDenials+1 || turn.Denials[chatDenials] != "3900 more" || !strings.HasPrefix(turn.Denials[0], "0 ") || len(turn.Denials[0]) > chatInputText+10 {
+		t.Fatalf("the turn with denials: %d bytes, %d denials, the last %q", size, len(turn.Denials), turn.Denials[len(turn.Denials)-1])
+	}
+	if len(denied.Denials) != 4000 || len(denied.Denials[0]) != 305 {
+		t.Fatal("fitTurn changed the turn that it got")
+	}
+}
+
+func mustDraft(t *testing.T, s *Server, id history.SessionID) protocol.Draft {
+	t.Helper()
+	state, err := s.composer(id, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return state.Draft
 }

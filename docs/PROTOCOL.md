@@ -721,8 +721,9 @@ the fork.
 - `offer` is true when the latest terminal ended and the draft has no revision after its
   end, and while the draft of a fork has no saved draft. A client then puts the prompt
   at the top of the message by itself. See [Handoff block](SPEC.md#handoff-block). After
-  a chat turn, `offer` is false when a turn can resume. See
-  [Next turn](SPEC.md#next-turn).
+  a chat turn, `offer` is false when a turn can resume. Otherwise it is true until a
+  draft after the end of the turn starts with the prompt, also when the draft has other
+  text. See [Next turn](SPEC.md#next-turn).
 - `resume` is the tool ID whose next chat turn resumes the native session of the chat.
   It is absent outside a chat and when no turn can resume. A turn that resumes writes no
   folder, so a client removes the prompt from its message.
@@ -755,8 +756,9 @@ read.
 - Without `run`, the reply has the latest turns. With `run`, it has the turns before
   the turn of that run. The server rejects a run that is not a turn of the session.
 - The turns of a reply have at most 4 MiB of JSON, and a reply has at least one turn
-  when the range has one. A turn keeps at most 1 MiB: the server leaves out its earliest
-  steps, and it cuts its reply.
+  when the range has one. A turn keeps at most 1 MiB. The server cuts its reply, keeps
+  its first 100 denials with a last entry such as `12 more`, and leaves out its earliest
+  steps.
 
 | Field | Meaning |
 | --- | --- |

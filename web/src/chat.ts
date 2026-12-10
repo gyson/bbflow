@@ -11,9 +11,9 @@ export class ChatView {
   private generation = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private shown = '';
-  // The latest page, and the earlier pages that the user read, in start order.
-  private latest: ChatTurns = { turns: [], more: false };
-  private earlier: ChatTurns = { turns: [], more: false };
+  private pages = new ChatPages();
+  // The read of earlier turns that runs now.
+  private reading: Promise<boolean> | undefined;
   // The run of a turn to scroll to after the next render.
   private target = '';
   // The runs whose steps the user opened.
@@ -49,7 +49,8 @@ export class ChatView {
     this.session = session;
     this.shown = '';
     this.target = '';
-    this.latest = this.earlier = { turns: [], more: false };
+    this.pages = new ChatPages();
+    this.reading = undefined;
     this.open.clear();
     this.root.replaceChildren();
     void this.refresh();
@@ -74,7 +75,7 @@ export class ChatView {
       return;
     }
     if (generation !== this.generation) return;
-    this.latest = page;
+    this.pages.latest(page);
     this.render();
     if (page.turns.some(turn => !turn.ended)) this.timer = setTimeout(() => void this.refresh(), 1000);
   }
@@ -84,25 +85,21 @@ export class ChatView {
     this.show(session);
     this.target = run;
     if (!this.reach()) await this.refresh();
-    while (this.target === run && this.session === session && !this.reach() && this.more()) {
+    while (this.target === run && this.session === session && !this.reach() && this.pages.more) {
       if (!await this.readEarlier()) return;
     }
   }
 
-  // The turns that the view has: the earlier pages, then the latest page.
-  private turns(): ChatTurn[] {
-    const first = this.latest.turns[0]?.number ?? Infinity;
-    return [...this.earlier.turns.filter(turn => turn.number < first), ...this.latest.turns];
+  // Read the turns before the first turn that the view has. A second call during a read
+  // waits for that read. The view keeps the turns that it shows in place. Return false
+  // after a failure.
+  private readEarlier(): Promise<boolean> {
+    this.reading ??= this.readPage().finally(() => { this.reading = undefined; });
+    return this.reading;
   }
 
-  private more(): boolean {
-    return this.earlier.turns.length ? this.earlier.more : this.latest.more;
-  }
-
-  // Read the turns before the first turn that the view has. The view keeps the turns
-  // that it shows in place. Return false after a failure.
-  private async readEarlier(): Promise<boolean> {
-    const server = this.host.server(), session = this.session, first = this.turns()[0];
+  private async readPage(): Promise<boolean> {
+    const server = this.host.server(), session = this.session, first = this.pages.turns[0];
     if (!server || !first) return false;
     let page: ChatTurns;
     try {
@@ -112,7 +109,7 @@ export class ChatView {
       return false;
     }
     if (session !== this.session) return false;
-    this.earlier = { turns: [...page.turns, ...this.earlier.turns], more: page.more };
+    this.pages.earlier(page, first.number);
     const height = this.root.scrollHeight, keep = !this.target;
     this.render(false);
     if (keep) this.root.scrollTop += this.root.scrollHeight - height;
@@ -140,7 +137,7 @@ export class ChatView {
   // A render of the latest turns keeps the view at the end when it was there. A render
   // after earlier turns keeps the turns that the view shows in place.
   private render(follow = true): void {
-    const turns = this.turns(), more = this.more();
+    const turns = this.pages.turns, more = this.pages.more;
     const key = JSON.stringify([this.host.handoff(), more, turns]);
     if (key !== this.shown) {
       this.shown = key;
@@ -205,6 +202,36 @@ export class ChatView {
       for (const part of parts) if (part) add(meta, 'span', '', part);
     }
     return nodes;
+  }
+}
+
+// ChatPages joins the pages of chat-turns into one list of turns in start order. turns
+// has no gap, and more tells that turns exist before the first of them.
+export class ChatPages {
+  turns: ChatTurn[] = [];
+  more = false;
+
+  // Apply the latest page. The turns before it stay when they reach it. After a gap, the
+  // list starts again with the page.
+  latest(page: ChatTurns): void {
+    const first = page.turns[0];
+    const kept = first ? this.turns.filter(turn => turn.number < first.number) : [];
+    if (!first || (kept.length && kept[kept.length - 1]!.number !== first.number - 1)) {
+      this.turns = page.turns;
+      this.more = page.more;
+      return;
+    }
+    if (!kept.length) this.more = page.more;
+    this.turns = [...kept, ...page.turns];
+  }
+
+  // Apply a page of the turns before the turn with the number before. A page that does
+  // not end just before the first turn of the list is out of date.
+  earlier(page: ChatTurns, before: number): void {
+    const last = page.turns[page.turns.length - 1];
+    if (this.turns[0]?.number !== before || (last && last.number !== before - 1)) return;
+    this.turns = [...page.turns, ...this.turns];
+    this.more = page.more;
   }
 }
 

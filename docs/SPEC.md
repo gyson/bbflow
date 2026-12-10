@@ -2161,8 +2161,9 @@ and the options of the next turn. The button of the message editor is **Send**.
   selection by the user changes the draft. The open of a view changes nothing.
 - While the bar selects the `resume` tool, the ＋ menu has no **Handoff prompt**. When
   the message still has the block then, the bar names the problem, and **Send** is off.
-- When no turn can resume, the server offers the block after a turn, as after the end of
-  a terminal.
+- When no turn can resume, the server offers the block after a turn, also when the user
+  already wrote the next message. The block goes above that text. After a draft that
+  had the block, the server offers it no more, so a removal stays.
 - The handoff folder stores each turn as `terminals/<number>-<run-id>.md`: a Markdown
   transcript of the steps and the reply, derived from the recorded output.
 
@@ -2207,7 +2208,8 @@ no **Messages** view, because the chat shows the messages.
 - The view reads the latest turns that fit in one reply of
   [`chat-turns`](PROTOCOL.md#chat-turns). **Earlier turns** at the top reads the turns
   before them. A large turn shows its latest steps and the number of the steps that it
-  leaves out.
+  leaves out, and its first 100 denials. A refresh keeps the earlier turns that the view
+  read.
 - In [History search](#history-search), the heading of a result of a chat names its
   turn. **Show in chat** opens the chat and scrolls it to that turn, also when the view
   must read earlier turns first.
@@ -3592,8 +3594,11 @@ ends, that its problem has no echo of the command, and that the server offers th
 handoff block. A server test checks that the limit of a startup command counts the
 `; exit` of a chat. A page fixture checks that a chat larger than the limit of a
 WebSocket message comes in pages that each fit, and that a large turn keeps its latest
-steps. Manifest fixtures check the rules of `session.chat`. Web fixtures check the tool
-cards, the **Not confirmed** badge of a message in a chat, and **Show in chat**.
+steps and its first denials. The server test of four turns also checks the offer of the
+handoff block after a written message and after a removal. Manifest fixtures check the
+rules of `session.chat`. Web fixtures check the tool cards, the **Not confirmed** badge of
+a message in a chat, **Show in chat**, and the join of the pages of a chat after a
+refresh and after a repeated read.
 
 After a change of the chat options or of a chat format, run a chat with each installed
 CLI. Send a second turn with the same tool, and check that it resumes the native

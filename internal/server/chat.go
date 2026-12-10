@@ -76,6 +76,7 @@ const (
 	chatPageSize = 4 << 20
 	chatTurnSize = 1 << 20
 	chatReply    = 100000
+	chatDenials  = 100
 )
 
 // chatTurnPage returns the latest turns of a chat session that fit in a page. With a
@@ -114,12 +115,29 @@ func pageTurns(turns []protocol.ChatTurn) protocol.ChatTurns {
 	return protocol.ChatTurns{Turns: page, More: start > 0}
 }
 
-// fitTurn cuts the reply of a turn, and leaves out its earliest steps until the turn
-// fits in chatTurnSize.
+// fitTurn cuts the reply and the denials of a turn, and leaves out its earliest steps
+// until the turn fits in chatTurnSize. A turn keeps its first chatDenials denials, and a
+// last entry counts the others. The other fields have their own limits, so the steps
+// are the only part that can be too large then.
 func fitTurn(turn protocol.ChatTurn) protocol.ChatTurn {
 	turn.Reply = cut(turn.Reply, chatReply)
+	if len(turn.Denials) > 0 {
+		denials := make([]string, 0, min(len(turn.Denials), chatDenials)+1)
+		for _, denial := range turn.Denials[:min(len(turn.Denials), chatDenials)] {
+			denials = append(denials, cut(denial, chatInputText))
+		}
+		if more := len(turn.Denials) - chatDenials; more > 0 {
+			denials = append(denials, fmt.Sprintf("%d more", more))
+		}
+		turn.Denials = denials
+	}
+	// Drop the steps by their own size first, then check the whole turn.
 	for size := jsonSize(turn); size > chatTurnSize && len(turn.Steps) > 0; {
 		size -= jsonSize(turn.Steps[0]) + 1
+		turn.Steps = turn.Steps[1:]
+		turn.Omitted++
+	}
+	for jsonSize(turn) > chatTurnSize && len(turn.Steps) > 0 {
 		turn.Steps = turn.Steps[1:]
 		turn.Omitted++
 	}

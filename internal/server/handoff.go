@@ -89,6 +89,11 @@ func (s *Server) handoffInfo(sid history.SessionID) (protocol.Handoff, error) {
 		if handoff.Resume, _, err = s.chatResume(session); err != nil || handoff.Resume != "" {
 			return handoff, err
 		}
+		// The next turn of a chat needs the prompt also when the user wrote the message
+		// first. Only a removal of the block after the turn stops the offer.
+		had, err := s.store.DraftHadPrefix(sid, latest.Last, handoff.Prompt)
+		handoff.Offer = !had
+		return handoff, err
 	}
 	handoff.Offer = draft.Seq < latest.Last
 	return handoff, nil
