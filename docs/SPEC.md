@@ -3360,12 +3360,13 @@ gets the message unchanged as one argument. Other fixtures check a stale draft r
 and a save from another view during a start. Web fixtures run the Settings view with
 replies at chosen times, and they check edits against newer settings from another view.
 
-Plugin fixtures check manifest decoding, the quoting of commands for each shell, the
-built-in commands, and the parsers and runners of each format. Server fixtures check the
-plugin operations, saved settings that an update makes invalid and their reset, the
-length limits of commands, launch inputs, and the built-in model lists and usage checks
-with fake CLIs. CLI fixtures check `bbflow tool`, `bbflow settings`, and
-`bbflow plugin`. Web fixtures check the plugin controls and the manifest editor.
+Plugin fixtures check manifest decoding, the list of each error of a manifest, the
+quoting of commands for each shell, the built-in commands, and the parsers and runners
+of each format. Server fixtures check the plugin operations, saved settings that an
+update makes invalid and their reset, the length limits of commands, launch inputs, and
+the built-in model lists and usage checks with fake CLIs. CLI fixtures check
+`bbflow tool`, `bbflow settings`, and `bbflow plugin`. Web fixtures check the plugin
+controls and the manifest editor.
 
 Plugin fixtures also check the rules of startup steps and of environment variables.
 Runtime tests run startup steps against a fake CLI in a real PTY: each value at its

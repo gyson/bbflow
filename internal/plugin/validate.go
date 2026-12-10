@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -76,6 +78,80 @@ func DecodeManifest(data []byte) (Manifest, error) {
 		return Manifest{}, errors.New("plugin manifest must contain one JSON object")
 	}
 	return m, nil
+}
+
+// CheckManifest decodes and validates a JSON external plugin manifest, as ParseManifest
+// does. It returns each error of the manifest, not only the first one: each unknown
+// field, then each error of ManifestErrors. JSON that is not valid, or that has a value
+// of another type than its field, gives that one error, because the other fields can
+// then not be read.
+func CheckManifest(data []byte) (Manifest, []error) {
+	m, strict := DecodeManifest(data)
+	if strict == nil {
+		if errs := ManifestErrors(m, OriginExternal); len(errs) > 0 {
+			return Manifest{}, errs
+		}
+		return m, nil
+	}
+	var loose Manifest
+	var value any
+	if json.Unmarshal(data, &loose) != nil || json.Unmarshal(data, &value) != nil {
+		return Manifest{}, []error{strict}
+	}
+	unknown := unknownFields(value, reflect.TypeFor[Manifest](), "")
+	if len(unknown) == 0 {
+		return Manifest{}, []error{strict}
+	}
+	return Manifest{}, append(unknown, ManifestErrors(loose, OriginExternal)...)
+}
+
+// unknownFields returns an error for each field of a decoded JSON value that the Go
+// type does not have. path names the value in the manifest, or is empty for the
+// manifest. A field name matches without regard to case, as in encoding/json.
+func unknownFields(value any, typ reflect.Type, path string) []error {
+	for typ.Kind() == reflect.Pointer {
+		typ = typ.Elem()
+	}
+	var errs []error
+	switch typ.Kind() {
+	case reflect.Struct:
+		object, ok := value.(map[string]any)
+		if !ok {
+			return nil
+		}
+		for _, key := range slices.Sorted(maps.Keys(object)) {
+			var field *reflect.StructField
+			for i := range typ.NumField() {
+				candidate := typ.Field(i)
+				if name, _, _ := strings.Cut(candidate.Tag.Get("json"), ","); strings.EqualFold(name, key) {
+					field = &candidate
+				}
+			}
+			switch {
+			case field != nil && path == "":
+				errs = append(errs, unknownFields(object[key], field.Type, key)...)
+			case field != nil:
+				errs = append(errs, unknownFields(object[key], field.Type, path+"."+key)...)
+			case path == "":
+				errs = append(errs, fmt.Errorf("unknown field %q", key))
+			default:
+				errs = append(errs, fmt.Errorf("%s: unknown field %q", path, key))
+			}
+		}
+	case reflect.Slice:
+		list, _ := value.([]any)
+		for i, item := range list {
+			errs = append(errs, unknownFields(item, typ.Elem(), fmt.Sprintf("%s[%d]", path, i))...)
+		}
+	case reflect.Map:
+		object, _ := value.(map[string]any)
+		for _, key := range slices.Sorted(maps.Keys(object)) {
+			errs = append(errs, unknownFields(object[key], typ.Elem(), path+"."+key)...)
+		}
+	default:
+		// A value of another kind, such as a text or a number, has no fields.
+	}
+	return errs
 }
 
 // ValidateID checks a plugin ID of OriginBuiltin or OriginExternal. Built-in IDs are
@@ -164,197 +240,208 @@ func validateArgToken(token string) error {
 	return nil
 }
 
-// ValidateManifest checks all fields of a plugin Manifest. The origin selects the form of
-// the ID.
+// problems collects the errors of a manifest, in the order of its checks.
+type problems struct{ errs []error }
+
+func (p *problems) add(err error) {
+	if err != nil {
+		p.errs = append(p.errs, err)
+	}
+}
+
+func (p *problems) addf(format string, args ...any) {
+	p.errs = append(p.errs, fmt.Errorf(format, args...))
+}
+
+// ValidateManifest checks all fields of a plugin Manifest and returns its first error.
+// The origin selects the form of the ID.
 func ValidateManifest(m Manifest, origin Origin) error {
-	if m.APIVersion != CurrentAPIVersion {
-		return fmt.Errorf("unsupported plugin apiVersion %d; supported version is %d", m.APIVersion, CurrentAPIVersion)
-	}
-	if err := ValidateID(m.ID, origin); err != nil {
-		return err
-	}
-	if err := validManifestName(m.Name); err != nil {
-		return fmt.Errorf("plugin name: %w", err)
-	}
-	if m.Program == "" {
-		return errors.New("plugin program is required")
-	}
-	if err := ValidPath(m.Program); err != nil {
-		return err
-	}
-	if m.Session == nil && m.Title == nil {
-		return errors.New("plugin must declare session, title, or both")
-	}
-	if m.Models != nil {
-		if err := validateModelSpec(m.Models); err != nil {
-			return err
-		}
-	}
-	if m.Session != nil {
-		for _, arg := range m.Session.PresetArgs {
-			if err := validateArgToken(arg); err != nil {
-				return fmt.Errorf("session.presetArgs: %w", err)
-			}
-		}
-		if err := validateEnv("session.env", m.Session.Env); err != nil {
-			return err
-		}
-		if err := ValidateCommand(BaseCommand(m, "")); err != nil {
-			return fmt.Errorf("base command: %w", err)
-		}
-		if err := validatePermissions(m.Session.Permissions); err != nil {
-			return err
-		}
-		if err := validateInputs(m.Session.Inputs); err != nil {
-			return err
-		}
-		if m.Session.FirstMessage != nil {
-			if err := validateMessageArgSpec("firstMessage", m.Session.FirstMessage); err != nil {
-				return err
-			}
-		}
-		if err := validateStartup(m); err != nil {
-			return err
-		}
-	} else if m.Models != nil && len(m.Models.Flag) == 0 {
-		return errors.New("models.flag is required")
-	}
-	if m.Title != nil {
-		if err := validateTitleSpec(m); err != nil {
-			return err
-		}
-	}
-	if m.Usage != nil {
-		if m.Session == nil {
-			return errors.New("usage requires session support")
-		}
-		if strings.TrimSpace(m.Usage.Command) == "" {
-			return errors.New("usage.command is required")
-		}
-		if err := ValidateCommand(m.Usage.Command); err != nil {
-			return fmt.Errorf("usage.command: %w", err)
-		}
-		if _, known := usageFormats[m.Usage.Format]; m.Usage.Format != "" && !known {
-			return fmt.Errorf("usage.format must be %q, %q, or %q", FormatCodexUsage, FormatClaudeUsage, FormatAgyUsage)
-		}
+	if errs := ManifestErrors(m, origin); len(errs) > 0 {
+		return errs[0]
 	}
 	return nil
 }
 
-func validateTitleSpec(m Manifest) error {
-	spec := m.Title
-	if spec.Name != "" {
-		if err := validManifestName(spec.Name); err != nil {
-			return fmt.Errorf("title.name: %w", err)
+// ManifestErrors checks all fields of a plugin Manifest and returns each error, in the
+// order of the checks. The origin selects the form of the ID. A check that needs the
+// result of a failed check is left out, so that one mistake gives one error.
+func ManifestErrors(m Manifest, origin Origin) []error {
+	p := &problems{}
+	if m.APIVersion != CurrentAPIVersion {
+		p.addf("unsupported plugin apiVersion %d; supported version is %d", m.APIVersion, CurrentAPIVersion)
+	}
+	p.add(ValidateID(m.ID, origin))
+	if err := validManifestName(m.Name); err != nil {
+		p.addf("plugin name: %w", err)
+	}
+	// A command with a part that failed its check has no useful length. program and
+	// models tell that these parts have no error.
+	before := len(p.errs)
+	if m.Program == "" {
+		p.addf("plugin program is required")
+	} else {
+		p.add(ValidPath(m.Program))
+	}
+	program := len(p.errs) == before
+	if m.Session == nil && m.Title == nil {
+		p.addf("plugin must declare session, title, or both")
+	}
+	before = len(p.errs)
+	if m.Models != nil {
+		validateModelSpec(p, m.Models)
+	}
+	models := len(p.errs) == before
+	if m.Session != nil {
+		before = len(p.errs)
+		for _, arg := range m.Session.PresetArgs {
+			if err := validateArgToken(arg); err != nil {
+				p.addf("session.presetArgs: %w", err)
+			}
+		}
+		validateEnv(p, "session.env", m.Session.Env)
+		if program && len(p.errs) == before {
+			if err := ValidateCommand(BaseCommand(m, "")); err != nil {
+				p.addf("base command: %w", err)
+			}
+		}
+		validatePermissions(p, m.Session.Permissions)
+		validateInputs(p, m.Session.Inputs)
+		if m.Session.FirstMessage != nil {
+			p.add(validateMessageArgSpec("firstMessage", m.Session.FirstMessage))
+		}
+		validateStartup(p, m)
+	} else if m.Models != nil && len(m.Models.Flag) == 0 {
+		p.addf("models.flag is required")
+	}
+	if m.Title != nil {
+		validateTitleSpec(p, m, program && models)
+	}
+	if m.Usage != nil {
+		if m.Session == nil {
+			p.addf("usage requires session support")
+		}
+		if strings.TrimSpace(m.Usage.Command) == "" {
+			p.addf("usage.command is required")
+		} else if err := ValidateCommand(m.Usage.Command); err != nil {
+			p.addf("usage.command: %w", err)
+		}
+		if _, known := usageFormats[m.Usage.Format]; m.Usage.Format != "" && !known {
+			p.addf("usage.format must be %q, %q, or %q", FormatCodexUsage, FormatClaudeUsage, FormatAgyUsage)
 		}
 	}
-	if err := validateEnv("title.env", spec.Env); err != nil {
-		return err
+	return p.errs
+}
+
+// validateTitleSpec checks the title of a manifest. shared tells that the program and
+// the models of the manifest have no error, so the title command has a useful length.
+func validateTitleSpec(p *problems, m Manifest, shared bool) {
+	spec := m.Title
+	before := len(p.errs)
+	if spec.Name != "" {
+		if err := validManifestName(spec.Name); err != nil {
+			p.addf("title.name: %w", err)
+		}
 	}
+	validateEnv(p, "title.env", spec.Env)
 	for _, arg := range spec.ArgsPrefix {
 		if err := validateArgToken(arg); err != nil {
-			return fmt.Errorf("title.argsPrefix: %w", err)
+			p.addf("title.argsPrefix: %w", err)
 		}
 	}
 	for _, arg := range spec.ArgsSuffix {
 		if err := validateArgToken(arg); err != nil {
-			return fmt.Errorf("title.argsSuffix: %w", err)
+			p.addf("title.argsSuffix: %w", err)
 		}
 	}
 	if spec.Prompt != nil {
-		if err := validateMessageArgSpec("title.prompt", spec.Prompt); err != nil {
-			return err
-		}
+		p.add(validateMessageArgSpec("title.prompt", spec.Prompt))
 	}
 	if err := ValidateChoices(m, spec.DefaultModel, spec.DefaultEffort, ""); err != nil {
-		return fmt.Errorf("title defaults: %w", err)
+		p.addf("title defaults: %w", err)
 	}
-	if err := ValidateCommand(TitleCommand(m, "", spec.DefaultModel, spec.DefaultEffort)); err != nil {
-		return fmt.Errorf("title command: %w", err)
+	if shared && len(p.errs) == before {
+		if err := ValidateCommand(TitleCommand(m, "", spec.DefaultModel, spec.DefaultEffort)); err != nil {
+			p.addf("title command: %w", err)
+		}
 	}
-	return nil
 }
 
-func validateModelSpec(spec *ModelSpec) error {
+func validateModelSpec(p *problems, spec *ModelSpec) {
 	switch spec.Source {
 	case SourceStatic:
 		if len(spec.Items) == 0 {
-			return errors.New("models.items must be non-empty when models.source is static")
+			p.addf("models.items must be non-empty when models.source is static")
 		}
 		if spec.Command != "" || spec.Format != "" {
-			return errors.New("models.command and models.format are allowed only when models.source is command")
+			p.addf("models.command and models.format are allowed only when models.source is command")
 		}
 		seen := map[string]bool{}
 		for _, item := range spec.Items {
-			if !modelPattern.MatchString(item.ID) {
-				return fmt.Errorf("invalid model id %q", item.ID)
-			}
-			if seen[item.ID] {
-				return fmt.Errorf("duplicate model id %q", item.ID)
+			switch {
+			case !modelPattern.MatchString(item.ID):
+				p.addf("invalid model id %q", item.ID)
+			case seen[item.ID]:
+				p.addf("duplicate model id %q", item.ID)
 			}
 			seen[item.ID] = true
 			if err := validManifestName(item.Name); err != nil {
-				return fmt.Errorf("model %q name: %w", item.ID, err)
+				p.addf("model %q name: %w", item.ID, err)
 			}
 			for i, e := range item.Efforts {
-				if !effortPattern.MatchString(e) {
-					return fmt.Errorf("model %q has invalid effort %q", item.ID, e)
-				}
-				if slices.Contains(item.Efforts[:i], e) {
-					return fmt.Errorf("model %q has the effort %q twice", item.ID, e)
+				switch {
+				case !effortPattern.MatchString(e):
+					p.addf("model %q has invalid effort %q", item.ID, e)
+				case slices.Contains(item.Efforts[:i], e):
+					p.addf("model %q has the effort %q twice", item.ID, e)
 				}
 			}
 			if item.Default != "" && !slices.Contains(item.Efforts, item.Default) {
-				return fmt.Errorf("model %q default effort %q is not in its efforts", item.ID, item.Default)
+				p.addf("model %q default effort %q is not in its efforts", item.ID, item.Default)
 			}
 		}
 	case SourceCommand:
 		if len(spec.Items) > 0 {
-			return errors.New("models.items is allowed only when models.source is static")
+			p.addf("models.items is allowed only when models.source is static")
 		}
 		if strings.TrimSpace(spec.Command) == "" {
-			return errors.New("models.command is required when models.source is command")
-		}
-		if err := ValidateCommand(spec.Command); err != nil {
-			return fmt.Errorf("models.command: %w", err)
+			p.addf("models.command is required when models.source is command")
+		} else if err := ValidateCommand(spec.Command); err != nil {
+			p.addf("models.command: %w", err)
 		}
 		if _, known := modelFormats[spec.Format]; spec.Format != "" && !known {
-			return fmt.Errorf("models.format must be %q or %q", FormatCodexModels, FormatAgyModels)
+			p.addf("models.format must be %q or %q", FormatCodexModels, FormatAgyModels)
 		}
 	default:
-		return fmt.Errorf("models.source must be %q or %q", SourceStatic, SourceCommand)
+		p.addf("models.source must be %q or %q", SourceStatic, SourceCommand)
 	}
 	// A plugin without models.flag needs a startup step with {model}. See validateStartup.
 	if len(spec.Flag) > 0 {
-		if err := validateTemplateFlag("models.flag", spec.Flag, "{model}"); err != nil {
-			return err
-		}
+		p.add(validateTemplateFlag("models.flag", spec.Flag, "{model}"))
 	}
 	if spec.Effort != nil {
 		switch spec.Effort.Style {
 		case EffortSeparate:
-			if err := validateTemplateFlag("models.effort.flag", spec.Effort.Flag, "{effort}"); err != nil {
-				return err
-			}
+			p.add(validateTemplateFlag("models.effort.flag", spec.Effort.Flag, "{effort}"))
 		case EffortModelSuffix:
 			if len(spec.Effort.Flag) > 0 {
-				return errors.New("model-suffix effort cannot define flag")
+				p.addf("model-suffix effort cannot define flag")
 			}
 		default:
-			return fmt.Errorf("models.effort.style must be %q or %q", EffortSeparate, EffortModelSuffix)
+			p.addf("models.effort.style must be %q or %q", EffortSeparate, EffortModelSuffix)
 		}
 		for i, e := range spec.Effort.DefaultChoices {
-			if !effortPattern.MatchString(e) {
-				return fmt.Errorf("models.effort.defaultChoices has invalid effort %q", e)
-			}
-			if slices.Contains(spec.Effort.DefaultChoices[:i], e) {
-				return fmt.Errorf("models.effort.defaultChoices has the effort %q twice", e)
+			switch {
+			case !effortPattern.MatchString(e):
+				p.addf("models.effort.defaultChoices has invalid effort %q", e)
+			case slices.Contains(spec.Effort.DefaultChoices[:i], e):
+				p.addf("models.effort.defaultChoices has the effort %q twice", e)
 			}
 		}
 	}
-	return nil
 }
 
+// validateTemplateFlag checks an argument list with one placeholder. It returns the
+// first error of the list.
 func validateTemplateFlag(field string, tokens []string, placeholder string) error {
 	if len(tokens) == 0 {
 		return fmt.Errorf("%s is required", field)
@@ -372,66 +459,61 @@ func validateTemplateFlag(field string, tokens []string, placeholder string) err
 	return nil
 }
 
-func validatePermissions(perms []Permission) error {
+func validatePermissions(p *problems, perms []Permission) {
 	seen := map[string]bool{}
-	for _, p := range perms {
-		if !permissionPattern.MatchString(p.Value) {
-			return fmt.Errorf("invalid permission value %q", p.Value)
+	for _, perm := range perms {
+		switch {
+		case !permissionPattern.MatchString(perm.Value):
+			p.addf("invalid permission value %q", perm.Value)
+		case seen[perm.Value]:
+			p.addf("duplicate permission value %q", perm.Value)
 		}
-		if seen[p.Value] {
-			return fmt.Errorf("duplicate permission value %q", p.Value)
+		seen[perm.Value] = true
+		if err := validManifestName(perm.Label); err != nil {
+			p.addf("permission %q label: %w", perm.Value, err)
 		}
-		seen[p.Value] = true
-		if err := validManifestName(p.Label); err != nil {
-			return fmt.Errorf("permission %q label: %w", p.Value, err)
-		}
-		for _, arg := range p.Args {
+		for _, arg := range perm.Args {
 			if err := validateArgToken(arg); err != nil {
-				return fmt.Errorf("permission %q args: %w", p.Value, err)
+				p.addf("permission %q args: %w", perm.Value, err)
 			}
 		}
 	}
-	return nil
 }
 
-func validateInputs(inputs []Input) error {
+func validateInputs(p *problems, inputs []Input) {
 	if len(inputs) > MaxInputs {
-		return fmt.Errorf("session.inputs has at most %d inputs", MaxInputs)
+		p.addf("session.inputs has at most %d inputs", MaxInputs)
 	}
 	seen := map[InputID]bool{}
 	for _, input := range inputs {
-		if !inputIDPattern.MatchString(string(input.ID)) {
-			return fmt.Errorf("invalid input id %q", input.ID)
-		}
-		if seen[input.ID] {
-			return fmt.Errorf("duplicate input id %q", input.ID)
+		switch {
+		case !inputIDPattern.MatchString(string(input.ID)):
+			p.addf("invalid input id %q", input.ID)
+		case seen[input.ID]:
+			p.addf("duplicate input id %q", input.ID)
 		}
 		seen[input.ID] = true
 		if err := validManifestName(input.Label); err != nil {
-			return fmt.Errorf("input %q label: %w", input.ID, err)
+			p.addf("input %q label: %w", input.ID, err)
 		}
 		// An input without a flag needs a startup step. See validateStartup.
 		if len(input.Flag) > 0 {
-			if err := validateTemplateFlag(fmt.Sprintf("input %q flag", input.ID), input.Flag, "{value}"); err != nil {
-				return err
-			}
+			p.add(validateTemplateFlag(fmt.Sprintf("input %q flag", input.ID), input.Flag, "{value}"))
 		}
 	}
-	return nil
 }
 
 // validateEnv checks the environment variables of the manifest field with the name
-// field. A value has the rules of an argument token.
-func validateEnv(field string, env map[string]string) error {
-	for name, value := range env {
+// field, in the order of their names. A value has the rules of an argument token.
+func validateEnv(p *problems, field string, env map[string]string) {
+	for _, name := range slices.Sorted(maps.Keys(env)) {
 		if !envNamePattern.MatchString(name) {
-			return fmt.Errorf("%s: invalid variable name %q", field, name)
+			p.addf("%s: invalid variable name %q", field, name)
 		}
-		if err := validateArgToken(value); err != nil {
-			return fmt.Errorf("%s %s: %w", field, name, err)
+		if err := validateArgToken(env[name]); err != nil {
+			p.addf("%s %s: %w", field, name, err)
 		}
 	}
-	return nil
 }
 
 // validateMessageArgSpec checks the manifest field with the name field.

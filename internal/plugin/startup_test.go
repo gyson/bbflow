@@ -81,8 +81,8 @@ func TestStartupStepRules(t *testing.T) {
 	many := strings.TrimSuffix(strings.Repeat(ticketStep+",", MaxSteps+1), ",")
 	for name, c := range map[string]struct{ session, rest, want string }{
 		"too many":             {ticketInput + `,"startup":[` + many + `]`, "", "at most 8 steps"},
-		"no expect":            {ticketInput + `,"startup":[{"send":"{input.ticket}","confirm":"ok"}]`, "", "step 1 expect: the pattern must have 1 to 500 bytes"},
-		"bad expect":           {ticketInput + `,"startup":[{"expect":"(","send":"{input.ticket}","confirm":"ok"}]`, "", "step 1 expect: error parsing regexp"},
+		"no expect":            {ticketInput + `,"startup":[{"send":"{input.ticket}","confirm":"ok"}]`, "", "session.startup[0] expect: the pattern must have 1 to 500 bytes"},
+		"bad expect":           {ticketInput + `,"startup":[{"expect":"(","send":"{input.ticket}","confirm":"ok"}]`, "", "session.startup[0] expect: error parsing regexp"},
 		"empty match":          {ticketInput + `,"startup":[{"expect":"x*","send":"{input.ticket}","confirm":"ok"}]`, "", "must not match empty text"},
 		"long expect":          {ticketInput + `,"startup":[{"expect":"` + strings.Repeat("a", MaxPatternBytes+1) + `","send":"{input.ticket}","confirm":"ok"}]`, "", "1 to 500 bytes"},
 		"fixed answer":         {`"startup":[{"expect":"Trust this folder\\?","send":"y","confirm":"ok"}]`, "", "send must have one placeholder"},
@@ -101,7 +101,7 @@ func TestStartupStepRules(t *testing.T) {
 		"unknown input":        {`"startup":[` + ticketStep + `]`, "", `session.inputs has no input "ticket"`},
 		"two input ways":       {`"inputs":[{"id":"ticket","label":"Ticket","flag":["--ticket","{value}"]}],"startup":[` + ticketStep + `]`, "", `the flag of input "ticket" and a startup step both give its value`},
 		"input twice":          {ticketInput + `,"startup":[` + ticketStep + `,` + ticketStep + `]`, "", "another step already types {input.ticket}"},
-		"no confirm":           {ticketInput + `,"startup":[{"expect":"a","send":"{input.ticket}"}]`, "", "step 1 confirm: the pattern must have 1 to 500 bytes"},
+		"no confirm":           {ticketInput + `,"startup":[{"expect":"a","send":"{input.ticket}"}]`, "", "session.startup[0] confirm: the pattern must have 1 to 500 bytes"},
 		"foreign placeholder":  {ticketInput + `,"startup":[{"expect":"a","send":"{input.ticket}","confirm":"{model}"}]`, fastModels, "only the placeholder {input.ticket}"},
 		"unknown field":        {ticketInput + `,"startup":[{"expect":"a","send":"{input.ticket}","confirm":"ok","reject":"no"}]`, "", `unknown field "reject"`},
 	} {

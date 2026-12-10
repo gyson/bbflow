@@ -102,7 +102,7 @@ func stepTargets(m Manifest) ([]stepTarget, error) {
 	for i, step := range m.Session.Startup {
 		target, err := parseSend(step.Send)
 		if err != nil {
-			return nil, fmt.Errorf("session.startup step %d: %w", i+1, err)
+			return nil, fmt.Errorf("session.startup[%d]: %w", i, err)
 		}
 		targets[i] = target
 	}
@@ -123,72 +123,79 @@ func TakesFirstMessage(m Manifest) bool {
 
 // validateStartup checks the startup steps of a manifest, and that each launch input and
 // the model have one way to the CLI: a flag or a step.
-func validateStartup(m Manifest) error {
+func validateStartup(p *problems, m Manifest) {
 	steps := m.Session.Startup
 	if len(steps) > MaxSteps {
-		return fmt.Errorf("session.startup has at most %d steps", MaxSteps)
-	}
-	targets, err := stepTargets(m)
-	if err != nil {
-		return err
+		p.addf("session.startup has at most %d steps", MaxSteps)
 	}
 	typed := map[string]bool{}
+	// parsed tells that each send names its value. Otherwise the checks of the flags
+	// below would report a value that a step with a wrong send was meant to type.
+	parsed := true
 	for i, step := range steps {
-		target := targets[i]
-		field := fmt.Sprintf("session.startup step %d", i+1)
-		if typed[target.placeholder] {
-			return fmt.Errorf("%s: another step already types %s", field, target.placeholder)
+		field := fmt.Sprintf("session.startup[%d]", i)
+		target, err := parseSend(step.Send)
+		repeated := err == nil && typed[target.placeholder]
+		switch {
+		case err != nil:
+			p.addf("%s: %w", field, err)
+			parsed = false
+		case repeated:
+			p.addf("%s: another step already types %s", field, target.placeholder)
+		}
+		if _, err := compilePattern(step.Expect); err != nil {
+			p.addf("%s expect: %w", field, err)
+		}
+		if err != nil || repeated {
+			continue
 		}
 		typed[target.placeholder] = true
-		if _, err := compilePattern(step.Expect); err != nil {
-			return fmt.Errorf("%s expect: %w", field, err)
-		}
 		switch target.kind {
 		case StepMessage:
 			if i != len(steps)-1 {
-				return fmt.Errorf("%s: the step with {message} must be the last step", field)
+				p.addf("%s: the step with {message} must be the last step", field)
 			}
 			if step.Confirm != "" {
-				return fmt.Errorf("%s: the step with {message} has no confirm", field)
+				p.addf("%s: the step with {message} has no confirm", field)
 			}
 			if m.Session.FirstMessage != nil {
-				return errors.New("session.firstMessage and a startup step with {message} both give the first message; declare one of them")
+				p.addf("session.firstMessage and a startup step with {message} both give the first message; declare one of them")
 			}
 			continue
 		case StepModel:
 			if m.Models == nil {
-				return fmt.Errorf("%s: {model} needs models", field)
-			}
-			if len(m.Models.Flag) > 0 {
-				return errors.New("models.flag and a startup step with {model} both give the model; declare one of them")
+				p.addf("%s: {model} needs models", field)
+			} else if len(m.Models.Flag) > 0 {
+				p.addf("models.flag and a startup step with {model} both give the model; declare one of them")
 			}
 		case StepInput:
-			input, ok := findInput(m.Session.Inputs, target.input)
-			if !ok {
-				return fmt.Errorf("%s: session.inputs has no input %q", field, target.input)
-			}
-			if len(input.Flag) > 0 {
-				return fmt.Errorf("the flag of input %q and a startup step both give its value; declare one of them", input.ID)
+			if input, ok := findInput(m.Session.Inputs, target.input); !ok {
+				p.addf("%s: session.inputs has no input %q", field, target.input)
+			} else if len(input.Flag) > 0 {
+				p.addf("the flag of input %q and a startup step both give its value; declare one of them", input.ID)
 			}
 		}
 		if _, err := confirmPattern(step.Confirm, target, "value"); err != nil {
-			return fmt.Errorf("%s confirm: %w", field, err)
+			p.addf("%s confirm: %w", field, err)
 		}
 	}
-	for _, input := range m.Session.Inputs {
-		if len(input.Flag) == 0 && !typed["{input."+string(input.ID)+"}"] {
-			return fmt.Errorf("input %q needs a flag or a startup step", input.ID)
+	if parsed {
+		for _, input := range m.Session.Inputs {
+			if len(input.Flag) == 0 && !typed["{input."+string(input.ID)+"}"] {
+				p.addf("input %q needs a flag or a startup step", input.ID)
+			}
 		}
 	}
 	if m.Models != nil && len(m.Models.Flag) == 0 {
-		if !typed["{model}"] {
-			return errors.New("models needs models.flag or a startup step with {model}")
-		}
-		if m.Title != nil {
-			return errors.New("a plugin with title needs models.flag, because a startup step cannot give the model to the title command")
+		switch {
+		case !typed["{model}"]:
+			if parsed {
+				p.addf("models needs models.flag or a startup step with {model}")
+			}
+		case m.Title != nil:
+			p.addf("a plugin with title needs models.flag, because a startup step cannot give the model to the title command")
 		}
 	}
-	return nil
 }
 
 // StartupStep is a startup step of one launch, with its value filled in. Label names
@@ -237,12 +244,12 @@ func StartupSteps(m Manifest, model, effort string, inputs map[InputID]string, m
 			step.Label = input.Label
 		}
 		if step.Expect, err = compilePattern(spec.Expect); err != nil {
-			return nil, fmt.Errorf("session.startup step %d expect: %w", i+1, err)
+			return nil, fmt.Errorf("session.startup[%d] expect: %w", i, err)
 		}
 		if target.kind != StepMessage {
 			step.Line = strings.ReplaceAll(spec.Send, target.placeholder, value)
 			if step.Confirm, err = confirmPattern(spec.Confirm, target, value); err != nil {
-				return nil, fmt.Errorf("session.startup step %d confirm: %w", i+1, err)
+				return nil, fmt.Errorf("session.startup[%d] confirm: %w", i, err)
 			}
 		}
 		steps = append(steps, step)
