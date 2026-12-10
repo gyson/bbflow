@@ -179,10 +179,11 @@ func TestStartupStepsTypeEachValueAtItsPrompt(t *testing.T) {
 }
 
 func TestStartupStepsStopWithoutAConfirmation(t *testing.T) {
-	shortWait(t, time.Second)
+	// The wait also limits the start of the shell and of the CLI before the first prompt.
+	shortWait(t, 3*time.Second)
 	r := startSteps(t, fakeCommand(t), "BAD-1")
 	until(t, "the stopped report", func() bool { return len(r.reported()) == 2 })
-	if got := r.reported()[1]; got != "stopped: Fake did not confirm Ticket in 1 seconds. bbflow did not send the message." {
+	if got := r.reported()[1]; got != "stopped: Fake did not confirm Ticket in 3 seconds. bbflow did not send the message." {
 		t.Errorf("report = %q", got)
 	}
 	// The CLI asks again, and bbflow types nothing more.
@@ -199,7 +200,7 @@ func TestStartupStepsStopWithoutAConfirmation(t *testing.T) {
 }
 
 func TestInputOfAViewStopsTheStartupSteps(t *testing.T) {
-	r := startSteps(t, fakeCommand(t), "ABC-1", "FAKE_DELAY=1")
+	r := startSteps(t, fakeCommand(t), "ABC-1", "FAKE_DELAY=2")
 	until(t, "the waiting report", func() bool { return len(r.reported()) == 1 })
 	// A size change is not input of the user.
 	r.controls <- Control{Message: protocol.Message{Type: "resize", Size: protocol.Size{Rows: 30, Cols: 100}}}

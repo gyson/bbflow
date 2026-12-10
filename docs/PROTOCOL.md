@@ -888,8 +888,9 @@ messages. `status` has the state of the steps:
 | `done` | Each step typed its value. | Empty. |
 | `stopped` | The steps stopped before the last step, and they do not run again. | The cause, and whether the message was sent. |
 
-- A view gets `waiting` when it joins the terminal while the steps wait. It gets `done`
-  or `stopped` only when it joined before that change.
+- A view gets the latest state at its status check, so it can miss a state that ended
+  before the check. A view gets `waiting` when it joins the terminal while the steps
+  wait. It gets `done` or `stopped` only when it joined before that change.
 - Input of a view stops the steps before the input goes to the PTY. A focus report, a
   mouse report, and a `resize` do not stop them. A `signal` stops them.
 - The steps record each typed line as input before the write, as `input` does.

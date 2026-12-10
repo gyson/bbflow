@@ -78,9 +78,12 @@ sleep 60
 	rpc(protocol.Request{Operation: "composer-draft", Session: session.ID, Draft: &protocol.Draft{Text: "Hello from the editor", Attachments: []int64{}}}, &draft)
 	size := protocol.Size{Rows: 24, Cols: 80}
 	first := openSessionView(t, protocol.Request{Operation: "session-start", Session: session.ID, Revision: session.Preparation.Revision, Message: draft.Draft.Revision, Size: size})
+	// A view gets the latest state at its status check. This CLI shows its prompts at
+	// once, so the steps can end before the view gets the waiting state.
+	const waiting = "waiting: bbflow sends the message when Steps shows its prompt."
 	waitFor(t, func() bool { return strings.HasSuffix(first.startup(), "done: ") })
-	if got, want := first.startup(), "waiting: bbflow sends the message when Steps shows its prompt.\ndone: "; got != want {
-		t.Fatalf("startup messages %q, want %q", got, want)
+	if got := first.startup(); got != "done: " && got != waiting+"\ndone: " {
+		t.Fatalf("startup messages %q", got)
 	}
 	waitFor(t, func() bool { _, err := os.Stat(output); return err == nil })
 	if data, err := os.ReadFile(output); err != nil || string(data) != "on\nABC-1\nHello from the editor\n" {
@@ -114,13 +117,16 @@ sleep 60
 	var current history.Session
 	rpc(protocol.Request{Operation: "session-config", Session: session.ID}, &current)
 	second := openSessionView(t, protocol.Request{Operation: "session-continue", Session: session.ID, LatestRun: current.Run.ID, Tool: tool, Inputs: inputs, Message: draft.Draft.Revision, Size: size})
-	waitFor(t, func() bool { return strings.Contains(second.text(), "Tracking ticket: ABC-1") })
+	// The CLI waits two seconds before its prompt, so the view gets the waiting state.
+	waitFor(t, func() bool {
+		return strings.Contains(second.text(), "Tracking ticket: ABC-1") && second.startup() == waiting
+	})
 	if _, err := second.Write([]byte("x")); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool { return strings.Contains(second.startup(), "stopped: ") })
-	if want := "stopped: bbflow stopped the startup input for Steps, because a view sent input. bbflow did not send the message."; !strings.HasSuffix(second.startup(), want) {
-		t.Fatalf("startup messages %q, want the suffix %q", second.startup(), want)
+	if want := waiting + "\nstopped: bbflow stopped the startup input for Steps, because a view sent input. bbflow did not send the message."; second.startup() != want {
+		t.Fatalf("startup messages %q, want %q", second.startup(), want)
 	}
 	waitFor(t, func() bool { return strings.Contains(second.text(), "> Type your message") })
 	var latest protocol.Composer
