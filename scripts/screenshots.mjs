@@ -1,10 +1,10 @@
 // Command screenshots captures the screenshots of docs/images/ from a new demo instance,
 // or checks that they are up to date. See "Screenshots" in docs/DEVELOPMENT.md.
 //
-// Usage: node scripts/screenshots.mjs [--check]
+// Usage: node scripts/screenshots.mjs [--check] [--bin DIR]
 //
-// It needs bin/bbflow and bin/bbflow-demo from make build, and Google Chrome. It calls
-// no model and uses no network.
+// It needs bbflow and bbflow-demo in DIR, and Google Chrome. The default DIR is bin/, with
+// the executables of make build. It calls no model and uses no network.
 
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -12,6 +12,7 @@ import { constants, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 import { crc32, deflateSync, inflateSync } from 'node:zlib';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -238,19 +239,22 @@ async function openPage(port) {
 }
 
 let chrome;
+let chromeFailure;
 
-// startChrome starts headless Chrome and returns its DevTools port. It sets chrome before
-// its first wait, so that cleanUp can stop Chrome after a signal.
-async function startChrome(profile) {
+// startChrome starts headless Chrome with a new profile.
+function startChrome(profile) {
   chrome = spawn(chromePath, ['--headless', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
     '--no-first-run', '--no-default-browser-check', 'about:blank'], { stdio: 'ignore' });
-  let failure;
   chrome.on('error', (error) => {
-    failure = error;
+    chromeFailure = error;
   });
+}
+
+// devToolsPort waits until Chrome is ready, and returns its DevTools port.
+async function devToolsPort(profile) {
   for (let i = 0; i < 100; i++) {
     await sleep(100);
-    if (failure) throw new Error(`cannot start Google Chrome at ${chromePath}: ${failure.message}`);
+    if (chromeFailure) throw new Error(`cannot start Google Chrome at ${chromePath}: ${chromeFailure.message}`);
     try {
       return readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0];
     } catch {
@@ -269,7 +273,7 @@ async function capture(page, scene, url) {
   await page.run(() => document.activeElement?.blur());
   // Wait until two records one second apart agree, and the record after the capture
   // agrees too.
-  let record = '';
+  let record = await page.run(viewRecord);
   for (let i = 0; i < 20; i++) {
     await sleep(1000);
     const next = await page.run(viewRecord);
@@ -287,18 +291,21 @@ async function capture(page, scene, url) {
 
 // --- Main ---
 
-const check = process.argv[2] === '--check';
-if (process.argv.length > 3 || (process.argv.length === 3 && !check)) {
-  console.error('Usage: node scripts/screenshots.mjs [--check]');
+let options;
+try {
+  options = parseArgs({ options: { check: { type: 'boolean', default: false }, bin: { type: 'string', default: join(root, 'bin') } } }).values;
+} catch {
+  console.error('Usage: node scripts/screenshots.mjs [--check] [--bin DIR]');
   process.exit(2);
 }
+const { check, bin } = options;
 
 const work = realpathSync(mkdtempSync(join(tmpdir(), 'bbflow-screenshots-')));
 const dir = join(work, 'demo');
 // /bin/sh keeps the terminal independent of the shell settings of the user.
 const env = { ...process.env, SHELL: '/bin/sh' };
 delete env.ENV;
-const demo = (...args) => execFileSync(join(root, 'bin', 'bbflow-demo'), ['--dir', dir, ...args], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
+const demo = (...args) => execFileSync(join(bin, 'bbflow-demo'), ['--dir', dir, ...args], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
 let cleaning;
 let stopped = false;
 
@@ -314,7 +321,7 @@ function cleanUp() {
       }
     }
     try {
-      execFileSync(join(root, 'bin', 'bbflow'), ['--dir', dir, 'server', 'stop'], { stdio: 'ignore' });
+      execFileSync(join(bin, 'bbflow'), ['--dir', dir, 'server', 'stop'], { stdio: 'ignore' });
     } catch {
       // No server runs.
     }
@@ -333,9 +340,11 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
 
 let failed = false;
 try {
+  // Chrome starts while the demo starts and seeds.
+  startChrome(join(work, 'chrome'));
   demo('start');
   const urls = new Map([...demo('seed').matchAll(/^ {2}\S+ +(.+?) +(http:\S+)$/gm)].map((match) => [match[1], match[2]]));
-  const port = await startChrome(join(work, 'chrome'));
+  const port = await devToolsPort(join(work, 'chrome'));
   const version = (await (await fetch(`http://127.0.0.1:${port}/json/version`)).json()).Browser;
   const page = await openPage(port);
   for (const scene of scenes) {

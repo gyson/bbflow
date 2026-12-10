@@ -67,22 +67,20 @@ make check
 make race
 make web-check
 make skill-check
-make screenshot-check
 ```
 
 | Command | Check |
 | --- | --- |
-| `make test` | Go tests with `CGO_ENABLED=0`. `TestDemo` builds both executables, then seeds and cleans real servers. `go test -short` skips it. |
+| `make test` | Go tests with `CGO_ENABLED=0`. `TestDemo` builds both executables, then seeds and cleans real servers. `TestScreenshots` checks the [view records](#screenshots) of the screenshots. `go test -short` skips both tests. |
 | `make check` | `go vet`, the [lint tools](#lint-tools), a check that `internal/server` and `internal/runtime` start each goroutine with `guard.Go`, and a syntax check of the shell scripts. |
-| `make race` | Go tests with the race detector. |
+| `make race` | Go tests with the race detector, without `TestScreenshots`. |
 | `make web-check` | Frontend fixtures. It compiles modules into the ignored `web/dist/`. |
 | `make skill-check` | Fixture checks of the project skill scripts. It needs `jq` and no network access. |
-| `make screenshot-check` | The [view records](#screenshots) of the screenshots. It builds both executables, then starts a demo instance and Google Chrome. |
 
 - `make test`, `make check`, and `make race` build the frontend first.
 - The Checks workflow runs for each pull request and each push to `main`. Its `make`
-  job runs `make -k test race check web-check skill-check screenshot-check` on one macOS
-  runner. With `-k`, a failed target does not stop the other targets. See
+  job runs `make -k test race check web-check skill-check` on one macOS runner. With
+  `-k`, a failed target does not stop the other targets. See
   `.github/workflows/checks.yml`.
 - The `checks` job of the workflow passes only when the `make` job passes. The "Protect
   main" ruleset of the GitHub repository requires the `checks` job to pass before a pull
@@ -152,8 +150,9 @@ shape and colors of the source.
 
 The README and `GUIDE.md` show screenshots of the web UI from `docs/images/`. They are
 the only committed PNG files. `scripts/screenshots.mjs` captures them in the dark
-appearance from a new demo instance in a temporary folder. It needs `bin/bbflow`,
-`bin/bbflow-demo`, and Google Chrome in `/Applications`. It calls no model and uses no
+appearance from a new demo instance in a temporary folder. It needs `bbflow`,
+`bbflow-demo`, and Google Chrome in `/Applications`. By default, it uses the executables
+in `bin/`. The option `--bin DIR` selects another folder. It calls no model and uses no
 network.
 
 | File | View |
@@ -184,10 +183,20 @@ end of the terminal, and the IDs of projects and sessions. The record has the va
 Chrome writes them, and the default styles of Chrome for form controls. Thus it depends
 on the version of Chrome.
 
-`make screenshot-check` captures the views again and compares their records with the
-records in the committed images. It does not compare pixels. When a record differs, it
-prints the difference and fails. Then capture the screenshots again. The Checks workflow
-runs this check.
+`TestScreenshots` in `cmd/bbflow-demo` runs `scripts/screenshots.mjs --check` with its
+own build of both executables. The script captures the views again and compares their
+records with the records in the committed images. It does not compare pixels. When a
+record differs, the test fails and prints the difference. Then capture the screenshots
+again.
+
+- `make test` runs the test, in parallel with the other tests. `make race` skips it.
+- To run only this check, run `go test -run TestScreenshots ./cmd/bbflow-demo`.
+- Without Node or Google Chrome, the test skips. In the Checks workflow, which sets
+  `CI`, the test fails instead.
+- `go test` reuses a passed result until a file of the repository changes. A file that
+  Git ignores does not count. A new version of Chrome or Node does not count either.
+
+The check has these limits:
 
 - A change of only a width, a height, a margin, or a position does not fail the check.
   After such a change, capture the screenshots again.

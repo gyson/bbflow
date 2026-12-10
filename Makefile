@@ -1,4 +1,4 @@
-.PHONY: build release release-assets test race check skill-check web-build web-check screenshots screenshot-check
+.PHONY: build release release-assets test race check skill-check web-build web-check screenshots
 
 VERSION ?= dev
 
@@ -18,9 +18,10 @@ release-assets: web-build
 test: web-build
 	CGO_ENABLED=0 go test ./...
 
-# The race detector does not instrument the Go translation of SQLite.
+# The race detector does not instrument the Go translation of SQLite. make test runs
+# TestScreenshots, so make race skips it.
 race: web-build
-	go test -race -gcflags='github.com/ncruces/go-sqlite3-wasm/...=-race=false' ./...
+	go test -race -gcflags='github.com/ncruces/go-sqlite3-wasm/...=-race=false' -skip '^TestScreenshots$$' ./...
 
 check: web-build
 	go vet ./...
@@ -35,9 +36,6 @@ skill-check:
 
 screenshots: build
 	node scripts/screenshots.mjs
-
-screenshot-check: build
-	node scripts/screenshots.mjs --check
 
 web-build:
 	npm --prefix web run build

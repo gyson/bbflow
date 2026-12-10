@@ -36,7 +36,7 @@ jobs:
         with:
           node-version: '22'
       - run: npm --prefix web ci --ignore-scripts
-      - run: make -k test race check web-check skill-check screenshot-check
+      - run: make -k test race check web-check skill-check
 
   # The "Protect main" ruleset requires this job. The job also runs after a failure,
   # because a skipped job would pass that rule.

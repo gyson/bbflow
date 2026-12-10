@@ -28,15 +28,8 @@ func TestDemo(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds two executables and starts real servers")
 	}
-	bin := t.TempDir()
-	for name, pkg := range map[string]string{"bbflow": "bbflow/cmd/bbflow", "bbflow-demo": "."} {
-		// The servers of this test do not add native menus.
-		build := exec.Command("go", "build", "-ldflags=-X main.menuBar=off", "-o", filepath.Join(bin, name), pkg)
-		build.Env = append(os.Environ(), "CGO_ENABLED=0")
-		if output, err := build.CombinedOutput(); err != nil {
-			t.Fatalf("build %s: %v\n%s", pkg, err, output)
-		}
-	}
+	t.Parallel()
+	bin := build(t)
 	temporary := t.TempDir()
 	demo := filepath.Join(temporary, "demo")
 	other := filepath.Join(temporary, "other")
