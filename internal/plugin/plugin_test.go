@@ -483,16 +483,16 @@ func TestValidPathAcceptsATildeInAFolderName(t *testing.T) {
 	}
 }
 
-// A chat needs a known format, its arguments, a first message, one {id} in the resume
-// options, and one {folder} in the handoff options. Its message spec follows the rules of
-// a first message.
+// A chat needs its arguments, a first message, one {id} in the resume options, and the
+// token {folder} once in the handoff options. Each token follows the rules of the other
+// argument lists. Its message spec follows the rules of a first message.
 func TestChatSpecIsChecked(t *testing.T) {
 	base := func() Manifest {
 		return Manifest{
 			APIVersion: CurrentAPIVersion, ID: "acme/chat", Name: "Chat", Program: "chat",
 			Session: &SessionSpec{
 				FirstMessage: &MessageArgSpec{Style: MessageArgPositionalAfterDash},
-				Chat:         &ChatSpec{Format: ChatClaudeStreamJSON, Args: []string{"-p"}, Resume: []string{"--resume", "{id}"}, Handoff: []string{"--add-dir", "{folder}"}},
+				Chat:         &ChatSpec{Args: []string{"-p"}, Resume: []string{"--resume", "{id}"}, Handoff: []string{"--add-dir", "{folder}"}},
 			},
 		}
 	}
@@ -500,13 +500,16 @@ func TestChatSpecIsChecked(t *testing.T) {
 		t.Fatalf("a valid chat: %v", err)
 	}
 	for name, change := range map[string]func(*Manifest){
-		"unknown format":           func(m *Manifest) { m.Session.Chat.Format = "gemini-json" },
 		"no first message":         func(m *Manifest) { m.Session.FirstMessage = nil },
 		"no arguments":             func(m *Manifest) { m.Session.Chat.Args = nil },
 		"no id in resume":          func(m *Manifest) { m.Session.Chat.Resume = []string{"--resume"} },
 		"two ids in resume":        func(m *Manifest) { m.Session.Chat.Resume = []string{"{id}", "{id}"} },
 		"no folder in handoff":     func(m *Manifest) { m.Session.Chat.Handoff = []string{"--add-dir"} },
 		"flag-equals without flag": func(m *Manifest) { m.Session.Chat.Message = &MessageArgSpec{Style: MessageArgFlagEquals} },
+		"quote in args":            func(m *Manifest) { m.Session.Chat.Args = []string{"-p", "it's"} },
+		"quote in resume":          func(m *Manifest) { m.Session.Chat.Resume = []string{"--resume", "'{id}'; id"} },
+		"backslash in handoff":     func(m *Manifest) { m.Session.Chat.Handoff = []string{`--add-dir\`, "{folder}"} },
+		"folder inside a token":    func(m *Manifest) { m.Session.Chat.Handoff = []string{"--add-dir={folder}"} },
 	} {
 		m := base()
 		chat := *m.Session.Chat

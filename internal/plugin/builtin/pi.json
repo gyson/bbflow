@@ -9,7 +9,7 @@
       {"value": "read-only", "label": "Read only", "args": ["--tools", "read,grep,find,ls"]}
     ],
     "firstMessage": {"style": "positional-after-dash"},
-    "chat": {"format": "pi-json", "args": ["-p", "--mode", "json"], "resume": ["--session", "{id}"]}
+    "chat": {"args": ["-p", "--mode", "json"], "resume": ["--session", "{id}"]}
   },
   "title": {
     "name": "Pi",

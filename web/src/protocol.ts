@@ -143,7 +143,7 @@ export interface PreparedSession { archived: boolean; pinned: boolean; id: strin
 // and before the first terminal of a fork. available means that the prompt can be used
 // now: the folder has a README, the latest terminal ended, or the session is the draft of
 // a fork. offer means that the view puts the prompt at the top of the message by itself.
-export interface Handoff { folder: string; prompt: string; available: boolean; offer: boolean }
+export interface Handoff { folder: string; prompt: string; available: boolean; offer: boolean; resume?: string }
 export interface RepositoryInfo { available: boolean; root: string; head: string; branch: string; reason: string }
 
 // status is draft, running, idle, or ended.

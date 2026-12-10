@@ -2,18 +2,33 @@ package server
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"bbflow/internal/history"
 	"bbflow/internal/plugin"
 	"bbflow/internal/plugin/builtin"
 	"bbflow/internal/protocol"
+	agent "bbflow/internal/runtime"
+)
+
+// The startup commands of the recordings, as a turn types them into its shell.
+const (
+	claudeCommand = `claude -p --output-format stream-json --verbose -- "$(cat 'FILE')"; exit`
+	codexCommand  = `codex --no-alt-screen exec --json -- "$(cat 'FILE')"; exit`
+	piCommand     = `pi --tui-mode regular -p --mode json -- "$(cat 'FILE')"; exit`
+	agyCommand    = `agy --mode accept-edits --output-format stream-json --print="$(cat 'FILE')"; exit`
 )
 
 // A synthetic recording of one chat turn in a PTY: the echo of the command with shell
-// escapes, then stream-json lines with CR LF line ends.
-const chatRecording = "\x1b[?2004hdemo% exec claude -p --output-format stream-json --verbose -- \"$(cat 'FILE')\"\r\n\x1b[?2004l\r" +
+// escapes, then stream-json lines with CR LF line ends. A line of the output can claim
+// another session ID, but only a valid ID counts.
+const chatRecording = "\x1b[?2004hdemo% " + claudeCommand + "\r\n\x1b[?2004l\r" +
 	`{"type":"system","subtype":"init","session_id":"s-1","tools":["Bash"]}` + "\r\n" +
+	`{"type":"note","session_id":"'$(touch MARK)'"}` + "\r\n" +
 	`{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"Look first."}]}}` + "\r\n" +
 	`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"go   test ./...","description":"Run tests"}}]}}` + "\r\n" +
 	`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"This command requires approval"}]}}` + "\r\n" +
@@ -24,7 +39,7 @@ const chatRecording = "\x1b[?2004hdemo% exec claude -p --output-format stream-js
 
 func TestParseChatTurn(t *testing.T) {
 	var turn protocol.ChatTurn
-	parseChatTurn([]byte(chatRecording), &turn)
+	parseChatTurn([]byte(chatRecording), claudeCommand, &turn)
 	if turn.Native != "s-1" || !turn.Result || turn.Reply != "The tests need approval." || turn.DurationMS != 2100 || turn.Problem != "" {
 		t.Fatalf("turn = %+v", turn)
 	}
@@ -51,21 +66,27 @@ func TestParseChatTurn(t *testing.T) {
 func TestParseChatTurnWithoutResult(t *testing.T) {
 	live := chatRecording[:strings.Index(chatRecording, `{"type":"user"`)]
 	var turn protocol.ChatTurn
-	parseChatTurn([]byte(live), &turn)
+	parseChatTurn([]byte(live), claudeCommand, &turn)
 	if turn.Result || len(turn.Steps) != 2 || turn.Steps[1].Done || turn.Problem != "" {
 		t.Fatalf("live turn = %+v", turn)
 	}
 	var failed protocol.ChatTurn
-	parseChatTurn([]byte("demo% exec claude -p -- \"$(cat 'FILE')\"\r\nError: Invalid API key\r\n"), &failed)
+	parseChatTurn([]byte("demo% "+claudeCommand+"\r\nError: Invalid API key\r\nexit\r\n"), claudeCommand, &failed)
 	if failed.Result || failed.Problem != "Error: Invalid API key" {
 		t.Fatalf("failed turn = %+v", failed)
+	}
+	// An error of the CLI that names its exec command keeps each line.
+	var usage protocol.ChatTurn
+	parseChatTurn([]byte("demo% "+codexCommand+"\r\nerror: unexpected argument '--bogus-option' found\r\n\r\nUsage: codex exec [OPTIONS] [PROMPT]\r\n\r\nFor more information, try '--help'.\r\n"), codexCommand, &usage)
+	if want := "error: unexpected argument '--bogus-option' found\nUsage: codex exec [OPTIONS] [PROMPT]\nFor more information, try '--help'."; usage.Problem != want {
+		t.Fatalf("problem = %q, want %q", usage.Problem, want)
 	}
 }
 
 // A synthetic recording of one Codex turn in a PTY, in the form of codex exec --json
 // 0.174.0. Codex rejects the approval request of the second command, and its log line
 // comes before the end of that command.
-const codexRecording = "demo% exec codex --no-alt-screen exec --json -- \"$(cat 'FILE')\"\r\n" +
+const codexRecording = "demo% " + codexCommand + "\r\n" +
 	"WARNING: This thread is configured to ask a human for approval.\r\n" +
 	`{"type":"thread.started","thread_id":"th-1"}` + "\r\n" +
 	`{"type":"turn.started"}` + "\r\n" +
@@ -81,7 +102,7 @@ const codexRecording = "demo% exec codex --no-alt-screen exec --json -- \"$(cat 
 
 func TestParseCodexTurn(t *testing.T) {
 	var turn protocol.ChatTurn
-	parseChatTurn([]byte(codexRecording), &turn)
+	parseChatTurn([]byte(codexRecording), codexCommand, &turn)
 	if turn.Native != "th-1" || !turn.Result || turn.ReplyError || turn.Reply != "I could not create x.txt." || turn.Problem != "" {
 		t.Fatalf("turn = %+v", turn)
 	}
@@ -106,12 +127,12 @@ func TestParseCodexTurn(t *testing.T) {
 	}
 	live := codexRecording[:strings.Index(codexRecording, `{"type":"item.completed","item":{"id":"item_1"`)]
 	var running protocol.ChatTurn
-	parseChatTurn([]byte(live), &running)
+	parseChatTurn([]byte(live), codexCommand, &running)
 	if running.Result || len(running.Steps) != 2 || running.Steps[1].Done {
 		t.Fatalf("live turn = %+v", running)
 	}
 	var failed protocol.ChatTurn
-	parseChatTurn([]byte(`{"type":"thread.started","thread_id":"th-2"}`+"\n"+`{"type":"turn.failed","error":{"message":"usage limit"}}`+"\n"), &failed)
+	parseChatTurn([]byte(`{"type":"thread.started","thread_id":"th-2"}`+"\n"+`{"type":"turn.failed","error":{"message":"usage limit"}}`+"\n"), codexCommand, &failed)
 	if !failed.Result || !failed.ReplyError || failed.Reply != "usage limit" {
 		t.Fatalf("failed turn = %+v", failed)
 	}
@@ -119,7 +140,7 @@ func TestParseCodexTurn(t *testing.T) {
 
 // A synthetic recording of one pi turn in a PTY, in the form of pi -p --mode json 1.8.0,
 // without the message_update events.
-const piRecording = "demo% exec pi --tui-mode regular -p --mode json -- \"$(cat 'FILE')\"\r\n" +
+const piRecording = "demo% " + piCommand + "\r\n" +
 	`{"type":"session","version":3,"id":"pi-1","cwd":"/work"}` + "\r\n" +
 	`{"type":"agent_start"}` + "\r\n" +
 	`{"type":"message_end","message":{"role":"user","content":[{"type":"text","text":"Run ls"}]}}` + "\r\n" +
@@ -132,7 +153,7 @@ const piRecording = "demo% exec pi --tui-mode regular -p --mode json -- \"$(cat 
 
 func TestParsePiTurn(t *testing.T) {
 	var turn protocol.ChatTurn
-	parseChatTurn([]byte(piRecording), &turn)
+	parseChatTurn([]byte(piRecording), piCommand, &turn)
 	if turn.Native != "pi-1" || !turn.Result || turn.ReplyError || turn.Reply != "`ls` listed a.txt." || turn.Problem != "" {
 		t.Fatalf("turn = %+v", turn)
 	}
@@ -143,7 +164,7 @@ func TestParsePiTurn(t *testing.T) {
 		t.Fatalf("bash = %+v", s)
 	}
 	var failed protocol.ChatTurn
-	parseChatTurn([]byte(`{"type":"session","id":"pi-2"}`+"\n"+`{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"No API key"}}`+"\n"+`{"type":"agent_end","messages":[]}`+"\n"), &failed)
+	parseChatTurn([]byte(`{"type":"session","id":"pi-2"}`+"\n"+`{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"No API key"}}`+"\n"+`{"type":"agent_end","messages":[]}`+"\n"), piCommand, &failed)
 	if !failed.Result || !failed.ReplyError || failed.Reply != "No API key" {
 		t.Fatalf("failed turn = %+v", failed)
 	}
@@ -152,7 +173,7 @@ func TestParsePiTurn(t *testing.T) {
 // A synthetic recording of one Antigravity turn in a PTY, in the form of agy
 // --output-format stream-json 1.5.28. The first command is denied, and the text of the
 // reply comes in parts.
-const agyRecording = "demo% exec agy --mode accept-edits --output-format stream-json --print=\"$(cat 'FILE')\"\r\n" +
+const agyRecording = "demo% " + agyCommand + "\r\n" +
 	`{"event":"init","conversation_id":"agy-1","init":{"cwd":"/work","tools":["run_command"]}}` + "\r\n" +
 	`{"event":"step_update","step_update":{"conversation_id":"agy-1","step_index":0,"state":"DONE","step_type":"user_input"}}` + "\r\n" +
 	`{"event":"step_update","step_update":{"conversation_id":"agy-1","step_index":1,"state":"DONE","step_type":"agent_response"}}` + "\r\n" +
@@ -166,7 +187,7 @@ const agyRecording = "demo% exec agy --mode accept-edits --output-format stream-
 
 func TestParseAgyTurn(t *testing.T) {
 	var turn protocol.ChatTurn
-	parseChatTurn([]byte(agyRecording), &turn)
+	parseChatTurn([]byte(agyRecording), agyCommand, &turn)
 	if turn.Native != "agy-1" || !turn.Result || turn.ReplyError || turn.Reply != "I could not remove x." || turn.DurationMS != 0 || turn.Problem != "" {
 		t.Fatalf("turn = %+v", turn)
 	}
@@ -185,7 +206,7 @@ func TestParseAgyTurn(t *testing.T) {
 	}
 	live := agyRecording[:strings.Index(agyRecording, `{"event":"step_update","step_update":{"step_index":4,"state":"DONE"`)]
 	var running protocol.ChatTurn
-	parseChatTurn([]byte(live), &running)
+	parseChatTurn([]byte(live), agyCommand, &running)
 	if running.Result || len(running.Steps) != 3 || running.Steps[2].Text != "I could not" {
 		t.Fatalf("live turn = %+v", running)
 	}
@@ -193,7 +214,7 @@ func TestParseAgyTurn(t *testing.T) {
 
 func TestChatTranscript(t *testing.T) {
 	var turn protocol.ChatTurn
-	parseChatTurn([]byte(codexRecording), &turn)
+	parseChatTurn([]byte(codexRecording), codexCommand, &turn)
 	text := chatTranscript(turn)
 	for _, want := range []string{"- Tool Shell: `ls -a`\n", "- Tool Shell: `touch x.txt` (failed)\n", "## Reply\n\nI could not create x.txt.\n", "- `Shell: touch x.txt`\n"} {
 		if !strings.Contains(text, want) {
@@ -220,26 +241,32 @@ func TestChatCommand(t *testing.T) {
 	if err != nil || first != "claude --model sonnet -p --output-format stream-json --verbose" {
 		t.Fatalf("first turn = %q, %v", first, err)
 	}
-	next, _ := chatCommand(m, "claude", "s-1", "/data/handoff/x", 7)
+	next, _ := chatCommand(m, "claude", "s-1", "'/data/handoff/x'", 7)
 	if next != "claude -p --output-format stream-json --verbose --resume s-1" {
 		t.Fatalf("next turn = %q", next)
 	}
 	if _, err := chatCommand(plugin.Manifest{Session: &plugin.SessionSpec{}}, "pi", "", "", 7); err == nil {
 		t.Fatal("a tool without chat started a chat turn")
 	}
-	// A new native session after another tool can read the handoff folder.
-	switched, _ := chatCommand(m, "claude", "", "/data/handoff/x", 7)
-	if switched != "claude -p --output-format stream-json --verbose --add-dir /data/handoff/x" {
+	// A new native session after another tool can read the handoff folder. The path is a
+	// quoted shell word, also with a quote in it.
+	switched, _ := chatCommand(m, "claude", "", shellQuote("/data/it's/handoff"), 7)
+	if switched != `claude -p --output-format stream-json --verbose --add-dir '/data/it'\''s/handoff'` {
 		t.Fatalf("switched turn = %q", switched)
+	}
+	// An ID that the shell could read as code starts a new native session.
+	unsafe, _ := chatCommand(m, "claude", "'$(touch MARK)'", "", 7)
+	if unsafe != "claude -p --output-format stream-json --verbose" {
+		t.Fatalf("turn with an unsafe ID = %q", unsafe)
 	}
 	// The chat turn of agy passes the message with --print in place of
 	// --prompt-interactive.
 	agy := builtinManifest("agy")
-	agyCommand, _ := chatCommand(agy, "agy --mode plan", "", "/data/handoff/x", 7)
-	if agyCommand != "agy --mode plan --output-format stream-json --add-dir /data/handoff/x" {
-		t.Fatalf("agy turn = %q", agyCommand)
+	agyTurn, _ := chatCommand(agy, "agy --mode plan", "", "'/data/handoff/x'", 7)
+	if agyTurn != "agy --mode plan --output-format stream-json --add-dir '/data/handoff/x'" {
+		t.Fatalf("agy turn = %q", agyTurn)
 	}
-	if got := plugin.WithMessage(plugin.ChatManifest(agy), agyCommand, "'FILE'"); got != agyCommand+` --print="$(cat 'FILE')"` {
+	if got := plugin.WithMessage(plugin.ChatManifest(agy), agyTurn, "'FILE'"); got != agyTurn+` --print="$(cat 'FILE')"` {
 		t.Fatalf("agy message = %q", got)
 	}
 	if plugin.ChatManifest(agy).Session.FirstMessage.Flag != "--print" || agy.Session.FirstMessage.Flag != "--prompt-interactive" {
@@ -294,5 +321,197 @@ func TestNewDraftsTakeTheLastMode(t *testing.T) {
 	last, err := s.prepareProject(context.Background(), project.ID, "")
 	if err != nil || last.Preparation.Chat || last.Preparation.ToolID != "" {
 		t.Fatalf("the last draft is not a Shell terminal session: %+v %v", last.Preparation, err)
+	}
+}
+
+// standInChatTool makes a script the CLI of a built-in tool and turns the tool on. The
+// script appends its arguments to a file, one line for each turn, and prints events.
+// The result is the ID of the tool and that file.
+func standInChatTool(t *testing.T, s *Server, kind plugin.ID, events string) (string, string) {
+	t.Helper()
+	bin := t.TempDir()
+	program, arguments := filepath.Join(bin, string(kind)), filepath.Join(bin, "arguments")
+	script := "#!/bin/sh\nfor argument in \"$@\"; do printf '%s|' \"$argument\"; done >> " + arguments + "\necho >> " + arguments + "\n" +
+		"id=new previous=\nfor argument in \"$@\"; do case $previous in --resume|resume) id=$argument;; esac; previous=$argument; done\n" + events
+	if err := os.WriteFile(program, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := s.store.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := ""
+	for i := range settings.Tools {
+		if tool := &settings.Tools[i]; tool.Type == string(kind) {
+			tool.Enabled, tool.Path, id = true, program, tool.ID
+		}
+	}
+	if _, err = s.store.SaveSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	return id, arguments
+}
+
+// runTurn runs a turn until its shell exits.
+func runTurn(t *testing.T, s *Server, session history.Session, run *agent.Launch) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if _, err := agent.Run(ctx, s.store, session, *run, make(chan agent.Control), func(history.Event) ([]byte, error) { return nil, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if ctx.Err() != nil {
+		t.Fatal("the turn did not end")
+	}
+}
+
+// A chat runs through the server with stand-in CLIs: a turn resumes the native session
+// of the same tool, and a turn with another tool starts a new native session with the
+// handoff folder.
+func TestChatTurnsThroughTheServer(t *testing.T) {
+	t.Setenv("SHELL", "/bin/sh")
+	s, _ := composerServer(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	s.ctx = ctx
+	t.Cleanup(func() { cancel(); s.jobs.Wait() })
+	project, err := s.addProject("Chat project", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	claude, claudeArgs := standInChatTool(t, s, builtin.ClaudeID,
+		"echo '{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"c-'$id'\"}'\n"+
+			"echo '{\"type\":\"result\",\"is_error\":false,\"duration_ms\":5,\"result\":\"Claude reply\",\"session_id\":\"c-'$id'\"}'\n")
+	codex, codexArgs := standInChatTool(t, s, builtin.CodexID,
+		"echo '{\"type\":\"thread.started\",\"thread_id\":\"x-'$id'\"}'\n"+
+			"echo '{\"type\":\"item.completed\",\"item\":{\"id\":\"i\",\"type\":\"agent_message\",\"text\":\"Codex reply\"}}'\n"+
+			"echo '{\"type\":\"turn.completed\"}'\n")
+	draft, err := s.prepareProject(ctx, project.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if draft, err = s.savePreparation(&protocol.Request{Session: draft.ID, Preparation: &protocol.PreparationConfig{Revision: draft.Preparation.Revision, ToolID: claude, Chat: true}}); err != nil {
+		t.Fatal(err)
+	}
+	size := protocol.Size{Rows: 24, Cols: 200}
+	message := func(text string) int64 {
+		latest, err := s.composer(draft.ID, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		state, err := s.composer(draft.ID, &protocol.Draft{Revision: latest.Draft.Revision, Text: text, Attachments: []int64{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state.Draft.Revision
+	}
+	session, run, err := s.launchPrepared(ctx, draft.ID, draft.Preparation.Revision, message("first"), size)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runTurn(t, s, session, run)
+	next := func(tool, text string) *agent.Launch {
+		t.Helper()
+		current, err := s.store.Session(draft.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		session, run, err := s.prepareContinue(&protocol.Request{Session: draft.ID, LatestRun: current.Run.ID, Tool: tool, Message: message(text), Size: size})
+		if err != nil {
+			t.Fatal(err)
+		}
+		runTurn(t, s, session, run)
+		return run
+	}
+	// The same tool resumes its session and writes no handoff folder.
+	if run := next(claude, "second"); !strings.Contains(run.Command, "--resume c-new") || strings.Contains(run.Command, "--add-dir") || run.Handoff != "" {
+		t.Fatalf("the second turn: %q, handoff %q", run.Command, run.Handoff)
+	}
+	if info, err := s.handoffInfo(draft.ID); err != nil || info.Resume != claude || info.Offer {
+		t.Fatalf("the handoff after two Claude turns: %+v, %v", info, err)
+	}
+	// Another tool starts its own session from the handoff folder.
+	run = next(codex, "third")
+	if strings.Contains(run.Command, " resume ") || run.Handoff == "" || !strings.HasSuffix(run.Command, "; exit") {
+		t.Fatalf("the third turn: %q, handoff %q", run.Command, run.Handoff)
+	}
+	transcripts, err := filepath.Glob(filepath.Join(run.Handoff, "terminals", "*.md"))
+	if err != nil || len(transcripts) != 2 {
+		t.Fatalf("the transcripts of the handoff folder: %v, %v", transcripts, err)
+	}
+	if text, err := os.ReadFile(transcripts[0]); err != nil || !strings.Contains(string(text), "Claude reply") {
+		t.Fatalf("the transcript of the first turn: %q, %v", text, err)
+	}
+	if run := next(codex, "fourth"); !strings.Contains(run.Command, "resume x-new") || run.Handoff != "" {
+		t.Fatalf("the fourth turn: %q, handoff %q", run.Command, run.Handoff)
+	}
+	turns, err := s.chatTurns(ctx, draft.ID)
+	if err != nil || len(turns) != 4 {
+		t.Fatalf("turns: %+v, %v", turns, err)
+	}
+	for i, want := range []struct{ message, reply, native, tool string }{
+		{"first", "Claude reply", "c-new", claude}, {"second", "Claude reply", "c-c-new", claude},
+		{"third", "Codex reply", "x-new", codex}, {"fourth", "Codex reply", "x-x-new", codex},
+	} {
+		turn := turns[i]
+		if turn.Message == nil || turn.Message.Text != want.message || turn.Reply != want.reply || string(turn.Native) != want.native || turn.ToolID != want.tool || !turn.Result {
+			t.Fatalf("turn %d: %+v", i+1, turn)
+		}
+	}
+	// Each turn got its message as its last argument.
+	for file, want := range map[string]string{claudeArgs: "--resume|c-new|--|second|\n", codexArgs: "resume|x-new|--|fourth|\n"} {
+		if got, err := os.ReadFile(file); err != nil || !strings.HasSuffix(string(got), want) {
+			t.Fatalf("the arguments in %s: %q, %v", file, got, err)
+		}
+	}
+}
+
+// A turn ends when its CLI cannot start, also in bash, which stays open after a failed
+// exec. The turn shows the error of the shell.
+func TestChatTurnEndsWhenTheCLICannotStart(t *testing.T) {
+	if _, err := os.Stat("/bin/bash"); err != nil {
+		t.Skip("no /bin/bash")
+	}
+	t.Setenv("SHELL", "/bin/bash")
+	t.Setenv("HOME", t.TempDir())
+	s, _ := composerServer(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	s.ctx = ctx
+	t.Cleanup(func() { cancel(); s.jobs.Wait() })
+	project, err := s.addProject("Missing CLI project", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	claude, _ := standInChatTool(t, s, builtin.ClaudeID, "")
+	settings, err := s.store.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range settings.Tools {
+		if settings.Tools[i].ID == claude {
+			settings.Tools[i].Path = filepath.Join(t.TempDir(), "missing-claude")
+		}
+	}
+	if _, err = s.store.SaveSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	draft, err := s.prepareProject(ctx, project.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if draft, err = s.savePreparation(&protocol.Request{Session: draft.ID, Preparation: &protocol.PreparationConfig{Revision: draft.Preparation.Revision, ToolID: claude, Chat: true}}); err != nil {
+		t.Fatal(err)
+	}
+	state, err := s.composer(draft.ID, &protocol.Draft{Text: "Hello", Attachments: []int64{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, run, err := s.launchPrepared(ctx, draft.ID, draft.Preparation.Revision, state.Draft.Revision, protocol.Size{Rows: 24, Cols: 200})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runTurn(t, s, session, run)
+	turns, err := s.chatTurns(ctx, draft.ID)
+	if err != nil || len(turns) != 1 || turns[0].Ended == "" || turns[0].Result || !strings.Contains(turns[0].Problem, "missing-claude") {
+		t.Fatalf("turns: %+v, %v", turns, err)
 	}
 }

@@ -327,12 +327,15 @@ type SentPage struct {
 // writes the folder. Offer
 // reports that a view puts the prompt at the top of the message by itself: the latest
 // terminal ended and the draft did not change after that, or the session is the draft of
-// a fork with no saved draft.
+// a fork with no saved draft. Resume is the tool ID whose next chat turn resumes the
+// native session of the chat, or empty. A chat turn with another tool starts a new
+// native session, so a view puts the prompt in its message.
 type Handoff struct {
 	Folder    string `json:"folder"`
 	Prompt    string `json:"prompt"`
 	Available bool   `json:"available"`
 	Offer     bool   `json:"offer"`
+	Resume    string `json:"resume,omitempty"`
 }
 
 // Terminal is one terminal of a session. Each terminal is one run. Number counts from 1
@@ -381,9 +384,9 @@ type ChatStep struct {
 }
 
 // ChatTurn is one turn of a chat session: one run of the CLI. Tool and ToolID name the
-// tool of the run. Message is the sent message of the turn, or nil. Reply is the result of the turn, and Ended tells that the CLI
-// printed it. Problem holds the output lines that are not in the chat format, for
-// example an error of the CLI, when the turn has no result.
+// tool of the run. Message is the sent message of the turn, or nil. Result tells that the
+// CLI printed its result, and Reply is that result. Problem holds the output lines that
+// are not events, for example an error of the CLI, when the run ended without a result.
 type ChatTurn struct {
 	Number     int               `json:"number"`
 	Run        history.RunID     `json:"run"`

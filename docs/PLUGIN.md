@@ -236,34 +236,34 @@ result as events. bbflow reads these events and shows them as a chat.
 
 | Field | Rule |
 | --- | --- |
-| `format` | The output format of a turn: `claude-stream-json`, `codex-json`, `pi-json`, or `agy-stream-json`. The server reads only these formats. |
-| `args` | A required argument list that makes the CLI print its events in `format`. |
+| `args` | A required argument list that makes the CLI print its events as JSON lines, in one of the formats of the built-in plugins below. The server reads only these formats. |
 | `resume` | An argument list with `{id}` once. It continues the native session of the earlier turns, and `{id}` is the native session ID that they printed. |
-| `handoff` | Optional. An argument list with `{folder}` once. It gives a turn without `resume` read access to the handoff folder, and `{folder}` is the path of the folder. |
+| `handoff` | Optional. An argument list with the token `{folder}` once, as a whole token. It gives a turn without `resume` read access to the handoff folder. bbflow puts the path of the folder in place of the token as one quoted shell word. |
 | `message` | Optional. It has the form and the styles of `firstMessage`, and it replaces `firstMessage` in a chat turn. Use it for a CLI that takes the prompt of its print mode in another way. |
 
-A chat needs `session.firstMessage`, because each turn passes its message in the startup
-command. The startup command of a turn has these parts, in this order:
+Each token of `args`, `resume`, and `handoff` follows the rules of the other argument
+lists. A chat needs `session.firstMessage`, because each turn passes its message in the
+startup command. The startup command of a turn has these parts, in this order:
 
-1. `exec`, so that the run ends when the CLI ends.
-2. Parts 1 to 5 of the [startup command](#startup-command).
-3. `args`.
-4. `resume` for a turn that continues the native session. Otherwise, `handoff` when the
+1. Parts 1 to 5 of the [startup command](#startup-command).
+2. `args`.
+3. `resume` for a turn that continues the native session. Otherwise, `handoff` when the
    turn has a handoff folder.
-5. Only for the built-in `agy` plugin in a managed worktree: the trust option.
-6. The message, with the style of `message`, or else of `firstMessage`.
+4. Only for the built-in `agy` plugin in a managed worktree: the trust option.
+5. The message, with the style of `message`, or else of `firstMessage`.
+6. `; exit`, so that the run ends when the CLI ends.
 
 The built-in plugins have these values:
 
-| Plugin | `format` | `args` | `resume` | `handoff` | `message` |
+| Plugin | Output | `args` | `resume` | `handoff` | `message` |
 | --- | --- | --- | --- | --- | --- |
-| `claude` | `claude-stream-json` | `-p --output-format stream-json --verbose` | `--resume {id}` | `--add-dir {folder}` | None |
-| `codex` | `codex-json` | `exec --json` | `resume {id}` | None | None |
-| `pi` | `pi-json` | `-p --mode json` | `--session {id}` | None | None |
-| `agy` | `agy-stream-json` | `--output-format stream-json` | `--conversation {id}` | `--add-dir {folder}` | `flag-equals` with `--print` |
+| `claude` | The events of `--output-format stream-json` | `-p --output-format stream-json --verbose` | `--resume {id}` | `--add-dir {folder}` | None |
+| `codex` | The events of `codex exec --json` | `exec --json` | `resume {id}` | None | None |
+| `pi` | The events of `--mode json` | `-p --mode json` | `--session {id}` | None | None |
+| `agy` | The events of `--output-format stream-json` | `--output-format stream-json` | `--conversation {id}` | `--add-dir {folder}` | `flag-equals` with `--print` |
 
 The options of Codex stay before its `exec` command, so a turn that resumes is
-`exec codex OPTIONS exec --json resume ID -- "$(cat FILE)"`. Antigravity gets the message as
+`codex OPTIONS exec --json resume ID -- "$(cat FILE)"; exit`. Antigravity gets the message as
 `--print="$(cat FILE)"` in place of `--prompt-interactive=`.
 
 ## Example

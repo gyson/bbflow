@@ -22,7 +22,6 @@
     ],
     "firstMessage": {"style": "positional-after-dash"},
     "chat": {
-      "format": "claude-stream-json",
       "args": ["-p", "--output-format", "stream-json", "--verbose"],
       "resume": ["--resume", "{id}"],
       "handoff": ["--add-dir", "{folder}"]

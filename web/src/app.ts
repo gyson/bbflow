@@ -183,7 +183,6 @@ interface SessionView {
 
 // start claims a prepared draft. continue starts a new terminal in an ended session.
 // message names the draft revision that the startup command passes to the agent, or zero.
-// chat makes the new terminal the next turn of a chat.
 type Launch = { kind: 'start'; message: number } | { kind: 'continue'; tool: string; name: string; model: string; effort: string; permission: string; inputs: InputValues; message: number };
 
 let server: ServerInfo | null = null;
@@ -296,6 +295,10 @@ function showChat(): void {
   $('session-view').classList.toggle('chat-mode', chat);
   workspacePane.setChat(chat);
   $('continue-chat-help').hidden = !chat;
+  // The terminal of a chat turn runs the CLI for its JSON output. It takes no focus and
+  // no keys, so that a key does not reach the CLI or break an event line.
+  element('terminal', HTMLElement).inert = chatActive();
+  if (chatActive() && terminal) terminal.options.disableStdin = true;
   if (chat && selected?.id) chatView.show(selected.id);
   else chatView.hide();
 }
@@ -1517,7 +1520,7 @@ async function openSession(session: SessionView, launch?: Launch, run = ''): Pro
   if (!launch && !run && !showingSettings && selected?.id === session.id && connection?.peer?.active) {
     sidebar.setDrawer(false);
     closeEditor();
-    terminal?.focus();
+    if (!chatActive()) terminal?.focus();
     return opens;
   }
   const open = ++opens;
@@ -1641,7 +1644,7 @@ async function showSession(session: SessionView, open: number, launch?: Launch, 
   connection = new SessionConnection(server, view, request, {
     size: () => size(view),
     ready() {
-      view.options.disableStdin = !connection?.peer?.active;
+      view.options.disableStdin = !connection?.peer?.active || chatActive();
       messageNav.rendered();
       rowJump.rendered();
       showStatus();
@@ -1674,7 +1677,7 @@ async function showSession(session: SessionView, open: number, launch?: Launch, 
           // The user can write in the message editor while the terminal starts, or move
           // between the results of Search. Then the focus stays there, so that the next
           // keys do not go to the terminal.
-          if (!composer.focused && !historySearch.hasFocus()) view.focus();
+          if (!composer.focused && !historySearch.hasFocus() && !chatActive()) view.focus();
           break;
         case 'status':
           selected.status = message.status;
@@ -1749,6 +1752,7 @@ async function loadHandoff(id: string): Promise<void> {
       handoff = { session: id, info };
       composer.handoff(id, info.prompt);
       void chatView.refresh();
+      syncChatHandoff();
     }
   } catch { if (handoff?.session === id) handoff = null; }
   controls();
@@ -1864,6 +1868,27 @@ function continueCardChoices(): ToolCardChoice[] {
   });
 }
 
+// In a chat, the next turn resumes the native session only with the tool that the server
+// names. A turn with another tool starts a new session, so its message gets the handoff
+// prompt. The view removes a block that it added when the selected tool resumes again.
+// The user can remove or add the block. A later change of the tool or the end of a turn
+// applies the rule again.
+let chatHandoff = { session: '', added: false };
+function syncChatHandoff(): void {
+  const id = selected?.id ?? '';
+  if (chatHandoff.session !== id || !composer.hasHandoff) chatHandoff = { session: id, added: false };
+  if (!chatActive() || !continueReady || handoff?.session !== id || !composer.holds(id)) return;
+  const resumes = $('continue-tool').value === handoff.info.resume;
+  if (!resumes && !composer.hasHandoff) {
+    const problem = composer.addHandoff();
+    if (problem) composer.problem(problem);
+    else chatHandoff.added = true;
+  } else if (resumes && chatHandoff.added) {
+    composer.dropHandoff();
+    chatHandoff.added = false;
+  }
+}
+
 // The tool that the bar selects. Shell has no tool.
 function continueTool(): Tool | undefined {
   return continueTools.find(tool => tool.id === $('continue-tool').value);
@@ -1875,12 +1900,7 @@ function continueTool(): Tool | undefined {
 function selectContinueTool(): void {
   const tool = continueTool();
   const latest = $('continue-tool').value === continueLast.tool;
-  // Another tool cannot resume the native session of the chat, so the message gets the
-  // handoff prompt.
-  if (chatActive() && !latest && getPlugin(tool?.type ?? '')?.chat) {
-    const problem = composer.addHandoff();
-    if (problem) composer.problem(problem);
-  }
+  syncChatHandoff();
   const choices = latest && continueLast.choices ? continueLast.choices : defaultProfileChoices(tool);
   continueModels.set(tool?.type ?? '', choices.model, choices.effort, choices.permission);
   continueInputs.set(getPlugin(tool?.type ?? '')?.inputs, latest ? continueLast.inputs : undefined);
@@ -2028,6 +2048,7 @@ async function loadContinue(restore?: { tool: string; model: string; effort: str
     }
     $('continue-warning').hidden = selected.run?.status !== 'interrupted';
     continueReady = true;
+    syncChatHandoff();
   } catch (error) {
     if (continueKey === key) continueLoadProblem = `Cannot read the tools for a new terminal. ${errorMessage(error)}`;
   }

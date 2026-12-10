@@ -40,9 +40,19 @@ func isChat(session history.Session) bool {
 	return session.Preparation != nil && session.Preparation.Chat
 }
 
-// chatExec makes the shell of a turn run the CLI in its place. The run then ends with
-// the CLI.
-func chatExec(command string) string { return "exec " + command }
+// chatExit makes the shell of a turn exit after the CLI, so that the run ends with the
+// CLI, also when the CLI cannot start. The shell runs the command as typed, so an alias
+// or a shell function works as in a terminal session.
+func chatExit(command string) string { return command + "; exit" }
+
+// startupCommand reads the command that the start event of a run typed into its shell.
+func startupCommand(start []byte) string {
+	var event struct {
+		Command string `json:"startupCommand"`
+	}
+	json.Unmarshal(start, &event)
+	return event.Command
+}
 
 // Limits of the text of a step that a chat-turns reply carries. The recording keeps the
 // whole output.
@@ -102,7 +112,7 @@ func (s *Server) chatTurns(ctx context.Context, sid history.SessionID) ([]protoc
 		if err != nil {
 			return nil, err
 		}
-		parseChatTurn(output, &turn)
+		parseChatTurn(output, startupCommand(run.Start), &turn)
 		if !run.Status.Ended() {
 			turn.Problem = ""
 		}
@@ -118,20 +128,22 @@ func (s *Server) chatTurns(ctx context.Context, sid history.SessionID) ([]protoc
 	return turns, nil
 }
 
-// chatSessionID returns the native session ID to resume for the next turn with the tool
-// toolID. Only the turns of that tool since the last turn of another tool count. The
-// result is empty when the tool changed, and when no such turn printed an ID.
-func (s *Server) chatSessionID(session history.Session, toolID string) (protocol.NativeSessionID, error) {
+// chatResume returns the tool of the latest chat turns and the native session ID that
+// the next turn with that tool resumes. Only the turns of that tool since the last turn
+// of another tool count. Both are empty when the latest run is not a chat turn, and when
+// no such turn printed an ID. A turn with another tool starts a new native session.
+func (s *Server) chatResume(session history.Session) (string, protocol.NativeSessionID, error) {
 	turns, err := s.chatTurns(context.Background(), session.ID)
 	if err != nil || len(turns) == 0 || session.Run == nil || turns[len(turns)-1].Run != session.Run.ID {
-		return "", err
+		return "", "", err
 	}
-	for i := len(turns) - 1; i >= 0 && turns[i].ToolID == toolID; i-- {
+	tool := turns[len(turns)-1].ToolID
+	for i := len(turns) - 1; i >= 0 && turns[i].ToolID == tool; i-- {
 		if turns[i].Native != "" {
-			return turns[i].Native, nil
+			return tool, turns[i].Native, nil
 		}
 	}
-	return "", nil
+	return "", "", nil
 }
 
 // runOutput returns the recorded output bytes of a run.
@@ -262,13 +274,24 @@ type chatParser struct {
 	reply  string
 	denied []int
 	other  []string
+	echo   string
+}
+
+// echoMark returns the end of a startup command. The shell echoes the command when it
+// reads it, and a terminal can wrap the echo, so the end marks the last line of the echo.
+func echoMark(command string) string {
+	const size = 24
+	if len(command) <= size {
+		return command
+	}
+	return command[len(command)-size:]
 }
 
 // parseChatTurn derives the steps and the reply of a turn from its recorded output. A
-// line that is not an event counts as a problem line, after the echo of the startup
-// command.
-func parseChatTurn(output []byte, turn *protocol.ChatTurn) {
-	p := chatParser{turn: turn, tools: map[string]int{}, texts: map[string]string{}}
+// line that is not an event counts as a problem line, after the echo of command, the
+// startup command of the turn.
+func parseChatTurn(output []byte, command string, turn *protocol.ChatTurn) {
+	p := chatParser{turn: turn, tools: map[string]int{}, texts: map[string]string{}, echo: echoMark(command)}
 	for _, raw := range bytes.Split(output, []byte("\n")) {
 		line := terminalEscape.ReplaceAll(raw, nil)
 		var event streamEvent
@@ -277,9 +300,7 @@ func parseChatTurn(output []byte, turn *protocol.ChatTurn) {
 			p.text(strings.TrimSpace(string(line)))
 			continue
 		}
-		if event.SessionID != "" {
-			turn.Native = protocol.NativeSessionID(event.SessionID)
-		}
+		turn.Native = nativeID(event.SessionID, turn.Native)
 		if event.Event != "" {
 			p.agy(event)
 			continue
@@ -297,7 +318,7 @@ func parseChatTurn(output []byte, turn *protocol.ChatTurn) {
 				turn.Denials = append(turn.Denials, denial.ToolName+": "+toolInput(denial.ToolInput))
 			}
 		case "thread.started":
-			turn.Native = protocol.NativeSessionID(event.ThreadID)
+			turn.Native = nativeID(event.ThreadID, turn.Native)
 		case "item.started", "item.updated", "item.completed":
 			p.codexStep(event)
 		case "turn.completed":
@@ -313,7 +334,7 @@ func parseChatTurn(output []byte, turn *protocol.ChatTurn) {
 				p.other = append(p.other, message)
 			}
 		case "session":
-			turn.Native = protocol.NativeSessionID(event.ID)
+			turn.Native = nativeID(event.ID, turn.Native)
 		case "message_end":
 			p.piMessage(event)
 		case "tool_execution_end":
@@ -354,8 +375,9 @@ func (p *chatParser) text(text string) {
 				break
 			}
 		}
-	case strings.Contains(text, "exec "):
+	case p.echo != "" && strings.Contains(text, p.echo):
 		p.other = nil
+	case text == "exit" || text == "logout":
 	case text != "":
 		p.other = append(p.other, text)
 	}
@@ -472,7 +494,7 @@ func (p *chatParser) codexStep(event streamEvent) {
 func (p *chatParser) agy(event streamEvent) {
 	switch event.Event {
 	case "init":
-		p.turn.Native = protocol.NativeSessionID(event.ConversationID)
+		p.turn.Native = nativeID(event.ConversationID, p.turn.Native)
 	case "step_update":
 		step := event.StepUpdate
 		if step == nil {
@@ -538,6 +560,15 @@ func unwrapShell(command string) string {
 		return script[1 : len(script)-1]
 	}
 	return script
+}
+
+// nativeID returns id when it can be a native session ID, or else the earlier ID. The
+// output of a turn is untrusted, and the next turn passes the ID to the shell.
+func nativeID(id string, earlier protocol.NativeSessionID) protocol.NativeSessionID {
+	if plugin.ValidNativeID(id) {
+		return protocol.NativeSessionID(id)
+	}
+	return earlier
 }
 
 // toolInput gives the main argument of a tool call, such as a command or a path, or the

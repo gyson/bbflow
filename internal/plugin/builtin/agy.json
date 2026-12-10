@@ -16,7 +16,6 @@
     ],
     "firstMessage": {"style": "flag-equals", "flag": "--prompt-interactive"},
     "chat": {
-      "format": "agy-stream-json",
       "args": ["--output-format", "stream-json"],
       "resume": ["--conversation", "{id}"],
       "handoff": ["--add-dir", "{folder}"],

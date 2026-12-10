@@ -642,20 +642,25 @@ func validateChat(session *SessionSpec) error {
 	if chat == nil {
 		return nil
 	}
-	if !slices.Contains(ChatFormats, chat.Format) {
-		return fmt.Errorf("session.chat.format must be one of %v", ChatFormats)
-	}
 	if session.FirstMessage == nil {
 		return errors.New("session.chat requires session.firstMessage")
 	}
 	if len(chat.Args) == 0 {
 		return errors.New("session.chat.args is required")
 	}
+	for _, list := range [][]string{chat.Args, chat.Resume, chat.Handoff} {
+		for _, token := range list {
+			if err := validateArgToken(token); err != nil {
+				return fmt.Errorf("session.chat: %w", err)
+			}
+		}
+	}
 	if strings.Count(strings.Join(chat.Resume, " "), "{id}") != 1 {
 		return errors.New("session.chat.resume must contain {id} once")
 	}
-	if len(chat.Handoff) > 0 && strings.Count(strings.Join(chat.Handoff, " "), "{folder}") != 1 {
-		return errors.New("session.chat.handoff must contain {folder} once")
+	// The path of the folder is a whole argument, so that bbflow can quote it.
+	if len(chat.Handoff) > 0 && (strings.Count(strings.Join(chat.Handoff, " "), "{folder}") != 1 || !slices.Contains(chat.Handoff, "{folder}")) {
+		return errors.New("session.chat.handoff must contain the token {folder} once")
 	}
 	if chat.Message != nil {
 		return validateMessageArgSpec("chat.message", chat.Message)

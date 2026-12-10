@@ -148,18 +148,34 @@ func ChatManifest(m Manifest) Manifest {
 	return m
 }
 
+// nativeID matches a native session ID that a chat turn can pass to the shell. The ID
+// comes from the output of the CLI, so the shell must read it as plain text.
+var nativeID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+
+// ValidNativeID tells if id can be the native session ID of a chat turn.
+func ValidNativeID(id string) bool { return nativeID.MatchString(id) }
+
 // WithChat appends the chat options of the plugin to command. A turn that continues a
-// native session gets the resume options with its ID. Another turn with a handoff folder
-// gets the handoff options with the path of the folder.
-func WithChat(m Manifest, command, nativeID, folder string) string {
+// native session gets the resume options with its ID, which must be a ValidNativeID.
+// Another turn with a handoff folder gets the handoff options. quotedFolder is the
+// shell-quoted path of the folder, or empty.
+func WithChat(m Manifest, command, id, quotedFolder string) string {
 	chat := m.Session.Chat
 	command = strings.TrimRight(command, " ") + " " + FormatArgs(chat.Args)
-	if nativeID != "" {
-		command += " " + formatTemplate(chat.Resume, "{id}", nativeID)
-	} else if folder != "" && len(chat.Handoff) > 0 {
-		command += " " + formatTemplate(chat.Handoff, "{folder}", folder)
+	if ValidNativeID(id) {
+		return command + " " + formatTemplate(chat.Resume, "{id}", id)
 	}
-	return command
+	if quotedFolder == "" || len(chat.Handoff) == 0 {
+		return command
+	}
+	parts := make([]string, len(chat.Handoff))
+	for i, token := range chat.Handoff {
+		parts[i] = FormatArg(token)
+		if token == "{folder}" {
+			parts[i] = quotedFolder
+		}
+	}
+	return command + " " + strings.Join(parts, " ")
 }
 
 // WithMessage appends the first draft message to the end of the startup command of a

@@ -301,7 +301,7 @@ func (s *Server) launchPrepared(ctx context.Context, id history.SessionID, revis
 	if p.Chat {
 		folder := ""
 		if session.ForkSource != "" {
-			folder = s.handoff(session).Folder
+			folder = shellQuote(s.handoff(session).Folder)
 		}
 		if command, err = chatCommand(m, command, "", folder, message); err != nil {
 			return session, nil, err
@@ -371,7 +371,7 @@ func (s *Server) launchPrepared(ctx context.Context, id history.SessionID, revis
 		}
 	}
 	if p.Chat {
-		run.Command = chatExec(run.Command)
+		run.Command = chatExit(run.Command)
 	}
 	// Each launch records the derived title, also under a user title. A session from
 	// before the upgrade has none, so it never gets an automatic title. The title names

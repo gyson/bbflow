@@ -171,34 +171,16 @@ type SessionSpec struct {
 	Chat         *ChatSpec       `json:"chat,omitempty"`
 }
 
-// ChatFormat names the output format of a chat turn, which the server parses.
-type ChatFormat string
-
-// The chat formats.
-const (
-	// ChatClaudeStreamJSON is the output of claude -p --output-format stream-json --verbose.
-	ChatClaudeStreamJSON ChatFormat = "claude-stream-json"
-	// ChatCodexJSON is the output of codex exec --json.
-	ChatCodexJSON ChatFormat = "codex-json"
-	// ChatPiJSON is the output of pi -p --mode json.
-	ChatPiJSON ChatFormat = "pi-json"
-	// ChatAgyStreamJSON is the output of agy --print --output-format stream-json.
-	ChatAgyStreamJSON ChatFormat = "agy-stream-json"
-)
-
-// ChatFormats lists the chat formats that the server parses.
-var ChatFormats = []ChatFormat{ChatClaudeStreamJSON, ChatCodexJSON, ChatPiJSON, ChatAgyStreamJSON}
-
 // ChatSpec describes chat sessions. Each message of a chat runs the CLI once, without an
-// interactive terminal. Args make the CLI print its steps and its result in Format.
-// Resume continues the native session of the CLI, and its {id} is the native session ID
-// that the earlier turns printed. Handoff gives a turn without Resume read access to the
-// handoff folder, and its {folder} is the path of that folder. A chat needs FirstMessage,
+// interactive terminal. Args make the CLI print its steps and its result as JSON events,
+// in one of the formats that the server reads. Resume continues the native session of the
+// CLI, and its {id} is the native session ID that the earlier turns printed. Handoff gives
+// a turn without Resume read access to the handoff folder. Its token {folder} is the path
+// of that folder. A chat needs FirstMessage,
 // because the message is the prompt argument of each turn. Message replaces
 // FirstMessage in a chat turn, for a CLI that takes the prompt of its print mode in
 // another way.
 type ChatSpec struct {
-	Format  ChatFormat      `json:"format"`
 	Args    []string        `json:"args"`
 	Resume  []string        `json:"resume"`
 	Handoff []string        `json:"handoff,omitempty"`

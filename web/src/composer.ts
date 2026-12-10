@@ -389,10 +389,19 @@ export class Composer {
   }
 
   private removeHandoff(): void {
+    this.dropHandoff();
+    this.text.focus();
+  }
+
+  // True when the message has the block of the handoff prompt.
+  get hasHandoff(): boolean { return this.block; }
+
+  // Remove the block of the handoff prompt. The rest of the draft stays.
+  dropHandoff(): void {
+    if (!this.block) return;
     this.block = this.reading = false;
     this.edited();
     this.renderFiles();
-    this.text.focus();
   }
 
   // Show the draft text: the block of the handoff prompt, if the text starts with it,

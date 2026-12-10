@@ -165,7 +165,7 @@ stream.
 | `worktree-remove` | Remove the managed worktree of a session. It keeps the branch and the history. See [Managed worktrees](#managed-worktrees). |
 | `session-terminals` | List the terminals of a session in start order. See [session-terminals](#session-terminals). |
 | `chat-turns` | List the turns of a chat session in start order, with their derived steps and replies. See [chat-turns](#chat-turns). |
-| `session-handoff` | Read the handoff `folder`, `prompt`, `available`, and `offer` of a session. It writes no files and starts no process. See [Handoff folder](#handoff-folder). |
+| `session-handoff` | Read the handoff `folder`, `prompt`, `available`, `offer`, and `resume` of a session. It writes no files and starts no process. See [Handoff folder](#handoff-folder). |
 | `session-continue` | Write the handoff folder, start one new terminal in an ended session, and stream it. See [session-continue](#session-continue). |
 
 ### History operations
@@ -720,6 +720,9 @@ the fork.
   end, and while the draft of a fork has no saved draft. A client then puts the prompt
   at the top of the message by itself. See [Handoff block](SPEC.md#handoff-block). After
   a chat turn, `offer` is false. See [Next turn](SPEC.md#next-turn).
+- `resume` is the tool ID whose next chat turn resumes the native session of the chat.
+  It is absent outside a chat and when no turn can resume. A client puts the prompt in
+  the message of a turn with another tool.
 
 ### session-terminals
 
@@ -1187,7 +1190,8 @@ starts at protocol 15.
   `session-terminals`, `offer` to `session-handoff`, and `composer-handoff`.
   `available` is also true after the latest terminal ended.
 - 65: Adds chat sessions: `chat-turns`, `chat` in preparations, in `session-config`, in
-  the settings, and in plugin descriptors. SQLite format 36.
+  the settings, and in plugin descriptors, and `resume` in `session-handoff`. SQLite
+  format 36.
 
 ## Source files
 

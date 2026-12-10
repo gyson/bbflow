@@ -117,7 +117,7 @@ the place of another. Their values in SQLite and in JSON are plain strings.
 | `plugin.ID`, `plugin.Origin` | The identifier (`codex`, `namespace/name`) and origin (`builtin`, `external`) of a CLI plugin or tool. |
 | `plugin.ModelSource`, `plugin.EffortStyle`, `plugin.MessageArgStyle` | The model list source, the thinking effort style, and the style of a message argument (`firstMessage`, `title.prompt`) of a CLI plugin. |
 | `plugin.InputID` | The ID of a [launch input](PLUGIN.md#launch-inputs) of a CLI plugin. |
-| `plugin.ChatFormat`, `protocol.ChatStepKind`, `protocol.NativeSessionID` | The output format of a [chat turn](#chat-sessions), the kind of a step of a turn, and the native session ID that a CLI printed. |
+| `protocol.ChatStepKind`, `protocol.NativeSessionID` | The kind of a step of a [chat turn](#chat-sessions), and the native session ID that a CLI printed. |
 
 ### Build
 
@@ -2117,10 +2117,12 @@ terminal session. The mode stays fixed after the start.
 
 #### Chat commands
 
-The startup command of a turn is `exec`, then the command of the tool with its options,
-the chat arguments of the plugin, the resume or handoff options, and the message.
-`exec` makes the shell run the CLI in its place, so the run ends when the CLI ends. See
-[Chat sessions](PLUGIN.md#chat-sessions) in PLUGIN.md for the options of each plugin.
+The startup command of a turn is the command of the tool with its options, the chat
+arguments of the plugin, the resume or handoff options, the message, and `; exit`. The
+shell exits after the CLI, so the run ends with the CLI, also when the CLI cannot start.
+The shell runs the command as typed, so an alias or a shell function works as in a
+terminal session. See [Chat sessions](PLUGIN.md#chat-sessions) in PLUGIN.md for the
+options of each plugin.
 
 - The message goes in the startup command, as a
   [message at the start](#message-at-the-start) does, and the archive records it as a
@@ -2137,16 +2139,23 @@ After a turn ends, the [bar of a new terminal](#bar-of-a-new-terminal) chooses t
 and the options of the next turn. The button of the message editor is **Send**.
 
 - The server reads the native session ID of the CLI from the recorded output of the
-  turns. The next turn resumes that native session only when the latest turns used the
-  same tool. bbflow does not resume a native session across tools.
+  turns. The output is untrusted, so an ID counts only when it has 1 to 128 characters
+  of `A` to `Z`, `a` to `z`, `0` to `9`, `.`, `_`, and `-`, and starts with a letter or
+  a digit. The next turn resumes that native session only when the latest turns used
+  the same tool and one of them printed an ID. bbflow does not resume a native session
+  across tools.
 - A turn with another tool starts a new native session. The server then writes the
   [handoff folder](#handoff-folder), and the turn gets the handoff options of the
-  plugin, which give the CLI read access to the folder. The first turn of the draft of a
-  fork gets them too.
+  plugin, which give the CLI read access to the folder. The command has the path of the
+  folder as one quoted shell word. The first turn of the draft of a fork gets them too.
+  A turn with the same tool that has no ID to resume starts a new native session in the
+  same way.
 - A turn that resumes writes no handoff folder, and its start event has no `handoff`.
-- The server does not offer the [handoff block](#handoff-block) after a turn. When the
-  user selects another tool for the next turn, the view adds the block to the message.
-  The user sees it and can remove it.
+- The server does not offer the [handoff block](#handoff-block) after a turn.
+  `session-handoff` names in `resume` the tool whose next turn resumes. When the
+  selected tool is another tool, the view adds the block to the message. When the user
+  selects that tool again, the view removes the block that it added. The user sees the
+  block and can remove or add it.
 - The handoff folder stores each turn as `terminals/<number>-<run-id>.md`: a Markdown
   transcript of the steps and the reply, derived from the recorded output.
 
@@ -2155,7 +2164,7 @@ and the options of the next turn. The button of the message editor is **Send**.
 [`chat-turns`](PROTOCOL.md#chat-turns) returns the turns of a session. The recording
 stays the original record, and a turn is derived content.
 
-- The message of a turn is the latest send after the end of the turn before it.
+- The message of a turn is the first send after the end of the turn before it.
 - A step is thinking, a text of the agent, or a tool call with its input and output.
   The reply is the result of the CLI. The server cuts long text.
 - A turn that ended without a result has the output lines that are not events, such as
@@ -2182,8 +2191,9 @@ next turn. Thus the user chooses the permissions before a send.
 
 The chat view replaces the terminal of a chat session. It shows each turn with its
 message, its steps, its reply, and its denials. It has no terminal selector, no message
-bar, and no terminal keys. The [workspace pane](#workspace-pane) has no **Messages**
-view, because the chat shows the messages.
+bar, and no terminal keys. The terminal under the chat view takes no focus and no keys,
+so that a key does not reach the CLI of a turn. The [workspace pane](#workspace-pane) has
+no **Messages** view, because the chat shows the messages.
 
 - Between turns, the session is `ended`. The toolbar hides the status then, and it shows
   **Working** during a turn.
@@ -3553,10 +3563,16 @@ run.
 ### Checks of chat sessions
 
 Server fixtures parse synthetic output of each chat format, with tool calls, denials,
-errors, and a turn without a result. They check the Markdown transcript of a turn, the
-chat command of each built-in plugin with its resume and handoff options, the rejection
-of a tool without chat and of a turn without a message, and the mode of new drafts. Web
-fixtures check the tool cards.
+errors, a turn without a result, an error of the CLI that names its `exec` command, and
+a line with an invalid session ID. They check the Markdown transcript of a turn, the
+chat command of each built-in plugin with its resume and handoff options, a quoted
+handoff folder, the rejection of an unsafe ID, of a tool without chat, and of a turn
+without a message, and the mode of new drafts. A server test runs four turns with
+stand-in CLIs of Claude Code and Codex. It checks the resume with the same tool, the
+handoff folder and its transcripts after another tool, `resume` of `session-handoff`,
+the message of each turn, and the turns that `chat-turns` returns. Another test checks
+that a turn ends in bash when its CLI cannot start. Manifest fixtures check the rules of
+`session.chat`. Web fixtures check the tool cards.
 
 After a change of the chat options or of a chat format, run a chat with each installed
 CLI. Send a second turn with the same tool, and check that it resumes the native

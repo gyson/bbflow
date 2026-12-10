@@ -86,7 +86,8 @@ func (s *Server) handoffInfo(sid history.SessionID) (protocol.Handoff, error) {
 	}
 	latest := runs[len(runs)-1]
 	if isChat(session) {
-		return handoff, nil
+		handoff.Resume, _, err = s.chatResume(session)
+		return handoff, err
 	}
 	handoff.Offer = draft.Seq < latest.Last
 	return handoff, nil
@@ -186,12 +187,16 @@ func (s *Server) prepareContinue(request *protocol.Request) (history.Session, *a
 	}
 	chat, native := isChat(session), protocol.NativeSessionID("")
 	if chat {
-		if native, err = s.chatSessionID(session, request.Tool); err != nil {
+		tool, id, err := s.chatResume(session)
+		if err != nil {
 			return session, nil, err
+		}
+		if tool == request.Tool {
+			native = id
 		}
 		folder := ""
 		if native == "" {
-			folder = s.handoff(session).Folder
+			folder = shellQuote(s.handoff(session).Folder)
 		}
 		if command, err = chatCommand(m, command, native, folder, request.Message); err != nil {
 			return session, nil, err
@@ -224,7 +229,7 @@ func (s *Server) prepareContinue(request *protocol.Request) (history.Session, *a
 		}
 	}
 	if chat {
-		run.Command = chatExec(run.Command)
+		run.Command = chatExit(run.Command)
 	}
 	run.Tool, run.ToolID, run.Inputs, run.Continues = tool, request.Tool, inputs, session.Run.ID
 	run.Choices = history.Choices{Model: request.Model, Effort: request.Effort, Permission: request.Permission}
@@ -367,7 +372,7 @@ func (s *Server) sessionHistory(session history.Session, folder string, cutoff i
 				return result, fmt.Errorf("terminal %d: %w", t.Number, err)
 			}
 			var turn protocol.ChatTurn
-			parseChatTurn(output, &turn)
+			parseChatTurn(output, startupCommand(run.Start), &turn)
 			t.Text = chatTranscript(turn)
 			t.File = fmt.Sprintf("%sterminals/%d-%s.md", folder, t.Number, run.ID)
 		} else if run.First != 0 {
