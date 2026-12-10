@@ -2112,6 +2112,11 @@ terminal session. The mode stays fixed after the start.
   chat, by name. Without such a tool, the new draft is a terminal session.
 - A terminal session offers each enabled tool and Shell. A chat offers only the enabled
   tools whose plugin has `session.chat`, and no Shell.
+- Without an enabled tool with chat, the **Chat** mode of a draft is off. A chat draft
+  then cannot start, and an ended chat shows a problem in place of the tool of the next
+  turn.
+- **Start chat** and **Send** in a chat stay off until the message editor has text or a
+  file.
 - The server rejects a chat start or a chat turn with a tool without chat, and a chat
   turn without a message.
 
@@ -2215,6 +2220,13 @@ no **Messages** view, because the chat shows the messages.
   must read earlier turns first.
 - Between turns, the session is `ended`. The toolbar hides the status then, and it shows
   **Working** during a turn.
+- When another view starts a turn, each open view of the chat opens the session again,
+  so that it shows the new turn. A chat has no view of an earlier terminal, and **More
+  actions** has no **Fit to this view**.
+- **Change permissions** in the denials of the latest turn opens the choices of the next
+  turn. It shows only when the view can start the next turn.
+- The details of a turn give the label of its permission mode from the plugin of its
+  tool. A tool that the settings no longer have shows the recorded value.
 - **Stop session** ends a running turn.
 - The [side terminal](#side-terminal) and the Changes and Files views work as in a
   terminal session.

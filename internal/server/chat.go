@@ -171,12 +171,20 @@ func (s *Server) chatTurns(ctx context.Context, sid history.SessionID) ([]protoc
 	if !isChat(session) {
 		return turns, nil
 	}
+	settings, err := s.store.Settings()
+	if err != nil {
+		return nil, err
+	}
 	for i, run := range runs {
 		choices := history.RunChoices(run.Start, i == 0, session.Preparation)
 		turn := protocol.ChatTurn{Number: i + 1, Run: run.ID, Status: run.Status, Started: run.Started, Ended: run.Ended, Choices: choices, Steps: []protocol.ChatStep{}}
 		turn.Tool = history.RunTool(run.Start, i == 0, session.Preparation)
 		if id := history.RunToolID(run.Start, i == 0, session.Preparation); id != nil {
 			turn.ToolID = *id
+		}
+		turn.ToolType = toolType(settings, turn.ToolID)
+		if turn.ToolType == "" && i == 0 && session.Preparation != nil {
+			turn.ToolType = session.Preparation.ToolType
 		}
 		// The message of a turn is the send after the end of the turn before it, and
 		// before the start of the next turn.
@@ -215,6 +223,16 @@ func (s *Server) chatTurns(ctx context.Context, sid history.SessionID) ([]protoc
 		turns = append(turns, turn)
 	}
 	return turns, nil
+}
+
+// toolType returns the plugin ID of a tool of the settings, also of a tool that is off.
+func toolType(settings history.Settings, id string) string {
+	for _, tool := range settings.Tools {
+		if tool.ID == id {
+			return tool.Type
+		}
+	}
+	return ""
 }
 
 // chatResume returns the tool of the latest chat turns and the native session ID that
@@ -483,7 +501,7 @@ func parseChatTurn(output []byte, command string, turn *protocol.ChatTurn) {
 		turn.Denials = append(turn.Denials, turn.Steps[i].Name+": "+turn.Steps[i].Input)
 	}
 	// The result repeats the last text of the turn.
-	if n := len(turn.Steps); turn.Result && n > 0 && turn.Steps[n-1].Kind == protocol.ChatText && turn.Steps[n-1].Text == strings.TrimSpace(turn.Reply) {
+	if n := len(turn.Steps); turn.Result && n > 0 && turn.Steps[n-1].Kind == protocol.ChatText && turn.Steps[n-1].Text == cut(strings.TrimSpace(turn.Reply), chatStepText) {
 		turn.Steps = turn.Steps[:n-1]
 	}
 	if !turn.Result && len(p.other) > 0 {

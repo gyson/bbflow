@@ -764,6 +764,7 @@ read.
 | --- | --- |
 | `number`, `run`, `status`, `started`, `ended` | The number from 1, the run ID, the run status, and the times of the run. `ended` is empty while the turn runs. |
 | `tool`, `toolId`, `choices` | The tool and the choices of the turn, with the rules of `session-terminals`. |
+| `toolType` | The plugin ID of the tool, which gives the labels of the choices. It is absent when the settings no longer have the tool, except for the first turn. |
 | `message` | The sent message of the turn, as in `composer-sent`, or absent. |
 | `native` | The native session ID that the CLI printed, or absent. |
 | `steps` | The steps of the turn. Each `ChatStep` has a `kind` (`thinking`, `text`, or `tool`). A text step has `text`. A tool step has `name`, a short `input`, and `output`, `done`, and `error` after its result. |

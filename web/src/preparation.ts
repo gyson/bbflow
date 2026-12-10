@@ -139,6 +139,7 @@ export class PreparationEditor {
   // count, because the start is such an action.
   private get startable(): boolean {
     return !this.archived && !this.checking && !this.previewProblem && !!this.session && !this.inputs.missing &&
+      !(this.chat && !this.tool.value) &&
       !(this.worktree.checked && !this.available) &&
       !(!!this.session.parentId && !this.worktree.checked && !this.parentReady);
   }
@@ -163,9 +164,12 @@ export class PreparationEditor {
   // True when the draft starts a chat.
   get chatOn(): boolean { return this.chat; }
 
+  // Chat is off while no tool with chat is on.
   private showChat(): void {
     this.modeTerminal.setAttribute('aria-pressed', String(!this.chat));
     this.modeChat.setAttribute('aria-pressed', String(this.chat));
+    this.modeChat.disabled = !this.chat && !modeTools(this.tools, true).length;
+    this.modeChat.title = this.modeChat.disabled ? 'Turn on a tool with a chat mode in Settings.' : '';
     this.chatHelp.hidden = !this.chat;
   }
 

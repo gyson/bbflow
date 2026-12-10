@@ -391,7 +391,8 @@ type ChatTurns struct {
 }
 
 // ChatTurn is one turn of a chat session: one run of the CLI. Tool and ToolID name the
-// tool of the run. Message is the sent message of the turn, or nil. Result tells that the
+// tool of the run. ToolType is its plugin ID when the settings still have the tool, or
+// when the turn is the first one. Message is the sent message of the turn, or nil. Result tells that the
 // CLI printed its result, and Reply is that result. Problem holds the output lines that
 // are not events, for example an error of the CLI, when the run ended without a result.
 // Omitted counts the earliest steps that a page leaves out of a large turn.
@@ -403,6 +404,7 @@ type ChatTurn struct {
 	Ended      string            `json:"ended"`
 	Tool       string            `json:"tool"`
 	ToolID     string            `json:"toolId"`
+	ToolType   string            `json:"toolType,omitempty"`
 	Choices    *history.Choices  `json:"choices,omitempty"`
 	Message    *SentMessage      `json:"message,omitempty"`
 	Native     NativeSessionID   `json:"native,omitempty"`

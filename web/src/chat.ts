@@ -23,8 +23,10 @@ export class ChatView {
     server(): ServerInfo | null;
     // Open the choices of the next message.
     change(): void;
-    // The label of a permission mode of a tool, or undefined.
-    permission(tool: string, value: string): string | undefined;
+    // True when the view can change the choices of the next message.
+    changeable(): boolean;
+    // The label of a permission mode of a plugin, or undefined.
+    permission(type: string, value: string): string | undefined;
     // The handoff prompt of the session, or an empty string.
     handoff(): string;
   }) {
@@ -138,7 +140,8 @@ export class ChatView {
   // after earlier turns keeps the turns that the view shows in place.
   private render(follow = true): void {
     const turns = this.pages.turns, more = this.pages.more;
-    const key = JSON.stringify([this.host.handoff(), more, turns]);
+    const labels = turns.map(turn => this.permission(turn));
+    const key = JSON.stringify([this.host.handoff(), this.host.changeable(), more, turns, labels]);
     if (key !== this.shown) {
       this.shown = key;
       const atEnd = this.root.scrollTop + this.root.clientHeight >= this.root.scrollHeight - 40;
@@ -153,6 +156,11 @@ export class ChatView {
       if (follow && atEnd && !this.target) requestAnimationFrame(() => { this.root.scrollTop = this.root.scrollHeight; });
     }
     this.reach();
+  }
+
+  private permission(turn: ChatTurn): string {
+    const value = turn.choices?.permission ?? '';
+    return value && (this.host.permission(turn.toolType ?? '', value) ?? value);
   }
 
   private turn(turn: ChatTurn, latest: boolean): HTMLElement[] {
@@ -188,7 +196,7 @@ export class ChatView {
       const note = add(reply, 'div', 'chat-note chat-denied');
       add(note, 'strong', '', 'Denied without a prompt: ');
       add(note, 'span', '', turn.denials.join(', '));
-      if (latest) {
+      if (latest && this.host.changeable()) {
         const change = add(note, 'button', 'link-button', 'Change permissions');
         change.dataset.action = 'change';
       }
@@ -197,8 +205,7 @@ export class ChatView {
     if (!live) {
       const meta = add(reply, 'div', 'chat-meta');
       const choices = turn.choices;
-      const permission = choices?.permission ? this.host.permission(turn.toolId, choices.permission) ?? choices.permission : '';
-      const parts = [turn.tool, choices?.model, choices?.effort, permission, turn.durationMs ? seconds(turn.durationMs) : ''];
+      const parts = [turn.tool, choices?.model, choices?.effort, this.permission(turn), turn.durationMs ? seconds(turn.durationMs) : ''];
       for (const part of parts) if (part) add(meta, 'span', '', part);
     }
     return nodes;

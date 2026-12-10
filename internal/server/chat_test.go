@@ -114,6 +114,27 @@ const codexRecording = "demo% " + codexCommand + "\r\n" +
 	`{"type":"item.completed","item":{"id":"item_4","type":"agent_message","text":"I could not create x.txt."}}` + "\r\n" +
 	`{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":5}}` + "\r\n"
 
+// A reply longer than a step keeps no cut copy of itself as the last step.
+func TestLongReplyIsNotAStep(t *testing.T) {
+	long := strings.Repeat("word ", 2000)
+	recordings := map[string]string{
+		claudeCommand: "demo% " + claudeCommand + "\r\n" +
+			`{"type":"assistant","message":{"content":[{"type":"text","text":"` + long + `"}]}}` + "\r\n" +
+			`{"type":"result","subtype":"success","is_error":false,"result":"` + long + `","session_id":"s-1"}` + "\r\n",
+		codexCommand: "demo% " + codexCommand + "\r\n" +
+			`{"type":"thread.started","thread_id":"th-1"}` + "\r\n" +
+			`{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"` + long + `"}}` + "\r\n" +
+			`{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":5}}` + "\r\n",
+	}
+	for command, recording := range recordings {
+		var turn protocol.ChatTurn
+		parseChatTurn([]byte(recording), command, &turn)
+		if !turn.Result || strings.TrimSpace(turn.Reply) != strings.TrimSpace(long) || len(turn.Steps) != 0 {
+			t.Fatalf("%s: reply %d bytes, steps = %d", command, len(turn.Reply), len(turn.Steps))
+		}
+	}
+}
+
 func TestParseCodexTurn(t *testing.T) {
 	var turn protocol.ChatTurn
 	parseChatTurn([]byte(codexRecording), codexCommand, &turn)
@@ -467,7 +488,7 @@ func TestChatTurnsThroughTheServer(t *testing.T) {
 		{"third", "Codex reply", "x-new", codex}, {"fourth", "Codex reply", "x-x-new", codex},
 	} {
 		turn := turns[i]
-		if turn.Message == nil || turn.Message.Text != want.message || turn.Reply != want.reply || string(turn.Native) != want.native || turn.ToolID != want.tool || !turn.Result {
+		if turn.Message == nil || turn.Message.Text != want.message || turn.Reply != want.reply || string(turn.Native) != want.native || turn.ToolID != want.tool || turn.ToolType != strings.TrimPrefix(want.tool, "builtin-") || !turn.Result {
 			t.Fatalf("turn %d: %+v", i+1, turn)
 		}
 	}

@@ -191,7 +191,7 @@ export interface SentPage { messages: SentMessage[]; more: boolean }
 // A chat turn is one run of the CLI. Its steps and reply are derived from the recorded
 // output. result tells that the CLI printed its result. See protocol.ChatTurn.
 export interface ChatStep { kind: 'thinking' | 'text' | 'tool'; text?: string; name?: string; input?: string; output?: string; done?: boolean; error?: boolean }
-export interface ChatTurn { number: number; run: string; status: string; started: string; ended: string; tool: string; toolId: string; choices?: { model: string; effort: string; permission: string }; message?: SentMessage; native?: string; steps: ChatStep[]; reply: string; result: boolean; replyError?: boolean; denials?: string[]; durationMs?: number; problem?: string; omitted?: number }
+export interface ChatTurn { number: number; run: string; status: string; started: string; ended: string; tool: string; toolId: string; toolType?: string; choices?: { model: string; effort: string; permission: string }; message?: SentMessage; native?: string; steps: ChatStep[]; reply: string; result: boolean; replyError?: boolean; denials?: string[]; durationMs?: number; problem?: string; omitted?: number }
 export interface ChatTurns { turns: ChatTurn[]; more: boolean }
 export type HistoryScope = 'session' | 'project' | 'all';
 export interface HistoryFilter { query: string; scope: HistoryScope; session?: string; project?: string; matchCase: boolean; cursor?: HistoryCursor; limit?: number }

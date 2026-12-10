@@ -263,9 +263,9 @@ const composer = new Composer({
   // The button of the editor starts the session of an open draft form, or a new terminal
   // in an ended session.
   draft: () => {
-    if (!showingSettings && selected?.status === 'draft' && preparation.visible) return { ready: preparation.canStart, delivery: preparation.delivery, label: preparation.startLabel, target: 'the session' };
+    if (!showingSettings && selected?.status === 'draft' && preparation.visible) return { ready: preparation.canStart, delivery: preparation.delivery, label: preparation.startLabel, target: 'the session', message: preparation.chatOn };
     // Each message of a chat starts the next turn, after the turn before it ended.
-    if (chatActive()) return { ready: continueShown() && continueReady && !continueProblem() && !continueInputs.missing, delivery: 'argument', label: 'Send', target: 'the next turn' };
+    if (chatActive()) return { ready: continueShown() && continueReady && !continueProblem() && !continueInputs.missing, delivery: 'argument', label: 'Send', target: 'the next turn', message: true };
     if (continueShown()) return { ready: continueReady && !continueProblem() && !continueInputs.missing, delivery: continueDelivery(), label: 'Start new terminal', target: 'a new terminal' };
     return null;
   },
@@ -278,10 +278,13 @@ const composer = new Composer({
 });
 const chatView = new ChatView($('chat-view'), {
   server: () => server,
-  change: () => $('continue-change').click(),
+  change: () => { continueOpen = true; controls(); },
+  changeable: () => chatChangeable,
   handoff: () => (handoff && handoff.session === selected?.id ? handoff.info.prompt : ''),
-  permission: (id, value) => getPlugin(continueTools.find(tool => tool.id === id)?.type ?? '')?.permissions?.find(item => item.value === value)?.label,
+  permission: (type, value) => getPlugin(type)?.permissions?.find(item => item.value === value)?.label,
 });
+// True when the bar of the next turn shows. Then Change permissions in a chat opens it.
+let chatChangeable = false;
 // True when the selected session is a started chat. The mode of a session stays fixed
 // after its start.
 function chatActive(): boolean {
@@ -380,7 +383,7 @@ function markEditorKey(): void {
 // Open the session of a search result in a chat, and scroll the chat to its turn.
 async function showChatTurn(hit: HistoryHit): Promise<void> {
   const id = hit.anchor.session;
-  if (selected?.id !== id) {
+  if (selected?.id !== id || showingSettings) {
     const session: SessionView = sessions.find(item => item.id === id) ?? { id, title: hit.title, workspace: hit.workspace, status: 'unknown' };
     workspacePane.follow(id);
     await action(async () => { await openSession(session); }, failed('show the chat of', session));
@@ -1394,7 +1397,7 @@ function fitTarget(): Size | undefined {
 
 // Show Fit to this view in the More menu only when it changes the size.
 function showFit(): void {
-  const hidden = showingSettings || !fitTarget();
+  const hidden = showingSettings || chatActive() || !fitTarget();
   if ($('fit-terminal').hidden === hidden) return;
   $('fit-terminal').hidden = hidden;
   sessionMenu.controls();
@@ -1823,6 +1826,14 @@ async function loadTerminals(id: string, opening = false): Promise<void> {
   try { terminals = await call(server, { operation: 'session-terminals', session: id }); } catch { /* Keep the known list. */ }
   if (generation !== terminalsGeneration || selected?.id !== id) return;
   const shown = terminalPicker.shown();
+  // A chat has no earlier-terminal view. When another view started a turn, this view
+  // opens the session again, so that it shows the new turn.
+  const newer = !!terminals?.length && terminals[terminals.length - 1]!.run !== shown?.run;
+  if (chatActive() && newer && listed === opens && shown?.run && connection?.ready && !connection.peer?.active && selected) {
+    const session = selected;
+    void action(async () => { await openSession(session); }, failed('show the chat of', session));
+    return;
+  }
   if (listed === opens && !terminalPicker.shownRun && shown?.run && connection?.ready && !connection.peer?.active) terminalPicker.show(shown.run);
   terminalPicker.update(terminals ?? [...terminalPicker.all]);
   if (terminals && fresh && open === opens) listed = open;
@@ -1905,6 +1916,10 @@ function chatToolChanged(): void {
 
 // A chat turn that resumes writes no handoff folder, so its message must not have the
 // handoff prompt.
+function chatToolProblem(): string {
+  return continueReady && chatActive() && !continueTool() ? 'No tool with a chat mode is on. Turn one on in Settings.' : '';
+}
+
 function chatHandoffProblem(): string {
   if (!chatResumes() || !composer.hasHandoff) return '';
   return `${continueTool()?.name ?? 'This tool'} resumes its session, so the message needs no handoff prompt. Remove the prompt, or choose another tool.`;
@@ -1954,8 +1969,10 @@ function previewContinue(): void {
   const tool = continueTool(), type = tool?.type ?? '';
   continueCards.show(continueCardChoices(), $('continue-tool').value, continueModels.options);
   continueProfiles.show(tool, continueModels.options);
-  $('continue-badge').replaceChildren(toolBadge(tool?.name ?? 'Shell', type));
-  $('continue-summary-tool').textContent = tool?.name ?? 'Shell';
+  const name = tool?.name ?? (chatActive() ? 'No tool' : 'Shell');
+  $('continue-badge').replaceChildren(toolBadge(name, type));
+  $('continue-badge').hidden = !tool && chatActive();
+  $('continue-summary-tool').textContent = name;
   $('continue-summary-choices').textContent = continueSummary(tool, getPlugin(type), continueModels.options, continueInputs.values);
   const base = tool?.command ?? '';
   showCommand($('continue-command'), base);
@@ -2000,13 +2017,17 @@ function continueShown(): boolean {
 // The reason that the bar cannot start a new terminal now, or empty.
 function continueProblem(): string {
   if (restarted) return restartedMessage;
-  return continueAction(selected, !!connection?.peer?.active, terminalPicker.shownRun).problem || continueLoadProblem || continuePreviewProblem || chatHandoffProblem();
+  return continueAction(selected, !!connection?.peer?.active, terminalPicker.shownRun).problem || continueLoadProblem || continuePreviewProblem || chatToolProblem() || chatHandoffProblem();
 }
 
 // The bar shows its tool box when the user opened it, and when a launch input has no
 // value or the command has a problem, so that the user sees the field to fix.
 function renderContinueBar(): void {
   const shown = continueShown();
+  if (chatChangeable !== shown) {
+    chatChangeable = shown;
+    if (chatActive()) void chatView.refresh();
+  }
   $('continue-bar').hidden = !shown || continueStarting;
   if (continueStarting) return;
   if (!shown) {
