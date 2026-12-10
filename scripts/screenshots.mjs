@@ -237,8 +237,12 @@ async function openPage(port) {
   return page;
 }
 
+let chrome;
+
+// startChrome starts headless Chrome and returns its DevTools port. It sets chrome before
+// its first wait, so that cleanUp can stop Chrome after a signal.
 async function startChrome(profile) {
-  const chrome = spawn(chromePath, ['--headless', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
+  chrome = spawn(chromePath, ['--headless', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
     '--no-first-run', '--no-default-browser-check', 'about:blank'], { stdio: 'ignore' });
   let failure;
   chrome.on('error', (error) => {
@@ -248,12 +252,11 @@ async function startChrome(profile) {
     await sleep(100);
     if (failure) throw new Error(`cannot start Google Chrome at ${chromePath}: ${failure.message}`);
     try {
-      return { chrome, port: readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0] };
+      return readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0];
     } catch {
       // Chrome writes the file when it is ready.
     }
   }
-  chrome.kill();
   throw new Error(`Google Chrome at ${chromePath} did not start`);
 }
 
@@ -296,7 +299,6 @@ const dir = join(work, 'demo');
 const env = { ...process.env, SHELL: '/bin/sh' };
 delete env.ENV;
 const demo = (...args) => execFileSync(join(root, 'bin', 'bbflow-demo'), ['--dir', dir, ...args], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
-let chrome;
 let cleaning;
 let stopped = false;
 
@@ -304,10 +306,12 @@ let stopped = false;
 // It does this one time.
 function cleanUp() {
   cleaning ??= (async () => {
-    if (chrome && chrome.exitCode === null && chrome.signalCode === null) {
-      const exited = new Promise((resolve) => chrome.once('exit', resolve));
-      chrome.kill();
-      await Promise.race([exited, sleep(5000)]);
+    if (chrome?.pid !== undefined && chrome.exitCode === null && chrome.signalCode === null) {
+      const exited = new Promise((resolve) => chrome.once('exit', () => resolve(true)));
+      for (const signal of ['SIGTERM', 'SIGKILL']) {
+        chrome.kill(signal);
+        if (await Promise.race([exited, sleep(5000)])) break;
+      }
     }
     try {
       execFileSync(join(root, 'bin', 'bbflow'), ['--dir', dir, 'server', 'stop'], { stdio: 'ignore' });
@@ -331,10 +335,9 @@ let failed = false;
 try {
   demo('start');
   const urls = new Map([...demo('seed').matchAll(/^ {2}\S+ +(.+?) +(http:\S+)$/gm)].map((match) => [match[1], match[2]]));
-  const browser = await startChrome(join(work, 'chrome'));
-  chrome = browser.chrome;
-  const version = (await (await fetch(`http://127.0.0.1:${browser.port}/json/version`)).json()).Browser;
-  const page = await openPage(browser.port);
+  const port = await startChrome(join(work, 'chrome'));
+  const version = (await (await fetch(`http://127.0.0.1:${port}/json/version`)).json()).Browser;
+  const page = await openPage(port);
   for (const scene of scenes) {
     const url = urls.get(scene.session);
     if (!url) throw new Error(`the demo has no session ${scene.session}`);

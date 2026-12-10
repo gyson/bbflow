@@ -207,10 +207,26 @@ Chrome of the runner. When the check fails with no change of the UI, do these st
    leave out the value. Then capture the screenshots again.
 
 When the script ends, fails, or gets `SIGINT`, `SIGTERM`, or `SIGHUP`, it stops Chrome
-and the demo instance. It also removes its temporary folder. After `SIGKILL`, stop the
-server with `bin/bbflow --dir FOLDER/demo server stop`. `FOLDER` is the
-`bbflow-screenshots-` folder in the temporary directory of the system. Then remove
-`FOLDER`.
+and the demo instance. It also removes its temporary folder. After `SIGKILL`, do these
+steps. Replace `NAME` with the name of the `bbflow-screenshots-` folder in `$TMPDIR`.
+
+1. Stop the demo server and its sessions:
+
+   ```sh
+   bin/bbflow --dir "$TMPDIR/NAME/demo" server stop
+   ```
+
+2. Stop Chrome:
+
+   ```sh
+   pkill -f 'NAME/chrome'
+   ```
+
+3. Remove the folder:
+
+   ```sh
+   rm -rf "$TMPDIR/NAME"
+   ```
 
 ## Database migrations
 
