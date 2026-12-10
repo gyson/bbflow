@@ -52,9 +52,46 @@ func (s *Server) prepareProject(ctx context.Context, projectID history.ProjectID
 	return s.store.CreateSubPreparation(parent.ID, workspace, projectID, p)
 }
 
+// hasChat tells if tool is on and its plugin has chat.
+func hasChat(reg *plugin.Registry, tool history.Tool) bool {
+	plug, err := history.SessionPlugin(reg, tool.Type)
+	if err != nil || !tool.Enabled {
+		return false
+	}
+	m := plug.Manifest()
+	return m.Session != nil && m.Session.Chat != nil
+}
+
+// chatTool returns the default tool when it has chat, or else the first enabled tool
+// with chat in the order of the tool menu.
+func (s *Server) chatTool(settings history.Settings) (string, bool) {
+	reg, err := settings.Registry()
+	if err != nil {
+		return "", false
+	}
+	var first *history.Tool
+	for i, tool := range settings.Tools {
+		if !hasChat(reg, tool) {
+			continue
+		}
+		if tool.ID == settings.DefaultTool {
+			return tool.ID, true
+		}
+		if first == nil || strings.ToLower(tool.Name) < strings.ToLower(first.Name) {
+			first = &settings.Tools[i]
+		}
+	}
+	if first == nil {
+		return "", false
+	}
+	return first.ID, true
+}
+
 // draftDefaults returns the preparation of a new draft in a project, with the defaults of
-// Settings, and the project folder. The draft gets the choices of the default profile of
-// the default tool. Without a default profile, it adds no options.
+// Settings, and the project folder. The draft has the mode that the user chose last. It
+// gets the choices of the default profile of the default tool. Without a default profile,
+// it adds no options. In chat mode, a default tool without chat gives way to the first
+// tool with chat. Without such a tool, the draft is a terminal session.
 func (s *Server) draftDefaults(ctx context.Context, projectID history.ProjectID) (history.Preparation, string, error) {
 	project, err := s.store.Project(projectID)
 	if err != nil {
@@ -65,6 +102,11 @@ func (s *Server) draftDefaults(ctx context.Context, projectID history.ProjectID)
 		return history.Preparation{}, "", err
 	}
 	p := history.Preparation{ToolID: settings.DefaultTool, ToolName: "Shell", Base: settings.Base}
+	if settings.Chat {
+		if id, ok := s.chatTool(settings); ok {
+			p.ToolID, p.Chat = id, true
+		}
+	}
 	for _, tool := range settings.Tools {
 		if tool.ID == p.ToolID {
 			p.ToolName, p.ToolType, p.Command = tool.Name, tool.Type, tool.Command
@@ -179,7 +221,13 @@ func (s *Server) savePreparation(request *protocol.Request) (history.Session, er
 	p.Revision, p.Worktree, p.Base, p.Branch = edit.Revision, edit.Worktree, edit.Base, edit.Branch
 	p.Model, p.Effort, p.Permission = edit.Model, edit.Effort, edit.Permission
 	p.Inputs = plugin.FilledInputs(edit.Inputs)
-	return s.store.SavePreparation(session.ID, request.Name, p)
+	changed := p.Chat != edit.Chat
+	p.Chat = edit.Chat
+	saved, err := s.store.SavePreparation(session.ID, request.Name, p)
+	if err == nil && changed {
+		err = s.store.SetDraftMode(p.Chat)
+	}
+	return saved, err
 }
 
 // Claim launch before filesystem or process changes. After a lost connection, only
@@ -256,15 +304,24 @@ func (s *Server) launchPrepared(ctx context.Context, id history.SessionID, revis
 		}
 		command = plugin.WithInputs(m, plugin.BuildCommand(m, p.Command, p.Model, p.Effort, p.Permission), p.Inputs)
 	}
+	if p.Chat {
+		folder := ""
+		if session.ForkSource != "" {
+			folder = shellQuote(s.handoff(session).Folder)
+		}
+		if command, err = chatCommand(m, command, "", folder, message); err != nil {
+			return session, nil, err
+		}
+		m = plugin.ChatManifest(m)
+	}
 	// Check the message and the length of its command before the claim. A failure then
 	// keeps the draft.
 	var first *firstMessage
 	if message != 0 {
-		if first, err = s.firstMessage(session, m, settings, p.ToolID, message); err != nil {
+		if first, err = s.firstMessage(session, m, settings, p.ToolID, message, p.Chat); err != nil {
 			return session, nil, err
 		}
-		withMessage := plugin.WithMessage(m, command, first.file)
-		if err = plugin.ValidateCommand(withMessage); err != nil {
+		if err = plugin.ValidateCommand(plugin.WithMessage(m, command, first.file) + commandEnd(p.Chat)); err != nil {
 			return session, nil, err
 		}
 	}
@@ -314,7 +371,7 @@ func (s *Server) launchPrepared(ctx context.Context, id history.SessionID, revis
 		run.Handoff = s.handoff(session).Folder
 	}
 	if first != nil {
-		if err = s.sendAtStart(run, m, command, first); err != nil {
+		if err = s.sendAtStart(run, m, command, first, commandEnd(p.Chat)); err != nil {
 			return session, nil, errors.Join(err, s.store.SetPreparationState(id, revision, history.PreparationCreating, history.PreparationInterrupted))
 		}
 	}

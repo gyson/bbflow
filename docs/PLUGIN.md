@@ -15,8 +15,9 @@ Other documents cover the rest of the plugin system:
 ## The problem
 
 bbflow runs each agent through its ordinary interactive CLI in a terminal. It does not
-use a software development kit (SDK), an app server, or a structured output mode. See
-[Agents and launches](../AGENTS.md#agents-and-launches).
+use a software development kit (SDK), an app server, or a structured output mode. A
+[chat session](#chat-sessions) is the one exception. It runs the print mode of the CLI
+with structured output. See [Agents and launches](../AGENTS.md#agents-and-launches).
 
 Each CLI spells the same choices in its own way. For example, Codex takes a thinking
 effort as `-c model_reasoning_effort=EFFORT`, Claude Code as `--effort EFFORT`, and
@@ -40,12 +41,13 @@ command one time, type it in a Shell session.
 - A manifest is data. bbflow formats each argument, so that a choice of the user never
   becomes shell syntax.
 - bbflow adds to a command only what the user chose: a model, an effort, a permission
-  mode, the values of the launch inputs, and the first message.
+  mode, the values of the launch inputs, and the first message. A chat turn also gets
+  the chat options of the plugin.
 - A plugin runs no code in the server. Its model list and usage commands run as
   separate processes, with a time limit and an output limit. Its CLI can be a wrapper
   script.
-- The plugin system stays small. It covers launch options, launch inputs, automatic
-  titles, model lists, and usage checks. See
+- The plugin system stays small. It covers launch options, launch inputs, chat
+  sessions, automatic titles, model lists, and usage checks. See
   [Code and durable data](../AGENTS.md#code-and-durable-data).
 - Built-in and external plugins have the same capabilities, with one exception. Only
   the built-in `agy` plugin gets the folder trust option of a managed worktree. A
@@ -62,6 +64,7 @@ A plugin has sessions, automatic titles, or both.
 | Permission modes | `session.permissions` | The **Permissions** menu. |
 | First message | `session.firstMessage` | The start passes the message of the draft in the startup command. |
 | Launch inputs | `session.inputs` | A required field in the draft and in the bar of a new terminal. |
+| Chat sessions | `session.chat` | The tool is a choice of the **Chat** mode of a draft. |
 | Automatic titles | `title` | A choice in **Automatic titles**. |
 | Usage check | `usage` | The tool in the **Usage** dialog. |
 
@@ -79,7 +82,7 @@ must declare `session`, `title`, or both:
 | `id` | `<namespace>/<name>`. The namespace has 1 to 32 characters and the name 1 to 60, of `a` to `z`, `0` to `9`, and `-`. Each starts with a letter or a digit. So `plugin-<id>` fits the 100-byte tool ID limit. The namespaces `bbflow` and `builtin` are reserved. |
 | `name` | A display name of 1 to 200 characters, without control characters, and without a space at the start or the end. The other names of a manifest have the same rule. |
 | `program` | The default program: a name on the PATH, or a path that starts with `/` or `~/`. It follows the [CLI path](SPEC.md#tool-program) rules. |
-| `session` | Optional `{ presetArgs, permissions, firstMessage, inputs }`. It gives the plugin sessions and a plugin tool in `settings.tools`. `presetArgs` is an argument list. `permissions` is a list of `{ value, label, args }`. `value` is a lowercase ASCII slug of 1 to 50 bytes, `label` follows the rules of `name`, and `args` is an argument list. `firstMessage` is `{ style, flag }`. Its `style` is `positional-after-dash`, without `flag`, or `flag-equals`, with a `flag` such as `--prompt-interactive`. `inputs` is a list of at most 8 [launch inputs](#launch-inputs), `{ id, label, flag }`. `id` has the rules of a permission `value` and is unique in the list, `label` follows the rules of `name`, and `flag` is an argument list with `{value}` once. |
+| `session` | Optional `{ presetArgs, permissions, firstMessage, inputs, chat }`. It gives the plugin sessions and a plugin tool in `settings.tools`. `presetArgs` is an argument list. `permissions` is a list of `{ value, label, args }`. `value` is a lowercase ASCII slug of 1 to 50 bytes, `label` follows the rules of `name`, and `args` is an argument list. `firstMessage` is `{ style, flag }`. Its `style` is `positional-after-dash`, without `flag`, or `flag-equals`, with a `flag` such as `--prompt-interactive`. `inputs` is a list of at most 8 [launch inputs](#launch-inputs), `{ id, label, flag }`. `id` has the rules of a permission `value` and is unique in the list, `label` follows the rules of `name`, and `flag` is an argument list with `{value}` once. `chat` gives the plugin [chat sessions](#chat-sessions). |
 | `title` | Optional `{ name, argsPrefix, argsSuffix, prompt, defaultModel, defaultEffort }`. It gives the plugin automatic titles. `argsPrefix` and `argsSuffix` are argument lists. `prompt` has the form and the styles of `firstMessage`. Use it for a CLI that reads a headless prompt only from an argument. `defaultModel` and `defaultEffort` need `models`. See [Title command](#title-command). |
 | `models` | Optional `{ source, command, format, flag, items, effort }`, for sessions and automatic titles. `source` is `static` or `command`. A `static` list needs `items`, a list of `{ id, name, efforts, default }` with the fields of the [model list format](#output-formats). Unlike a list command, each item needs a `name`, and a second item with the same `id` is an error. A repeated effort in an item or in `defaultChoices` is an error too. A `command` list needs `command`, and it can name the output `format` of the command. `flag` is an argument list with `{model}` once. `effort` is `{ style, flag, defaultChoices }`. Its `style` is `separate`, with a `flag` that has `{effort}` once, or `model-suffix`, without `flag`, which adds `-<effort>` to the model ID. |
 | `usage` | Optional `{ command, format }`, with `session` only. `command` prints the usage report, and `format` can name its output format. |
@@ -125,6 +128,7 @@ The startup command of a session has these parts, in this order:
 
 bbflow types this command into the shell of the session. The command preview of a
 draft shows parts 1 to 5 before the start. The start event records the whole command.
+A [chat turn](#chat-sessions) adds other parts.
 
 ### Title command
 
@@ -222,6 +226,45 @@ tool. See [Manifest reference](#manifest-reference) for the manifest rules.
   such a value needs a wrapper.
 - A value is in the startup command, in the recording, and in the start event, as the
   other options are. An input is not for a secret.
+
+## Chat sessions
+
+A plugin with `session.chat` has [chat sessions](SPEC.md#chat-sessions). Each message
+of a chat runs the CLI once, in its print mode, and the CLI prints its steps and its
+result as events. bbflow reads these events and shows them as a chat.
+`session.chat` has these fields:
+
+| Field | Rule |
+| --- | --- |
+| `args` | A required argument list that makes the CLI print its events as JSON lines, in one of the formats of the built-in plugins below. The server reads only these formats. |
+| `resume` | An argument list with `{id}` once. It continues the native session of the earlier turns, and `{id}` is the native session ID that they printed. |
+| `handoff` | Optional. An argument list with the token `{folder}` once, as a whole token. It gives a turn without `resume` read access to the handoff folder. bbflow puts the path of the folder in place of the token as one quoted shell word. |
+| `message` | Optional. It has the form and the styles of `firstMessage`, and it replaces `firstMessage` in a chat turn. Use it for a CLI that takes the prompt of its print mode in another way. |
+
+Each token of `args`, `resume`, and `handoff` follows the rules of the other argument
+lists. A chat needs `session.firstMessage`, because each turn passes its message in the
+startup command. The startup command of a turn has these parts, in this order:
+
+1. Parts 1 to 5 of the [startup command](#startup-command).
+2. `args`.
+3. `resume` for a turn that continues the native session. Otherwise, `handoff` when the
+   turn has a handoff folder.
+4. Only for the built-in `agy` plugin in a managed worktree: the trust option.
+5. The message, with the style of `message`, or else of `firstMessage`.
+6. `; exit`, so that the run ends when the CLI ends.
+
+The built-in plugins have these values:
+
+| Plugin | Output | `args` | `resume` | `handoff` | `message` |
+| --- | --- | --- | --- | --- | --- |
+| `claude` | The events of `--output-format stream-json` | `-p --output-format stream-json --verbose` | `--resume {id}` | `--add-dir {folder}` | None |
+| `codex` | The events of `codex exec --json` | `exec --json` | `resume {id}` | None | None |
+| `pi` | The events of `--mode json` | `-p --mode json` | `--session {id}` | None | None |
+| `agy` | The events of `--output-format stream-json` | `--output-format stream-json` | `--conversation {id}` | `--add-dir {folder}` | `flag-equals` with `--print` |
+
+The options of Codex stay before its `exec` command, so a turn that resumes is
+`codex OPTIONS exec --json resume ID -- "$(cat FILE)"; exit`. Antigravity gets the message as
+`--print="$(cat FILE)"` in place of `--prompt-interactive=`.
 
 ## Example
 

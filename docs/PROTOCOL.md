@@ -20,7 +20,7 @@ binary messages, malformed JSON, and several JSON values in one message. Termina
 use base64 in `data`, which keeps arbitrary bytes and control codes. The Go client of
 the CLI sends `&`, `<`, and `>` without escapes such as `\u0026`.
 
-The greeting and the first request verify the protocol version `bbflow/64`, without a
+The greeting and the first request verify the protocol version `bbflow/65`, without a
 WebSocket subprotocol header. Session operations, queries, and health checks reject
 another version. Shutdown uses the version that the verified server advertises, so
 `server restart` can replace a server after a protocol change with the same greeting and
@@ -116,8 +116,8 @@ Each `result` or `error` has the `id` of its call. The connection follows these 
   [Remote host](#remote-host).
 
 Send an operation with a large message on a connection of its own, because it delays the
-replies of the other calls on a shared connection. The web UI sends `workspace-file` and
-`composer-attach` on connections of their own.
+replies of the other calls on a shared connection. The web UI sends `workspace-file`,
+`composer-attach`, and `chat-turns` on connections of their own.
 
 ## Operations
 
@@ -164,7 +164,8 @@ stream.
 | `session-pin` | Pin or unpin a top-level session. See [Session pins](#session-pins). |
 | `worktree-remove` | Remove the managed worktree of a session. It keeps the branch and the history. See [Managed worktrees](#managed-worktrees). |
 | `session-terminals` | List the terminals of a session in start order. See [session-terminals](#session-terminals). |
-| `session-handoff` | Read the handoff `folder`, `prompt`, `available`, and `offer` of a session. It writes no files and starts no process. See [Handoff folder](#handoff-folder). |
+| `chat-turns` | List the turns of a chat session in start order, with their derived steps and replies. See [chat-turns](#chat-turns). |
+| `session-handoff` | Read the handoff `folder`, `prompt`, `available`, `offer`, and `resume` of a session. It writes no files and starts no process. See [Handoff folder](#handoff-folder). |
 | `session-continue` | Write the handoff folder, start one new terminal in an ended session, and stream it. See [session-continue](#session-continue). |
 
 ### History operations
@@ -200,7 +201,7 @@ stream.
 | Operation | Purpose |
 | --- | --- |
 | `settings-get` | Read the saved settings and their revision. See [Settings and prepared launches](#settings-and-prepared-launches). |
-| `settings-save` | Save the settings with the current revision. It keeps the saved `titleTool`, `titleModel`, `titleEffort`, and `plugins`. |
+| `settings-save` | Save the settings with the current revision. It keeps the saved `titleTool`, `titleModel`, `titleEffort`, `chat`, and `plugins`. |
 | `plugin-list` | List the descriptors of all active built-in and external plugins. See [Plugins and command preview](#plugins-and-command-preview). |
 | `plugin-check` | Check a manifest as `plugin-add` does. It saves nothing. |
 | `plugin-add` | Install or update an external plugin without a server restart. |
@@ -384,6 +385,8 @@ instructions, and it is derived output, not an exact transcript.
 - Each match has two rows on each side. The `row` of its anchor is the row where the
   match starts, in the row log of its run. `offset` counts Unicode characters within
   that row.
+- `chat` is true for a match in a turn of a chat session. `terminal` is then the
+  number of the turn.
 - `created` is the time of the output event that moved the row out of the screen. A row
   that a live screen still shows has the time of the search. `tool` uses the fallback of
   the terminal selector for an older first terminal, and it is empty for other missing
@@ -510,8 +513,10 @@ operations do not install or authenticate tools.
 
 ### Settings
 
-The server owns `origin`, `plugins`, and `checkTools`. `checkTools` is true until the
-server ran its first-start tool check. Only `plugin-add` and `plugin-remove` add or
+The server owns `origin`, `plugins`, `checkTools`, and `chat`. `checkTools` is true
+until the server ran its first-start tool check. `chat` is the mode of new drafts. A
+draft save that changes the mode of its draft sets it. See
+[Session mode](SPEC.md#session-mode). Only `plugin-add` and `plugin-remove` add or
 remove a tool, and they change `plugins`. Only a plugin with sessions has a tool. An
 instance holds at most 50 external plugins.
 
@@ -548,6 +553,7 @@ These descriptor fields need a note:
 | `titleInArguments` | The title command passes the request in its arguments, because the manifest has `title.prompt`. |
 | `inputs` | The [launch inputs](PLUGIN.md#launch-inputs), in the order of the manifest. |
 | `firstMessage` | The plugin accepts the first draft message in its startup command. |
+| `chat` | The plugin has [chat sessions](PLUGIN.md#chat-sessions). |
 | `hasUsage` | The plugin supports `tool-usage`. |
 
 The `plugin` field of `plugin-check` and `plugin-add` is a JSON object. The server
@@ -622,6 +628,8 @@ and attachments keep the same session ID before and after the launch. See
 - The save takes `model`, `effort`, and `permission` from the request, also for a new
   `toolId`, and an omitted value is empty. Thus the client sends the choices of the
   default profile of a newly selected tool.
+- `chat` is true for a [chat session](SPEC.md#chat-sessions), and omitted for a
+  terminal session. A start fails for a chat with a tool without chat.
 - `inputs` maps the ID of each [launch input](PLUGIN.md#launch-inputs) to its value. A
   save drops empty values, and an omitted `inputs` clears the values. It rejects an ID
   that the plugin does not declare, an unsafe value, and an input for Shell.
@@ -692,6 +700,10 @@ managed worktree that is not `ready`, a missing workspace, and an unknown tool.
   (`model`, `effort`, and `permission`), `inputs` (for a tool with inputs), `continues`
   (the previous run ID), and `handoff` (the folder). The start event of the first run of
   a draft records `choices` too.
+- In a [chat session](SPEC.md#chat-sessions), the request starts the next turn. The
+  server takes the mode from the session, so the request has no mode field. It rejects
+  a tool without chat and a request without `message`. A turn that resumes the native
+  session of the same tool writes no handoff folder and records no `handoff`.
 
 ### Handoff folder
 
@@ -705,10 +717,16 @@ the fork.
 
 - `available` is true when the folder has its `README.md`, when the latest terminal of
   an unarchived session ended, and for the draft of a fork. The next start writes the
-  folder.
+  folder, except a chat turn that resumes.
 - `offer` is true when the latest terminal ended and the draft has no revision after its
   end, and while the draft of a fork has no saved draft. A client then puts the prompt
-  at the top of the message by itself. See [Handoff block](SPEC.md#handoff-block).
+  at the top of the message by itself. See [Handoff block](SPEC.md#handoff-block). After
+  a chat turn, `offer` is false when a turn can resume. Otherwise it is true until a
+  draft after the end of the turn starts with the prompt, also when the draft has other
+  text. See [Next turn](SPEC.md#next-turn).
+- `resume` is the tool ID whose next chat turn resumes the native session of the chat.
+  It is absent outside a chat and when no turn can resume. A turn that resumes writes no
+  folder, so a client removes the prompt from its message.
 
 ### session-terminals
 
@@ -725,6 +743,36 @@ from the start event of the run.
   the choices of the preparation. A later run has no `choices`.
 - Until its process starts, a new terminal is the last entry, a `starting` terminal with
   an empty `run`.
+
+### chat-turns
+
+`chat-turns` lists turns of a [chat session](SPEC.md#chat-sessions) in start order.
+Each run is one turn. The server derives each turn from the recorded output of its run
+at each request. It starts no process and writes no files. A disconnect cancels the
+read.
+
+- The reply has `turns`, a list of `ChatTurn` objects, and `more`, which is true when
+  earlier turns exist. A session that is not a chat has no turns.
+- Without `run`, the reply has the latest turns. With `run`, it has the turns before
+  the turn of that run. The server rejects a run that is not a turn of the session.
+- The turns of a reply have at most 4 MiB of JSON, and a reply has at least one turn
+  when the range has one. A turn keeps at most 1 MiB. The server cuts its reply, keeps
+  its first 100 denials with a last entry such as `12 more`, and leaves out its earliest
+  steps.
+
+| Field | Meaning |
+| --- | --- |
+| `number`, `run`, `status`, `started`, `ended` | The number from 1, the run ID, the run status, and the times of the run. `ended` is empty while the turn runs. |
+| `tool`, `toolId`, `choices` | The tool and the choices of the turn, with the rules of `session-terminals`. |
+| `toolType` | The plugin ID of the tool, which gives the labels of the choices. It is absent when the settings no longer have the tool, except for the first turn. |
+| `message` | The sent message of the turn, as in `composer-sent`, or absent. |
+| `native` | The native session ID that the CLI printed, or absent. |
+| `steps` | The steps of the turn. Each `ChatStep` has a `kind` (`thinking`, `text`, or `tool`). A text step has `text`. A tool step has `name`, a short `input`, and `output`, `done`, and `error` after its result. |
+| `reply`, `result`, `replyError` | The reply of the CLI. `result` is true when the CLI printed its result. `replyError` is true when the result is an error. |
+| `denials` | The actions that the CLI denied without a prompt. |
+| `durationMs` | The duration of the turn, when it is known. |
+| `problem` | The output lines that are not events, for a turn that ended without a result. |
+| `omitted` | The number of the earliest steps that the reply leaves out, or absent. |
 
 ## Side terminals
 
@@ -1155,6 +1203,9 @@ starts at protocol 15.
 - 64: Adds `message` to `session-continue`, `choices` to start events and
   `session-terminals`, `offer` to `session-handoff`, and `composer-handoff`.
   `available` is also true after the latest terminal ended.
+- 65: Adds chat sessions: `chat-turns`, `chat` in preparations, in `session-config`, in
+  the settings, and in plugin descriptors, `resume` in `session-handoff`, and `chat` in
+  the matches of `history-search`. SQLite format 36.
 
 ## Source files
 

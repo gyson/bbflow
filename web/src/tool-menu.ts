@@ -1,3 +1,4 @@
+import { getPlugin } from './plugins.js';
 import type { Tool } from './protocol.js';
 
 // A choice of a tool menu. The empty ID is Shell.
@@ -13,6 +14,12 @@ export function toolChoices(tools: readonly Tool[], shellOn: boolean): ToolChoic
   const choices: ToolChoice[] = tools.filter(tool => tool.enabled).map(tool => ({ id: tool.id, name: tool.name }));
   if (shellOn) choices.push({ id: '', name: 'Shell' });
   return choices.sort(byName);
+}
+
+// modeTools returns the tools of a session mode. A chat offers only the tools whose
+// plugin has chat.
+export function modeTools(tools: readonly Tool[], chat: boolean): Tool[] {
+  return chat ? tools.filter(tool => !!getPlugin(tool.type)?.chat) : [...tools];
 }
 
 // fillToolMenu shows the choices in a menu.

@@ -154,8 +154,14 @@ func TestStartWithMessageFollowsTheToolSetting(t *testing.T) {
 	if _, _, err = s.launchPrepared(context.Background(), draft.ID, draft.Preparation.Revision, state.Draft.Revision, protocol.Size{Rows: 24, Cols: 80}); err == nil || !strings.Contains(err.Error(), "in the message editor") {
 		t.Fatalf("a start with a message for a tool that keeps it in the editor: %v", err)
 	}
-	if current, err := s.store.Session(draft.ID); err != nil || current.Preparation.State != "draft" {
+	current, err := s.store.Session(draft.ID)
+	if err != nil || current.Preparation.State != "draft" {
 		t.Fatalf("the draft after a rejected start: %+v, %v", current.Preparation, err)
+	}
+	// A chat turn always passes its message, so the setting does not apply to it.
+	first, err := s.firstMessage(current, builtinManifest(builtin.ClaudeID), settings, draft.Preparation.ToolID, state.Draft.Revision, true)
+	if err != nil || first == nil || first.text != "Hello" {
+		t.Fatalf("the message of a chat turn with a tool that keeps it in the editor: %+v, %v", first, err)
 	}
 }
 

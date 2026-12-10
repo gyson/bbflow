@@ -620,6 +620,24 @@ test('in an ended session, the button, its tooltip, and the help name the new te
   assert.equal(nodes['composer-help'].textContent, 'Enter adds a line. Command+Enter or Ctrl+Enter starts a new terminal.');
 });
 
+test('a chat starts only with a message', async t => {
+  const starts = [];
+  const host = {
+    draft: () => ({ ready: true, delivery: 'argument', label: 'Send', target: 'the next turn', message: true }),
+    start: async message => { starts.push(message); },
+  };
+  const { composer, nodes } = await fixture(t, () => Promise.resolve(), host);
+  composer.controls(false, false);
+  assert.equal(nodes['composer-submit'].disabled, true);
+  composer.startDraft();
+  await settle();
+  assert.deepEqual(starts, []);
+  type(nodes, 'next request');
+  composer.controls(false, false);
+  assert.equal(nodes['composer-submit'].disabled, false);
+  await composer.flush();
+});
+
 test('a start waits until the view applied the handoff offer, also for two reads', async t => {
   const starts = [];
   const host = {

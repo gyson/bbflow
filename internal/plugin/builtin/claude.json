@@ -20,7 +20,12 @@
         "args": ["--permission-mode", "bypassPermissions"]
       }
     ],
-    "firstMessage": {"style": "positional-after-dash"}
+    "firstMessage": {"style": "positional-after-dash"},
+    "chat": {
+      "args": ["-p", "--output-format", "stream-json", "--verbose"],
+      "resume": ["--resume", "{id}"],
+      "handoff": ["--add-dir", "{folder}"]
+    }
   },
   "title": {
     "name": "Claude",

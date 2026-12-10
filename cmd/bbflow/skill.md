@@ -122,7 +122,7 @@ Event kinds:
 | --- | --- | --- |
 | `output` | Bytes that the terminal wrote. | The output without terminal escapes. |
 | `input` | Bytes that a view sent to the terminal. | Empty. |
-| `start` | JSON with `command`, `startupCommand`, `workspace`, `cols`, `rows`, and optional `tool`, `toolId` (empty for Shell), `choices` (the `model`, `effort`, and `permission` of the launch, each empty for the default of the CLI), `inputs` (the values of the launch inputs of a plugin tool, by input ID, such as an issue key), `continues` (the previous run, for a new terminal in an ended session), and `handoff` (the handoff folder of that terminal, or of the first terminal of a fork). | Empty. |
+| `start` | JSON with `command`, `startupCommand`, `workspace`, `cols`, `rows`, and optional `tool`, `toolId` (empty for Shell), `choices` (the `model`, `effort`, and `permission` of the launch, each empty for the default of the CLI), `inputs` (the values of the launch inputs of a plugin tool, by input ID, such as an issue key), `continues` (the previous run, for a new terminal in an ended session), and `handoff` (the handoff folder of that terminal, or of the first terminal of a fork). A chat turn that continues the native session of its CLI has no `handoff`. | Empty. |
 | `run` | JSON copy of the `runs` row after a status change. | Empty. |
 | `resize` | JSON with the new terminal size. | Empty. |
 | `notice` | Text that reports an interrupted terminal. | Empty. |
@@ -223,7 +223,7 @@ One row for each session that has launch choices.
 | `session_id` | Session of the choices. |
 | `revision` | Revision of the choices. |
 | `state` | Launch state. `draft` is a session that has not started. |
-| `data` | JSON with the selected tool, its type and command, the chosen `model`, `effort`, and `permission`, optional `inputs` (the values of the launch inputs of the plugin, by input ID), and the worktree choices. The launch adds the options of the model, the effort, the permission mode, and the inputs to the command. In a managed worktree, an Antigravity launch also adds a `--settings` option that trusts the workspace. A started session from an older release can have the type `custom`, a removed kind of tool that ran its command unchanged. |
+| `data` | JSON with the selected tool, its type and command, the chosen `model`, `effort`, and `permission`, optional `inputs` (the values of the launch inputs of the plugin, by input ID), `chat` (true for a chat session, omitted for a terminal session), and the worktree choices. The launch adds the options of the model, the effort, the permission mode, and the inputs to the command. In a managed worktree, an Antigravity launch also adds a `--settings` option that trusts the workspace. A started session from an older release can have the type `custom`, a removed kind of tool that ran its command unchanged. |
 
 ### `settings`
 
@@ -234,7 +234,7 @@ access, and saved prompts of the instance.
 | --- | --- |
 | `id` | Always `1`. |
 | `revision` | Revision of the settings. |
-| `data` | JSON with the appearance, launch defaults, tools, `titleTool`, `updateCheck`, `port`, `remoteOn`, `remoteHost`, and `remoteLogin`. Each tool has an ID, name, startup command, `type`, `profiles`, a list of named choices with an `id`, a `name`, a `model`, an `effort`, and a `permission` mode, `defaultProfile`, the `id` of the profile that new drafts start with, or empty, `firstMessage`, which is `argument` when a session start passes the first message in the startup command and `manual` when the message stays in the message editor, `origin`, which is `builtin` or `external`, `enabled`, which is false for a tool that is off, and `path`, the optional CLI path of a plugin tool. The `type` of a plugin tool is the ID of its plugin. `plugins` lists the manifests of the installed external CLI plugins. A manifest with `title.prompt` passes the title request to its title command as an argument, so the arguments of that process hold the request. A manifest with `session.inputs` declares launch inputs, text values that each start of its tool needs. `shellOff` is true when the built-in Shell is off. `titleTool` is `none` or the ID of a plugin with titles. `titleModel` and `titleEffort` are the model and the effort of a title tool with a model choice. `port` is the port of the next server start, or `0` for the automatic port. `remoteOn` is the switch of remote access, and `remoteHost` and `remoteLogin` are its host name and Tailscale login. Remote access is on only while `remoteOn` is true and both values are set. `prompts` lists the saved prompts of the ＋ menu of the message editor, in their order. Each has an `id`, a `name`, its `text`, and `group`, the ID of its group, or empty for the top level of the menu. `promptGroups` lists the groups of the prompts, in the order of the menu. Each has an `id` and a `name`. |
+| `data` | JSON with the appearance, launch defaults, tools, `titleTool`, `updateCheck`, `port`, `remoteOn`, `remoteHost`, and `remoteLogin`. Each tool has an ID, name, startup command, `type`, `profiles`, a list of named choices with an `id`, a `name`, a `model`, an `effort`, and a `permission` mode, `defaultProfile`, the `id` of the profile that new drafts start with, or empty, `firstMessage`, which is `argument` when a session start passes the first message in the startup command and `manual` when the message stays in the message editor, `origin`, which is `builtin` or `external`, `enabled`, which is false for a tool that is off, and `path`, the optional CLI path of a plugin tool. The `type` of a plugin tool is the ID of its plugin. `plugins` lists the manifests of the installed external CLI plugins. A manifest with `title.prompt` passes the title request to its title command as an argument, so the arguments of that process hold the request. A manifest with `session.inputs` declares launch inputs, text values that each start of its tool needs. A manifest with `session.chat` gives its tool chat sessions. `chat` is true when new drafts start as chat sessions. `shellOff` is true when the built-in Shell is off. `titleTool` is `none` or the ID of a plugin with titles. `titleModel` and `titleEffort` are the model and the effort of a title tool with a model choice. `port` is the port of the next server start, or `0` for the automatic port. `remoteOn` is the switch of remote access, and `remoteHost` and `remoteLogin` are its host name and Tailscale login. Remote access is on only while `remoteOn` is true and both values are set. `prompts` lists the saved prompts of the ＋ menu of the message editor, in their order. Each has an `id`, a `name`, its `text`, and `group`, the ID of its group, or empty for the top level of the menu. `promptGroups` lists the groups of the prompts, in the order of the menu. Each has an `id` and a `name`. |
 
 ### `server`
 
@@ -338,6 +338,8 @@ bbflow query "SELECT id,title,created,archived FROM sessions WHERE workspace='PA
   removes the earlier rows of that terminal.
 - `text` of an `output` event is not a screen copy or a chat transcript. Screen redraws
   can repeat text. Cursor movement can remove spaces.
+- In a chat session, each run is one turn: one run of the CLI for one message. Its
+  `output` events hold the JSON event lines of the CLI, not a screen.
 - One `output` event holds one chunk of bytes. `LIKE` matches inside one chunk, so it
   can miss a phrase that two chunks share. Search for a short, unusual word.
 - Text that the user typed directly in the terminal is in `input` and `output` events.
@@ -349,7 +351,8 @@ bbflow query "SELECT id,title,created,archived FROM sessions WHERE workspace='PA
 - A fork has no copy of the history that it inherits. Read that history in the source
   session, up to `fork_cutoff`.
 - A session that continues in a new terminal also has a handoff folder with plain text
-  transcripts. A fork has one from its first terminal. That folder also has the
+  transcripts. A chat turn has a Markdown transcript of its steps and its reply in
+  place of the plain text. A fork has one from its first terminal. That folder also has the
   inherited history in `inherited/`. The first message of the terminal gives the folder
   path.
 

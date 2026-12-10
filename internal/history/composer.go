@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"strings"
 )
 
 // ErrDraftSent reports that another view started a send after the base revision of a
@@ -212,4 +213,25 @@ func (s *Store) AttachmentInfo(sid SessionID, seq int64) (Event, error) {
 	var event Event
 	err := s.db.QueryRow("SELECT seq,text FROM events WHERE session_id=? AND seq=? AND kind='attachment'", sid, seq).Scan(&event.Seq, &event.Text)
 	return event, err
+}
+
+// DraftHadPrefix tells if a draft revision after the sequence number after has a text
+// that starts with prefix.
+func (s *Store) DraftHadPrefix(sid SessionID, after int64, prefix string) (bool, error) {
+	rows, err := s.db.Query("SELECT data FROM events WHERE session_id=? AND kind='draft' AND seq>? ORDER BY seq", sid, after)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var data []byte
+		var draft EditorSend
+		if err = rows.Scan(&data); err != nil {
+			return false, err
+		}
+		if json.Unmarshal(data, &draft) == nil && strings.HasPrefix(draft.Text, prefix) {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }

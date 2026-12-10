@@ -37,15 +37,16 @@ type firstMessage struct {
 // firstMessage reads the draft revision that the start names. The revision must be the
 // latest draft of the session, so that the start sends what the view shows. Only a
 // tool type with a prompt argument takes a first message, and only when Settings does
-// not keep the message of its tool in the message editor. m is the manifest of the
-// plugin of the tool, or the zero manifest for Shell. toolID is the tool of Settings. A
-// draft keeps a tool that Settings removed. Such a tool has the default of its type.
-func (s *Server) firstMessage(session history.Session, m plugin.Manifest, settings history.Settings, toolID string, revision int64) (*firstMessage, error) {
+// not keep the message of its tool in the message editor. A chat turn always passes its
+// message, so chat ignores that setting. m is the manifest of the plugin of the tool, or
+// the zero manifest for Shell. toolID is the tool of Settings. A draft keeps a tool that
+// Settings removed. Such a tool has the default of its type.
+func (s *Server) firstMessage(session history.Session, m plugin.Manifest, settings history.Settings, toolID string, revision int64, chat bool) (*firstMessage, error) {
 	if m.Session == nil || m.Session.FirstMessage == nil {
 		return nil, errors.New("this tool takes no first message at its start; start the session, then send the message")
 	}
 	for _, tool := range settings.Tools {
-		if tool.ID == toolID && tool.FirstMessage != plugin.FirstArgument {
+		if !chat && tool.ID == toolID && tool.FirstMessage != plugin.FirstArgument {
 			return nil, errors.New("Settings keeps the first message of this tool in the message editor; start the session, then send the message")
 		}
 	}
@@ -79,10 +80,10 @@ func (s *Server) firstMessage(session history.Session, m plugin.Manifest, settin
 	return &firstMessage{session: session.ID, draft: state.Draft, text: editorMessage(state.Draft.Text, paths), file: shellQuote(file)}, nil
 }
 
-// sendAtStart adds the first message to the startup command of run. command is the
-// command without the trust option of a managed worktree. When the command with that
-// option and the message is too long, the launch leaves the trust option out, as
-// trustWorktree does.
+// sendAtStart adds the first message and then end to the startup command of run.
+// command is the command without the trust option of a managed worktree. When the
+// command with that option, the message, and end is too long, the launch leaves the
+// trust option out, as trustWorktree does.
 //
 // The launch records the send as the message editor does. Before the command goes to the
 // PTY, the draft becomes pending. After the PTY accepts the command, the draft clears,
@@ -99,13 +100,13 @@ func (s *Server) firstMessage(session history.Session, m plugin.Manifest, settin
 // them. A view can unlock the pending draft and save its own draft while the command
 // goes to the PTY, or it can save a draft after the clear. That newest draft then stays,
 // and the server saves nothing over it.
-func (s *Server) sendAtStart(run *agent.Launch, m plugin.Manifest, command string, first *firstMessage) error {
+func (s *Server) sendAtStart(run *agent.Launch, m plugin.Manifest, command string, first *firstMessage, end string) error {
 	if err := s.writeFirstMessage(first); err != nil {
 		return fmt.Errorf("write the first message: %w", err)
 	}
-	withMessage := plugin.WithMessage(m, run.Command, first.file)
+	withMessage := plugin.WithMessage(m, run.Command, first.file) + end
 	if plugin.ValidateCommand(withMessage) != nil {
-		withMessage = plugin.WithMessage(m, command, first.file)
+		withMessage = plugin.WithMessage(m, command, first.file) + end
 	}
 	run.Command = withMessage
 	sid := first.session

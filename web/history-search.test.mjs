@@ -45,9 +45,9 @@ class Node {
 const ids = ['search-pane', 'search-form', 'search-query', 'search-scope', 'search-case', 'search-status', 'search-results', 'search-list', 'search-more'];
 const server = { protocol: 'test', instance: 'test', port: 1234, dataDir: '/fixture' };
 const context = { before: '<script>before</script> ', match: 'needle', after: ' after', moreBefore: true, moreAfter: true };
-const hit = ({ row = 1, terminal = 1, session = 'own', title = 'Example', text = context } = {}) => ({
+const hit = ({ row = 1, terminal = 1, session = 'own', title = 'Example', text = context, chat } = {}) => ({
   anchor: { session, run: `${session}-run-${terminal}`, row, offset: 0, length: 6, text: 'needle' },
-  title, workspace: '/fixture', terminal, tool: 'Shell', created: '2026-10-28T12:00:00Z', context: text });
+  title, workspace: '/fixture', terminal, tool: 'Shell', created: '2026-10-28T12:00:00Z', context: text, ...(chat ? { chat } : {}) });
 const tick = async () => { await Promise.resolve(); await Promise.resolve(); };
 
 // page is the first page of the view, or null for a view that has not selected a page.
@@ -65,16 +65,16 @@ function setup({ fine = true, page = { session: 'own', project: 'project', proje
   globalThis.matchMedia = () => ({ matches: fine });
   const pending = [];
   const send = (server, request, signal) => new Promise((resolve, reject) => pending.push({ request, signal, resolve, reject }));
-  const jumps = [], reveals = [];
+  const jumps = [], reveals = [], turns = [];
   const host = { terminals: [], shown: undefined };
-  const search = new HistorySearch(() => server, { show: target => jumps.push(target), reveal: () => reveals.push(true), terminals: () => host.terminals, shown: () => host.shown }, send);
+  const search = new HistorySearch(() => server, { show: target => jumps.push(target), showTurn: hit => turns.push(hit), reveal: () => reveals.push(true), terminals: () => host.terminals, shown: () => host.shown }, send);
   if (page) search.select(page);
   search.setShown(true);
   const submit = query => { nodes['search-query'].value = query; nodes['search-form'].onsubmit({ preventDefault() {} }); };
   const results = () => nodes['search-list'].children.filter(child => child.classList.contains('search-result'));
   const headings = () => nodes['search-list'].children.filter(child => child.classList.contains('search-terminal'));
   const go = index => results()[index].querySelector('.search-go');
-  return { nodes, pending, search, submit, jumps, reveals, host, results, headings, go };
+  return { nodes, pending, search, submit, jumps, reveals, turns, host, results, headings, go };
 }
 
 test('search renders plain text and appends cursor pages in oldest-first order', async () => {
@@ -453,6 +453,21 @@ test('the button of a result of another session opens that session', () => {
   const button = showButton(hit({ session: 'other', title: 'Release notes' }), 'own', [], undefined);
   assert.deepEqual(button, { text: 'Show in terminal', title: 'Open “Release notes” and scroll its terminal to this row.' });
   assert.equal(showButton(hit(), 'own', [], undefined).text, 'Show in terminal');
+});
+
+test('a result of a chat shows its turn in the chat, not a terminal row', async () => {
+  const { pending, submit, jumps, turns, host, headings, go } = setup();
+  host.terminals = [{ run: 'own-run-1', number: 1 }, { run: 'own-run-2', number: 2 }];
+  host.shown = host.terminals[1];
+  submit('needle');
+  pending[0].resolve({ matches: [hit({ chat: true })], more: false });
+  await tick();
+  assert.equal(headings()[0].querySelector('strong').textContent, 'Turn 1 · Shell');
+  assert.equal(headings()[0].querySelector('.badge').hidden, true);
+  assert.deepEqual([go(0).textContent, go(0).title], ['Show in chat', 'Scroll the chat to turn 1.']);
+  go(0).onclick();
+  assert.deepEqual([jumps.length, turns.map(turn => turn.anchor.run)], [0, ['own-run-1']]);
+  assert.equal(showButton(hit({ chat: true, session: 'other', title: 'Release notes' }), 'own', [], undefined).title, 'Open “Release notes” and scroll its chat to turn 1.');
 });
 
 test('a jump that did not find its row shows the recorded rows of the result', async () => {

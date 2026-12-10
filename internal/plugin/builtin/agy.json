@@ -14,7 +14,13 @@
         "args": ["--dangerously-skip-permissions"]
       }
     ],
-    "firstMessage": {"style": "flag-equals", "flag": "--prompt-interactive"}
+    "firstMessage": {"style": "flag-equals", "flag": "--prompt-interactive"},
+    "chat": {
+      "args": ["--output-format", "stream-json"],
+      "resume": ["--conversation", "{id}"],
+      "handoff": ["--add-dir", "{folder}"],
+      "message": {"style": "flag-equals", "flag": "--print"}
+    }
   },
   "models": {
     "source": "command",

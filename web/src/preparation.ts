@@ -6,7 +6,9 @@ import { getPlugin, loadPlugins, onPluginsChanged, PreviewRequester } from './pl
 import { ProfileRow } from './profile-row.js';
 import { call, errorMessage } from './protocol.js';
 import { defaultProfileChoices } from './settings-model.js';
-import { fillToolMenu } from './tool-menu.js';
+import { ToolCards } from './tool-cards.js';
+import type { ToolCardChoice } from './tool-cards.js';
+import { fillToolMenu, modeTools, toolChoices } from './tool-menu.js';
 import type { InputValues, PreparedSession, ServerInfo, Tool } from './protocol.js';
 
 export class PreparationEditor {
@@ -33,8 +35,19 @@ export class PreparationEditor {
   private readonly repository = element('launch-repository', HTMLElement);
   private readonly error = element('launch-error', HTMLElement);
   private readonly command = element('launch-command', HTMLElement);
+  // The mode of the session. A chat runs the CLI once for each message, and only a
+  // plugin with chat offers it. A terminal session offers each tool.
+  private readonly modeTerminal = element('launch-mode-terminal', HTMLButtonElement);
+  private readonly modeChat = element('launch-mode-chat', HTMLButtonElement);
+  private readonly chatHelp = element('launch-chat-help', HTMLElement);
+  private chat = false;
+  private shellOff = false;
+  private defaultTool = '';
   private readonly models: ModelPicker;
   private readonly profiles: ProfileRow;
+  // The cards of the tools of the mode. The tool menu holds the value.
+  private readonly toolCards: ToolCards;
+  private cardChoices: ToolCardChoice[] = [];
   private readonly inputs: InputFields;
   private readonly previewReq = new PreviewRequester();
   // The tools of Settings that are on, when the draft opened.
@@ -81,6 +94,10 @@ export class PreparationEditor {
       },
       manage: tool => this.host.manage(tool.id),
     });
+    this.toolCards = new ToolCards(element('launch-tool-cards', HTMLElement), id => {
+      this.tool.value = id;
+      this.tool.onchange?.(new Event('change'));
+    });
     // The input event of the form saves an edit of an input field. A start waits for a
     // value in each field.
     this.inputs = new InputFields(element('launch-inputs', HTMLElement), 'launch', () => this.host.controls());
@@ -122,6 +139,7 @@ export class PreparationEditor {
   // count, because the start is such an action.
   private get startable(): boolean {
     return !this.archived && !this.checking && !this.previewProblem && !!this.session && !this.inputs.missing &&
+      !(this.chat && !this.tool.value) &&
       !(this.worktree.checked && !this.available) &&
       !(!!this.session.parentId && !this.worktree.checked && !this.parentReady);
   }
@@ -130,16 +148,74 @@ export class PreparationEditor {
   get canStart(): boolean { return this.visible && this.startable; }
 
   // The text of that button. An archived draft cannot start.
-  get startLabel(): string { return this.archived ? 'Restore before starting' : 'Start session'; }
+  get startLabel(): string { return this.archived ? 'Restore before starting' : this.chat ? 'Start chat' : 'Start session'; }
 
   // What the start does with the message of the editor. Settings has this choice for
   // each plugin tool that supports firstMessage: pass it in the startup command, or keep
   // it in the editor. Shell and plugins without firstMessage stay manual.
   get delivery(): 'argument' | 'manual' {
     if (!this.tool.value) return 'manual';
+    if (this.chatOn) return 'argument';
     const tool = this.settingsTools.find(tool => tool.id === this.tool.value);
     if (tool) return tool.firstMessage;
     return getPlugin(this.session?.preparation?.toolType ?? '')?.firstMessage ? 'argument' : 'manual';
+  }
+
+  // True when the draft starts a chat.
+  get chatOn(): boolean { return this.chat; }
+
+  // Chat is off while no tool with chat is on.
+  private showChat(): void {
+    this.modeTerminal.setAttribute('aria-pressed', String(!this.chat));
+    this.modeChat.setAttribute('aria-pressed', String(this.chat));
+    this.modeChat.disabled = !this.chat && !modeTools(this.tools, true).length;
+    this.modeChat.title = this.modeChat.disabled ? 'Turn on a tool with a chat mode in Settings.' : '';
+    this.chatHelp.hidden = !this.chat;
+  }
+
+  // Show the tools of the mode in the menu. A draft keeps a tool that is off as a choice
+  // that cannot be selected again.
+  private fillTools(): void {
+    const p = this.session?.preparation;
+    const chosen = this.tool.value;
+    const tools = modeTools(this.tools, this.chat), shellOn = !this.shellOff && !this.chat;
+    fillToolMenu(this.tool, tools, shellOn);
+    this.cardChoices = toolChoices(tools, shellOn).map(choice => {
+      const tool = this.tools.find(item => item.id === choice.id);
+      return { ...choice, type: tool?.type ?? '', tool };
+    });
+    if (p?.toolId && p.toolId === chosen && !this.tools.some(tool => tool.id === p.toolId)) {
+      const saved = new Option(`${p.toolName} (saved command)`, p.toolId);
+      saved.disabled = true;
+      this.tool.add(saved);
+      this.cardChoices.push({ id: p.toolId, name: `${p.toolName} (saved command)`, type: p.toolType || p.toolId, disabled: true });
+    } else if (p && !p.toolId && chosen === '' && this.shellOff) {
+      const shell = new Option('Shell (off)', '');
+      shell.disabled = true;
+      this.tool.add(shell);
+      this.cardChoices.push({ id: '', name: 'Shell (off)', type: '', disabled: true });
+    }
+    this.tool.value = chosen;
+  }
+
+  // Change the mode. A tool that the mode does not offer gives way to the default tool,
+  // or to the first tool of the menu.
+  private setMode(chat: boolean): void {
+    if (chat === this.chat) return;
+    const chosen = this.tool.value;
+    this.chat = chat;
+    this.fillTools();
+    const option = this.tool.selectedOptions[0];
+    if (!option || option.disabled || option.value !== chosen) {
+      const choices = [...this.tool.options].filter(item => !item.disabled);
+      const fallback = choices.find(item => item.value === this.defaultTool) ?? choices[0];
+      if (fallback) {
+        this.tool.value = fallback.value;
+        this.tool.onchange?.(new Event('change'));
+        return;
+      }
+    }
+    this.changed();
   }
 
   // Save the form and return its draft for a start.
@@ -191,20 +267,14 @@ export class PreparationEditor {
     const p = session.preparation;
     this.name.value = session.title;
     // A tool that is off is not a choice. A draft that chose it before keeps its copy.
-    const tools = settings.tools.filter(tool => tool.enabled);
-    fillToolMenu(this.tool, settings.tools, !settings.shellOff);
-    if (p.toolId && !tools.some(tool => tool.id === p.toolId)) {
-      const saved = new Option(`${p.toolName} (saved command)`, p.toolId);
-      saved.disabled = true;
-      this.tool.add(saved);
-    } else if (!p.toolId && settings.shellOff) {
-      const shell = new Option('Shell (off)', '');
-      shell.disabled = true;
-      this.tool.add(shell);
-    }
-    this.tool.value = p.toolId;
-    this.tools = tools;
+    this.tools = settings.tools.filter(tool => tool.enabled);
     this.settingsTools = settings.tools;
+    this.shellOff = settings.shellOff;
+    this.defaultTool = settings.defaultTool;
+    this.chat = !!p.chat;
+    this.tool.replaceChildren(new Option('', p.toolId));
+    this.tool.value = p.toolId;
+    this.fillTools();
     this.models.set(p.toolType, p.model, p.effort, p.permission);
     this.inputs.set(getPlugin(p.toolType)?.inputs, p.inputs);
     // A newly selected tool brings the choices of its default profile, and empty input
@@ -216,6 +286,9 @@ export class PreparationEditor {
       this.inputs.set(getPlugin(tool?.type ?? '')?.inputs);
       this.changed();
     };
+    this.modeTerminal.onclick = () => this.setMode(false);
+    this.modeChat.onclick = () => this.setMode(true);
+    this.showChat();
     this.worktree.checked = p.worktree;
     // A sub-session and a fork have the two workspace choices in place of the worktree
     // checkbox.
@@ -358,12 +431,15 @@ export class PreparationEditor {
     return this.settingsTools.find(tool => tool.id === this.tool.value);
   }
 
-  // showProfiles shows the Profile row of the selected tool with the choices of the menus.
+  // showProfiles shows the tool cards and the Profile row of the selected tool with the
+  // choices of the menus.
   private showProfiles(): void {
+    this.toolCards.show(this.cardChoices, this.tool.value, this.models.options, this.blocked);
     this.profiles.show(this.profileTool(), this.models.options, this.blocked);
   }
 
   private changed(): void {
+    this.showChat();
     this.preview();
     this.showProfiles();
     this.edits++;
@@ -391,7 +467,7 @@ export class PreparationEditor {
         const version = this.edits;
         // The save sends the choices of the preview.
         const preparation = { revision: session.preparation!.revision, toolId: this.tool.value,
-          ...this.models.options, inputs: this.savedInputs(), worktree: this.worktree.checked, base: this.base.value, branch: this.branch.value };
+          ...this.models.options, inputs: this.savedInputs(), chat: this.chatOn, worktree: this.worktree.checked, base: this.base.value, branch: this.branch.value };
         const updated = await call(server, { operation: 'session-config', session: session.id,
           preparation, name: this.name.value });
         if (!updated.preparation) throw new Error("Session preparation is missing.");

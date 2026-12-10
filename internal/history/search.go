@@ -73,6 +73,7 @@ type SearchHit struct {
 	Tool      string        `json:"tool"`
 	Created   string        `json:"created"`
 	Context   SearchContext `json:"context"`
+	Chat      bool          `json:"chat,omitempty"`
 	seq       int64
 }
 
@@ -256,7 +257,7 @@ func (s *Store) search(parent context.Context, filter SearchFilter, live LiveRow
 				}
 				hit := SearchHit{
 					Anchor: SearchAnchor{Session: run.session, Run: run.id, Row: line[row].Row, Offset: offset, Length: len(needle)},
-					Title:  run.title, Workspace: run.workspace, Terminal: info.number, Tool: info.tool, seq: line[row].Seq,
+					Title:  run.title, Workspace: run.workspace, Terminal: info.number, Tool: info.tool, Chat: info.chat, seq: line[row].Seq,
 				}
 				hit.Context = lineContext(line, row, offset, len(needle))
 				hit.Anchor.Text = hit.Context.Match
@@ -556,6 +557,7 @@ func (s *rowSource) context(a SearchAnchor, before, after int) (result SearchCon
 type searchRunInfo struct {
 	number int
 	tool   string
+	chat   bool
 }
 
 type searchReader struct {
@@ -597,7 +599,7 @@ func (r *searchReader) run(sid SessionID, rid RunID) (*searchRunInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	run.tool = RunTool(start, run.number == 1, &preparation)
+	run.tool, run.chat = RunTool(start, run.number == 1, &preparation), preparation.Chat
 	if r.runs == nil {
 		r.runs = map[RunID]*searchRunInfo{}
 	}

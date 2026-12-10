@@ -2,7 +2,7 @@ import { replaces, restartedMessage, serverReplaced } from './restart.js';
 
 // The browser and Go CLI use the same protocol. A stream uses a connection of its own.
 // The other calls of a page share one connection. See SharedCalls.
-export const VERSION = 'bbflow/64';
+export const VERSION = 'bbflow/65';
 
 // After a lost connection, a view tries again with increasing delays up to this limit.
 // A short limit lets open tabs find a restarted server soon.
@@ -60,6 +60,7 @@ export interface PluginDescriptor {
   permissions?: PermissionDescriptor[];
   inputs?: InputDescriptor[];
   firstMessage?: boolean;
+  chat?: boolean;
   hasUsage?: boolean;
 }
 export interface PluginList { revision: number; plugins: PluginDescriptor[] }
@@ -124,7 +125,7 @@ export interface TitleTools { tools: TitleTool[]; sample: string }
 // toolType is empty for Shell. A session that started before SQLite format 34 can have
 // the type custom. The launch adds the options of model, effort, and permission to the
 // end of command.
-export interface Preparation { revision: number; state: string; toolId: string; toolName: string; toolType: string; command: string; model: string; effort: string; permission: string; inputs?: InputValues; worktree: boolean; base: string; branch: string }
+export interface Preparation { revision: number; state: string; toolId: string; toolName: string; toolType: string; command: string; model: string; effort: string; permission: string; inputs?: InputValues; chat?: boolean; worktree: boolean; base: string; branch: string }
 export interface Worktree { path: string; repository: string; base: string; commit: string; branch: string; state: string }
 export interface Run { id: string; status: string }
 // One terminal of a session. number counts from 1 in start order. A new terminal has an
@@ -142,7 +143,7 @@ export interface PreparedSession { archived: boolean; pinned: boolean; id: strin
 // and before the first terminal of a fork. available means that the prompt can be used
 // now: the folder has a README, the latest terminal ended, or the session is the draft of
 // a fork. offer means that the view puts the prompt at the top of the message by itself.
-export interface Handoff { folder: string; prompt: string; available: boolean; offer: boolean }
+export interface Handoff { folder: string; prompt: string; available: boolean; offer: boolean; resume?: string }
 export interface RepositoryInfo { available: boolean; root: string; head: string; branch: string; reason: string }
 
 // status is draft, running, idle, or ended.
@@ -187,6 +188,11 @@ export interface ComposerState { draft: Draft; attachments: Attachment[]; reject
 // mean that the application accepted the message.
 export interface SentMessage { revision: number; created: string; text: string; attachments: Attachment[]; confirmed: boolean }
 export interface SentPage { messages: SentMessage[]; more: boolean }
+// A chat turn is one run of the CLI. Its steps and reply are derived from the recorded
+// output. result tells that the CLI printed its result. See protocol.ChatTurn.
+export interface ChatStep { kind: 'thinking' | 'text' | 'tool'; text?: string; name?: string; input?: string; output?: string; done?: boolean; error?: boolean }
+export interface ChatTurn { number: number; run: string; status: string; started: string; ended: string; tool: string; toolId: string; toolType?: string; choices?: { model: string; effort: string; permission: string }; message?: SentMessage; native?: string; steps: ChatStep[]; reply: string; result: boolean; replyError?: boolean; denials?: string[]; durationMs?: number; problem?: string; omitted?: number }
+export interface ChatTurns { turns: ChatTurn[]; more: boolean }
 export type HistoryScope = 'session' | 'project' | 'all';
 export interface HistoryFilter { query: string; scope: HistoryScope; session?: string; project?: string; matchCase: boolean; cursor?: HistoryCursor; limit?: number }
 // A match in the row log of one terminal. row is the row where the match starts. offset
@@ -195,7 +201,7 @@ export interface HistoryFilter { query: string; scope: HistoryScope; session?: s
 export interface HistoryAnchor { session: string; run: string; row: number; offset: number; length: number; text: string }
 // The text around a match. A line break separates two rows of the terminal.
 export interface HistoryContext { before: string; match: string; after: string; moreBefore: boolean; moreAfter: boolean }
-export interface HistoryHit { anchor: HistoryAnchor; title: string; workspace: string; terminal: number; tool: string; created: string; context: HistoryContext }
+export interface HistoryHit { anchor: HistoryAnchor; title: string; workspace: string; terminal: number; tool: string; created: string; context: HistoryContext; chat?: boolean }
 // The next row to scan. The client sends a cursor back as it got it.
 export interface HistoryCursor { run: number; row: number; matched?: boolean }
 // preparing tells that the scope has an earlier terminal that the server did not read
@@ -292,13 +298,14 @@ type PrepareRequest = { operation: 'project-draft'; project: string } | { operat
 // The server creates the draft of a fork of the session. The fork is a top-level session
 // in the same project.
 type ForkRequest = { operation: 'session-fork'; session: string };
-type ConfigRequest = { operation: 'session-config'; session: string; preparation?: Pick<Preparation, 'revision' | 'toolId' | 'model' | 'effort' | 'permission' | 'inputs' | 'worktree' | 'base' | 'branch'>; name?: string };
+type ConfigRequest = { operation: 'session-config'; session: string; preparation?: Pick<Preparation, 'revision' | 'toolId' | 'model' | 'effort' | 'permission' | 'inputs' | 'chat' | 'worktree' | 'base' | 'branch'>; name?: string };
 type RemoveWorktreeRequest = { operation: 'worktree-remove'; session: string };
 type HandoffRequest = { operation: 'session-handoff'; session: string };
 type TerminalsRequest = { operation: 'session-terminals'; session: string };
+type ChatTurnsRequest = { operation: 'chat-turns'; session: string; run?: string };
 // shell stops only that shell. Without shell, the request stops the live shell.
 type StopSideRequest = { operation: 'side-terminal-stop'; session: string; shell?: string };
-type RPCRequest = PluginListRequest | PluginCheckRequest | PluginAddRequest | PluginRemoveRequest | ToolPreviewRequest | ToolCheckRequest | ToolModelsRequest | ToolUsageRequest | UpdateRequest | UpdateCheckRequest | DiffRPC | TitleTestRequest | TitleToolSetRequest | TitleToolsRequest | StopSideRequest | HistorySearchRequest | HistoryContextRequest | HandoffRequest | TerminalsRequest | ArchiveRequest | PinRequest | SettingsRequest | InspectRequest | PrepareRequest | ForkRequest | ConfigRequest | RemoveWorktreeRequest | ListRequest | StopSessionRequest | DraftRequest | HandoffAddRequest | SentRequest | UploadRequest | ProjectListRequest | ProjectAddRequest | RenameRequest | ProjectRemoveRequest;
+type RPCRequest = PluginListRequest | PluginCheckRequest | PluginAddRequest | PluginRemoveRequest | ToolPreviewRequest | ToolCheckRequest | ToolModelsRequest | ToolUsageRequest | UpdateRequest | UpdateCheckRequest | DiffRPC | TitleTestRequest | TitleToolSetRequest | TitleToolsRequest | StopSideRequest | HistorySearchRequest | HistoryContextRequest | HandoffRequest | TerminalsRequest | ChatTurnsRequest | ArchiveRequest | PinRequest | SettingsRequest | InspectRequest | PrepareRequest | ForkRequest | ConfigRequest | RemoveWorktreeRequest | ListRequest | StopSessionRequest | DraftRequest | HandoffAddRequest | SentRequest | UploadRequest | ProjectListRequest | ProjectAddRequest | RenameRequest | ProjectRemoveRequest;
 export type StreamRequest =
   // message names the draft revision that the startup command passes to the agent.
   | { operation: 'session-start'; session: string; revision: number; message?: number; size: Size }
@@ -570,6 +577,7 @@ export function call(server: ServerInfo, request: PrepareRequest | ForkRequest |
 export function call(server: ServerInfo, request: RemoveWorktreeRequest): Promise<{ removed: boolean }>;
 export function call(server: ServerInfo, request: HandoffRequest): Promise<Handoff>;
 export function call(server: ServerInfo, request: TerminalsRequest): Promise<TerminalInfo[]>;
+export function call(server: ServerInfo, request: ChatTurnsRequest): Promise<ChatTurns>;
 export function call(server: ServerInfo, request: ProjectListRequest): Promise<Project[]>;
 export function call(server: ServerInfo, request: ProjectAddRequest): Promise<Project>;
 export function call(server: ServerInfo, request: RenameRequest): Promise<{ renamed: boolean }>;
@@ -599,10 +607,10 @@ export function call(server: ServerInfo, request: RPCRequest, signal?: AbortSign
   return shared.call(request, signal);
 }
 
-// A file view and an upload carry a large message. On the shared connection, such a
-// message would delay the replies of the other calls. Thus each uses a connection of its
+// A file view, an upload, and the turns of a chat carry a large message. On the shared
+// connection, such a message would delay the replies of the other calls. Thus each uses a connection of its
 // own.
-const ownConnection = new Set<string>(['workspace-file', 'composer-attach']);
+const ownConnection = new Set<string>(['workspace-file', 'composer-attach', 'chat-turns']);
 
 let shared: SharedCalls | undefined;
 

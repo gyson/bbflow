@@ -13,7 +13,7 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-const Version = "bbflow/64"
+const Version = "bbflow/65"
 const Path = "/ws"
 const maxMessage = 16 << 20
 
@@ -60,6 +60,7 @@ type PreparationConfig struct {
 	Effort     string                    `json:"effort"`
 	Permission string                    `json:"permission"`
 	Inputs     map[plugin.InputID]string `json:"inputs,omitempty"`
+	Chat       bool                      `json:"chat,omitempty"`
 	Worktree   bool                      `json:"worktree"`
 	Base       string                    `json:"base"`
 	Branch     string                    `json:"branch"`
@@ -326,12 +327,15 @@ type SentPage struct {
 // writes the folder. Offer
 // reports that a view puts the prompt at the top of the message by itself: the latest
 // terminal ended and the draft did not change after that, or the session is the draft of
-// a fork with no saved draft.
+// a fork with no saved draft. Resume is the tool ID whose next chat turn resumes the
+// native session of the chat, or empty. A chat turn with another tool starts a new
+// native session, so a view puts the prompt in its message.
 type Handoff struct {
 	Folder    string `json:"folder"`
 	Prompt    string `json:"prompt"`
 	Available bool   `json:"available"`
 	Offer     bool   `json:"offer"`
+	Resume    string `json:"resume,omitempty"`
 }
 
 // Terminal is one terminal of a session. Each terminal is one run. Number counts from 1
@@ -351,6 +355,67 @@ type Terminal struct {
 	Status  history.RunStatus         `json:"status"`
 	Started string                    `json:"started"`
 	Ended   string                    `json:"ended"`
+}
+
+// NativeSessionID is the ID of a session of an agent CLI, such as the session ID of
+// Claude Code or the thread ID of Codex. It is independent of the bbflow session ID.
+type NativeSessionID string
+
+// ChatStepKind is the kind of a step of a chat turn.
+type ChatStepKind string
+
+const (
+	ChatThinking ChatStepKind = "thinking"
+	ChatText     ChatStepKind = "text"
+	ChatTool     ChatStepKind = "tool"
+)
+
+// ChatStep is one step of a chat turn, derived from the recorded output of the turn. A
+// tool step has the name and a short form of the input of the call, and the output of
+// its result when the result arrived. Text and Output are cut at a length limit.
+type ChatStep struct {
+	Kind   ChatStepKind `json:"kind"`
+	Text   string       `json:"text,omitempty"`
+	Name   string       `json:"name,omitempty"`
+	Input  string       `json:"input,omitempty"`
+	Output string       `json:"output,omitempty"`
+	Done   bool         `json:"done,omitempty"`
+	Error  bool         `json:"error,omitempty"`
+}
+
+// ChatTurns is a page of chat-turns: turns in start order, and More when earlier turns
+// exist.
+type ChatTurns struct {
+	Turns []ChatTurn `json:"turns"`
+	More  bool       `json:"more"`
+}
+
+// ChatTurn is one turn of a chat session: one run of the CLI. Tool and ToolID name the
+// tool of the run. ToolType is its plugin ID when the settings still have the tool, or
+// when the turn is the first one. Message is the sent message of the turn, or nil. Result tells that the
+// CLI printed its result, and Reply is that result. Problem holds the output lines that
+// are not events, for example an error of the CLI, when the run ended without a result.
+// Omitted counts the earliest steps that a page leaves out of a large turn.
+type ChatTurn struct {
+	Number     int               `json:"number"`
+	Run        history.RunID     `json:"run"`
+	Status     history.RunStatus `json:"status"`
+	Started    string            `json:"started"`
+	Ended      string            `json:"ended"`
+	Tool       string            `json:"tool"`
+	ToolID     string            `json:"toolId"`
+	ToolType   string            `json:"toolType,omitempty"`
+	Choices    *history.Choices  `json:"choices,omitempty"`
+	Message    *SentMessage      `json:"message,omitempty"`
+	Native     NativeSessionID   `json:"native,omitempty"`
+	Steps      []ChatStep        `json:"steps"`
+	Reply      string            `json:"reply"`
+	Result     bool              `json:"result"`
+	ReplyError bool              `json:"replyError,omitempty"`
+	Denials    []string          `json:"denials,omitempty"`
+	DurationMS int64             `json:"durationMs,omitempty"`
+	Problem    string            `json:"problem,omitempty"`
+	Omitted    int               `json:"omitted,omitempty"`
 }
 
 // SessionDetail is a session with its Status.

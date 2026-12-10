@@ -113,9 +113,9 @@ remain usable after every upgrade.
   tied to current behavior.
 - Implement a planned feature only when the current work needs it. Do not keep unused
   code for it.
-- Keep the CLI plugin system scoped to agent CLI launch options, automatic titles, model
-  lists, and usage checks. Do not add a general framework or a broad plugin system for a
-  possible future need.
+- Keep the CLI plugin system scoped to agent CLI launch options, chat sessions, automatic
+  titles, model lists, and usage checks. Do not add a general framework or a broad plugin
+  system for a possible future need.
 - When the design changes, remove the obsolete code, fields, tests, dependencies, and
   documentation. Also remove each reference to a removed feature in comments, examples,
   fixtures, and UI text.
@@ -171,11 +171,16 @@ it.
 
 - Run each agent through its ordinary interactive CLI in a pseudo-terminal (PTY). Do not
   depend on an SDK, an app server, a structured output mode, or a native session API.
+- The one exception is a [chat session](docs/SPEC.md#chat-sessions). It runs the print
+  mode with structured output of a plugin with `session.chat`, still in a PTY. Its next
+  turn resumes the native session only with the same tool.
 - Preserve normal CLI arguments, terminal interaction, authentication, and permission
   prompts. Add to a command only what the user chose in bbflow, such as a
   [permission mode](docs/SPEC.md#permission-modes) or the
   [first message](docs/SPEC.md#message-at-the-start) of a draft or of a new terminal.
-- The one exception is the folder trust of Antigravity in a managed worktree. See
+  A chat turn also adds the chat arguments, the resume option, and the handoff read
+  access option of its plugin. A chat has no permission prompts.
+- The folder trust of Antigravity in a managed worktree is another exception. See
   [Tool types and models](docs/SPEC.md#tool-types-and-models).
 - Do not inject prompts into a new run. The first message of a draft or of a new
   terminal is a message of the user, so a start can pass it in the startup command. Do
@@ -257,7 +262,7 @@ and cloud backup. See [docs/PLAN.md](docs/PLAN.md).
 - A closed view leaves the process and its capture active in the server. Only a shell
   exit, an explicit session stop, or a server stop ends the process.
 - A new terminal in an ended session is a fresh process with a handoff folder. It is not
-  a resume.
+  a resume. The next turn of a chat with the same tool is the exception.
 - Never claim that a recording or a transcript restores a live process, native model
   state, or historical files. A conversation fork and a filesystem checkpoint are
   separate operations.

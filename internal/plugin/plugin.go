@@ -168,6 +168,23 @@ type SessionSpec struct {
 	Permissions  []Permission    `json:"permissions,omitempty"`
 	FirstMessage *MessageArgSpec `json:"firstMessage,omitempty"`
 	Inputs       []Input         `json:"inputs,omitempty"`
+	Chat         *ChatSpec       `json:"chat,omitempty"`
+}
+
+// ChatSpec describes chat sessions. Each message of a chat runs the CLI once, without an
+// interactive terminal. Args make the CLI print its steps and its result as JSON events,
+// in one of the formats that the server reads. Resume continues the native session of the
+// CLI, and its {id} is the native session ID that the earlier turns printed. Handoff gives
+// a turn without Resume read access to the handoff folder. Its token {folder} is the path
+// of that folder. A chat needs FirstMessage,
+// because the message is the prompt argument of each turn. Message replaces
+// FirstMessage in a chat turn, for a CLI that takes the prompt of its print mode in
+// another way.
+type ChatSpec struct {
+	Args    []string        `json:"args"`
+	Resume  []string        `json:"resume"`
+	Handoff []string        `json:"handoff,omitempty"`
+	Message *MessageArgSpec `json:"message,omitempty"`
 }
 
 // Input is a text value that each start of the plugin needs, such as the issue that the
@@ -270,6 +287,7 @@ type Descriptor struct {
 	Permissions      []PermissionDescriptor `json:"permissions,omitempty"`
 	Inputs           []InputDescriptor      `json:"inputs,omitempty"`
 	FirstMessage     bool                   `json:"firstMessage,omitempty"`
+	Chat             bool                   `json:"chat,omitempty"`
 	HasUsage         bool                   `json:"hasUsage,omitempty"`
 }
 
@@ -286,6 +304,7 @@ func Describe(p *Plugin) Descriptor {
 		TitleUsesPath:    m.HasTitle() && m.HasSession(),
 		TitleInArguments: m.Title != nil && m.Title.Prompt != nil,
 		FirstMessage:     m.Session != nil && m.Session.FirstMessage != nil,
+		Chat:             m.Session != nil && m.Session.Chat != nil,
 		HasUsage:         m.Usage != nil,
 	}
 	if m.Models != nil {

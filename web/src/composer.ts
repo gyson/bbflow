@@ -84,7 +84,7 @@ interface Host {
   // the text of the button. target names what the button starts, such as "the session". delivery tells what the start does with the message: it
   // passes the message in the startup command, or it keeps the message in the editor,
   // and the user sends it.
-  draft?(): { ready: boolean; delivery: 'argument' | 'manual'; label: string; target: string } | null;
+  draft?(): { ready: boolean; delivery: 'argument' | 'manual'; label: string; target: string; message?: boolean } | null;
   // Start the session of the draft form. message names the draft revision that the
   // startup command passes to the agent, or zero.
   start?(message: number): Promise<void>;
@@ -208,9 +208,11 @@ export class Composer {
     const draft = this.host.draft?.() ?? null;
     this.text.disabled = !this.loaded || this.sending || this.starting || this.state.draft.pending;
     this.attach.disabled = this.filesOff;
-    // On a draft, the button starts the session, also without a message.
-    if (draft) this.submit.disabled = unavailable || !draft.ready || this.state.draft.pending || this.held > 0;
-    else this.submit.disabled = unavailable || !active || this.state.draft.pending || (!this.state.draft.text.trim() && !this.state.attachments.length);
+    // On a draft, the button starts the session, also without a message. A chat needs a
+    // message.
+    const empty = !this.state.draft.text.trim() && !this.state.attachments.length;
+    if (draft) this.submit.disabled = unavailable || !draft.ready || this.state.draft.pending || this.held > 0 || (!!draft.message && empty);
+    else this.submit.disabled = unavailable || !active || this.state.draft.pending || empty;
     this.submitLabel.textContent = draft ? draft.label : 'Send';
     this.help.textContent = `Enter adds a line. Command+Enter or Ctrl+Enter ${draft ? `starts ${draft.target}` : 'sends the message'}.`;
     this.submit.title = draft ? `Start ${draft.target} (⌘Enter or Ctrl+Enter)` : 'Send (⌘Enter or Ctrl+Enter)';
@@ -243,6 +245,7 @@ export class Composer {
     const draft = this.host.draft?.();
     if (!draft?.ready || !this.host.start || !this.loaded || this.state.draft.pending || this.held > 0) return;
     const filled = !!this.state.draft.text.trim() || this.state.attachments.length > 0;
+    if (draft.message && !filled) return;
     if (!filled || draft.delivery !== 'argument') {
       await this.flush();
       await this.host.start(0);
@@ -389,10 +392,19 @@ export class Composer {
   }
 
   private removeHandoff(): void {
+    this.dropHandoff();
+    this.text.focus();
+  }
+
+  // True when the message has the block of the handoff prompt.
+  get hasHandoff(): boolean { return this.block; }
+
+  // Remove the block of the handoff prompt. The rest of the draft stays.
+  dropHandoff(): void {
+    if (!this.block) return;
     this.block = this.reading = false;
     this.edited();
     this.renderFiles();
-    this.text.focus();
   }
 
   // Show the draft text: the block of the handoff prompt, if the text starts with it,

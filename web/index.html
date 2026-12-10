@@ -60,58 +60,69 @@
             <button id="message-latest" class="message-step" aria-label="Latest output" title="Latest output"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 4.5l4.5 4.5 4.5-4.5M3.5 12.5h9"/></svg></button>
           </div>
         </div>
-        <div id="terminal" aria-label="Session terminal"></div>
+        <div id="terminal-stack">
+          <div id="terminal" aria-label="Session terminal"></div>
+          <section id="chat-view" aria-label="Chat" hidden></section>
+        </div>
         <div id="terminal-keys" class="key-bar" role="group" aria-label="Terminal keys"></div>
         <span id="terminal-announce" class="sr-only" role="status"></span>
         <div class="terminal-footer"><span id="terminal-hint" hidden></span><button id="reconnect" hidden>Reconnect</button><button id="terminal-latest" hidden>Back to live terminal</button></div>
       </div>
       <section id="preparation" aria-label="Session options" hidden>
         <form id="launch-form">
-          <fieldset id="launch-tool-group" class="launch-box launch-tool-group">
-            <legend><select id="launch-tool" aria-label="Tool"></select></legend>
-            <div id="launch-profiles" class="profile-row" hidden><span id="launch-profiles-label" class="profile-label">Profile</span><div id="launch-profile-chips" class="profile-chips" role="group" aria-labelledby="launch-profiles-label"></div></div>
-            <div id="launch-models" class="model-fields" hidden>
-              <div class="model-field"><label for="launch-model">Model</label><select id="launch-model"></select>
-                <input id="launch-model-other" maxlength="200" spellcheck="false" autocomplete="off" placeholder="Type the full model name" aria-label="Model name" hidden>
-                <p class="model-help"><span id="launch-model-help"></span> <button type="button" id="launch-model-refresh" class="link-button">Refresh list</button></p></div>
-              <div class="model-field"><label for="launch-effort">Thinking effort</label><select id="launch-effort"></select><p id="launch-effort-help" class="model-help"></p></div>
-              <div class="model-field"><label for="launch-permission">Permissions</label><select id="launch-permission"></select></div>
+          <div id="launch-mode" class="mode-cards" role="group" aria-label="Mode"><button id="launch-mode-terminal" type="button" class="mode-card" aria-pressed="true"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M4.5 6l2 2-2 2M8 10.5h3.5"/></svg>Terminal</button><button id="launch-mode-chat" type="button" class="mode-card" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11a1 1 0 011 1v6a1 1 0 01-1 1H7l-3 2.5v-2.5H2.5a1 1 0 01-1-1v-6a1 1 0 011-1z"/></svg>Chat</button></div>
+          <div class="launch-card">
+            <select id="launch-tool" aria-label="Tool" hidden></select>
+            <div id="launch-tool-cards" class="tool-cards" role="group" aria-label="Tool"></div>
+            <div class="options-panel">
+              <div id="launch-profiles" class="profile-row" hidden><span id="launch-profiles-label" class="profile-label">Profile</span><div id="launch-profile-chips" class="profile-chips" role="group" aria-labelledby="launch-profiles-label"></div></div>
+              <div id="launch-models" class="model-fields" hidden>
+                <div class="model-field"><label for="launch-model">Model</label><select id="launch-model"></select>
+                  <input id="launch-model-other" maxlength="200" spellcheck="false" autocomplete="off" placeholder="Type the full model name" aria-label="Model name" hidden>
+                  <p class="model-help"><span id="launch-model-help"></span> <button type="button" id="launch-model-refresh" class="link-button">Refresh list</button></p></div>
+                <div class="model-field"><label for="launch-effort">Thinking effort</label><select id="launch-effort"></select><p id="launch-effort-help" class="model-help"></p></div>
+                <div class="model-field"><label for="launch-permission">Permissions</label><select id="launch-permission"></select><p id="launch-chat-help" class="form-help chat-help" hidden>A chat shows no approval prompts. Choose the permissions before you send.</p></div>
+              </div>
+              <div id="launch-inputs" class="input-fields" hidden></div>
+              <p class="form-help launch-command"><code id="launch-command"></code></p>
             </div>
-            <div id="launch-inputs" class="input-fields" hidden></div>
-            <p class="form-help launch-command"><code id="launch-command"></code></p>
-          </fieldset>
-          <fieldset id="launch-workspace" class="launch-box">
-            <legend><label id="launch-worktree-option" class="checkbox"><input id="launch-worktree" type="checkbox">Use worktree</label><span id="launch-place-title" class="launch-box-title" hidden>Workspace</span></legend>
-            <div id="launch-place" class="place-group" role="radiogroup" aria-labelledby="launch-place-title" hidden>
-              <label class="place"><input id="launch-place-parent" type="radio" name="launch-place"><span class="place-text"><strong id="launch-place-parent-label">Parent workspace</strong><small id="launch-parent-path"></small></span></label>
-              <label class="place"><input id="launch-place-worktree" type="radio" name="launch-place"><span class="place-text"><strong>New worktree</strong></span></label>
-              <p id="launch-place-help" class="form-help place-help">In the parent workspace, both sessions change the same files.</p>
+            <div id="launch-workspace" class="launch-workspace">
+              <label id="launch-worktree-option" class="checkbox"><input id="launch-worktree" type="checkbox">Use worktree</label><span id="launch-place-title" class="launch-box-title" hidden>Workspace</span>
+              <div id="launch-place" class="place-group" role="radiogroup" aria-labelledby="launch-place-title" hidden>
+                <label class="place"><input id="launch-place-parent" type="radio" name="launch-place"><span class="place-text"><strong id="launch-place-parent-label">Parent workspace</strong><small id="launch-parent-path"></small></span></label>
+                <label class="place"><input id="launch-place-worktree" type="radio" name="launch-place"><span class="place-text"><strong>New worktree</strong></span></label>
+                <p id="launch-place-help" class="form-help place-help">In the parent workspace, both sessions change the same files.</p>
+              </div>
+              <div id="worktree-options" class="worktree-fields" hidden>
+                <label>from<input id="launch-base" placeholder="HEAD" maxlength="250"></label>
+                <label>branch<input id="launch-branch" placeholder="automatic" maxlength="250"></label>
+              </div>
+              <p id="launch-repository" class="form-help"></p>
             </div>
-            <div id="worktree-options" class="worktree-fields" hidden>
-              <label>Starting branch or commit<input id="launch-base" placeholder="HEAD" maxlength="250"></label>
-              <label>New branch<input id="launch-branch" placeholder="Generated automatically" maxlength="250"></label>
-            </div>
-            <p id="launch-repository" class="form-help"></p>
-          </fieldset>
+          </div>
           <p id="launch-error" class="form-error" role="alert" hidden></p>
         </form>
       </section>
       <section id="continue-bar" aria-label="New terminal" hidden>
-        <div id="continue-summary" class="continue-summary"><span class="continue-lead">New terminal</span><strong id="continue-summary-tool"></strong><span id="continue-summary-choices"></span><button type="button" id="continue-change" aria-controls="continue-box" aria-expanded="false">Change</button></div>
-        <div id="continue-done-row" class="continue-done-row" hidden><button type="button" id="continue-done" aria-controls="continue-box" aria-expanded="true">Done</button></div>
-        <fieldset id="continue-box" class="launch-box launch-tool-group" hidden>
-          <legend><select id="continue-tool" aria-label="Tool"></select></legend>
-          <div id="continue-profiles" class="profile-row" hidden><span id="continue-profiles-label" class="profile-label">Profile</span><div id="continue-profile-chips" class="profile-chips" role="group" aria-labelledby="continue-profiles-label"></div></div>
-          <div id="continue-models" class="model-fields" hidden>
-            <div class="model-field"><label for="continue-model">Model</label><select id="continue-model"></select>
-              <input id="continue-model-other" maxlength="200" spellcheck="false" autocomplete="off" placeholder="Type the full model name" aria-label="Model name" hidden>
-              <p class="model-help"><span id="continue-model-help"></span> <button type="button" id="continue-model-refresh" class="link-button">Refresh list</button></p></div>
-            <div class="model-field"><label for="continue-effort">Thinking effort</label><select id="continue-effort"></select><p id="continue-effort-help" class="model-help"></p></div>
-            <div class="model-field"><label for="continue-permission">Permissions</label><select id="continue-permission"></select></div>
+        <div class="launch-card continue-card">
+          <div id="continue-summary" class="continue-summary"><span id="continue-badge"></span><strong id="continue-summary-tool"></strong><span id="continue-summary-choices"></span><button type="button" id="continue-change" aria-controls="continue-box" aria-expanded="false">Change</button></div>
+          <div id="continue-box" hidden>
+            <select id="continue-tool" aria-label="Tool" hidden></select>
+            <div id="continue-tool-cards" class="tool-cards" role="group" aria-label="Tool"></div>
+            <div class="options-panel">
+              <div id="continue-profiles" class="profile-row" hidden><span id="continue-profiles-label" class="profile-label">Profile</span><div id="continue-profile-chips" class="profile-chips" role="group" aria-labelledby="continue-profiles-label"></div></div>
+              <div id="continue-models" class="model-fields" hidden>
+                <div class="model-field"><label for="continue-model">Model</label><select id="continue-model"></select>
+                  <input id="continue-model-other" maxlength="200" spellcheck="false" autocomplete="off" placeholder="Type the full model name" aria-label="Model name" hidden>
+                  <p class="model-help"><span id="continue-model-help"></span> <button type="button" id="continue-model-refresh" class="link-button">Refresh list</button></p></div>
+                <div class="model-field"><label for="continue-effort">Thinking effort</label><select id="continue-effort"></select><p id="continue-effort-help" class="model-help"></p></div>
+                <div class="model-field"><label for="continue-permission">Permissions</label><select id="continue-permission"></select><p id="continue-chat-help" class="form-help chat-help" hidden>A chat shows no approval prompts. Choose the permissions before you send.</p></div>
+              </div>
+              <div id="continue-inputs" class="input-fields" hidden></div>
+              <p class="form-help launch-command"><code id="continue-command"></code></p>
+            </div>
           </div>
-          <div id="continue-inputs" class="input-fields" hidden></div>
-          <p class="form-help launch-command"><code id="continue-command"></code></p>
-        </fieldset>
+        </div>
         <p id="continue-warning" class="form-warning" role="alert" hidden>The latest terminal was interrupted. If the server stopped unexpectedly, its agent can still run and change files in this workspace. Check this before you continue.</p>
         <p id="continue-error" class="form-error" role="alert" hidden></p>
       </section>

@@ -54,6 +54,7 @@ export class WorkspacePane {
     terminal: element('pane-terminal', HTMLButtonElement),
   };
 
+  private chat = false;
   private readonly viewSwitch = element('view-switch', HTMLElement);
   private readonly sessionButton = element('view-session', HTMLButtonElement);
   private readonly switchButtons: Record<SwitchView, HTMLButtonElement> = {
@@ -111,6 +112,14 @@ export class WorkspacePane {
   // Show a view of the selected page.
   show(view: PaneView): void { this.open(view, false); }
 
+  // A chat session shows its messages in the chat, so it has no Messages view.
+  setChat(chat: boolean): void {
+    if (chat === this.chat) return;
+    this.chat = chat;
+    if (chat && this.views.get(this.session) === 'messages') this.views.delete(this.session);
+    this.apply(false);
+  }
+
   // Close the pane, so that a narrow main area shows the page again.
   close(): void { this.open(null, false); }
 
@@ -135,6 +144,7 @@ export class WorkspacePane {
   // without a session shows only Search.
   private open(view: PaneView | null, click: boolean): void {
     if (view && view !== 'search' && !this.session) return;
+    if (view === 'messages' && this.chat) return;
     if (view) this.views.set(this.session, view);
     else this.views.delete(this.session);
     this.apply(click);
@@ -147,12 +157,13 @@ export class WorkspacePane {
       const icon = this.icons[name];
       const current = view === name;
       const label = `${current ? 'Hide' : 'Show'} ${names[name]}`;
-      icon.hidden = !this.session && name !== 'search';
+      icon.hidden = (!this.session && name !== 'search') || (name === 'messages' && this.chat);
       icon.setAttribute('aria-pressed', String(current));
       icon.setAttribute('aria-label', label);
       icon.dataset.tip = name === 'search' && !current ? `${label} (⌘⇧F or Ctrl+Shift+F)` : label;
     }
     for (const name of switchViews) this.switchButtons[name].setAttribute('aria-pressed', String(view === name));
+    this.switchButtons.messages.hidden = this.chat;
     this.viewSwitch.hidden = !this.session;
     this.sessionButton.setAttribute('aria-pressed', String(!view));
     // A closed pane keeps its panel and its scope until it shows a view again.
