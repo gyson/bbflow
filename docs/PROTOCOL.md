@@ -59,12 +59,13 @@ against a later `server.json`, so it cannot stop a replacement server.
 
 ### Request
 
-After the greeting, send `{"type":"request","request":{...}}` within five seconds. The
-`request` object has `protocol`, `operation`, and the fields of the operation. HTTP
-headers, the WebSocket upgrade, and server writes also time out after five seconds. A
-request has no archive path, because the connection reaches one server and its archive.
-The browser is the session client. The management CLI uses the health check, `stop`,
-`query`, and `storage-report`.
+After the greeting, start to send `{"type":"request","request":{...}}` within five
+seconds. A large request, such as an upload, can take longer, but its data must not stop
+for five seconds. The `request` object has `protocol`, `operation`, and the fields of the
+operation. HTTP headers, the WebSocket upgrade, and server writes also time out after
+five seconds. A request has no archive path, because the connection reaches one server
+and its archive. The browser is the session client. The management CLI uses the health
+check, `stop`, `query`, and `storage-report`.
 
 ### Replies and retries
 

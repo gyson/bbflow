@@ -406,6 +406,8 @@ export const responseLimit = (request: Request) => {
   if (request.operation === 'title-test' || request.operation === 'title-tool-set') return titleTestLimit;
   if (request.operation === 'tool-models') return modelListLimit;
   if (request.operation === 'tool-usage') return usageLimit;
+  // An upload adds the time to send its data at 1 Mbit/s, 125 bytes in each millisecond.
+  if (request.operation === 'composer-attach') return 12000 + request.upload.data.length / 125;
   return 12000;
 };
 

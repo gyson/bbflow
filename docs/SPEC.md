@@ -471,8 +471,9 @@ The calls of a tab share one [connection](PROTOCOL.md#shared-connection). A lost
 connection fails each call that waits for a reply, and the tab does not send the call
 again. While calls wait, the tab sends a ping every 5 seconds. After a call or a ping, a
 connection without a message for 10 seconds counts as lost. A call without a reply fails
-after 12 seconds for most operations, and the tab cancels it. Streams, a file view, and
-an upload use connections of their own.
+after 12 seconds for most operations, and the tab cancels it. An upload adds the time
+that its data needs at 1 Mbit/s. Streams, a file view, and an upload use connections of
+their own.
 
 ### Page messages
 
@@ -1878,6 +1879,8 @@ the folder trust of Antigravity in a managed worktree. See
 
 - Draft text has at most 64 KiB and 8 attachment references. Each file has at most
   32 MiB. A filename cannot contain path separators or control characters.
+- An upload needs an average upload rate of at least about 1 Mbit/s. For example, a
+  32 MiB file can take about six minutes.
 - Other views show a draft after each save, about half a second after typing stops,
   not on each keystroke.
 - When two views edit at the same time, the latest save wins, without a merge. The

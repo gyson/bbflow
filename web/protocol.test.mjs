@@ -463,3 +463,9 @@ test('the browser waits for a model list and a title test longer than for other 
   assert.equal(responseLimit({ operation: 'title-test', settings: { titleTool: 'codex' } }), titleTestLimit);
   assert.equal(responseLimit({ operation: 'settings-get' }), 12000);
 });
+
+test('the browser waits for an upload as long as its data takes at 1 Mbit/s', () => {
+  const upload = (size) => ({ operation: 'composer-attach', session: 's', upload: { name: 'photo.jpg', mediaType: 'image/jpeg', data: 'x'.repeat(size) } });
+  assert.equal(responseLimit(upload(0)), 12000);
+  assert.equal(responseLimit(upload(125000)), 13000);
+});

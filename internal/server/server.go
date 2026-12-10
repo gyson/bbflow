@@ -200,6 +200,10 @@ func Serve(ctx context.Context, listener net.Listener, store *history.Store, ver
 	return s.info, err
 }
 
+// requestIdle limits the time without data before the first request of a connection
+// arrives. A large upload can take longer, while its data keeps arriving.
+var requestIdle = 5 * time.Second
+
 func (s *Server) handle(ctx context.Context, conn *protocol.Conn) {
 	// Let attached clients receive the final screen and exit status during normal
 	// shutdown. A stalled peer must release its handler within five seconds.
@@ -216,12 +220,10 @@ func (s *Server) handle(ctx context.Context, conn *protocol.Conn) {
 	if err := conn.Send(protocol.Message{Type: "server", Server: &s.info}); err != nil {
 		return
 	}
-	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-	message, err := conn.Receive()
+	message, err := conn.ReceiveIdle(requestIdle)
 	if err != nil || message.Type != "request" || message.Request == nil {
 		return
 	}
-	conn.SetReadDeadline(time.Time{})
 	request := message.Request
 	if request.Protocol != protocol.Version {
 		s.reply(conn, nil, errors.New("unsupported client protocol; rebuild the client and restart the server"))

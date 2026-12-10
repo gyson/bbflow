@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"sync"
 	"time"
 
@@ -687,11 +688,43 @@ func (c *Conn) Receive() (Message, error) {
 	if err != nil {
 		return Message{}, err
 	}
+	return decode(kind, data)
+}
+
+// ReceiveIdle reads one message. It fails when no data arrives for limit. A large
+// message that keeps arriving has no total time limit. ReceiveIdle clears the read
+// deadline before it returns.
+func (c *Conn) ReceiveIdle(limit time.Duration) (Message, error) {
+	defer c.SetReadDeadline(time.Time{})
+	c.SetReadDeadline(time.Now().Add(limit))
+	kind, reader, err := c.socket.NextReader()
+	if err != nil {
+		return Message{}, err
+	}
+	data, err := io.ReadAll(idleReader{reader, c, limit})
+	if err != nil {
+		return Message{}, err
+	}
+	return decode(kind, data)
+}
+
+type idleReader struct {
+	reader io.Reader
+	conn   *Conn
+	limit  time.Duration
+}
+
+func (r idleReader) Read(p []byte) (int, error) {
+	r.conn.SetReadDeadline(time.Now().Add(r.limit))
+	return r.reader.Read(p)
+}
+
+func decode(kind int, data []byte) (Message, error) {
 	if kind != websocket.TextMessage {
 		return Message{}, errors.New("protocol requires JSON text messages")
 	}
 	var message *Message
-	err = json.Unmarshal(data, &message)
+	err := json.Unmarshal(data, &message)
 	if err != nil {
 		return Message{}, err
 	}

@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -14,6 +15,8 @@ import (
 
 	"bbflow/internal/history"
 	"bbflow/internal/protocol"
+
+	"github.com/gorilla/websocket"
 )
 
 func composerServer(t *testing.T) (*Server, history.SessionID) {
@@ -307,13 +310,78 @@ func TestSentMessagesDeriveDeliveryFromNextRevision(t *testing.T) {
 	}
 }
 
-func TestLargestUploadFitsInOneMessage(t *testing.T) {
-	s, sid := composerServer(t)
+// uploadConnection starts the server side of a connection with s, as for a web client
+// that sends one request on a connection of its own. It returns after the greeting.
+func uploadConnection(t *testing.T, s *Server) (peer *websocket.Conn, done chan struct{}) {
+	t.Helper()
+	before := requestIdle
+	requestIdle = 500 * time.Millisecond
+	t.Cleanup(func() { requestIdle = before })
 	conn, peer := attachmentPair(t)
-	openCalls(t, context.Background(), s, conn, peer)
+	done = make(chan struct{})
+	go func() {
+		defer close(done)
+		s.handle(context.Background(), conn)
+		conn.Close()
+	}()
+	if greeting := readMessage(t, peer); greeting.Type != "server" {
+		t.Fatalf("got %+v", greeting)
+	}
+	return peer, done
+}
+
+func uploadMessage(t *testing.T, sid history.SessionID, upload protocol.Upload) []byte {
+	t.Helper()
+	data, err := json.Marshal(protocol.Message{Type: "request", Request: &protocol.Request{Protocol: protocol.Version, Operation: "composer-attach", Session: sid, Upload: &upload}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// writeParts writes the first parts of data, of count parts, as one WebSocket message.
+// It waits for gap after each part. It ends the message only when it writes all parts.
+func writeParts(t *testing.T, peer *websocket.Conn, data []byte, count, parts int, gap time.Duration) {
+	t.Helper()
+	peer.SetWriteDeadline(time.Now().Add(requestLimit))
+	writer, err := peer.NextWriter(websocket.TextMessage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := (len(data) + count - 1) / count
+	for i := range parts {
+		if _, err := writer.Write(data[i*size : min(len(data), (i+1)*size)]); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(gap)
+	}
+	if parts == count {
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// The largest upload takes three times the idle limit, but its data keeps arriving.
+func TestSlowLargestUploadOnItsOwnConnection(t *testing.T) {
+	s, sid := composerServer(t)
 	upload := protocol.Upload{Name: strings.Repeat("n", 255), MediaType: strings.Repeat("m", 200), Data: bytes.Repeat([]byte{0xff}, maxAttachment)}
-	sendCall(t, peer, "1", protocol.Request{Operation: "composer-attach", Session: sid, Upload: &upload})
+	message := uploadMessage(t, sid, upload)
+	peer, _ := uploadConnection(t, s)
+	writeParts(t, peer, message, 30, 30, 50*time.Millisecond)
 	if reply := readMessage(t, peer); reply.Type != "result" {
 		t.Fatalf("got %+v", reply)
+	}
+}
+
+func TestStalledUploadEndsTheConnection(t *testing.T) {
+	s, sid := composerServer(t)
+	message := uploadMessage(t, sid, protocol.Upload{Name: "photo.jpg", Data: make([]byte, 1<<20)})
+	peer, done := uploadConnection(t, s)
+	writeParts(t, peer, message, 10, 5, 0)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the server waited for a stalled upload")
 	}
 }
