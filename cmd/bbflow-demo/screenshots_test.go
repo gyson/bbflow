@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,10 +30,10 @@ func TestScreenshots(t *testing.T) {
 	}
 }
 
-// statFiles reads the status of each file of the repository that Git does not ignore.
-// go test reuses a passed result while the files that the test reads keep their size and
-// modification time. The builds and the script read their files in other processes, and
-// go test does not see those reads.
+// statFiles reads the status of each file of the repository that Git does not ignore, and
+// of each file of the built frontend. go test reuses a passed result while the files that
+// the test reads keep their size and modification time. The builds and the script read
+// their files in other processes, and go test does not see those reads.
 func statFiles(t *testing.T) {
 	t.Helper()
 	root := filepath.Join("..", "..")
@@ -42,6 +43,16 @@ func statFiles(t *testing.T) {
 	}
 	for name := range strings.SplitSeq(strings.TrimSuffix(string(list), "\x00"), "\x00") {
 		_, _ = os.Stat(filepath.Join(root, name))
+	}
+	// The build of bbflow embeds the frontend of make web-build, which Git ignores.
+	err = filepath.WalkDir(filepath.Join(root, "internal", "webui", "dist"), func(path string, _ fs.DirEntry, err error) error {
+		if err == nil {
+			_, err = os.Stat(path)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatalf("read the built frontend: %v", err)
 	}
 }
 

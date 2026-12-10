@@ -329,14 +329,26 @@ function cleanUp() {
   })();
   return cleaning;
 }
-for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
-  process.on(signal, async () => {
-    stopped = true;
-    console.error(`screenshots: stopped by ${signal}`);
-    await cleanUp();
-    process.exit(128 + constants.signals[signal]);
-  });
+// stop cleans up and exits with status. It does this one time.
+async function stop(reason, status) {
+  if (stopped) return;
+  stopped = true;
+  console.error(`screenshots: ${reason}`);
+  await cleanUp();
+  process.exit(status);
 }
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  process.on(signal, () => stop(`stopped by ${signal}`, 128 + constants.signals[signal]));
+}
+// The script also stops when its output closes or its parent process exits, as after a
+// timeout of go test.
+for (const stream of [process.stdout, process.stderr]) {
+  stream.on('error', () => stop('cannot write the output', 1));
+}
+const parent = process.ppid;
+setInterval(() => {
+  if (process.ppid !== parent) stop('the parent process exited', 1);
+}, 1000).unref();
 
 let failed = false;
 try {

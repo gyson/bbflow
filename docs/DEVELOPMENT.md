@@ -190,11 +190,16 @@ record differs, the test fails and prints the difference. Then capture the scree
 again.
 
 - `make test` runs the test, in parallel with the other tests. `make race` skips it.
-- To run only this check, run `go test -run TestScreenshots ./cmd/bbflow-demo`.
+- The test builds `bbflow` with the frontend of the last `make web-build`. `make test`
+  runs `make web-build` first.
+- To run only this check, run `make web-build`, then
+  `go test -run TestScreenshots ./cmd/bbflow-demo`.
 - Without Node or Google Chrome, the test skips. In the Checks workflow, which sets
   `CI`, the test fails instead.
-- `go test` reuses a passed result until a file of the repository changes. A file that
-  Git ignores does not count. A new version of Chrome or Node does not count either.
+- `go test` reuses a passed result until a file of the repository or of the built
+  frontend changes. Other files that Git ignores do not count. A new version of Chrome
+  or Node does not count either. `make web-build` writes the built frontend again, so
+  `make test` always runs the test.
 
 The check has these limits:
 
@@ -215,9 +220,16 @@ Chrome of the runner. When the check fails with no change of the UI, do these st
 3. If you cannot get that version, change `viewRecord` in `scripts/screenshots.mjs` to
    leave out the value. Then capture the screenshots again.
 
-When the script ends, fails, or gets `SIGINT`, `SIGTERM`, or `SIGHUP`, it stops Chrome
-and the demo instance. It also removes its temporary folder. After `SIGKILL`, do these
-steps. Replace `NAME` with the name of the `bbflow-screenshots-` folder in `$TMPDIR`.
+The script stops Chrome and the demo instance, and removes its temporary folder, in
+these cases:
+
+- It ends or fails.
+- It gets `SIGINT`, `SIGTERM`, or `SIGHUP`.
+- It cannot write its output, or its parent process exits, as after a timeout of
+  `go test`.
+
+After `SIGKILL`, do these steps. Replace `NAME` with the name of the
+`bbflow-screenshots-` folder in `$TMPDIR`.
 
 1. Stop the demo server and its sessions:
 
