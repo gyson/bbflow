@@ -732,7 +732,7 @@ function controls() {
   $('reconnect').hidden = connected || !terminalLive;
   $('reconnect').disabled = busy;
   renderContinueBar();
-  $('handoff-open').hidden = showingSettings || !selected?.id || handoff?.session !== selected.id || !handoff.info.available;
+  $('handoff-open').hidden = showingSettings || !selected?.id || handoff?.session !== selected.id || !handoff.info.available || chatResumes();
   $('handoff-open').disabled = busy;
   composerMenu.controls();
   terminalPicker.controls(busy);
@@ -1741,6 +1741,7 @@ async function loadDraft(id: string): Promise<void> {
   if (composer.holds(id)) return;
   await composer.select(id);
   if (handoff?.session === id) composer.handoff(id, handoff.info.prompt);
+  syncChatHandoff(false);
 }
 
 // A missing handoff only hides the button. It does not block the session view.
@@ -1752,7 +1753,7 @@ async function loadHandoff(id: string): Promise<void> {
       handoff = { session: id, info };
       composer.handoff(id, info.prompt);
       void chatView.refresh();
-      syncChatHandoff();
+      syncChatHandoff(false);
     }
   } catch { if (handoff?.session === id) handoff = null; }
   controls();
@@ -1868,24 +1869,23 @@ function continueCardChoices(): ToolCardChoice[] {
   });
 }
 
-// In a chat, the next turn resumes the native session only with the tool that the server
-// names. A turn with another tool starts a new session, so its message gets the handoff
-// prompt. The view removes a block that it added when the selected tool resumes again.
-// The user can remove or add the block. A later change of the tool or the end of a turn
-// applies the rule again.
-let chatHandoff = { session: '', added: false };
-function syncChatHandoff(): void {
+// True when the next turn of the chat resumes the native session, which is only with the
+// tool that the server names. Such a turn writes no handoff folder.
+function chatResumes(): boolean {
+  const resume = handoff?.session === selected?.id ? handoff?.info.resume : undefined;
+  return chatActive() && continueReady && !!resume && $('continue-tool').value === resume;
+}
+
+// The message of a chat turn that resumes has no handoff prompt, so the view removes the
+// block. When the user selects another tool, the view adds the block. The user can then
+// remove it. Without a turn that can resume, the server offers the block.
+function syncChatHandoff(changed: boolean): void {
   const id = selected?.id ?? '';
-  if (chatHandoff.session !== id || !composer.hasHandoff) chatHandoff = { session: id, added: false };
   if (!chatActive() || !continueReady || handoff?.session !== id || !composer.holds(id)) return;
-  const resumes = $('continue-tool').value === handoff.info.resume;
-  if (!resumes && !composer.hasHandoff) {
+  if (chatResumes()) composer.dropHandoff();
+  else if (changed && !composer.hasHandoff) {
     const problem = composer.addHandoff();
     if (problem) composer.problem(problem);
-    else chatHandoff.added = true;
-  } else if (resumes && chatHandoff.added) {
-    composer.dropHandoff();
-    chatHandoff.added = false;
   }
 }
 
@@ -1900,7 +1900,7 @@ function continueTool(): Tool | undefined {
 function selectContinueTool(): void {
   const tool = continueTool();
   const latest = $('continue-tool').value === continueLast.tool;
-  syncChatHandoff();
+  syncChatHandoff(true);
   const choices = latest && continueLast.choices ? continueLast.choices : defaultProfileChoices(tool);
   continueModels.set(tool?.type ?? '', choices.model, choices.effort, choices.permission);
   continueInputs.set(getPlugin(tool?.type ?? '')?.inputs, latest ? continueLast.inputs : undefined);
@@ -2048,7 +2048,7 @@ async function loadContinue(restore?: { tool: string; model: string; effort: str
     }
     $('continue-warning').hidden = selected.run?.status !== 'interrupted';
     continueReady = true;
-    syncChatHandoff();
+    syncChatHandoff(false);
   } catch (error) {
     if (continueKey === key) continueLoadProblem = `Cannot read the tools for a new terminal. ${errorMessage(error)}`;
   }

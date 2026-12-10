@@ -86,8 +86,9 @@ func (s *Server) handoffInfo(sid history.SessionID) (protocol.Handoff, error) {
 	}
 	latest := runs[len(runs)-1]
 	if isChat(session) {
-		handoff.Resume, _, err = s.chatResume(session)
-		return handoff, err
+		if handoff.Resume, _, err = s.chatResume(session); err != nil || handoff.Resume != "" {
+			return handoff, err
+		}
 	}
 	handoff.Offer = draft.Seq < latest.Last
 	return handoff, nil

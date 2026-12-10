@@ -2151,11 +2151,12 @@ and the options of the next turn. The button of the message editor is **Send**.
   A turn with the same tool that has no ID to resume starts a new native session in the
   same way.
 - A turn that resumes writes no handoff folder, and its start event has no `handoff`.
-- The server does not offer the [handoff block](#handoff-block) after a turn.
-  `session-handoff` names in `resume` the tool whose next turn resumes. When the
-  selected tool is another tool, the view adds the block to the message. When the user
-  selects that tool again, the view removes the block that it added. The user sees the
-  block and can remove or add it.
+- `session-handoff` names in `resume` the tool whose next turn resumes. While the bar
+  selects that tool, the view removes the [handoff block](#handoff-block) from the
+  message, and the ＋ menu has no **Handoff prompt**. When the user selects another
+  tool, the view adds the block. The user sees the block and can remove it.
+- When no turn can resume, the server offers the block after a turn, as after the end of
+  a terminal.
 - The handoff folder stores each turn as `terminals/<number>-<run-id>.md`: a Markdown
   transcript of the steps and the reply, derived from the recorded output.
 
@@ -3563,15 +3564,17 @@ run.
 ### Checks of chat sessions
 
 Server fixtures parse synthetic output of each chat format, with tool calls, denials,
-errors, a turn without a result, an error of the CLI that names its `exec` command, and
-a line with an invalid session ID. They check the Markdown transcript of a turn, the
+errors, a turn without a result, an error of the CLI that names its `exec` command, an
+echo of the command that bash or zsh wraps, and a line with an invalid session ID. They check the Markdown transcript of a turn, the
 chat command of each built-in plugin with its resume and handoff options, a quoted
 handoff folder, the rejection of an unsafe ID, of a tool without chat, and of a turn
 without a message, and the mode of new drafts. A server test runs four turns with
 stand-in CLIs of Claude Code and Codex. It checks the resume with the same tool, the
 handoff folder and its transcripts after another tool, `resume` of `session-handoff`,
-the message of each turn, and the turns that `chat-turns` returns. Another test checks
-that a turn ends in bash when its CLI cannot start. Manifest fixtures check the rules of
+the message of each turn, and the turns that `chat-turns` returns. Another test runs a
+turn whose CLI cannot start, in sh, bash, and zsh at five widths. It checks that the turn
+ends, that its problem has no echo of the command, and that the server offers the
+handoff block. Manifest fixtures check the rules of
 `session.chat`. Web fixtures check the tool cards.
 
 After a change of the chat options or of a chat format, run a chat with each installed

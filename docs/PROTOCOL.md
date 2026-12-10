@@ -715,14 +715,15 @@ the fork.
 
 - `available` is true when the folder has its `README.md`, when the latest terminal of
   an unarchived session ended, and for the draft of a fork. The next start writes the
-  folder.
+  folder, except a chat turn that resumes.
 - `offer` is true when the latest terminal ended and the draft has no revision after its
   end, and while the draft of a fork has no saved draft. A client then puts the prompt
   at the top of the message by itself. See [Handoff block](SPEC.md#handoff-block). After
-  a chat turn, `offer` is false. See [Next turn](SPEC.md#next-turn).
+  a chat turn, `offer` is false when a turn can resume. See
+  [Next turn](SPEC.md#next-turn).
 - `resume` is the tool ID whose next chat turn resumes the native session of the chat.
-  It is absent outside a chat and when no turn can resume. A client puts the prompt in
-  the message of a turn with another tool.
+  It is absent outside a chat and when no turn can resume. A turn that resumes writes no
+  folder, so a client removes the prompt from its message.
 
 ### session-terminals
 

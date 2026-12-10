@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -74,6 +75,19 @@ func TestParseChatTurnWithoutResult(t *testing.T) {
 	parseChatTurn([]byte("demo% "+claudeCommand+"\r\nError: Invalid API key\r\nexit\r\n"), claudeCommand, &failed)
 	if failed.Result || failed.Problem != "Error: Invalid API key" {
 		t.Fatalf("failed turn = %+v", failed)
+	}
+	// The shell can wrap the echo. bash and sh add a space and a carriage return at the
+	// end of a row. zsh also erases the row and repeats a character.
+	split := len(claudeCommand) - 12
+	for name, echo := range map[string]string{
+		"bash": "bash-3.2$ " + claudeCommand[:split] + " \r" + claudeCommand[split:],
+		"zsh":  "demo% " + claudeCommand[:split] + " \r\x1b[K" + claudeCommand[split:split+1] + "\r" + claudeCommand[split:],
+	} {
+		var wrapped protocol.ChatTurn
+		parseChatTurn([]byte("The default interactive shell is now zsh.\r\n"+echo+"\r\nError: Invalid API key\r\n"), claudeCommand, &wrapped)
+		if wrapped.Problem != "Error: Invalid API key" {
+			t.Fatalf("%s: problem = %q", name, wrapped.Problem)
+		}
 	}
 	// An error of the CLI that names its exec command keeps each line.
 	var usage protocol.ChatTurn
@@ -466,13 +480,31 @@ func TestChatTurnsThroughTheServer(t *testing.T) {
 }
 
 // A turn ends when its CLI cannot start, also in bash, which stays open after a failed
-// exec. The turn shows the error of the shell.
+// exec. The turn shows the error of the shell, without the echo of the command, also
+// where the shell wraps the echo.
 func TestChatTurnEndsWhenTheCLICannotStart(t *testing.T) {
-	if _, err := os.Stat("/bin/bash"); err != nil {
-		t.Skip("no /bin/bash")
-	}
-	t.Setenv("SHELL", "/bin/bash")
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("TERM_PROGRAM", "")
+	for _, shell := range []string{"/bin/sh", "/bin/bash", "/bin/zsh"} {
+		if _, err := os.Stat(shell); err != nil {
+			continue
+		}
+		for _, cols := range []uint16{200, 100, 80, 60, 45} {
+			t.Run(fmt.Sprintf("%s/%d", filepath.Base(shell), cols), func(t *testing.T) {
+				t.Setenv("SHELL", shell)
+				turn := failedChatTurn(t, cols)
+				if turn.Ended == "" || turn.Result || !strings.Contains(turn.Problem, "missing-claude") || strings.Contains(turn.Problem, "--output-format") || strings.Contains(turn.Problem, "exit") {
+					t.Fatalf("turn: %+v", turn)
+				}
+			})
+		}
+	}
+}
+
+// failedChatTurn runs a chat turn whose CLI does not exist, in a terminal of cols
+// columns, and returns the turn.
+func failedChatTurn(t *testing.T, cols uint16) protocol.ChatTurn {
+	t.Helper()
 	s, _ := composerServer(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	s.ctx = ctx
@@ -505,13 +537,18 @@ func TestChatTurnEndsWhenTheCLICannotStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	session, run, err := s.launchPrepared(ctx, draft.ID, draft.Preparation.Revision, state.Draft.Revision, protocol.Size{Rows: 24, Cols: 200})
+	session, run, err := s.launchPrepared(ctx, draft.ID, draft.Preparation.Revision, state.Draft.Revision, protocol.Size{Rows: 24, Cols: cols})
 	if err != nil {
 		t.Fatal(err)
 	}
 	runTurn(t, s, session, run)
 	turns, err := s.chatTurns(ctx, draft.ID)
-	if err != nil || len(turns) != 1 || turns[0].Ended == "" || turns[0].Result || !strings.Contains(turns[0].Problem, "missing-claude") {
+	if err != nil || len(turns) != 1 {
 		t.Fatalf("turns: %+v, %v", turns, err)
 	}
+	// No turn can resume, so the server offers the handoff prompt.
+	if info, err := s.handoffInfo(draft.ID); err != nil || info.Resume != "" || !info.Offer {
+		t.Fatalf("the handoff after a turn without an ID: %+v, %v", info, err)
+	}
+	return turns[0]
 }

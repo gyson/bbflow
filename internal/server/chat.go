@@ -18,9 +18,9 @@ import (
 )
 
 // A chat session runs the CLI once for each message, without an interactive terminal.
-// Each turn is a run of the session. Its shell replaces itself with the CLI, so the run
-// ends when the CLI prints its result. The recorded output of the run is the original
-// evidence, and the steps and the reply of a turn are derived from it.
+// Each turn is a run of the session. Its shell runs the CLI and then exits, so the run
+// ends with the CLI. The recorded output of the run is the original evidence, and the
+// steps and the reply of a turn are derived from it.
 
 // chatCommand adds the chat options to the startup command of a turn. native is the
 // native session ID of the earlier turns of the same tool, or empty for a new native
@@ -277,14 +277,29 @@ type chatParser struct {
 	echo   string
 }
 
-// echoMark returns the end of a startup command. The shell echoes the command when it
-// reads it, and a terminal can wrap the echo, so the end marks the last line of the echo.
+// echoMark returns the end of a startup command without its spaces. The shell echoes the
+// command when it reads it. Where the echo wraps at the end of a row, the line editor of
+// the shell adds a space, and zsh also repeats a character. Thus hasEcho compares the
+// mark as a subsequence.
 func echoMark(command string) string {
-	const size = 24
-	if len(command) <= size {
-		return command
+	const size = 32
+	mark := strings.Join(strings.Fields(command), "")
+	if len(mark) > size {
+		mark = mark[len(mark)-size:]
 	}
-	return command[len(command)-size:]
+	return mark
+}
+
+// hasEcho tells if line has the bytes of mark in their order, with any bytes between
+// them.
+func hasEcho(line, mark string) bool {
+	i := 0
+	for j := 0; j < len(line) && i < len(mark); j++ {
+		if line[j] == mark[i] {
+			i++
+		}
+	}
+	return mark != "" && i == len(mark)
 }
 
 // parseChatTurn derives the steps and the reply of a turn from its recorded output. A
@@ -375,7 +390,7 @@ func (p *chatParser) text(text string) {
 				break
 			}
 		}
-	case p.echo != "" && strings.Contains(text, p.echo):
+	case hasEcho(text, p.echo):
 		p.other = nil
 	case text == "exit" || text == "logout":
 	case text != "":
