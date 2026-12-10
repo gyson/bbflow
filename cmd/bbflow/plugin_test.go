@@ -103,6 +103,7 @@ func TestPluginValidateReadsAnOutputFormat(t *testing.T) {
 func TestPluginLifecycleAgainstLiveServer(t *testing.T) {
 	directory := t.TempDir()
 	startTestServer(t, directory)
+	t.Setenv("BBFLOW_DIR", directory)
 	cli := func(args ...string) string {
 		t.Helper()
 		output, err := testCommand(args...).CombinedOutput()

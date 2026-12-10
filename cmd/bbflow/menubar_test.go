@@ -51,6 +51,7 @@ func TestMenuFollowsServerLifecycle(t *testing.T) {
 	t.Setenv("BBFLOW_TEST_MENU_HELPER", path)
 	directory := t.TempDir()
 	startTestServer(t, directory)
+	t.Setenv("BBFLOW_DIR", directory)
 	waitFor(t, func() bool { return strings.HasPrefix(menuEvents(t, path), "start ") })
 	first := menuEvents(t, path)
 	if output, err := testCommand("server", "start").CombinedOutput(); err != nil {
@@ -133,6 +134,7 @@ func TestMenuPipeClosesAfterServerCrash(t *testing.T) {
 }
 
 func TestMenuQuitLeavesReplacementConnectionFile(t *testing.T) {
+	t.Parallel()
 	directory := t.TempDir()
 	startTestServer(t, directory)
 	target := client.Target{Dir: directory}

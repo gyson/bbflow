@@ -171,7 +171,7 @@ type sessionView struct {
 
 func openSessionView(t *testing.T, request protocol.Request) *sessionView {
 	t.Helper()
-	conn, err := (client.Target{Dir: os.Getenv("BBFLOW_DIR")}).Connect(request)
+	conn, err := testTarget(t).Connect(request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,6 +299,7 @@ func archive(t *testing.T, dataDir string) *history.Store {
 }
 
 func TestShellRunsCommandWithArgumentsBytesAndResize(t *testing.T) {
+	t.Parallel()
 	workspace, dataDir := t.TempDir(), t.TempDir()
 	startTestServer(t, dataDir)
 	input := []byte("hello\r\x03\x1b[A\x1b[200~two\nlines café\x1b[201~")
@@ -367,6 +368,7 @@ func TestShellRunsCommandWithArgumentsBytesAndResize(t *testing.T) {
 }
 
 func TestSessionCtrlCReachesChild(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	startTestServer(t, dataDir)
 	c := launchAgent(t, t.TempDir(), "interrupt")
@@ -377,6 +379,7 @@ func TestSessionCtrlCReachesChild(t *testing.T) {
 }
 
 func TestViewClosureKeepsProcessAndHistory(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	startTestServer(t, dataDir)
 	c := launchAgent(t, t.TempDir(), "wait")
@@ -433,6 +436,7 @@ func TestMissingShellKeepsProjectDraft(t *testing.T) {
 }
 
 func TestConcurrentShellsShareSameAndOverlappingWorkspaces(t *testing.T) {
+	t.Parallel()
 	dataDir, root := t.TempDir(), t.TempDir()
 	workspace := filepath.Join(root, "workspace")
 	child := filepath.Join(workspace, "child")
@@ -443,8 +447,6 @@ func TestConcurrentShellsShareSameAndOverlappingWorkspaces(t *testing.T) {
 	if err := os.Symlink(workspace, alias); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("SHELL", "/bin/sh")
-	t.Setenv("ENV", "")
 	startTestServer(t, dataDir)
 	paths := []string{workspace, workspace, alias, root, child}
 	clients := make([]*sessionView, 0, len(paths))
@@ -500,6 +502,7 @@ func TestConcurrentShellsShareSameAndOverlappingWorkspaces(t *testing.T) {
 }
 
 func TestInterruptedHistoryDoesNotBlockNewSessionsOrReplayInput(t *testing.T) {
+	t.Parallel()
 	dataDir, workspace := t.TempDir(), t.TempDir()
 	canonical, _ := agent.Canonical(workspace)
 	store := archive(t, dataDir)
@@ -570,7 +573,7 @@ func sessionGroups(t *testing.T, target client.Target) []string {
 // history.MaxSessionLimit sessions, so limit is smaller for many groups.
 func sessionInfos(t *testing.T, limit int) []protocol.SessionInfo {
 	t.Helper()
-	target := client.Target{Dir: os.Getenv("BBFLOW_DIR")}
+	target := testTarget(t)
 	groups := sessionGroups(t, target)
 	limit = min(limit, history.MaxSessionLimit/len(groups))
 	output, err := target.Call(protocol.Request{Operation: "session-list", Limit: limit, Groups: groups})
@@ -586,12 +589,13 @@ func sessionInfos(t *testing.T, limit int) []protocol.SessionInfo {
 
 func stopTestSession(t *testing.T, id history.SessionID) {
 	t.Helper()
-	if output, err := (client.Target{Dir: os.Getenv("BBFLOW_DIR")}).Call(protocol.Request{Operation: "session-stop", Session: id}); err != nil {
+	if output, err := testTarget(t).Call(protocol.Request{Operation: "session-stop", Session: id}); err != nil {
 		t.Fatalf("stop: %s: %v", output, err)
 	}
 }
 
 func TestViewReconnectKeepsProcessAndBackgroundRecording(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	startTestServer(t, dataDir)
 	first := launchAgent(t, t.TempDir(), "stream")
@@ -656,6 +660,7 @@ func TestViewReconnectKeepsProcessAndBackgroundRecording(t *testing.T) {
 // A session terminal keeps its size. A new view and input from any view do not resize
 // the PTY. A resize from any view does.
 func TestOnlyAResizeMovesPTYSize(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	startTestServer(t, dataDir)
 	first := launchAgent(t, t.TempDir(), "activity", filepath.Join(t.TempDir(), "unused"))
@@ -731,6 +736,7 @@ func TestDefaultShellAndStopForegroundJob(t *testing.T) {
 }
 
 func TestRecentSessionList(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	startTestServer(t, dataDir)
 	store := archive(t, dataDir)

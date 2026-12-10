@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -25,6 +26,7 @@ import (
 )
 
 func TestServerMigratesArchiveBeforeServingAndRecovery(t *testing.T) {
+	t.Parallel()
 	directory := t.TempDir()
 	db, err := sql.Open("sqlite3", filepath.Join(directory, "history.sqlite"))
 	if err != nil {
@@ -82,9 +84,33 @@ func testCommand(args ...string) *exec.Cmd {
 	return cmd
 }
 
+// instances holds the instance directory of each top-level test, by the name of the test.
+var instances sync.Map
+
+// useInstance selects the instance of a test. The helpers of the test and of its
+// subtests then call the server of that directory.
+func useInstance(t *testing.T, directory string) {
+	name, _, _ := strings.Cut(t.Name(), "/")
+	instances.Store(name, directory)
+}
+
+// testTarget returns the server of the instance of the test.
+func testTarget(t *testing.T) client.Target {
+	t.Helper()
+	name, _, _ := strings.Cut(t.Name(), "/")
+	directory, ok := instances.Load(name)
+	if !ok {
+		t.Fatal("the test has no instance")
+	}
+	return client.Target{Dir: directory.(string)}
+}
+
+// startTestServer starts a server in the directory and selects it as the instance of
+// the test. It does not set BBFLOW_DIR, so the test can call t.Parallel. A test that
+// runs a CLI command without --dir sets BBFLOW_DIR itself.
 func startTestServer(t *testing.T, directory string) string {
 	t.Helper()
-	t.Setenv("BBFLOW_DIR", directory)
+	useInstance(t, directory)
 	t.Cleanup(func() {
 		output, err := testCommand("--dir", directory, "server", "stop").CombinedOutput()
 		if err != nil {
@@ -104,6 +130,7 @@ func startTestServer(t *testing.T, directory string) string {
 }
 
 func TestServerLifecycleAndRestartStopsActiveRun(t *testing.T) {
+	t.Parallel()
 	directory := filepath.Join(t.TempDir(), "new-archive")
 	startTestServer(t, directory)
 	target := client.Target{Dir: directory}
@@ -162,6 +189,7 @@ func TestServerLifecycleAndRestartStopsActiveRun(t *testing.T) {
 // Open browser tabs keep their address only when the port stays the same. A held port
 // must not block startup.
 func TestServerReusesItsPortOrSavesANewOne(t *testing.T) {
+	t.Parallel()
 	directory := t.TempDir()
 	target := client.Target{Dir: directory}
 	port := startTestServer(t, directory)
@@ -209,6 +237,7 @@ func TestServerReusesItsPortOrSavesANewOne(t *testing.T) {
 // server uses its earlier port, so open tabs keep their address. Settings keeps the port
 // for the next start.
 func TestServerUsesThePortFromSettings(t *testing.T) {
+	t.Parallel()
 	directory := t.TempDir()
 	target := client.Target{Dir: directory}
 	first := startTestServer(t, directory)
@@ -336,6 +365,7 @@ func TestServerUsesThePortFromSettings(t *testing.T) {
 }
 
 func TestServerRefusesTamperedMetadata(t *testing.T) {
+	t.Parallel()
 	directory, other := t.TempDir(), t.TempDir()
 	startTestServer(t, directory)
 	startTestServer(t, other)
@@ -379,6 +409,7 @@ func TestServerRefusesTamperedMetadata(t *testing.T) {
 }
 
 func TestStaleMetadataAndSymlinkDirectory(t *testing.T) {
+	t.Parallel()
 	foreignDir := t.TempDir()
 	startTestServer(t, foreignDir)
 	foreign, err := instance.Read(foreignDir)
@@ -441,6 +472,7 @@ func TestStaleMetadataAndSymlinkDirectory(t *testing.T) {
 }
 
 func TestViewDisconnectLeavesSessionAndServerRunning(t *testing.T) {
+	t.Parallel()
 	directory := t.TempDir()
 	startTestServer(t, directory)
 	c := launchAgent(t, t.TempDir(), "wait")
@@ -469,6 +501,7 @@ func TestViewDisconnectLeavesSessionAndServerRunning(t *testing.T) {
 }
 
 func TestServerStopWaitsForDetachedSession(t *testing.T) {
+	t.Parallel()
 	directory := t.TempDir()
 	startTestServer(t, directory)
 	c := launchAgent(t, t.TempDir(), "wait")
@@ -492,6 +525,7 @@ func TestServerStopWaitsForDetachedSession(t *testing.T) {
 // A server holds its archive lock until it exits, but it closes its listener first.
 // Start and stop must wait for that release. They must not report an unverified server.
 func TestLifecycleWaitsForShuttingDownServer(t *testing.T) {
+	t.Parallel()
 	for _, action := range []string{"start", "stop", "restart"} {
 		t.Run(action, func(t *testing.T) {
 			directory, err := filepath.EvalSymlinks(t.TempDir())
@@ -536,6 +570,7 @@ func TestLifecycleWaitsForShuttingDownServer(t *testing.T) {
 // A server start compacts each ended terminal before it serves, and rewrites the file of
 // an earlier archive once.
 func TestServerStartCompactsEndedTerminals(t *testing.T) {
+	t.Parallel()
 	directory := t.TempDir()
 	store, err := history.Open(filepath.Join(directory, "history.sqlite"))
 	if err != nil {

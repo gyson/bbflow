@@ -18,6 +18,7 @@ import (
 func TestRemoteAccess(t *testing.T) {
 	directory := t.TempDir()
 	port := startTestServer(t, directory)
+	t.Setenv("BBFLOW_DIR", directory)
 	address := "127.0.0.1:" + port
 	const host, login = "my-mac.example.ts.net", "user@example.com"
 	cli := func(args ...string) string {

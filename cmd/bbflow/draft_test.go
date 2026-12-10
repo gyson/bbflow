@@ -11,6 +11,7 @@ import (
 )
 
 func TestDraftWatchSyncsEveryView(t *testing.T) {
+	t.Parallel()
 	directory := t.TempDir()
 	startTestServer(t, directory)
 	target := client.Target{Dir: directory}

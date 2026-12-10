@@ -128,6 +128,7 @@ func TestBrowserLaunchAndReconnect(t *testing.T) {
 }
 
 func TestEmbeddedWebUI(t *testing.T) {
+	t.Parallel()
 	port := startTestServer(t, t.TempDir())
 	address := "127.0.0.1:" + port
 	client := &http.Client{Timeout: 3 * time.Second}
@@ -186,6 +187,7 @@ func TestEmbeddedWebUI(t *testing.T) {
 }
 
 func TestWebSocketEndpointAndBrowserOrigins(t *testing.T) {
+	t.Parallel()
 	directory := t.TempDir()
 	port := startTestServer(t, directory)
 	address := "127.0.0.1:" + port
@@ -265,6 +267,7 @@ func TestWebSocketEndpointAndBrowserOrigins(t *testing.T) {
 }
 
 func TestWebSocketRejectsWrongProtocol(t *testing.T) {
+	t.Parallel()
 	directory := t.TempDir()
 	port := startTestServer(t, directory)
 	conn, _, err := websocket.DefaultDialer.Dial("ws://127.0.0.1:"+port+"/ws", nil)
@@ -284,9 +287,8 @@ func TestWebSocketRejectsWrongProtocol(t *testing.T) {
 }
 
 func TestServerStopClosesIdleAndStalledClients(t *testing.T) {
+	t.Parallel()
 	directory := t.TempDir()
-	t.Setenv("SHELL", "/bin/sh")
-	t.Setenv("ENV", "")
 	port := startTestServer(t, directory)
 	address := "127.0.0.1:" + port
 	idleHTTP, err := net.DialTimeout("tcp", address, time.Second)
@@ -361,6 +363,7 @@ func readGreeting(t *testing.T, conn *websocket.Conn) {
 }
 
 func TestStoppedSessionRestoresFinalScreenWithoutReplayingEvents(t *testing.T) {
+	t.Parallel()
 	directory := t.TempDir()
 	port := startTestServer(t, directory)
 	view := launchAgent(t, t.TempDir(), "stream")

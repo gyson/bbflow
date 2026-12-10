@@ -16,6 +16,7 @@ import (
 func TestToolAndSettingsCommandsEditSavedSettings(t *testing.T) {
 	directory := t.TempDir()
 	startTestServer(t, directory)
+	t.Setenv("BBFLOW_DIR", directory)
 	cli := func(args ...string) string {
 		t.Helper()
 		output, err := testCommand(args...).CombinedOutput()
@@ -196,6 +197,7 @@ func TestToolAndSettingsCommandsEditSavedSettings(t *testing.T) {
 }
 
 func TestChangeSettingsAppliesTheChangeAgainAfterAConflict(t *testing.T) {
+	t.Parallel()
 	directory := t.TempDir()
 	startTestServer(t, directory)
 	target := client.Target{Dir: directory}
