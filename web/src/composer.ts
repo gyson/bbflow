@@ -624,7 +624,7 @@ export class Composer {
       if (!server) return;
       try {
         if (files.length + this.state.attachments.length > 8) throw new Error('Attach up to 8 files per message.');
-        if (files.some(file => file.size > 4 * 1024 * 1024)) throw new Error('Each file must be 4 MiB or smaller.');
+        if (files.some(file => file.size > 32 * 1024 * 1024)) throw new Error('Each file must be 32 MiB or smaller.');
         await this.flush();
         for (const file of files) {
           this.message(`Copying ${file.name}…`);

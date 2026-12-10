@@ -1877,7 +1877,7 @@ the folder trust of Antigravity in a managed worktree. See
 #### Limits
 
 - Draft text has at most 64 KiB and 8 attachment references. Each file has at most
-  4 MiB. A filename cannot contain path separators or control characters.
+  32 MiB. A filename cannot contain path separators or control characters.
 - Other views show a draft after each save, about half a second after typing stops,
   not on each keystroke.
 - When two views edit at the same time, the latest save wins, without a merge. The

@@ -97,7 +97,7 @@ func TestWebSocketBoundsMessages(t *testing.T) {
 		}
 		defer writer.Close()
 		chunk := bytes.Repeat([]byte("x"), 4096)
-		for n := 0; n <= maxMessage; n += len(chunk) {
+		for n := 0; n <= maxReceive; n += len(chunk) {
 			if _, err = writer.Write(chunk); err != nil {
 				return
 			}

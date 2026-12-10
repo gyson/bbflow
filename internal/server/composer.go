@@ -20,7 +20,7 @@ import (
 	"bbflow/internal/protocol"
 )
 
-const maxAttachment = 4 << 20
+const maxAttachment = 32 << 20
 const maxDraft = 64 << 10
 
 func (s *Server) composer(sid history.SessionID, draft *protocol.Draft) (protocol.Composer, error) {
@@ -250,7 +250,7 @@ func (s *Server) upload(sid history.SessionID, upload *protocol.Upload) (protoco
 	if upload == nil || len(upload.Data) > maxAttachment || upload.Name == "" || len(upload.Name) > 255 || len(upload.MediaType) > 200 ||
 		!utf8.ValidString(upload.Name) || !utf8.ValidString(upload.MediaType) || strings.ContainsAny(upload.Name, "/\\") || upload.Name == "." || upload.Name == ".." ||
 		strings.IndexFunc(upload.Name+upload.MediaType, unicode.IsControl) >= 0 {
-		return attachment, errors.New("invalid file name or file larger than 4 MiB")
+		return attachment, errors.New("invalid file name or file larger than 32 MiB")
 	}
 	attachment = protocol.Attachment{Name: upload.Name, MediaType: upload.MediaType, Size: len(upload.Data)}
 	metadata, err := json.Marshal(attachment)

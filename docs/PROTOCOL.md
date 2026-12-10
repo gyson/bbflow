@@ -15,12 +15,13 @@ and `::1`, because browsers open the UI at `localhost`. See
 connection information.
 
 Each WebSocket text message holds one JSON object, without a length prefix or a binary
-envelope. A message is at most 16 MiB, including all fragments. The server rejects
-binary messages, malformed JSON, and several JSON values in one message. Terminal bytes
-use base64 in `data`, which keeps arbitrary bytes and control codes. The Go client of
-the CLI sends `&`, `<`, and `>` without escapes such as `\u0026`.
+envelope. A message from the server is at most 16 MiB. A message from a client is at
+most 48 MiB, so that an upload fits in base64. Both limits include all fragments. The
+server rejects binary messages, malformed JSON, and several JSON values in one message.
+Terminal bytes use base64 in `data`, which keeps arbitrary bytes and control codes. The
+Go client of the CLI sends `&`, `<`, and `>` without escapes such as `\u0026`.
 
-The greeting and the first request verify the protocol version `bbflow/65`, without a
+The greeting and the first request verify the protocol version `bbflow/66`, without a
 WebSocket subprotocol header. Session operations, queries, and health checks reject
 another version. Shutdown uses the version that the verified server advertises, so
 `server restart` can replace a server after a protocol change with the same greeting and
@@ -1036,7 +1037,7 @@ seconds and gets `pong`. Closing the stream only removes the watch.
 ### Limits and attachments
 
 Draft text is at most 64 KiB of UTF-8, with at most 8 distinct attachments from that
-session. An upload is at most 4 MiB, and its name must be a single base name without
+session. An upload is at most 32 MiB, and its name must be a single base name without
 control characters. The attachment `path` points to a private copy in the attachment
 cache of the instance. See [Attachments](SPEC.md#attachments). An upload does not add
 itself to a draft: add the returned ID with `composer-draft`. Uploads are not retried
@@ -1206,6 +1207,7 @@ starts at protocol 15.
 - 65: Adds chat sessions: `chat-turns`, `chat` in preparations, in `session-config`, in
   the settings, and in plugin descriptors, `resume` in `session-handoff`, and `chat` in
   the matches of `history-search`. SQLite format 36.
+- 66: A message from a client can have 48 MiB, and an upload can have 32 MiB.
 
 ## Source files
 

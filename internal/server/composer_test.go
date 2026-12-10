@@ -306,3 +306,14 @@ func TestSentMessagesDeriveDeliveryFromNextRevision(t *testing.T) {
 		t.Fatal("listed sent messages for a missing session")
 	}
 }
+
+func TestLargestUploadFitsInOneMessage(t *testing.T) {
+	s, sid := composerServer(t)
+	conn, peer := attachmentPair(t)
+	openCalls(t, context.Background(), s, conn, peer)
+	upload := protocol.Upload{Name: strings.Repeat("n", 255), MediaType: strings.Repeat("m", 200), Data: bytes.Repeat([]byte{0xff}, maxAttachment)}
+	sendCall(t, peer, "1", protocol.Request{Operation: "composer-attach", Session: sid, Upload: &upload})
+	if reply := readMessage(t, peer); reply.Type != "result" {
+		t.Fatalf("got %+v", reply)
+	}
+}

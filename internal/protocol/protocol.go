@@ -13,9 +13,10 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-const Version = "bbflow/65"
+const Version = "bbflow/66"
 const Path = "/ws"
 const maxMessage = 16 << 20
+const maxReceive = 48 << 20
 
 var ErrMessageTooLarge = errors.New("protocol message exceeds 16 MiB")
 
@@ -635,7 +636,7 @@ type Conn struct {
 }
 
 func Wrap(socket *websocket.Conn) *Conn {
-	socket.SetReadLimit(maxMessage)
+	socket.SetReadLimit(maxReceive)
 	return &Conn{socket: socket}
 }
 
