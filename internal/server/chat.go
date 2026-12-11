@@ -512,7 +512,7 @@ func parseChatTurn(output []byte, times []outputTime, command string, turn *prot
 		case "message_end":
 			p.piMessage(event)
 		case "tool_execution_start":
-			if i, ok := p.tools[event.ToolCallID]; ok && !turn.Steps[i].Done && turn.Steps[i].Started != "" {
+			if i, ok := p.tools[event.ToolCallID]; ok && !turn.Steps[i].Done {
 				turn.Steps[i].Started = p.at
 			}
 		case "tool_execution_end":
@@ -635,7 +635,13 @@ func (p *chatParser) piMessage(event streamEvent) {
 		case "text":
 			p.agentText(block.Text)
 		case "toolCall":
+			// Pi can run the calls of a message one after the other, so a call starts at
+			// its tool_execution_start line.
+			_, known := p.tools[block.ID]
 			p.step(block.ID, protocol.ChatStep{Kind: protocol.ChatTool, Name: block.Name, Input: toolInput(block.Arguments)})
+			if !known {
+				p.turn.Steps[p.tools[block.ID]].Started = ""
+			}
 		}
 	}
 	if message.StopReason == "error" || message.StopReason == "aborted" {

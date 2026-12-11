@@ -2185,7 +2185,8 @@ stays the original record, and a turn is derived content.
 - A tool step has the times when the server recorded the line that started the call and
   the line that ended it. A line ends in the output event that holds its line feed. A
   call that is done in its first line, such as a file change of Codex, has no times.
-  The line of a Pi call that starts it is `tool_execution_start`.
+  Pi can run the calls of a message one after the other, so a Pi call starts at its
+  `tool_execution_start` line and has no start before it.
 - A tool step also has the duration that the CLI reported for the call. Claude Code
   reports it for a Bash call, in its `task_notification` line.
 - A turn that ended without a result has the output lines that are not events, such as

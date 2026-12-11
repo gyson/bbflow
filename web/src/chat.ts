@@ -46,11 +46,10 @@ export class ChatView {
     root.addEventListener('toggle', event => {
       const details = event.target;
       if (!(details instanceof HTMLDetailsElement)) return;
-      const { run, step, live } = details.dataset;
+      const step = details.dataset.step;
       if (step && details.open) this.outputs.add(step);
       else if (step) this.outputs.delete(step);
-      else if (run && details.open === (live === 'true')) this.work.delete(run);
-      else if (run) this.work.set(run, details.open);
+      else workChoice(this.work, details);
     }, true);
     // A click outside the details or Escape closes them.
     document.addEventListener('click', event => {
@@ -214,8 +213,8 @@ export class ChatView {
     if (turn.steps.length || live) {
       const work = add(agent, 'details', 'chat-work') as HTMLDetailsElement;
       work.dataset.run = turn.run;
-      work.dataset.live = String(live);
       work.open = this.work.get(turn.run) ?? live;
+      work.dataset.shown = String(work.open);
       const summary = add(work, 'summary', '');
       summary.append(live ? add(null, 'span', 'chat-spinner') : chevron());
       add(summary, 'span', '', workText(turn));
@@ -347,7 +346,17 @@ function add(parent: HTMLElement | null, tag: string, className: string, text?: 
 }
 
 function seconds(ms: number): string {
-  return ms < 60000 ? `${Math.round(ms / 1000)} s` : `${Math.floor(ms / 60000)} min ${Math.round((ms % 60000) / 1000)} s`;
+  const total = Math.round(ms / 1000);
+  return total < 60 ? `${total} s` : `${Math.floor(total / 60)} min ${total % 60} s`;
+}
+
+// workChoice keeps the open state that the user gave the steps of a run. A render puts
+// the state that it sets in data-shown, so that the toggle of a render is no choice.
+export function workChoice(choices: Map<string, boolean>, details: { open: boolean; dataset: DOMStringMap }): void {
+  const run = details.dataset.run;
+  if (!run || String(details.open) === details.dataset.shown) return;
+  choices.set(run, details.open);
+  details.dataset.shown = String(details.open);
 }
 
 // workText summarizes the steps of a turn. A turn without steps has only its time.

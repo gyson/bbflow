@@ -187,12 +187,19 @@ func TestChatStepTimes(t *testing.T) {
 	if s := queued.Steps[1]; s.Started != second(1) || s.Ended != second(5) || s.DurationMS != 3022 {
 		t.Fatalf("second call = %+v", s)
 	}
-	// A call of pi starts at its execution, not at the message that asks for it.
+	// A call of pi starts at its execution, not at the message that asks for it. Before
+	// its execution, a call has no start.
 	var pi protocol.ChatTurn
 	output, times = timedOutput(piRecording, -1)
 	parseChatTurn(output, times, piCommand, &pi)
 	if s := pi.Steps[1]; s.Kind != protocol.ChatTool || s.Started != second(5) || s.Ended != second(6) {
 		t.Fatalf("pi call = %+v", s)
+	}
+	var queuedPi protocol.ChatTurn
+	output, times = timedOutput(piRecording[:strings.Index(piRecording, `{"type":"tool_execution_start"`)], -1)
+	parseChatTurn(output, times, piCommand, &queuedPi)
+	if s := queuedPi.Steps[1]; s.Kind != protocol.ChatTool || s.Done || s.Started != "" {
+		t.Fatalf("queued pi call = %+v", s)
 	}
 	var agy protocol.ChatTurn
 	output, times = timedOutput(agyRecording[:strings.Index(agyRecording, `{"event":"step_update","step_update":{"step_index":4,"state":"DONE"`)], -1)

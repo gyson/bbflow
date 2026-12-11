@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { callTime, ChatPages, detailsNodes, messageNode, runningTime, switchNode, workText } from './dist/chat.js';
+import { callTime, ChatPages, detailsNodes, messageNode, runningTime, switchNode, workChoice, workText } from './dist/chat.js';
 
 // A small fake DOM: the chat nodes use only these parts of it.
 class Node {
@@ -71,6 +71,8 @@ test('a tool call shows its time, and a long call stands out', () => {
   assert.deepEqual(callTime(call(0, 7.4), 0), { text: '7.4 s', long: true });
   assert.deepEqual(callTime(call(0, 14.6), 0), { text: '15 s', long: true });
   assert.deepEqual(callTime(call(0, 125), 0), { text: '2 min 5 s', long: true });
+  // The seconds round before the split into minutes.
+  assert.deepEqual(callTime(call(0, 119.8), 0), { text: '2 min 0 s', long: true });
   // A running call counts whole seconds to now.
   assert.deepEqual(callTime(call(10), Date.parse(at(16.8))), { text: '6 s', long: true });
   // A call without times, such as a call that was done in its first line, has no time.
@@ -98,7 +100,23 @@ test('the work line counts the tool calls, and a turn without steps has only its
   assert.equal(workText(chatTurn({ steps })), 'Worked for 9 s · 2 tool calls: Bash, Read');
   assert.equal(workText(chatTurn()), 'Worked for 9 s');
   assert.equal(workText(chatTurn({ durationMs: undefined })), '');
+  assert.equal(workText(chatTurn({ durationMs: 59600 })), 'Worked for 1 min 0 s');
   assert.equal(workText(chatTurn({ ended: '', steps: [call(1)] })), 'Working · 1 tool call: Bash');
+});
+
+test('the steps keep the open state that the user chose, also after the end of the turn', () => {
+  const choices = new Map();
+  // A render opens the steps of a running turn. That is no choice.
+  const details = { open: true, dataset: { run: 'run-1', shown: 'true' } };
+  workChoice(choices, details);
+  assert.equal(choices.has('run-1'), false);
+  details.open = false;
+  workChoice(choices, details);
+  details.open = true;
+  workChoice(choices, details);
+  assert.equal(choices.get('run-1'), true);
+  // After the end, the default is closed, and the choice of the user wins.
+  assert.equal(choices.get('run-1') ?? false, true);
 });
 
 test('a rule marks each change of tool, with the handoff prompt when the message has it', () => {
