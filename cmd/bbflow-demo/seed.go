@@ -34,7 +34,7 @@ const prompt = "demo> "
 func (d *demo) addData() {
 	orbit := call[history.Project](d.target, protocol.Request{Operation: "project-add", Workspace: d.orbitProject(), Name: "Orbit API"}).ID
 	tide := call[history.Project](d.target, protocol.Request{Operation: "project-add", Workspace: d.tideProject(), Name: "Tide Web"}).ID
-	demoAgent, detailAgent, busyAgent := d.addTools()
+	demoAgent, detailAgent, busyAgent, answerAgent := d.addTools()
 
 	// An ended session with sent messages and a file change from the agent.
 	t := d.launch(d.draft(orbit, "Add orbit period endpoint", demoAgent, nil))
@@ -98,6 +98,10 @@ func (d *demo) addData() {
 	spike := t.session
 	d.runShell(t)
 	call[json.RawMessage](d.target, protocol.Request{Operation: "session-archive", Session: spike, Archived: true})
+
+	// A draft that did not start. The session of docs/images/session.png starts from
+	// it. See scripts/screenshots.mjs.
+	d.draft(orbit, "Explain the period formula", answerAgent, nil)
 
 	// A draft that did not start.
 	plan := d.draft(tide, "Plan release notes", demoAgent, func(config *protocol.PreparationConfig) {
@@ -186,12 +190,13 @@ var demoPlugins = []struct {
 	{"demo/agent", "Demo agent", nil},
 	{"demo/detail", "Detail agent", []string{"--detail"}},
 	{"demo/busy", "Busy agent", []string{"--busy"}},
+	{"demo/answer", "Answer agent", []string{"--answer"}},
 }
 
 // addTools installs the plugins of the simulated tools, saves the tools, the prompts, and
 // their groups in Settings, and returns the IDs of the simulated tools. The built-in
 // Claude Code and Codex tools run the real CLIs of the user. The seed never starts them.
-func (d *demo) addTools() (demoAgent, detailAgent, busyAgent string) {
+func (d *demo) addTools() (demoAgent, detailAgent, busyAgent, answerAgent string) {
 	check(os.MkdirAll(filepath.Dir(d.agent), 0o755))
 	// The copy keeps the tools usable after a checkout of a different commit.
 	check(os.WriteFile(d.agent, demoAgentScript, 0o644))
@@ -236,7 +241,7 @@ func (d *demo) addTools() (demoAgent, detailAgent, busyAgent string) {
 		settings.Prompts = append(settings.Prompts, prompt)
 	}
 	call[json.RawMessage](d.target, protocol.Request{Operation: "settings-save", Settings: &settings})
-	return ids[0], ids[1], ids[2]
+	return ids[0], ids[1], ids[2], ids[3]
 }
 
 // draft creates a draft session and saves its launch choices. tool is a tool ID, or
@@ -318,11 +323,16 @@ func git(folder string, args ...string) {
 		}
 	}
 	command.Env = append(command.Env, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
+	command.Env = append(command.Env, "GIT_AUTHOR_DATE="+commitDate, "GIT_COMMITTER_DATE="+commitDate)
 	command.Stderr = os.Stderr
 	if err := command.Run(); err != nil {
 		fail("git %s: %w", strings.Join(args, " "), err)
 	}
 }
+
+// commitDate is the author and committer date of each commit of the seed. Thus each
+// demo has the same commit IDs, and the screenshots do not change with the date.
+const commitDate = "2026-01-05T09:00:00Z"
 
 // lines joins lines of a file, with a final newline.
 func lines(text ...string) string {

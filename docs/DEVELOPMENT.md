@@ -71,9 +71,9 @@ make skill-check
 
 | Command | Check |
 | --- | --- |
-| `make test` | Go tests with `CGO_ENABLED=0`. `TestDemo` builds both executables, then seeds and cleans real servers. `go test -short` skips it. |
+| `make test` | Go tests with `CGO_ENABLED=0`. `TestDemo` builds both executables, then seeds and cleans real servers. `TestScreenshots` checks the [view records](#screenshots) of the screenshots. `go test -short` skips both tests. |
 | `make check` | `go vet`, the [lint tools](#lint-tools), a check that `internal/server` and `internal/runtime` start each goroutine with `guard.Go`, and a syntax check of the shell scripts. |
-| `make race` | Go tests with the race detector. |
+| `make race` | Go tests with the race detector, without `TestScreenshots`. |
 | `make web-check` | Frontend fixtures. It compiles modules into the ignored `web/dist/`. |
 | `make skill-check` | Fixture checks of the project skill scripts. It needs `jq` and no network access. |
 
@@ -148,57 +148,106 @@ shape and colors of the source.
 
 ## Screenshots
 
-The README and `GUIDE.md` show screenshots of the web UI from `docs/images/`. The
-screenshots use only the dark appearance. They are the only committed PNG files. When a
-change makes a screenshot incorrect, capture it again.
+The README and `GUIDE.md` show screenshots of the web UI from `docs/images/`. They are
+the only committed PNG files. `scripts/screenshots.mjs` captures them in the dark
+appearance from a new demo instance in a temporary folder. It needs `bbflow`,
+`bbflow-demo`, and Google Chrome in `/Applications`. By default, it uses the executables
+in `bin/`. The option `--bin DIR` selects another folder. It calls no model and uses no
+network.
 
-| File | View | Viewport |
-| --- | --- | --- |
-| `session.png` | An agent session in the demo project **Orbit API** | 1200 x 836 |
-| `draft.png` | The demo draft **Plan release notes**, with the tool **Claude Code** | 1200 x 1000 |
+| File | View |
+| --- | --- |
+| `session.png` | The session **Explain the period formula** of the demo project **Orbit API**, with the **Answer agent**. The script starts it from its draft, sends one message, and writes a second message that it does not send. |
+| `draft.png` | The demo draft **Plan release notes**. The script selects the tool **Claude Code**. |
+
+The script sets the viewport, the device scale factor, and the steps of each view.
 
 To capture the screenshots again, do these steps:
 
-1. Start a [demo instance](#demo-instance) in `/Users/Shared/bbflow-demo`, then add the
-   demo data. Use a shell that is not inside an agent session.
+1. Run `make screenshots`.
+2. Look at each new image. Make sure that it shows the change.
+3. Commit the images.
+
+Each image holds a view record in a PNG `iTXt` chunk with the keyword `bbflow view`.
+Another chunk, with the keyword `bbflow chrome`, holds the version of Chrome that
+captured the image. The record describes what the image shows:
+
+- The elements, their text, and their accessibility and SVG attributes.
+- The values of the controls.
+- The styles that do not depend on the fonts, such as colors, padding, borders, and
+  font sizes.
+
+The record has no widths, heights, margins, or positions, because they depend on the
+fonts of the computer. It also leaves out text for screen readers, the empty rows at the
+end of the terminal, and the IDs of projects and sessions. The record has the values as
+Chrome writes them, and the default styles of Chrome for form controls. Thus it depends
+on the version of Chrome.
+
+`TestScreenshots` in `cmd/bbflow-demo` runs `scripts/screenshots.mjs --check` with its
+own build of both executables. The script captures the views again and compares their
+records with the records in the committed images. It does not compare pixels. When a
+record differs, the test fails and prints the difference. Then capture the screenshots
+again.
+
+- `make test` runs the test, in parallel with the other tests. `make race` skips it.
+- The test builds `bbflow` with the frontend of the last `make web-build`. `make test`
+  runs `make web-build` first.
+- To run only this check, run `make web-build`, then
+  `go test -run TestScreenshots ./cmd/bbflow-demo`.
+- Without Node or Google Chrome, the test skips. In the Checks workflow, which sets
+  `CI`, the test fails instead.
+- `go test` reuses a passed result until a file of the repository or of the built
+  frontend changes. Other files that Git ignores do not count. A new version of Chrome
+  or Node does not count either. `make web-build` writes the built frontend again, so
+  `make test` always runs the test.
+
+The check has these limits:
+
+- A change of only a width, a height, a margin, or a position does not fail the check.
+  After such a change, capture the screenshots again.
+- A change of the demo seed or of the Answer agent can fail the check.
+- When a step can no longer find its element, the script stops and names the step.
+  Then update the step in `scripts/screenshots.mjs`.
+- A new version of Chrome can fail the check with no change of the UI. For example, it
+  can write a value with a different keyword.
+
+When a record differs, the check also prints the Chrome version of the committed image
+and the Chrome version of the check. In the Checks workflow, the second version is the
+Chrome of the runner. When the check fails with no change of the UI, do these steps:
+
+1. Compare the two Chrome versions.
+2. Capture the screenshots with a Chrome of the same major version as the runner.
+3. If you cannot get that version, change `viewRecord` in `scripts/screenshots.mjs` to
+   leave out the value. Then capture the screenshots again.
+
+The script stops Chrome and the demo instance, and removes its temporary folder, in
+these cases:
+
+- It ends or fails.
+- It gets `SIGINT`, `SIGTERM`, or `SIGHUP`.
+- It cannot write its output, or its parent process exits, as after a timeout of
+  `go test`.
+
+After `SIGKILL`, do these steps. Replace `NAME` with the name of the
+`bbflow-screenshots-` folder in `$TMPDIR`.
+
+1. Stop the demo server and its sessions:
 
    ```sh
-   make build
-   ./bin/bbflow-demo --dir /Users/Shared/bbflow-demo start
-   ./bin/bbflow-demo --dir /Users/Shared/bbflow-demo seed
+   bin/bbflow --dir "$TMPDIR/NAME/demo" server stop
    ```
 
-   The UI shows the instance path, so the path must not contain a user name. Each
-   session inherits the environment of the server.
-2. Open the UI in the browser view that captures the pages, with the viewport of
-   `session.png`, the dark color scheme, and a device scale factor of 2. Do steps 3 to
-   7 in this view, and keep these settings until step 7 ends. A second view with a
-   different terminal width makes the agent draw its output again. A change of the
-   scale factor can also change the terminal width. An earlier copy of the message then
-   stays in the terminal.
-3. In **Orbit API**, create a draft with an agent tool (such as **Antigravity**) and
-   without **Use worktree**. Name it **Explain the period formula**. Start the session.
-4. If the agent asks whether you trust the folder, accept.
-5. Send one short question about `internal/orbit/period.go` from the message editor.
-   Ask for no file changes. Wait for the answer and the status **Idle**.
-6. Write a second message in the message editor. Do not send it.
-7. If the terminal does not show the question, click **Earlier message** above the
-   terminal. The question is then at the top of the terminal. Wait two seconds, until
-   the highlight of the row is gone.
-8. Open the draft **Plan release notes**. Select the tool **Claude Code**. The seed selects
-   **Demo agent** for this draft.
-9. Capture each view with the viewport of the table. Use the dark color scheme and a
-   device scale factor of 2. Hide the scroll bars, because headless Chrome draws them
-   in each scroll area. In the DevTools protocol, use `Emulation.setScrollbarsHidden`.
-10. Remove the demo instance.
+2. Stop Chrome:
 
    ```sh
-   ./bin/bbflow-demo --dir /Users/Shared/bbflow-demo clean
+   pkill -f 'NAME/chrome'
    ```
 
-Before you commit a screenshot, make sure that it shows no account name, no home
-folder, and no real session. The agent session uses the account of the person who
-captures it, and it calls the model one time.
+3. Remove the folder:
+
+   ```sh
+   rm -rf "$TMPDIR/NAME"
+   ```
 
 ## Database migrations
 
