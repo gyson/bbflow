@@ -450,6 +450,23 @@ test('an upload is not an action of the page, and the open of another session st
   assert.doesNotMatch(nodes['composer-status'].textContent, /canceled/i);
 });
 
+test('the open of another session during a save between two files stops the upload', async t => {
+  const { composer, nodes, uploads, delay, release } = await fixture(t, () => Promise.resolve());
+  const file = name => ({ name, size: 3, type: 'image/jpeg', arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer });
+  delay();
+  nodes.composer.onpaste({ clipboardData: { files: [file('a.jpg'), file('b.jpg')] }, preventDefault() {} });
+  for (let turn = 0; turn < 5; turn++) await settle();
+  // The save of the first file waits, so the second file has not started.
+  assert.equal(uploads.length, 1);
+  const selected = composer.select('two');
+  release();
+  await selected;
+  for (let turn = 0; turn < 5; turn++) await settle();
+  assert.equal(uploads.length, 1, 'the second file does not start');
+  assert.equal(nodes['composer-status'].textContent, 'Draft saved');
+  assert.equal(nodes['composer-attach'].disabled, false);
+});
+
 // draftHost is the draft form of a session that did not start. starts gets the draft
 // revision of each start, or zero for a start without a message. The form closes at the
 // start, as the app does.

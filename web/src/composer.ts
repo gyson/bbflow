@@ -643,6 +643,7 @@ export class Composer {
       if (files.some(file => file.size > 32 * 1024 * 1024)) throw new Error('Each file must be 32 MiB or smaller.');
       await this.flush();
       for (const file of files) {
+        if (upload.signal.aborted) return;
         this.copying = file.name;
         this.message(this.savedMessage());
         const data = encodeBytes(new Uint8Array(await file.arrayBuffer()));
