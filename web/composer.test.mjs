@@ -36,6 +36,15 @@ async function fixture(t, writeInput, host = {}) {
   let rejection = null; // The reply to the next save, when the server rejects it.
   let failure = ''; // The error of the next save, when it fails.
   let gate = null; // The saves that wait for release, when the test delays them.
+  let uploadsHeld = false; // True when the server does not reply to an upload.
+  const uploads = []; // The requests of the uploads. resolve gives the reply of one.
+  const fetch = (url, init) => new Promise((resolve, reject) => {
+    const name = new URL(url, 'http://localhost:1234').searchParams.get('name');
+    const upload = { url, init, resolve: result => resolve({ ok: true, text: async () => JSON.stringify(result) }) };
+    uploads.push(upload);
+    init.signal.addEventListener('abort', () => reject(new DOMException('The upload was aborted.', 'AbortError')));
+    if (!uploadsHeld) upload.resolve({ id: `file-${name}`, name, path: `/fixture/${name}` });
+  });
   class Socket {
     readyState = 1;
     bufferedAmount = 0;
@@ -51,9 +60,6 @@ async function fixture(t, writeInput, host = {}) {
       this.operation = request.operation;
       const empty = { revision, text: '', attachments: [], pending: false };
       if (request.operation === 'composer-watch') this.reply({ type: 'draft', session: request.session, composer: { draft: empty, attachments: [] } });
-      if (request.operation === 'composer-attach') {
-        this.reply({ type: 'result', id, result: { id: `file-${request.upload.name}`, name: request.upload.name, path: `/fixture/${request.upload.name}` } });
-      }
       if (request.operation !== 'composer-draft') return;
       const save = () => {
         if (failure) {
@@ -78,7 +84,7 @@ async function fixture(t, writeInput, host = {}) {
     // The connection ends without a close from this page.
     drop() { this.readyState = 3; this.onclose(); }
   }
-  const globals = { WebSocket: Socket, location: { host: 'localhost:1234' }, HTMLElement: Node, HTMLButtonElement: Node,
+  const globals = { WebSocket: Socket, fetch, location: { host: 'localhost:1234' }, HTMLElement: Node, HTMLButtonElement: Node,
     HTMLTextAreaElement: Node, HTMLInputElement: Node, ResizeObserver: class { observe() {} }, window: { addEventListener() {} },
     document: { getElementById: id => nodes[id], activeElement: null, createElement: tag => Object.assign(new Node(), { tag }) } };
   for (const [name, value] of Object.entries(globals)) {
@@ -92,15 +98,7 @@ async function fixture(t, writeInput, host = {}) {
   let reports = 0;
   const writes = [];
   const peer = { active: true, writeInput: (data, id) => { writes.push(id); return writeInput(); } };
-  // The app turns the controls off while an action runs. A test asks for the same.
-  let act = work => work();
-  const composer = new Composer({ server: () => server, peer: () => peer, bracketed: () => true, action: work => act(work), sent: () => { reports++; }, ...host });
-  const busy = () => {
-    act = async work => {
-      composer.controls(true);
-      try { await work(); } finally { composer.controls(false); }
-    };
-  };
+  const composer = new Composer({ server: () => server, peer: () => peer, bracketed: () => true, action: work => work(), sent: () => { reports++; }, ...host });
   await composer.select('one');
   // Close the draft watch, so that the test process can end. The next test gets a new
   // shared connection.
@@ -116,7 +114,8 @@ async function fixture(t, writeInput, host = {}) {
   const watch = () => sockets.findLast(socket => socket.operation === 'composer-watch');
   // advance adds draft revisions that another view saved.
   return { composer, nodes, saved, writes, send, watch, reports: () => reports, advance: count => { revision += count; },
-    reject: state => { rejection = state; }, fail: text => { failure = text; }, busy,
+    reject: state => { rejection = state; }, fail: text => { failure = text; },
+    uploads, holdUploads: () => { uploadsHeld = true; },
     // delay holds each save until release. release sends the replies of the held saves.
     delay: () => { gate = []; },
     release: () => { const held = gate ?? []; gate = null; for (const save of held) save(); } };
@@ -394,10 +393,9 @@ test('a send whose first save fails turns the text on again, with its draft', as
   assert.equal(saved.at(-1).pending, false);
 });
 
-test('the remove button of a new file is off until the action of its upload ends', async t => {
-  const { nodes, saved, busy, delay, release } = await fixture(t, () => Promise.resolve());
-  busy();
-  // The save of the attachment reference waits, so the action of the upload still runs.
+test('the remove button of a new file is off until its upload ends', async t => {
+  const { nodes, saved, delay, release } = await fixture(t, () => Promise.resolve());
+  // The save of the attachment reference waits, so the upload still runs.
   delay();
   const file = { name: 'screen.png', size: 3, type: 'image/png', arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer };
   nodes.composer.onpaste({ clipboardData: { files: [file] }, preventDefault() {} });
@@ -411,6 +409,65 @@ test('the remove button of a new file is off until the action of its upload ends
   assert.deepEqual(saved.at(-1).attachments, ['file-screen.png']);
   assert.equal(nodes['composer-attach'].disabled, false);
   assert.equal(remove()[0].disabled, false);
+});
+
+test('an upload is not an action of the page, and the open of another session stops it', async t => {
+  let actions = 0;
+  const { composer, nodes, uploads, holdUploads } = await fixture(t, () => Promise.resolve(), { action: work => { actions++; return work(); } });
+  holdUploads();
+  const text = nodes['composer-text'];
+  text.value = 'Look at this photo.';
+  text.oninput();
+  assert.equal(nodes['composer-submit'].disabled, false);
+  const file = { name: 'photo.jpg', size: 3, type: 'image/jpeg', arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer };
+  nodes.composer.onpaste({ clipboardData: { files: [file] }, preventDefault() {} });
+  for (let turn = 0; turn < 5; turn++) await settle();
+  // Only the editor waits for the upload. The text stays on.
+  assert.equal(actions, 0);
+  assert.equal(uploads.length, 1);
+  assert.equal(nodes['composer-status'].textContent, 'Copying photo.jpg…');
+  assert.equal(nodes['composer-submit'].disabled, true);
+  assert.equal(nodes['composer-attach'].disabled, true);
+  assert.equal(text.disabled, false);
+  // A second file waits for the end of the upload.
+  nodes.composer.onpaste({ clipboardData: { files: [file] }, preventDefault() {} });
+  assert.equal(nodes['composer-status'].textContent, 'Wait for the current action to finish.');
+  assert.equal(uploads.length, 1);
+  // A save during the upload keeps the upload status.
+  text.value = 'Look at this photo. It is from today.';
+  text.oninput();
+  await composer.flush();
+  assert.equal(nodes['composer-status'].textContent, 'Copying photo.jpg…');
+  uploads[0].resolve({ id: 'file-photo.jpg', name: 'photo.jpg', path: '/fixture/photo.jpg' });
+  for (let turn = 0; turn < 5; turn++) await settle();
+  await composer.flush();
+  assert.equal(nodes['composer-status'].textContent, 'Draft saved');
+  assert.equal(nodes['composer-attach'].disabled, false);
+  nodes.composer.onpaste({ clipboardData: { files: [file] }, preventDefault() {} });
+  for (let turn = 0; turn < 5; turn++) await settle();
+  assert.equal(uploads.length, 2);
+  await composer.select('two');
+  await settle();
+  assert.equal(uploads[1].init.signal.aborted, true, 'the open of another session stops the upload');
+  assert.equal(nodes['composer-attach'].disabled, false);
+  assert.doesNotMatch(nodes['composer-status'].textContent, /canceled/i);
+});
+
+test('the open of another session during a save between two files stops the upload', async t => {
+  const { composer, nodes, uploads, delay, release } = await fixture(t, () => Promise.resolve());
+  const file = name => ({ name, size: 3, type: 'image/jpeg', arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer });
+  delay();
+  nodes.composer.onpaste({ clipboardData: { files: [file('a.jpg'), file('b.jpg')] }, preventDefault() {} });
+  for (let turn = 0; turn < 5; turn++) await settle();
+  // The save of the first file waits, so the second file has not started.
+  assert.equal(uploads.length, 1);
+  const selected = composer.select('two');
+  release();
+  await selected;
+  for (let turn = 0; turn < 5; turn++) await settle();
+  assert.equal(uploads.length, 1, 'the second file does not start');
+  assert.equal(nodes['composer-status'].textContent, 'Draft saved');
+  assert.equal(nodes['composer-attach'].disabled, false);
 });
 
 // draftHost is the draft form of a session that did not start. starts gets the draft

@@ -1,6 +1,6 @@
 import { element } from './dom.js';
 import { DraftWatch } from './draft-watch.js';
-import { call, encodeBytes, errorMessage } from './protocol.js';
+import { call, encodeBytes, errorMessage, upload as sendFile } from './protocol.js';
 import type { Attachment, ComposerState, Draft, Peer, ServerInfo } from './protocol.js';
 
 const encoder = new TextEncoder();
@@ -112,6 +112,9 @@ export class Composer {
   private saving: Promise<void> | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private blocked = false;
+  // The upload that runs, or undefined. It is not an action of the page.
+  private upload: AbortController | undefined;
+  private copying = ''; // The name of the file that the upload copies now.
   private active = false;
   private loaded = false;
   private watch: DraftWatch | null = null;
@@ -204,7 +207,7 @@ export class Composer {
   controls(blocked = this.blocked, active = this.active): void {
     this.blocked = blocked;
     this.active = active;
-    const unavailable = blocked || !this.loaded;
+    const unavailable = blocked || !this.loaded || !!this.upload;
     const draft = this.host.draft?.() ?? null;
     this.text.disabled = !this.loaded || this.sending || this.starting || this.state.draft.pending;
     this.attach.disabled = this.filesOff;
@@ -224,7 +227,7 @@ export class Composer {
 
   // True when the user cannot add or remove a file now.
   private get filesOff(): boolean {
-    return this.blocked || !this.loaded || this.state.draft.pending || this.starting;
+    return this.blocked || !this.loaded || this.state.draft.pending || this.starting || !!this.upload;
   }
 
   // The form of the draft asks for the start, as a click on the button does.
@@ -434,7 +437,8 @@ export class Composer {
   }
 
   private savedMessage(): string {
-    return this.state.draft.pending ? 'Submission may have reached the terminal. Check it before editing and submitting again.' : 'Draft saved';
+    if (this.state.draft.pending) return 'Submission may have reached the terminal. Check it before editing and submitting again.';
+    return this.copying ? `Copying ${this.copying}…` : 'Draft saved';
   }
 
   private changed(): void {
@@ -485,6 +489,9 @@ export class Composer {
 
   // Each selected session has one draft watch. The first pushed draft loads the editor.
   async select(session: string): Promise<void> {
+    this.upload?.abort();
+    this.upload = undefined;
+    this.copying = '';
     await this.flush();
     this.finishLoading();
     this.watch?.close();
@@ -599,7 +606,7 @@ export class Composer {
       name.textContent = file.name;
       const remove = document.createElement('button');
       remove.textContent = '×';
-      // An upload adds a file while its action runs. The new button follows the controls.
+      // An upload adds a file while it runs. The new button follows the controls.
       remove.disabled = this.filesOff;
       remove.setAttribute('aria-label', `Remove ${file.name}`);
       remove.onclick = () => {
@@ -616,28 +623,48 @@ export class Composer {
 
   private addFiles(files: File[]): void {
     if (!files.length || !this.loaded || this.state.draft.pending) return;
-    // The text is on during an action of the view, so a paste or a drop can bring files
-    // then. The host starts no second action.
-    if (this.blocked) { this.message('Wait for the current action to finish.', true); return; }
-    this.host.action(async () => {
-      const server = this.host.server();
-      if (!server) return;
-      try {
-        if (files.length + this.state.attachments.length > 8) throw new Error('Attach up to 8 files per message.');
-        if (files.some(file => file.size > 4 * 1024 * 1024)) throw new Error('Each file must be 4 MiB or smaller.');
+    // The text is on during an action of the view and during an upload, so a paste or a
+    // drop can bring files then.
+    if (this.blocked || this.upload) { this.message('Wait for the current action to finish.', true); return; }
+    void this.copy(files);
+  }
+
+  // An upload on a slow link can take minutes. Thus it is not an action of the page, and
+  // only the editor waits: Send and the files stay off until the files are stored. The
+  // open of another session or of Home stops the upload.
+  private async copy(files: File[]): Promise<void> {
+    const server = this.host.server();
+    if (!server) return;
+    const upload = this.upload = new AbortController();
+    const session = this.session;
+    this.controls();
+    try {
+      if (files.length + this.state.attachments.length > 8) throw new Error('Attach up to 8 files per message.');
+      if (files.some(file => file.size > 32 * 1024 * 1024)) throw new Error('Each file must be 32 MiB or smaller.');
+      await this.flush();
+      for (const file of files) {
+        if (upload.signal.aborted) return;
+        this.copying = file.name;
+        this.message(this.savedMessage());
+        const attachment = await sendFile(server, session, file, upload.signal);
+        if (upload.signal.aborted) return;
+        this.copying = '';
+        this.state.attachments.push(attachment);
+        this.state.draft.attachments.push(attachment.id);
+        this.changed();
+        this.renderFiles();
         await this.flush();
-        for (const file of files) {
-          this.message(`Copying ${file.name}…`);
-          const attachment = await call(server, { operation: 'composer-attach', session: this.session,
-            upload: { name: file.name, mediaType: file.type, data: encodeBytes(new Uint8Array(await file.arrayBuffer())) } });
-          this.state.attachments.push(attachment);
-          this.state.draft.attachments.push(attachment.id);
-          this.changed();
-          this.renderFiles();
-          await this.flush();
-        }
-      } catch (error) { this.message(errorMessage(error), true); }
-    });
+      }
+    } catch (error) {
+      if (upload.signal.aborted) return;
+      this.copying = '';
+      this.message(errorMessage(error), true);
+    } finally {
+      if (this.upload === upload) {
+        this.upload = undefined;
+        this.controls();
+      }
+    }
   }
 
   // Stop when a draft from another view replaces this draft during the send.

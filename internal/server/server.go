@@ -167,6 +167,19 @@ func Serve(ctx context.Context, listener net.Listener, store *history.Store, ver
 		}
 		s.handle(ctx, wire)
 	})
+	mux.HandleFunc("POST "+protocol.UploadPath, func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		if ctx.Err() != nil {
+			s.mu.Unlock()
+			http.Error(w, "server is stopping", http.StatusServiceUnavailable)
+			return
+		}
+		// The store stays open until each upload ends.
+		s.wg.Add(1)
+		s.mu.Unlock()
+		defer s.wg.Done()
+		s.receiveUpload(w, r, local(r))
+	})
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Apply the Host restriction to both assets and WebSockets. A request that is not
 		// local needs remote access. The upgrader also rejects foreign browser origins.
@@ -466,9 +479,6 @@ func (s *Server) answer(ctx context.Context, c call, request *protocol.Request) 
 		c.reply(result, err)
 	case "composer-sent":
 		result, err := s.sentMessages(request.Session, request.Revision)
-		c.reply(result, err)
-	case "composer-attach":
-		result, err := s.upload(request.Session, request.Upload)
 		c.reply(result, err)
 	default:
 		c.reply(nil, errors.New("unknown request"))

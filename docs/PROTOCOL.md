@@ -20,7 +20,7 @@ binary messages, malformed JSON, and several JSON values in one message. Termina
 use base64 in `data`, which keeps arbitrary bytes and control codes. The Go client of
 the CLI sends `&`, `<`, and `>` without escapes such as `\u0026`.
 
-The greeting and the first request verify the protocol version `bbflow/65`, without a
+The greeting and the first request verify the protocol version `bbflow/66`, without a
 WebSocket subprotocol header. Session operations, queries, and health checks reject
 another version. Shutdown uses the version that the verified server advertises, so
 `server restart` can replace a server after a protocol change with the same greeting and
@@ -116,8 +116,9 @@ Each `result` or `error` has the `id` of its call. The connection follows these 
   [Remote host](#remote-host).
 
 Send an operation with a large message on a connection of its own, because it delays the
-replies of the other calls on a shared connection. The web UI sends `workspace-file`,
-`composer-attach`, and `chat-turns` on connections of their own.
+replies of the other calls on a shared connection. The web UI sends `workspace-file` and
+`chat-turns` on connections of their own. An upload is an HTTP request. See
+[Uploads](#uploads).
 
 ## Operations
 
@@ -194,7 +195,6 @@ stream.
 | `composer-watch` | Stream the latest draft, and then each newer saved draft. |
 | `composer-handoff` | Put the offered handoff prompt at the top of the draft revision that the view shows, and return the latest draft. See [composer-handoff](#composer-handoff). |
 | `composer-sent` | List the messages that the message editor sent, newest first, at most 20 in a reply. |
-| `composer-attach` | Store an uploaded file. The reply has its attachment metadata and its local file path. |
 
 ### Settings and title operations
 
@@ -1036,11 +1036,50 @@ seconds and gets `pong`. Closing the stream only removes the watch.
 ### Limits and attachments
 
 Draft text is at most 64 KiB of UTF-8, with at most 8 distinct attachments from that
-session. An upload is at most 4 MiB, and its name must be a single base name without
+session. An upload is at most 32 MiB, and its name must be a single base name without
 control characters. The attachment `path` points to a private copy in the attachment
 cache of the instance. See [Attachments](SPEC.md#attachments). An upload does not add
 itself to a draft: add the returned ID with `composer-draft`. Uploads are not retried
 automatically, and unused uploads stay in the archive.
+
+### Uploads
+
+An upload is an HTTP request outside the WebSocket protocol, so that a client can stop
+the transfer. Send the file bytes as the body of this request:
+
+```text
+POST /upload?session=SESSION&name=NAME
+Bbflow-Protocol: bbflow/66
+Bbflow-Instance: INSTANCE
+Content-Type: MEDIA-TYPE
+```
+
+- `session` is the session ID, and `name` is the file name. Encode both as URL query
+  values.
+- `Content-Type` is the media type of the file, at most 200 bytes. It can be absent.
+- `Bbflow-Protocol` must be the protocol version of the server.
+- `Bbflow-Instance` must be the instance ID of the server. A page has it from
+  `GET /client-config`. Thus a page of an earlier server cannot upload to a restarted
+  server with the same protocol.
+- A local request can omit `Origin`. If it has one, it must be exactly `http://` and the
+  Host. A remote request needs exactly one `Origin`, `https://` and the Host. See
+  [Host and Origin](#host-and-origin) and [Remote host](#remote-host).
+- The data must not stop for five seconds, also when the server rejects the request
+  before it reads the body. A large upload on a slow link can take minutes.
+- A remote request needs remote access at its start and again after the end of the
+  body.
+
+The server reads the whole body before it stores the file. A request that ends early
+stores nothing. A success has status 200 and the JSON attachment metadata, as in a
+draft. An error has a text message and one of these statuses:
+
+| Status | Cause |
+| --- | --- |
+| 400 | Another protocol, a missing session, an invalid name, or a body that stopped. |
+| 403 | An Origin or a Host that the checks reject, or remote access that ended. |
+| 409 | Another server instance. Reload the page. |
+| 413 | A file of more than 32 MiB. |
+| 503 | The server is stopping. |
 
 ### Pending drafts and sent messages
 
@@ -1058,8 +1097,9 @@ is empty and not pending, which the browser saves only after an input receipt.
 
 Each HTTP request, including a WebSocket upgrade, must be local, or it must pass the
 checks of the [remote host](#remote-host) while remote access is on. A local WebSocket
-upgrade with an Origin header must have the same host and port in that header. A local
-upgrade without an Origin header passes, and the other HTTP routes have no origin check.
+upgrade or [upload](#uploads) with an Origin header must have the same host and port in
+that header. An upload also needs the `http` scheme there. A local request without an
+Origin header passes. The other HTTP routes have no origin check.
 These checks stop other web sites. They do not authenticate local programs.
 
 ### Host and Origin
@@ -1076,10 +1116,12 @@ checks of the [remote host](#remote-host). A reverse proxy keeps the Host that i
 client sent, and a client can send a loopback Host. Thus the Host alone does not make a
 request local.
 
-Only the WebSocket upgrade checks the Origin header. For a local upgrade, an Origin
-header, if present, must have the same host and port as the Host. CLI clients omit
-Origin, and browsers send it automatically. Thus the server rejects WebSocket
-connections from other sites, other ports, and opaque origins such as `file:` pages.
+The WebSocket upgrade and `POST /upload` check the Origin header. For a local upgrade,
+an Origin header, if present, must have the same host and port as the Host. For a local
+upload, it must be exactly `http://` and the Host. CLI clients
+omit Origin, and browsers send it automatically. Thus the server rejects WebSocket
+connections and uploads from other sites, other ports, and opaque origins such as
+`file:` pages.
 
 The embedded UI is served from the same local origin at `/`. A separate UI development
 server would need an explicit change of the origin policy, or a same-origin proxy. There
@@ -1099,9 +1141,9 @@ of these conditions are true:
 
 Each other request gets status 403. The body is `invalid host`, `remote access is off`,
 or `remote access needs the Tailscale login of Settings`, for the first check that
-failed. A remote WebSocket upgrade also needs exactly one Origin header, with `https://`
-and the Host of the same request. An HTTP origin of the same host, another port, and a
-missing Origin get status 403.
+failed. A remote WebSocket upgrade or upload also needs exactly one Origin header, with
+`https://` and the Host of the same request. An HTTP origin of the same host, another
+port, and a missing Origin get status 403.
 
 - The proxy must keep the Host of the browser request. It must remove the headers of the
   local request rule and the `Tailscale-User-Login` headers that the client sent. Then
@@ -1126,9 +1168,10 @@ missing Origin get status 403.
 
 The embedded UI reads `GET /client-config` for the current `ServerInfo`. Before it sends
 a request, it checks the protocol, directory, instance ID, and port of each WebSocket
-greeting against that information. It requires a reload when the identity changes. This
-route only supplies the browser connection information, and every session and history
-operation uses WebSocket. Static assets are under `/assets/`.
+greeting against that information. An upload sends the instance ID in its request
+instead. See [Uploads](#uploads). The UI requires a reload when the identity changes.
+This route only supplies the browser connection information. Every session and history
+operation uses WebSocket, except an upload. Static assets are under `/assets/`.
 
 A UI that the instance serves uses its own local origin. A client that connects to an
 endpoint that it found elsewhere must also verify the expected instance identity.
@@ -1206,6 +1249,8 @@ starts at protocol 15.
 - 65: Adds chat sessions: `chat-turns`, `chat` in preparations, in `session-config`, in
   the settings, and in plugin descriptors, `resume` in `session-handoff`, and `chat` in
   the matches of `history-search`. SQLite format 36.
+- 66: Removes `composer-attach`. An upload is the HTTP request `POST /upload`, and it can
+  have 32 MiB.
 
 ## Source files
 

@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -20,7 +22,7 @@ import (
 	"bbflow/internal/protocol"
 )
 
-const maxAttachment = 4 << 20
+const maxAttachment = 32 << 20
 const maxDraft = 64 << 10
 
 func (s *Server) composer(sid history.SessionID, draft *protocol.Draft) (protocol.Composer, error) {
@@ -242,22 +244,96 @@ func (s *Server) watchComposer(ctx context.Context, conn *protocol.Conn, sid his
 	}
 }
 
-func (s *Server) upload(sid history.SessionID, upload *protocol.Upload) (protocol.Attachment, error) {
+// uploadIdle limits the time without data during an upload. A large upload on a slow
+// link can take minutes, while its data keeps arriving.
+var uploadIdle = 5 * time.Second
+
+// receiveUpload stores the body of an HTTP upload as an attachment of a session. The
+// query has the session and the file name, and Content-Type has the media type. The
+// Origin rules are those of the WebSocket upgrade: a local request can omit it, and a
+// remote request needs the HTTPS origin of its Host. A request from another origin also
+// needs a preflight for the protocol header, and the server answers no preflight.
+func (s *Server) receiveUpload(w http.ResponseWriter, r *http.Request, local bool) {
+	// net/http can read the rest of a short body before it sends a reply, also after an
+	// early rejection. The deadline limits that read. Each read of the body moves it, and
+	// only a complete read clears it.
+	controller := http.NewResponseController(w)
+	extend := func() { controller.SetReadDeadline(time.Now().Add(uploadIdle)) }
+	extend()
+	origins := r.Header.Values("Origin")
+	if !local && !remoteOrigin(r) || local && (len(origins) > 1 || len(origins) == 1 && origins[0] != "http://"+r.Host) {
+		http.Error(w, "invalid origin", http.StatusForbidden)
+		return
+	}
+	if r.Header.Get(protocol.ProtocolHeader) != protocol.Version {
+		http.Error(w, "unsupported client protocol; reload this page", http.StatusBadRequest)
+		return
+	}
+	if r.Header.Get(protocol.InstanceHeader) != s.info.Instance {
+		http.Error(w, "the server changed; reload this page", http.StatusConflict)
+		return
+	}
+	if r.ContentLength > maxAttachment {
+		http.Error(w, "file larger than 32 MiB", http.StatusRequestEntityTooLarge)
+		return
+	}
+	data, err := io.ReadAll(idleReader{http.MaxBytesReader(w, r.Body, maxAttachment), extend})
+	if err == nil {
+		controller.SetReadDeadline(time.Time{})
+	}
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		http.Error(w, "file larger than 32 MiB", http.StatusRequestEntityTooLarge)
+		return
+	}
+	if err != nil {
+		http.Error(w, "the upload stopped before the end of the file", http.StatusBadRequest)
+		return
+	}
+	// Remote access can end during an upload.
+	if !local {
+		if err = s.remote.check(r); err != nil {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
+	}
+	query := r.URL.Query()
+	attachment, err := s.upload(history.SessionID(query.Get("session")), query.Get("name"), r.Header.Get("Content-Type"), data)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(attachment)
+}
+
+// idleReader calls extend before each read, so that a read deadline moves with the data.
+type idleReader struct {
+	reader io.Reader
+	extend func()
+}
+
+func (r idleReader) Read(p []byte) (int, error) {
+	r.extend()
+	return r.reader.Read(p)
+}
+
+func (s *Server) upload(sid history.SessionID, name, mediaType string, data []byte) (protocol.Attachment, error) {
 	var attachment protocol.Attachment
 	if _, err := s.store.Session(sid); err != nil {
 		return attachment, err
 	}
-	if upload == nil || len(upload.Data) > maxAttachment || upload.Name == "" || len(upload.Name) > 255 || len(upload.MediaType) > 200 ||
-		!utf8.ValidString(upload.Name) || !utf8.ValidString(upload.MediaType) || strings.ContainsAny(upload.Name, "/\\") || upload.Name == "." || upload.Name == ".." ||
-		strings.IndexFunc(upload.Name+upload.MediaType, unicode.IsControl) >= 0 {
-		return attachment, errors.New("invalid file name or file larger than 4 MiB")
+	if len(data) > maxAttachment || name == "" || len(name) > 255 || len(mediaType) > 200 ||
+		!utf8.ValidString(name) || !utf8.ValidString(mediaType) || strings.ContainsAny(name, "/\\") || name == "." || name == ".." ||
+		strings.IndexFunc(name+mediaType, unicode.IsControl) >= 0 {
+		return attachment, errors.New("invalid file name or file larger than 32 MiB")
 	}
-	attachment = protocol.Attachment{Name: upload.Name, MediaType: upload.MediaType, Size: len(upload.Data)}
+	attachment = protocol.Attachment{Name: name, MediaType: mediaType, Size: len(data)}
 	metadata, err := json.Marshal(attachment)
 	if err != nil {
 		return attachment, err
 	}
-	event, err := s.store.Append(sid, "", "attachment", upload.Data, string(metadata))
+	event, err := s.store.Append(sid, "", "attachment", data, string(metadata))
 	if err != nil {
 		return attachment, err
 	}

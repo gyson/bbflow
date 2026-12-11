@@ -85,7 +85,9 @@ executable embeds the web UI, so the deployed binary needs no other files.
 - Clients use JSON messages over WebSocket at `/ws`, on an HTTP server bound to
   loopback. See [PROTOCOL.md](PROTOCOL.md). HTTP also serves the embedded UI and the
   browser connection information. See [browser access](PROTOCOL.md#browser-access).
-- All session operations and history reads use WebSocket. There is no separate UI API.
+- All session operations and history reads use WebSocket. The one exception is the
+  upload of a file, which is an HTTP request. See [Uploads](PROTOCOL.md#uploads). There
+  is no other UI API.
 - The server owns the terminal screens in a headless emulator, independently of client
   connections.
 - Database access stays inside the history package. Ordinary client commands do not
@@ -471,8 +473,9 @@ The calls of a tab share one [connection](PROTOCOL.md#shared-connection). A lost
 connection fails each call that waits for a reply, and the tab does not send the call
 again. While calls wait, the tab sends a ping every 5 seconds. After a call or a ping, a
 connection without a message for 10 seconds counts as lost. A call without a reply fails
-after 12 seconds for most operations, and the tab cancels it. Streams, a file view, and
-an upload use connections of their own.
+after 12 seconds for most operations, and the tab cancels it. Streams and a file view
+use connections of their own. An upload is an HTTP request. The tab waits for it
+12 seconds and the time that its data needs at 1 Mbit/s.
 
 ### Page messages
 
@@ -1860,10 +1863,11 @@ input.
 
 #### Attachments
 
-The editor accepts files from the file selection, a drop, or the clipboard.
-`composer-attach` copies the original bytes of a file into an `attachment` event in
-SQLite, with the filename, the media type, and the size. A draft can reference only the
-attachments of its own session. The removal of a reference keeps the archived copy.
+The editor accepts files from the file selection, a drop, or the clipboard. An
+[upload](PROTOCOL.md#uploads) copies the original bytes of a file into an `attachment`
+event in SQLite, with the filename, the media type, and the size. A draft can reference
+only the attachments of its own session. The removal of a reference keeps the archived
+copy.
 
 The server writes private, read-only copies to
 `<instance>/attachment-cache/<event-sequence>/<filename>`, and it replaces them
@@ -1877,7 +1881,14 @@ the folder trust of Antigravity in a managed worktree. See
 #### Limits
 
 - Draft text has at most 64 KiB and 8 attachment references. Each file has at most
-  4 MiB. A filename cannot contain path separators or control characters.
+  32 MiB. A filename cannot contain path separators or control characters.
+- An upload needs an average upload rate of at least about 1 Mbit/s. For example, a
+  32 MiB file can take about four and a half minutes.
+- During an upload, the editor keeps Send and the files off, and the status shows the
+  file that it copies. The other controls of the page stay on. The open of another
+  session or of Home stops the transfer. Settings does not stop it. The server keeps no
+  part of a file that did not finish. A file that reached the server before the stop
+  stays in the archive, but not in the draft.
 - Other views show a draft after each save, about half a second after typing stops,
   not on each keystroke.
 - When two views edit at the same time, the latest save wins, without a merge. The

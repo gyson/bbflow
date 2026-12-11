@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { call, Peer, SharedCalls, VERSION, encodeBytes, decodeBytes, responseLimit, modelListLimit, quietLimit, titleTestLimit } from './dist/protocol.js';
+import { call, Peer, SharedCalls, VERSION, encodeBytes, decodeBytes, responseLimit, modelListLimit, quietLimit, titleTestLimit, upload } from './dist/protocol.js';
 import { composeInput, sendShortcut } from './dist/composer.js';
 
 class Socket {
@@ -351,7 +351,7 @@ test('a canceled call expects no reply, so the connection stays open', async t =
   assert.equal(socket.sent.filter(message => message.type === 'ping').length, 0);
 });
 
-test('call() shares one connection, and a file view and an upload use their own', async () => {
+test('call() shares one connection, and a file view uses its own', async () => {
   const sockets = [];
   const originalSocket = globalThis.WebSocket, originalLocation = globalThis.location;
   globalThis.WebSocket = class extends Socket { constructor() { super(); sockets.push(this); } };
@@ -360,19 +360,16 @@ test('call() shares one connection, and a file view and an upload use their own'
     const list = call(server, { operation: 'session-list', groups: [''] });
     const config = call(server, { operation: 'session-config', session: 'one' });
     const file = call(server, { operation: 'workspace-file', session: 'one', diff: { baseline: 'head', path: 'a' } });
-    const upload = call(server, { operation: 'composer-attach', session: 'one', upload: { name: 'a', mediaType: 'text/plain', data: '' } });
-    assert.equal(sockets.length, 3);
-    const [shared, own, attach] = sockets;
+    assert.equal(sockets.length, 2);
+    const [shared, own] = sockets;
     shared.receive({ type: 'server', server });
     own.receive({ type: 'server', server });
-    attach.receive({ type: 'server', server });
     assert.deepEqual(shared.sent.map(message => message.request.operation), ['calls', 'session-list', 'session-config']);
     assert.deepEqual(own.sent, [{ type: 'request', request: { operation: 'workspace-file', session: 'one', diff: { baseline: 'head', path: 'a' }, protocol: VERSION } }]);
     shared.receive({ type: 'result', id: '2', result: { id: 'one' } });
     shared.receive({ type: 'result', id: '1', result: { sessions: [] } });
     own.receive({ type: 'result', result: { path: 'a' } });
-    attach.receive({ type: 'result', result: { name: 'a' } });
-    assert.deepEqual(await Promise.all([list, config, file, upload]), [{ sessions: [] }, { id: 'one' }, { path: 'a' }, { name: 'a' }]);
+    assert.deepEqual(await Promise.all([list, config, file]), [{ sessions: [] }, { id: 'one' }, { path: 'a' }]);
     assert.equal(own.readyState, 3);
     assert.equal(shared.readyState, 1);
     shared.onclose();
@@ -462,4 +459,63 @@ test('the browser waits for a model list and a title test longer than for other 
   assert.ok(modelListLimit > 30000);
   assert.equal(responseLimit({ operation: 'title-test', settings: { titleTool: 'codex' } }), titleTestLimit);
   assert.equal(responseLimit({ operation: 'settings-get' }), 12000);
+});
+
+// withFetch runs work with reply as the fetch of the page. requests gets each request.
+async function withFetch(reply, work) {
+  const original = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = (url, init) => { requests.push({ url, init }); return reply(init); };
+  try { await work(requests); } finally { globalThis.fetch = original; }
+}
+
+const photo = { name: 'my photo #1.jpg', size: 125000, type: 'image/jpeg' };
+
+test('an upload sends the file in an HTTP request with the protocol version', async () => {
+  const attachment = { id: 7, name: photo.name, mediaType: 'image/jpeg', size: 125000, path: '/fixture/7/my photo #1.jpg' };
+  await withFetch(async () => ({ ok: true, text: async () => JSON.stringify(attachment) }), async requests => {
+    assert.deepEqual(await upload(server, 'one', photo, new AbortController().signal), attachment);
+    const [{ url, init }] = requests;
+    assert.equal(url, '/upload?session=one&name=my+photo+%231.jpg');
+    assert.equal(init.method, 'POST');
+    assert.equal(init.body, photo);
+    assert.deepEqual(init.headers, { 'Bbflow-Protocol': VERSION, 'Bbflow-Instance': 'instance' });
+  });
+});
+
+test('an upload shows the error of the server, and a failed connection', async () => {
+  const rejected = async () => ({ ok: false, statusText: 'Bad Request', text: async () => 'invalid file name or file larger than 32 MiB\n' });
+  await withFetch(rejected, async () => {
+    await assert.rejects(upload(server, 'one', photo, new AbortController().signal), { message: 'invalid file name or file larger than 32 MiB', fromServer: true });
+  });
+  await withFetch(async () => { throw new TypeError('Failed to fetch'); }, async () => {
+    await assert.rejects(upload(server, 'one', photo, new AbortController().signal), { message: 'Connection failed. The file was not attached.', retryable: true });
+  });
+});
+
+// The fetch of an abort test ends only at an abort of its request.
+const untilAbort = init => new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))));
+
+test('an abort stops the request of an upload', async () => {
+  await withFetch(untilAbort, async requests => {
+    const controller = new AbortController();
+    const sent = upload(server, 'one', photo, controller.signal);
+    controller.abort();
+    await assert.rejects(sent, { name: 'AbortError' });
+    assert.equal(requests[0].init.signal.aborted, true);
+  });
+});
+
+test('the browser waits for an upload as long as its data takes at 1 Mbit/s', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  await withFetch(untilAbort, async requests => {
+    const sent = upload(server, 'one', photo, new AbortController().signal);
+    const failed = assert.rejects(sent, { message: 'Server response timed out.' });
+    // 125000 bytes take one second at 1 Mbit/s.
+    t.mock.timers.tick(12999);
+    assert.equal(requests[0].init.signal.aborted, false);
+    t.mock.timers.tick(1);
+    assert.equal(requests[0].init.signal.aborted, true);
+    await failed;
+  });
 });

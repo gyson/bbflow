@@ -13,9 +13,15 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-const Version = "bbflow/65"
+const Version = "bbflow/66"
 const Path = "/ws"
 const maxMessage = 16 << 20
+
+// UploadPath is the HTTP path of an upload. In an upload, ProtocolHeader carries Version,
+// and InstanceHeader carries the instance ID of the server that the client expects.
+const UploadPath = "/upload"
+const ProtocolHeader = "Bbflow-Protocol"
+const InstanceHeader = "Bbflow-Instance"
 
 var ErrMessageTooLarge = errors.New("protocol message exceeds 16 MiB")
 
@@ -121,7 +127,6 @@ type Request struct {
 	Offset               int             `json:"offset,omitempty"` // The sessions of the group to skip.
 	Size                 Size            `json:"size,omitempty"`
 	Draft                *Draft          `json:"draft,omitempty"`
-	Upload               *Upload         `json:"upload,omitempty"`
 	Version              string          `json:"version,omitempty"` // The release of the offer that update-start confirms.
 
 	Search  *history.SearchFilter   `json:"search,omitempty"`
@@ -277,12 +282,6 @@ type Draft struct {
 	Text        string  `json:"text"`
 	Attachments []int64 `json:"attachments"`
 	Pending     bool    `json:"pending"`
-}
-
-type Upload struct {
-	Name      string `json:"name"`
-	MediaType string `json:"mediaType"`
-	Data      []byte `json:"data"`
 }
 
 type Attachment struct {

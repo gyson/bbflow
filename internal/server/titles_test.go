@@ -525,7 +525,7 @@ func TestReceiptNeedsTheExactEditorInput(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh")
 	command, dir := writeTitleScript(t, "echo bbflow-title: Generated")
 	s, session := titleServer(t, command)
-	file, err := s.upload(session.ID, &protocol.Upload{Name: "Fix it.txt", MediaType: "text/plain", Data: []byte("x")})
+	file, err := s.upload(session.ID, "Fix it.txt", "text/plain", []byte("x"))
 	if err != nil {
 		t.Fatal(err)
 	}
