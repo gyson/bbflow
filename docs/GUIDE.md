@@ -353,11 +353,14 @@ A chat shows each message that you sent, the work of the agent, and its reply. I
 no terminal. Codex, Claude Code, Antigravity, and Pi have chat.
 
 1. Write the next message in the message editor and click **Send**.
-2. While the agent works, the toolbar shows **Working**. Click **Working** in the turn
-   to see each step, such as a thought or a tool call. After the turn, the same line
-   shows the time and the tool calls, for example **Worked for 12 s · 3 tool calls**.
-3. Read the reply below the steps. The last line of a turn shows the tool, the model,
-   the thinking effort, the permissions, and the time.
+2. While the agent works, the toolbar shows **Working**, and the turn lists each step,
+   such as a thought or a tool call. Each tool call shows its time. A call of 5 s or
+   more is in bold.
+3. After the turn, the steps close into one line, for example **Worked for 12 s · 3 tool
+   calls: Read, Edit, Bash**. To see the steps again, click the line. To see the output
+   of a tool call, click the call.
+4. Read the reply below that line. To see the tool, the model, the thinking effort, the
+   permissions, and the time of the turn, click **Details** (ⓘ) at the end of the line.
 
 The next message uses the tool and the choices of the line above the message editor. To
 change them, click **Change**, select a tool, a profile, or other options, and click
@@ -365,6 +368,9 @@ change them, click **Change**, select a tool, a profile, or other options, and c
 another tool, the message gets **Handoff prompt** at the top, so that the new agent can
 read the earlier work. To send without it, click its **×**. When you select the same tool
 again, the prompt goes away.
+
+A line above the message of a turn names a new tool, for example **Codex · new session
+with the handoff prompt**.
 
 A chat cannot show the approval prompts of an agent. The agent denies each action that
 needs an approval, and the turn lists these actions under **Denied without a prompt**.

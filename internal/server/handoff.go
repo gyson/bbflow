@@ -370,12 +370,12 @@ func (s *Server) sessionHistory(session history.Session, folder string, cutoff i
 			t.Status, t.Ended, t.Detail, t.Last = "", "", "", cutoff
 		}
 		if run.First != 0 && isChat(session) && !t.Cut {
-			output, err := s.runOutput(context.Background(), session.ID, run.ID)
+			output, times, err := s.runOutput(context.Background(), session.ID, run.ID)
 			if err != nil {
 				return result, fmt.Errorf("terminal %d: %w", t.Number, err)
 			}
 			var turn protocol.ChatTurn
-			parseChatTurn(output, startupCommand(run.Start), &turn)
+			parseChatTurn(output, times, startupCommand(run.Start), &turn)
 			t.Text = chatTranscript(turn)
 			t.File = fmt.Sprintf("%sterminals/%d-%s.md", folder, t.Number, run.ID)
 		} else if run.First != 0 {
