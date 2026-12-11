@@ -17,9 +17,11 @@ const Version = "bbflow/66"
 const Path = "/ws"
 const maxMessage = 16 << 20
 
-// UploadPath is the HTTP path of an upload. ProtocolHeader carries Version in an upload.
+// UploadPath is the HTTP path of an upload. In an upload, ProtocolHeader carries Version,
+// and InstanceHeader carries the instance ID of the server that the client expects.
 const UploadPath = "/upload"
 const ProtocolHeader = "Bbflow-Protocol"
+const InstanceHeader = "Bbflow-Instance"
 
 var ErrMessageTooLarge = errors.New("protocol message exceeds 16 MiB")
 

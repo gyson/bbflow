@@ -474,22 +474,22 @@ const photo = { name: 'my photo #1.jpg', size: 125000, type: 'image/jpeg' };
 test('an upload sends the file in an HTTP request with the protocol version', async () => {
   const attachment = { id: 7, name: photo.name, mediaType: 'image/jpeg', size: 125000, path: '/fixture/7/my photo #1.jpg' };
   await withFetch(async () => ({ ok: true, text: async () => JSON.stringify(attachment) }), async requests => {
-    assert.deepEqual(await upload('one', photo, new AbortController().signal), attachment);
+    assert.deepEqual(await upload(server, 'one', photo, new AbortController().signal), attachment);
     const [{ url, init }] = requests;
     assert.equal(url, '/upload?session=one&name=my+photo+%231.jpg');
     assert.equal(init.method, 'POST');
     assert.equal(init.body, photo);
-    assert.deepEqual(init.headers, { 'Bbflow-Protocol': VERSION });
+    assert.deepEqual(init.headers, { 'Bbflow-Protocol': VERSION, 'Bbflow-Instance': 'instance' });
   });
 });
 
 test('an upload shows the error of the server, and a failed connection', async () => {
   const rejected = async () => ({ ok: false, statusText: 'Bad Request', text: async () => 'invalid file name or file larger than 32 MiB\n' });
   await withFetch(rejected, async () => {
-    await assert.rejects(upload('one', photo, new AbortController().signal), { message: 'invalid file name or file larger than 32 MiB', fromServer: true });
+    await assert.rejects(upload(server, 'one', photo, new AbortController().signal), { message: 'invalid file name or file larger than 32 MiB', fromServer: true });
   });
   await withFetch(async () => { throw new TypeError('Failed to fetch'); }, async () => {
-    await assert.rejects(upload('one', photo, new AbortController().signal), { message: 'Connection failed. The file was not attached.', retryable: true });
+    await assert.rejects(upload(server, 'one', photo, new AbortController().signal), { message: 'Connection failed. The file was not attached.', retryable: true });
   });
 });
 
@@ -499,7 +499,7 @@ const untilAbort = init => new Promise((_, reject) => init.signal.addEventListen
 test('an abort stops the request of an upload', async () => {
   await withFetch(untilAbort, async requests => {
     const controller = new AbortController();
-    const sent = upload('one', photo, controller.signal);
+    const sent = upload(server, 'one', photo, controller.signal);
     controller.abort();
     await assert.rejects(sent, { name: 'AbortError' });
     assert.equal(requests[0].init.signal.aborted, true);
@@ -509,7 +509,7 @@ test('an abort stops the request of an upload', async () => {
 test('the browser waits for an upload as long as its data takes at 1 Mbit/s', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   await withFetch(untilAbort, async requests => {
-    const sent = upload('one', photo, new AbortController().signal);
+    const sent = upload(server, 'one', photo, new AbortController().signal);
     const failed = assert.rejects(sent, { message: 'Server response timed out.' });
     // 125000 bytes take one second at 1 Mbit/s.
     t.mock.timers.tick(12999);

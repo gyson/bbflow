@@ -392,9 +392,10 @@ export class ConnectionError extends Error {
   constructor(message: string, readonly retryable = false, readonly fromServer = false) { super(message); }
 }
 
-// upload sends a file to the attachments of a session in an HTTP request. An abort stops
-// the transfer. The wait allows 1 Mbit/s, 125 bytes in each millisecond.
-export async function upload(session: string, file: File, signal: AbortSignal): Promise<Attachment> {
+// upload sends a file to the attachments of a session in an HTTP request. The server
+// rejects it when it is not the server of the page. An abort stops the transfer. The
+// wait allows 1 Mbit/s, 125 bytes in each millisecond.
+export async function upload(server: ServerInfo, session: string, file: File, signal: AbortSignal): Promise<Attachment> {
   const stop = new AbortController();
   const abort = () => stop.abort();
   signal.addEventListener('abort', abort, { once: true });
@@ -402,7 +403,7 @@ export async function upload(session: string, file: File, signal: AbortSignal): 
   const timer = setTimeout(() => { late = true; stop.abort(); }, 12000 + file.size / 125);
   try {
     const response = await fetch(`/upload?${new URLSearchParams({ session, name: file.name })}`, {
-      method: 'POST', body: file, signal: stop.signal, headers: { 'Bbflow-Protocol': VERSION },
+      method: 'POST', body: file, signal: stop.signal, headers: { 'Bbflow-Protocol': VERSION, 'Bbflow-Instance': server.instance },
     });
     const text = await response.text();
     if (!response.ok) throw new ConnectionError(text.trim() || response.statusText, false, true);

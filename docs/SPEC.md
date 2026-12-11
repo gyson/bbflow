@@ -85,7 +85,9 @@ executable embeds the web UI, so the deployed binary needs no other files.
 - Clients use JSON messages over WebSocket at `/ws`, on an HTTP server bound to
   loopback. See [PROTOCOL.md](PROTOCOL.md). HTTP also serves the embedded UI and the
   browser connection information. See [browser access](PROTOCOL.md#browser-access).
-- All session operations and history reads use WebSocket. There is no separate UI API.
+- All session operations and history reads use WebSocket. The one exception is the
+  upload of a file, which is an HTTP request. See [Uploads](PROTOCOL.md#uploads). There
+  is no other UI API.
 - The server owns the terminal screens in a headless emulator, independently of client
   connections.
 - Database access stays inside the history package. Ordinary client commands do not

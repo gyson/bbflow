@@ -1057,8 +1057,11 @@ Content-Type: MEDIA-TYPE
   values.
 - `Content-Type` is the media type of the file, at most 200 bytes. It can be absent.
 - `Bbflow-Protocol` must be the protocol version of the server.
-- A browser sends `Origin`. It must be the origin of the page: `http://` and the Host of
-  a local request, or `https://` and the Host of a remote request.
+- `Bbflow-Instance` must be the instance ID of the server. A page has it from
+  `GET /client-config`. Thus a page of an earlier server cannot upload to a restarted
+  server with the same protocol.
+- `Origin` follows the rules of the WebSocket upgrade. See
+  [Host and Origin](#host-and-origin) and [Remote host](#remote-host).
 - The data must not stop for five seconds. A large upload on a slow link can take
   minutes.
 - A remote request needs remote access at its start and again after the end of the
@@ -1066,7 +1069,15 @@ Content-Type: MEDIA-TYPE
 
 The server reads the whole body before it stores the file. A request that ends early
 stores nothing. A success has status 200 and the JSON attachment metadata, as in a
-draft. An error has status 400, 403, or 413 and a text message.
+draft. An error has a text message and one of these statuses:
+
+| Status | Cause |
+| --- | --- |
+| 400 | Another protocol, a missing session, an invalid name, or a body that stopped. |
+| 403 | An Origin or a Host that the checks reject, or remote access that ended. |
+| 409 | Another server instance. Reload the page. |
+| 413 | A file of more than 32 MiB. |
+| 503 | The server is stopping. |
 
 ### Pending drafts and sent messages
 
@@ -1084,8 +1095,9 @@ is empty and not pending, which the browser saves only after an input receipt.
 
 Each HTTP request, including a WebSocket upgrade, must be local, or it must pass the
 checks of the [remote host](#remote-host) while remote access is on. A local WebSocket
-upgrade with an Origin header must have the same host and port in that header. A local
-upgrade without an Origin header passes, and the other HTTP routes have no origin check.
+upgrade or [upload](#uploads) with an Origin header must have the same host and port in
+that header. A local request without an Origin header passes. The other HTTP routes have
+no origin check.
 These checks stop other web sites. They do not authenticate local programs.
 
 ### Host and Origin
@@ -1102,10 +1114,11 @@ checks of the [remote host](#remote-host). A reverse proxy keeps the Host that i
 client sent, and a client can send a loopback Host. Thus the Host alone does not make a
 request local.
 
-Only the WebSocket upgrade checks the Origin header. For a local upgrade, an Origin
-header, if present, must have the same host and port as the Host. CLI clients omit
-Origin, and browsers send it automatically. Thus the server rejects WebSocket
-connections from other sites, other ports, and opaque origins such as `file:` pages.
+The WebSocket upgrade and `POST /upload` check the Origin header. For a local request,
+an Origin header, if present, must have the same host and port as the Host. CLI clients
+omit Origin, and browsers send it automatically. Thus the server rejects WebSocket
+connections and uploads from other sites, other ports, and opaque origins such as
+`file:` pages.
 
 The embedded UI is served from the same local origin at `/`. A separate UI development
 server would need an explicit change of the origin policy, or a same-origin proxy. There
@@ -1125,9 +1138,9 @@ of these conditions are true:
 
 Each other request gets status 403. The body is `invalid host`, `remote access is off`,
 or `remote access needs the Tailscale login of Settings`, for the first check that
-failed. A remote WebSocket upgrade also needs exactly one Origin header, with `https://`
-and the Host of the same request. An HTTP origin of the same host, another port, and a
-missing Origin get status 403.
+failed. A remote WebSocket upgrade or upload also needs exactly one Origin header, with
+`https://` and the Host of the same request. An HTTP origin of the same host, another
+port, and a missing Origin get status 403.
 
 - The proxy must keep the Host of the browser request. It must remove the headers of the
   local request rule and the `Tailscale-User-Login` headers that the client sent. Then
@@ -1152,9 +1165,10 @@ missing Origin get status 403.
 
 The embedded UI reads `GET /client-config` for the current `ServerInfo`. Before it sends
 a request, it checks the protocol, directory, instance ID, and port of each WebSocket
-greeting against that information. It requires a reload when the identity changes. This
-route only supplies the browser connection information, and every session and history
-operation uses WebSocket. Static assets are under `/assets/`.
+greeting against that information. An upload sends the instance ID in its request
+instead. See [Uploads](#uploads). The UI requires a reload when the identity changes.
+This route only supplies the browser connection information. Every session and history
+operation uses WebSocket, except an upload. Static assets are under `/assets/`.
 
 A UI that the instance serves uses its own local origin. A client that connects to an
 endpoint that it found elsewhere must also verify the expected instance identity.

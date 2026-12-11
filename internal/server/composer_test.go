@@ -21,6 +21,8 @@ import (
 	"bbflow/internal/protocol"
 )
 
+const fixtureInstance = "composer-fixture"
+
 func composerServer(t *testing.T) (*Server, history.SessionID) {
 	t.Helper()
 	dir := t.TempDir()
@@ -33,7 +35,7 @@ func composerServer(t *testing.T) (*Server, history.SessionID) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Server{store: store, info: protocol.ServerInfo{DataDir: dir}}, session.ID
+	return &Server{store: store, info: protocol.ServerInfo{DataDir: dir, Instance: fixtureInstance}}, session.ID
 }
 
 func TestComposerPersistsDraftAndOriginalFileWithoutCache(t *testing.T) {
@@ -319,9 +321,14 @@ func uploadServer(t *testing.T, s *Server, local bool) (address string, done cha
 	before := uploadIdle
 	uploadIdle = 500 * time.Millisecond
 	t.Cleanup(func() { uploadIdle = before })
-	done = make(chan struct{}, 10)
+	done = make(chan struct{}, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		defer func() { done <- struct{}{} }()
+		defer func() {
+			select {
+			case done <- struct{}{}:
+			default:
+			}
+		}()
 		s.receiveUpload(w, r, local)
 	}))
 	t.Cleanup(server.Close)
@@ -338,6 +345,7 @@ func postUpload(t *testing.T, address string, sid history.SessionID, name string
 	}
 	request.Header.Set("Origin", "http://"+address)
 	request.Header.Set(protocol.ProtocolHeader, protocol.Version)
+	request.Header.Set(protocol.InstanceHeader, fixtureInstance)
 	request.Header.Set("Content-Type", "image/jpeg")
 	if change != nil {
 		change(request)
@@ -414,21 +422,26 @@ func TestStalledUploadEnds(t *testing.T) {
 	stop := make(chan struct{})
 	defer close(stop)
 	data := make([]byte, 1<<20)
-	request, err := http.NewRequest(http.MethodPost, "http://"+address+protocol.UploadPath+"?session="+string(sid)+"&name=photo.jpg", &slowBody{data: data, size: len(data) / 10, parts: 5, stop: stop})
+	request, err := http.NewRequest(http.MethodPost, "http://"+address+protocol.UploadPath+"?session="+string(sid)+"&name=photo.jpg", &slowBody{data: data, size: len(data) / 10, parts: 9, stop: stop})
 	if err != nil {
 		t.Fatal(err)
 	}
 	request.ContentLength = int64(len(data))
 	request.Header.Set(protocol.ProtocolHeader, protocol.Version)
+	request.Header.Set(protocol.InstanceHeader, fixtureInstance)
+	replied := make(chan struct{})
 	go func() {
+		defer close(replied)
 		if response, err := http.DefaultClient.Do(request); err == nil {
 			response.Body.Close()
 		}
 	}()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the server waited for a stalled upload")
+	for _, end := range []chan struct{}{done, replied} {
+		select {
+		case <-end:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the server waited for a stalled upload")
+		}
 	}
 	if count := attachmentCount(t, s); count != 0 {
 		t.Fatalf("stored %d attachments", count)
@@ -444,10 +457,13 @@ func TestUploadRejectsOtherPagesProtocolsAndLargeFiles(t *testing.T) {
 		change func(*http.Request)
 		status int
 	}{
-		"another origin":    {file(), func(r *http.Request) { r.Header.Set("Origin", "http://example.com") }, http.StatusForbidden},
-		"two origins":       {file(), func(r *http.Request) { r.Header.Add("Origin", "http://"+address) }, http.StatusForbidden},
-		"no protocol":       {file(), func(r *http.Request) { r.Header.Del(protocol.ProtocolHeader) }, http.StatusBadRequest},
-		"another protocol":  {file(), func(r *http.Request) { r.Header.Set(protocol.ProtocolHeader, "bbflow/1") }, http.StatusBadRequest},
+		"another origin":   {file(), func(r *http.Request) { r.Header.Set("Origin", "http://example.com") }, http.StatusForbidden},
+		"two origins":      {file(), func(r *http.Request) { r.Header.Add("Origin", "http://"+address) }, http.StatusForbidden},
+		"no protocol":      {file(), func(r *http.Request) { r.Header.Del(protocol.ProtocolHeader) }, http.StatusBadRequest},
+		"another protocol": {file(), func(r *http.Request) { r.Header.Set(protocol.ProtocolHeader, "bbflow/1") }, http.StatusBadRequest},
+		// A restart of the server with the same protocol gives it a new instance ID.
+		"another instance":  {file(), func(r *http.Request) { r.Header.Set(protocol.InstanceHeader, "earlier-server") }, http.StatusConflict},
+		"no instance":       {file(), func(r *http.Request) { r.Header.Del(protocol.InstanceHeader) }, http.StatusConflict},
 		"a large length":    {bytes.NewReader(make([]byte, maxAttachment+1)), nil, http.StatusRequestEntityTooLarge},
 		"a large body":      {bytes.NewReader(make([]byte, maxAttachment+1)), func(r *http.Request) { r.ContentLength = -1 }, http.StatusRequestEntityTooLarge},
 		"a missing session": {file(), func(r *http.Request) { r.URL.RawQuery = url.Values{"session": {"missing"}, "name": {"a.jpg"}}.Encode() }, http.StatusBadRequest},
@@ -475,7 +491,12 @@ func TestRemoteUploadNeedsRemoteAccessAtTheEnd(t *testing.T) {
 	s, sid := composerServer(t)
 	address, _ := uploadServer(t, s, false)
 	status, reply := postUpload(t, address, sid, "photo.jpg", strings.NewReader("photo"), func(r *http.Request) { r.Header.Set("Origin", "https://"+address) })
-	if status != http.StatusForbidden {
+	if status != http.StatusForbidden || !strings.Contains(reply, "invalid host") {
+		t.Fatalf("got %d %q", status, reply)
+	}
+	// A remote request needs an Origin, as a remote WebSocket upgrade does.
+	status, reply = postUpload(t, address, sid, "photo.jpg", strings.NewReader("photo"), func(r *http.Request) { r.Header.Del("Origin") })
+	if status != http.StatusForbidden || !strings.Contains(reply, "invalid origin") {
 		t.Fatalf("got %d %q", status, reply)
 	}
 	if count := attachmentCount(t, s); count != 0 {

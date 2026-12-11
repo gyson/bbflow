@@ -249,21 +249,22 @@ func (s *Server) watchComposer(ctx context.Context, conn *protocol.Conn, sid his
 var uploadIdle = 5 * time.Second
 
 // receiveUpload stores the body of an HTTP upload as an attachment of a session. The
-// query has the session and the file name, and Content-Type has the media type. A
-// browser sends an Origin with each POST, so an Origin must be the origin of the page.
-// A request from another origin also needs a preflight for the protocol header, and
-// the server answers no preflight.
+// query has the session and the file name, and Content-Type has the media type. The
+// Origin rules are those of the WebSocket upgrade: a local request can omit it, and a
+// remote request needs the HTTPS origin of its Host. A request from another origin also
+// needs a preflight for the protocol header, and the server answers no preflight.
 func (s *Server) receiveUpload(w http.ResponseWriter, r *http.Request, local bool) {
-	origin := "http://" + r.Host
-	if !local {
-		origin = "https://" + r.Host
-	}
-	if origins := r.Header.Values("Origin"); len(origins) > 1 || len(origins) == 1 && origins[0] != origin {
+	origins := r.Header.Values("Origin")
+	if !local && !remoteOrigin(r) || local && (len(origins) > 1 || len(origins) == 1 && origins[0] != "http://"+r.Host) {
 		http.Error(w, "invalid origin", http.StatusForbidden)
 		return
 	}
 	if r.Header.Get(protocol.ProtocolHeader) != protocol.Version {
 		http.Error(w, "unsupported client protocol; reload this page", http.StatusBadRequest)
+		return
+	}
+	if r.Header.Get(protocol.InstanceHeader) != s.info.Instance {
+		http.Error(w, "the server changed; reload this page", http.StatusConflict)
 		return
 	}
 	if r.ContentLength > maxAttachment {
@@ -273,7 +274,11 @@ func (s *Server) receiveUpload(w http.ResponseWriter, r *http.Request, local boo
 	controller := http.NewResponseController(w)
 	body := idleReader{http.MaxBytesReader(w, r.Body, maxAttachment), func() { controller.SetReadDeadline(time.Now().Add(uploadIdle)) }}
 	data, err := io.ReadAll(body)
-	controller.SetReadDeadline(time.Time{})
+	// After a failure, the deadline also limits the read of the rest of the body before
+	// the reply.
+	if err == nil {
+		controller.SetReadDeadline(time.Time{})
+	}
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
 		http.Error(w, "file larger than 32 MiB", http.StatusRequestEntityTooLarge)

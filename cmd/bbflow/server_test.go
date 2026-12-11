@@ -143,6 +143,7 @@ func uploadFile(t *testing.T, directory string, sid history.SessionID, name stri
 		t.Fatal(err)
 	}
 	request.Header.Set(protocol.ProtocolHeader, protocol.Version)
+	request.Header.Set(protocol.InstanceHeader, info.Instance)
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		t.Fatal(err)
