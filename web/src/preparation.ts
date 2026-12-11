@@ -408,7 +408,7 @@ export class PreparationEditor {
     showCommand(this.command, base);
     this.previewReq.request(
       this.host.server(),
-      { toolType: type, base, ...this.models.options, inputs: this.inputs.values },
+      { toolType: type, base, ...(this.chat ? { chat: true } : {}), ...this.models.options, inputs: this.inputs.values },
       reply => {
         if (!this.session?.preparation) return;
         if (reply.command) showCommand(this.command, reply.command);

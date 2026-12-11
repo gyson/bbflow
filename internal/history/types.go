@@ -77,4 +77,10 @@ const (
 	EventTitle            EventKind = "title"
 	EventTerminalResponse EventKind = "terminal-response"
 	EventTerminalScreen   EventKind = "terminal-screen"
+	// A chat turn runs its CLI without a PTY. A stdin event holds a line that bbflow
+	// wrote to the standard input of the CLI. A stdout or a stderr event holds a line
+	// that the CLI wrote. A line longer than 1 MiB takes more than one event.
+	EventStdin  EventKind = "stdin"
+	EventStdout EventKind = "stdout"
+	EventStderr EventKind = "stderr"
 )

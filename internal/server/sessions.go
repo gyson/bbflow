@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -40,6 +41,7 @@ type runningSession struct {
 	exit      protocol.Message
 	activity  activity
 	side      bool // A side terminal has no run, no recording, and no session status.
+	chat      bool // A chat turn has no PTY, no terminal, and no views. See startChat.
 	// received runs after the PTY accepts an input that has an ID. It gets the input
 	// bytes. It can be nil.
 	received func(id string, data []byte)
@@ -68,6 +70,12 @@ type runningSession struct {
 	// published is the sequence of the latest event that apply completed.
 	published int64
 	shell     string // Identifies the shell of a side terminal.
+	// startup is the state of the startup steps of the terminal, with a notice for the
+	// user. It is empty for a terminal without steps. startupChange counts its changes.
+	// They require mu.
+	startup       protocol.StartupState
+	startupNotice string
+	startupChange int64
 }
 
 type attachment struct {
@@ -196,7 +204,8 @@ func (r *runningSession) accept(a *attachment, message protocol.Message) (contro
 		a.inputAck(message.ID, nil)
 	}
 	if !ignored {
-		control := agent.Control{Message: message}
+		// A send of the message editor names its draft revision in its input ID.
+		control := agent.Control{Message: message, Submit: message.Type == "input" && !report && strings.HasPrefix(message.ID, receiptPrefix)}
 		if message.Type == "input" && message.ID != "" {
 			received := r.received
 			control.Ack = func(err error) {
@@ -400,6 +409,67 @@ func (r *runningSession) finish(code int, status history.RunStatus, err error) {
 	}
 }
 
+// startChat starts a chat turn and returns when the server owns it. The turn has no
+// view. A view reads its steps with chat-turns, and the status watch shows that it runs.
+// A server stop ends the turn. After the turn ends, the server writes its text to the row
+// log, so that search finds it. A failed write leaves the log incomplete, and the next
+// server start builds it again.
+func (s *Server) startChat(session history.Session, run *agent.Launch) {
+	ctx, cancel := context.WithCancel(s.ctx)
+	task := fmt.Sprintf("session %s: chat turn", session.ID)
+	r := &runningSession{id: session.ID, cancel: cancel, done: make(chan struct{}), chat: true, tool: run.Tool, toolID: run.ToolID}
+	s.mu.Lock()
+	s.sessions[session.ID] = r
+	s.mu.Unlock()
+	s.wg.Add(1)
+	guard.Go(task, func() {
+		defer s.wg.Done()
+		defer cancel()
+		// The next turn can start once the turn leaves the sessions, also after a panic.
+		left := false
+		leave := func() {
+			if !left {
+				left = true
+				s.mu.Lock()
+				delete(s.sessions, session.ID)
+				s.mu.Unlock()
+				close(r.done)
+			}
+		}
+		defer leave()
+		code := 1
+		var err error
+		failure := guard.Run(task, func() {
+			code, err = agent.RunChat(ctx, s.store, session, *run)
+			s.removeFirstMessage(session.ID)
+		})
+		latest, lookupErr := s.store.LatestRun(session.ID)
+		var status history.RunStatus
+		if lookupErr == nil && latest != nil {
+			status = latest.Status
+			r.mu.Lock()
+			r.runID = latest.ID
+			r.mu.Unlock()
+		}
+		r.finish(code, status, errors.Join(err, failure))
+		leave()
+		if latest == nil || !status.Ended() {
+			return
+		}
+		if err := guard.Run(task+" row log", func() {
+			rows, err := s.chatRows(context.Background(), session.ID, latest.ID)
+			if err == nil {
+				err = s.store.ReplaceRows(latest.ID, rows)
+			}
+			if err != nil {
+				log.Printf("%s: cannot write the row log: %v", task, err)
+			}
+		}); err != nil {
+			log.Printf("%s: %v", task, err)
+		}
+	})
+}
+
 func (s *Server) sessionAttachment(ctx context.Context, conn *protocol.Conn, session history.Session, run *agent.Launch, notice string) func() {
 	runContext, cancel := context.WithCancel(ctx)
 	task := fmt.Sprintf("session %s: terminal", session.ID)
@@ -449,12 +519,15 @@ func (s *Server) sessionAttachment(ctx context.Context, conn *protocol.Conn, ses
 	return func() { s.attach(conn, r, run.Size, launch, notice) }
 }
 
-// Session launches always use the server environment and interactive shell.
-func prepareRun(request *protocol.Run) (*agent.Launch, error) {
-	if request == nil || !terminal.ValidSize(request.Size) {
+// Session launches always use the server environment and its shell. A terminal runs the
+// interactive shell in a PTY of the requested size, with the TERM of bbflow. A chat turn
+// has no PTY. It gets the environment of the server as it is, so bbflow sets no TERM for
+// it.
+func prepareRun(request *protocol.Run, chat *agent.Chat) (*agent.Launch, error) {
+	if request == nil || (chat == nil && !terminal.ValidSize(request.Size)) {
 		return nil, errors.New("invalid new session request")
 	}
-	run := agent.Launch{Run: *request}
+	run := agent.Launch{Run: *request, Chat: chat}
 	if err := plugin.ValidateCommand(run.Command); err != nil {
 		return nil, err
 	}
@@ -465,6 +538,9 @@ func prepareRun(request *protocol.Run) (*agent.Launch, error) {
 	run.Workspace = workspace
 	if run.Shell, run.Env, err = serverShell(); err != nil {
 		return nil, err
+	}
+	if chat != nil {
+		run.Env = os.Environ()
 	}
 	return &run, nil
 }
@@ -522,13 +598,17 @@ func (s *Server) resumeSession(conn *protocol.Conn, id history.SessionID, runID 
 		s.reply(conn, nil, errors.New("terminal size must be 2–512 columns and 1–256 rows"))
 		return
 	}
-	if r := s.running(id); r != nil && (runID == "" || runID == r.run()) {
-		s.attach(conn, r, size, nil, "")
-		return
-	}
 	session, err := s.store.Session(id)
 	if err != nil {
 		s.reply(conn, nil, err)
+		return
+	}
+	if isChat(session) {
+		s.reply(conn, nil, errors.New("this session is a chat, which has no terminal; reload the page"))
+		return
+	}
+	if r := s.running(id); r != nil && (runID == "" || runID == r.run()) {
+		s.attach(conn, r, size, nil, "")
 		return
 	}
 	run := session.Run
@@ -575,6 +655,22 @@ func (s *Server) resumeSession(conn *protocol.Conn, id history.SessionID, runID 
 	}
 }
 
+// setStartup records the state of the startup steps. Each view gets it at its next
+// status check. See attach.
+func (r *runningSession) setStartup(state protocol.StartupState, notice string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.startup, r.startupNotice = state, notice
+	r.startupChange++
+}
+
+// bracketedPaste reports that the application of the terminal turned on bracketed paste.
+func (r *runningSession) bracketedPaste() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.terminal != nil && r.terminal.BracketedPaste()
+}
+
 // Only one frame can be outstanding. Capture continues to update the emulator while the
 // client renders. After acknowledgment, compare the latest state with the accepted
 // baseline. A non-empty notice goes to this view in its session message.
@@ -602,6 +698,29 @@ func (s *Server) attach(conn *protocol.Conn, r *runningSession, size protocol.Si
 		return conn.Send(protocol.Message{Type: "status", Status: string(status)})
 	}
 	if sendStatus() != nil {
+		return
+	}
+	// A view gets the state of the startup steps while they wait, and each later change.
+	// A view that joins after the steps ended gets no report of them.
+	startupSent := func() int64 {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if r.startup == protocol.StartupWaiting {
+			return 0
+		}
+		return r.startupChange
+	}()
+	sendStartup := func() error {
+		r.mu.Lock()
+		state, notice, change := r.startup, r.startupNotice, r.startupChange
+		r.mu.Unlock()
+		if change == startupSent {
+			return nil
+		}
+		startupSent = change
+		return conn.Send(protocol.Message{Type: "startup", Status: string(state), Notice: notice})
+	}
+	if sendStartup() != nil {
 		return
 	}
 	// A side terminal fits each view that joins it. A session terminal keeps its size
@@ -672,7 +791,7 @@ func (s *Server) attach(conn *protocol.Conn, r *runningSession, size protocol.Si
 			if sent != acked && time.Since(sentAt) > 30*time.Second {
 				return
 			}
-			if sendStatus() != nil {
+			if sendStatus() != nil || sendStartup() != nil {
 				return
 			}
 			// Combine output while a frame is outstanding. Render at most 20 times per second.

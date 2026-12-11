@@ -168,7 +168,7 @@ func TestRemoteBaseIsFetchedBeforeWorktreeCreation(t *testing.T) {
 		if between != nil {
 			between()
 		}
-		launched, _, err := s.launchPrepared(ctx, id, revision, 0, protocol.Size{Rows: 24, Cols: 80})
+		launched, _, err := s.launchPrepared(ctx, id, revision, 0, protocol.Size{Rows: 24, Cols: 80}, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -385,7 +385,7 @@ func TestAntigravityTrustsTheWorkspaceOfAManagedWorktree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	launched, run, err := s.launchPrepared(ctx, draft.ID, draft.Preparation.Revision, 0, protocol.Size{Rows: 24, Cols: 80})
+	launched, run, err := s.launchPrepared(ctx, draft.ID, draft.Preparation.Revision, 0, protocol.Size{Rows: 24, Cols: 80}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -409,7 +409,7 @@ func TestAntigravityTrustsTheWorkspaceOfAManagedWorktree(t *testing.T) {
 	if child, err = s.store.SavePreparation(child.ID, child.Title, p); err != nil {
 		t.Fatal(err)
 	}
-	sub, subRun, err := s.launchPrepared(ctx, child.ID, child.Preparation.Revision, 0, protocol.Size{Rows: 24, Cols: 80})
+	sub, subRun, err := s.launchPrepared(ctx, child.ID, child.Preparation.Revision, 0, protocol.Size{Rows: 24, Cols: 80}, false)
 	if err != nil || sub.Worktree != nil || subRun.Workspace != workspace || !slices.Equal(trusted(subRun.Command), []string{workspace}) {
 		t.Fatalf("sub-session: %+v %+v %v", sub, subRun, err)
 	}
@@ -425,14 +425,14 @@ func TestAntigravityTrustsTheWorkspaceOfAManagedWorktree(t *testing.T) {
 		{"builtin-agy", filepath.Join(s.info.DataDir, "worktrees"), nil},
 		{"builtin-codex", workspace, nil},
 	} {
-		_, command, plug, _, err := s.continueTool(c.tool, "", "", "", nil)
+		_, command, plug, _, err := s.continueTool(c.tool, "", "", "", nil, false)
 		command = s.trustWorktree(plug, command, c.workspace)
 		if err != nil || !slices.Equal(trusted(command), c.trusted) {
 			t.Fatalf("continue %s in %q: %q %v", c.tool, c.workspace, command, err)
 		}
 	}
 	// The trust option follows the options of the permission mode.
-	if _, command, plug, _, err := s.continueTool("builtin-agy", "", "", "plan", nil); err != nil || !strings.HasPrefix(s.trustWorktree(plug, command, workspace), "agy --mode plan --settings ") || !slices.Equal(trusted(s.trustWorktree(plug, command, workspace)), []string{workspace}) {
+	if _, command, plug, _, err := s.continueTool("builtin-agy", "", "", "plan", nil, false); err != nil || !strings.HasPrefix(s.trustWorktree(plug, command, workspace), "agy --mode plan --settings ") || !slices.Equal(trusted(s.trustWorktree(plug, command, workspace)), []string{workspace}) {
 		t.Fatalf("continue with a permission mode: %q %v", command, err)
 	}
 	// The command stays within the limit of one submitted line, without the option.

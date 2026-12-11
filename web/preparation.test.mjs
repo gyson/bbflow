@@ -443,6 +443,24 @@ test('the Profile row shows the profiles of the tool, applies one, and follows t
   assert.ok(nodes['launch-profile-chips'].children.every(chip => chip.disabled));
 });
 
+test('the command preview of a chat draft asks for the command of a chat turn', async t => {
+  const { editor, reads, hold, previews } = fixture(t);
+  hold.plugins = [...defaultPlugins, { id: 'acme/talk', name: 'Talk', origin: 'external', program: 'talk', hasSession: true, chat: true }];
+  hold.tools = [{ id: 'plugin-acme/talk', name: 'Talk', command: 'talk --tui', type: 'acme/talk', origin: 'external', profiles: [], defaultProfile: '', enabled: true, path: '', firstMessage: 'manual' }];
+  for (const [id, chat] of [['a', true], ['b', false]]) {
+    const session = draft(id, 'Talk');
+    Object.assign(session.preparation, { toolId: 'plugin-acme/talk', toolType: 'acme/talk', toolName: 'Talk', command: 'talk --tui', chat });
+    const opened = editor.open(session);
+    await settle();
+    reads.shift()();
+    await opened;
+    await settle();
+    assert.equal(editor.chatOn, chat);
+    assert.equal(previews.at(-1).toolType, 'acme/talk');
+    assert.equal(previews.at(-1).chat, chat ? true : undefined);
+  }
+});
+
 test('a draft of a plugin with inputs starts only with a value in each field, and saves the values', async t => {
   const { editor, reads, hold, prepared, previews, nodes } = fixture(t);
   hold.plugins = [...defaultPlugins, { id: 'acme/ticket', name: 'Ticket', origin: 'external', program: 'ticket', hasSession: true, inputs: [{ id: 'issue', label: 'Issue' }] }];

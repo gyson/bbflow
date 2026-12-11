@@ -356,7 +356,7 @@
       </div>
       <div id="tool-first-message-field" class="model-field" hidden>
         <label for="tool-first-message">First message of a session</label>
-        <select id="tool-first-message"><option value="argument">Pass in the startup command</option><option value="manual">Keep in the message editor</option></select>
+        <select id="tool-first-message"><option id="tool-first-message-start" value="argument">Pass in the startup command</option><option value="manual">Keep in the message editor</option></select>
       </div>
       <p class="tool-preview"><code id="tool-preview"></code></p>
       <p id="tool-editor-error" class="form-error" role="alert" hidden></p>
@@ -368,7 +368,7 @@
     <form id="plugin-editor" class="tool-editor" hidden novalidate>
       <div class="model-field">
         <label for="plugin-json">Manifest</label>
-        <textarea id="plugin-json" class="tool-command plugin-json" rows="12" spellcheck="false" autocomplete="off" placeholder='{"apiVersion": 1, "id": "namespace/name", "name": "My Agent", "program": "my-agent", "session": {}}'></textarea>
+        <textarea id="plugin-json" class="tool-command plugin-json" rows="12" spellcheck="false" autocomplete="off" placeholder='{"apiVersion": 2, "id": "namespace/name", "name": "My Agent", "program": "my-agent", "terminal": {}}'></textarea>
         <p class="model-help"><button type="button" id="plugin-open" class="link-button">Open a file…</button><input id="plugin-file" type="file" accept=".json,application/json" hidden></p>
       </div>
       <dl id="plugin-preview" class="plugin-preview" hidden></dl>

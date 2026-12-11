@@ -1,41 +1,10 @@
 {
-  "apiVersion": 1,
+  "apiVersion": 2,
   "id": "claude",
   "name": "Claude Code",
   "program": "claude",
-  "session": {
-    "permissions": [
-      {"value": "manual", "label": "Manual", "args": ["--permission-mode", "manual"]},
-      {
-        "value": "accept-edits",
-        "label": "Accept edits",
-        "args": ["--permission-mode", "acceptEdits"]
-      },
-      {"value": "plan", "label": "Plan", "args": ["--permission-mode", "plan"]},
-      {"value": "auto", "label": "Auto", "args": ["--permission-mode", "auto"]},
-      {"value": "dont-ask", "label": "Don't Ask", "args": ["--permission-mode", "dontAsk"]},
-      {
-        "value": "bypass-permissions",
-        "label": "Bypass Permissions",
-        "args": ["--permission-mode", "bypassPermissions"]
-      }
-    ],
-    "firstMessage": {"style": "positional-after-dash"},
-    "chat": {
-      "args": ["-p", "--output-format", "stream-json", "--verbose"],
-      "resume": ["--resume", "{id}"],
-      "handoff": ["--add-dir", "{folder}"]
-    }
-  },
-  "title": {
-    "name": "Claude",
-    "argsPrefix": ["-p"],
-    "argsSuffix": ["--restricted", "--tools", "", "--strict-mcp-config"],
-    "defaultModel": "haiku"
-  },
   "models": {
     "source": "static",
-    "flag": ["--model", "{model}"],
     "items": [
       {
         "id": "fable",
@@ -78,11 +47,52 @@
         "efforts": ["low", "medium", "high", "xhigh", "max"]
       }
     ],
-    "effort": {
-      "style": "separate",
-      "flag": ["--effort", "{effort}"],
-      "defaultChoices": ["low", "medium", "high", "xhigh", "max"]
-    }
+    "efforts": ["low", "medium", "high", "xhigh", "max"]
+  },
+  "permissions": [
+    {"id": "manual", "label": "Manual"},
+    {"id": "accept-edits", "label": "Accept edits"},
+    {"id": "plan", "label": "Plan"},
+    {"id": "auto", "label": "Auto"},
+    {"id": "dont-ask", "label": "Don't Ask"},
+    {"id": "bypass-permissions", "label": "Bypass Permissions"}
+  ],
+  "terminal": {
+    "model": {"args": ["--model", "{model}"]},
+    "effort": {"style": "separate", "args": ["--effort", "{effort}"]},
+    "permissions": {
+      "manual": {"args": ["--permission-mode", "manual"]},
+      "accept-edits": {"args": ["--permission-mode", "acceptEdits"]},
+      "plan": {"args": ["--permission-mode", "plan"]},
+      "auto": {"args": ["--permission-mode", "auto"]},
+      "dont-ask": {"args": ["--permission-mode", "dontAsk"]},
+      "bypass-permissions": {"args": ["--permission-mode", "bypassPermissions"]}
+    },
+    "message": {"style": "positional-after-dash"}
+  },
+  "chat": {
+    "model": {"args": ["--model", "{model}"]},
+    "effort": {"style": "separate", "args": ["--effort", "{effort}"]},
+    "permissions": {
+      "manual": {"args": ["--permission-mode", "manual"]},
+      "accept-edits": {"args": ["--permission-mode", "acceptEdits"]},
+      "plan": {"args": ["--permission-mode", "plan"]},
+      "auto": {"args": ["--permission-mode", "auto"]},
+      "dont-ask": {"args": ["--permission-mode", "dontAsk"]},
+      "bypass-permissions": {"args": ["--permission-mode", "bypassPermissions"]}
+    },
+    "argsSuffix": ["-p", "--output-format", "stream-json", "--verbose"],
+    "message": {"style": "positional-after-dash"},
+    "resume": ["--resume", "{id}"],
+    "handoff": ["--add-dir", "{folder}"]
+  },
+  "title": {
+    "name": "Claude",
+    "args": ["-p"],
+    "model": {"args": ["--model", "{model}"]},
+    "effort": {"style": "separate", "args": ["--effort", "{effort}"]},
+    "argsSuffix": ["--restricted", "--tools", "", "--strict-mcp-config"],
+    "defaultModel": "haiku"
   },
   "usage": {
     "command": "\"$BBFLOW_PROGRAM\" -p /usage --no-session-persistence",

@@ -9,11 +9,13 @@ import (
 	"time"
 )
 
-// CurrentAPIVersion is the supported manifest schema version.
-const CurrentAPIVersion = 1
+// CurrentAPIVersion is the manifest schema version that bbflow saves. bbflow also reads
+// a manifest of version 1. See DecodeManifest.
+const CurrentAPIVersion = 2
 
-// FirstMessage choices for a tool: pass the draft message in the startup command, or keep
-// it in the message editor for the user to send.
+// FirstMessage choices for a tool: give the draft message to the CLI at the start, or
+// keep it in the message editor for the user to send. FirstArgument gives the message
+// in the startup command, or with the startup step of the manifest that types it.
 const (
 	FirstArgument = "argument"
 	FirstManual   = "manual"
@@ -44,11 +46,24 @@ const (
 	SourceCommand ModelSource = "command"
 )
 
-// EffortStyle tells how a plugin attaches a thinking effort to its startup command.
+// Mode is one kind of command that bbflow builds from a manifest. Each mode has its
+// own arguments and its own bindings of the choices.
+type Mode string
+
+const (
+	// ModeTerminal is the startup command of an interactive terminal.
+	ModeTerminal Mode = "terminal"
+	// ModeChat is the command of one turn of a chat session.
+	ModeChat Mode = "chat"
+	// ModeTitle is the automatic title command.
+	ModeTitle Mode = "title"
+)
+
+// EffortStyle tells how a mode attaches a thinking effort to its command.
 type EffortStyle string
 
 const (
-	// EffortSeparate passes the effort through EffortSpec.Flag.
+	// EffortSeparate passes the effort through EffortBinding.Args.
 	EffortSeparate EffortStyle = "separate"
 	// EffortModelSuffix appends "-<effort>" to the model ID, as Antigravity names its
 	// models.
@@ -134,22 +149,27 @@ type UsageReport struct {
 	Groups []UsageGroup `json:"groups"`
 }
 
-// Manifest declares the metadata, capabilities, launch options, title command, and
-// optional dynamic commands of a CLI plugin. A plugin must declare session, title, or
-// both. Built-in and external plugins use the same format.
+// Manifest declares a CLI plugin in two parts. Models, Permissions, and Inputs are the
+// choices that the user has. Terminal, Chat, and Title are the modes: each one tells how
+// its command starts the CLI, and how each choice reaches the CLI in that command. A
+// plugin must declare Terminal, Title, or both. Built-in and external plugins use the
+// same format.
 type Manifest struct {
-	APIVersion int          `json:"apiVersion"`
-	ID         ID           `json:"id"`
-	Name       string       `json:"name"`
-	Program    string       `json:"program"`
-	Session    *SessionSpec `json:"session,omitempty"`
-	Title      *TitleSpec   `json:"title,omitempty"`
-	Models     *ModelSpec   `json:"models,omitempty"`
-	Usage      *UsageSpec   `json:"usage,omitempty"`
+	APIVersion  int           `json:"apiVersion"`
+	ID          ID            `json:"id"`
+	Name        string        `json:"name"`
+	Program     string        `json:"program"`
+	Models      *ModelSpec    `json:"models,omitempty"`
+	Permissions []Permission  `json:"permissions,omitempty"`
+	Inputs      []Input       `json:"inputs,omitempty"`
+	Terminal    *TerminalSpec `json:"terminal,omitempty"`
+	Chat        *ChatSpec     `json:"chat,omitempty"`
+	Title       *TitleSpec    `json:"title,omitempty"`
+	Usage       *UsageSpec    `json:"usage,omitempty"`
 }
 
 // HasSession reports whether the plugin can run interactive sessions.
-func (m Manifest) HasSession() bool { return m.Session != nil }
+func (m Manifest) HasSession() bool { return m.Terminal != nil }
 
 // HasTitle reports whether the plugin can generate automatic session titles.
 func (m Manifest) HasTitle() bool { return m.Title != nil }
@@ -162,77 +182,151 @@ func (m Manifest) TitleDisplayName() string {
 	return m.Name
 }
 
-// SessionSpec describes interactive session launch options for a plugin.
-type SessionSpec struct {
-	PresetArgs   []string        `json:"presetArgs,omitempty"`
-	Permissions  []Permission    `json:"permissions,omitempty"`
-	FirstMessage *MessageArgSpec `json:"firstMessage,omitempty"`
-	Inputs       []Input         `json:"inputs,omitempty"`
-	Chat         *ChatSpec       `json:"chat,omitempty"`
+// Mode returns the arguments and the bindings of a mode, or nil when the manifest does
+// not declare the mode.
+func (m Manifest) Mode(mode Mode) *ModeSpec {
+	switch mode {
+	case ModeTerminal:
+		if m.Terminal != nil {
+			return &m.Terminal.ModeSpec
+		}
+	case ModeChat:
+		if m.Chat != nil {
+			return &m.Chat.ModeSpec
+		}
+	case ModeTitle:
+		if m.Title != nil {
+			return &ModeSpec{Env: m.Title.Env, Args: m.Title.Args, Model: m.Title.Model, Effort: m.Title.Effort, ArgsSuffix: m.Title.ArgsSuffix, Message: m.Title.Message}
+		}
+	}
+	return nil
 }
 
-// ChatSpec describes chat sessions. Each message of a chat runs the CLI once, without an
-// interactive terminal. Args make the CLI print its steps and its result as JSON events,
-// in one of the formats that the server reads. Resume continues the native session of the
-// CLI, and its {id} is the native session ID that the earlier turns printed. Handoff gives
-// a turn without Resume read access to the handoff folder. Its token {folder} is the path
-// of that folder. A chat needs FirstMessage,
-// because the message is the prompt argument of each turn. Message replaces
-// FirstMessage in a chat turn, for a CLI that takes the prompt of its print mode in
-// another way.
-type ChatSpec struct {
-	Args    []string        `json:"args"`
-	Resume  []string        `json:"resume"`
-	Handoff []string        `json:"handoff,omitempty"`
-	Message *MessageArgSpec `json:"message,omitempty"`
-}
-
-// Input is a text value that each start of the plugin needs, such as the issue that the
-// CLI works on. A draft and a new terminal cannot start without it. Flag is an
-// argument list with {value} once.
-type Input struct {
-	ID    InputID  `json:"id"`
-	Label string   `json:"label"`
-	Flag  []string `json:"flag"`
-}
-
-// TitleSpec describes an automatic session title command for a plugin. The server sends
-// the request on standard input and parses a line starting with "bbflow-title:" on
-// standard output. Model and effort flags from Models are placed between ArgsPrefix and
-// ArgsSuffix. With Prompt, the command ends with an argument that reads the request from
-// standard input with "$(cat)".
-type TitleSpec struct {
-	Name          string          `json:"name,omitempty"`
-	ArgsPrefix    []string        `json:"argsPrefix,omitempty"`
-	ArgsSuffix    []string        `json:"argsSuffix,omitempty"`
-	Prompt        *MessageArgSpec `json:"prompt,omitempty"`
-	DefaultModel  string          `json:"defaultModel,omitempty"`
-	DefaultEffort string          `json:"defaultEffort,omitempty"`
-}
-
-// ModelSpec describes model selection and optional thinking effort for a plugin.
+// ModelSpec describes the model list of a plugin. Efforts lists the thinking efforts that
+// the CLI accepts with any model. A mode tells in its bindings how its command passes the
+// model and the effort.
 type ModelSpec struct {
 	Source  ModelSource `json:"source"`
-	Flag    []string    `json:"flag"`
 	Items   []ModelItem `json:"items,omitempty"`
 	Command string      `json:"command,omitempty"`
 	Format  Format      `json:"format,omitempty"`
-	Effort  *EffortSpec `json:"effort,omitempty"`
+	Efforts []string    `json:"efforts,omitempty"`
 }
 
-// EffortSpec describes thinking effort selection for a plugin.
-type EffortSpec struct {
-	Style          EffortStyle `json:"style"`
-	Flag           []string    `json:"flag,omitempty"`
-	DefaultChoices []string    `json:"defaultChoices,omitempty"`
-}
-
-// Permission is one choice of the Permissions menu of a plugin. Without args, its JSON has
-// no args key, so a saved manifest is not larger than its file.
+// Permission is one choice of the Permissions menu of a plugin.
 type Permission struct {
-	Value string   `json:"value"`
-	Label string   `json:"label"`
-	Args  []string `json:"args,omitempty"`
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
+// Input is a text value that each start of the plugin needs, such as the issue that the
+// CLI works on. A draft and a new terminal cannot start without it.
+type Input struct {
+	ID    InputID `json:"id"`
+	Label string  `json:"label"`
+}
+
+// ModeSpec describes the command of one mode. The command has the variables of Env, the
+// program, Args, the arguments of the chosen model, effort, permission mode, and launch
+// inputs, then ArgsSuffix. Model, Effort, Permissions, and Inputs are the bindings of the
+// mode: each one tells how a choice reaches the CLI. Message tells how the command gets
+// its message text as its last argument.
+type ModeSpec struct {
+	Env         map[string]string   `json:"env,omitempty"`
+	Args        []string            `json:"args,omitempty"`
+	Model       *Binding            `json:"model,omitempty"`
+	Effort      *EffortBinding      `json:"effort,omitempty"`
+	Permissions map[string]Binding  `json:"permissions,omitempty"`
+	Inputs      map[InputID]Binding `json:"inputs,omitempty"`
+	ArgsSuffix  []string            `json:"argsSuffix,omitempty"`
+	Message     *MessageArgSpec     `json:"message,omitempty"`
+}
+
+// Binding delivers one choice to the CLI. Args are arguments of the command. The Args of
+// a model have {model} once, and the Args of a launch input have {value} once. The Args
+// of a permission mode are fixed, and they can be empty. Mode is only for a permission
+// mode of a chat with ChatACP: the ID of the ACP session mode that the turn sets.
+type Binding struct {
+	Args []string `json:"args,omitempty"`
+	Mode string   `json:"mode,omitempty"`
+}
+
+// EffortBinding delivers the thinking effort. With EffortSeparate, Args have {effort}
+// once. With EffortModelSuffix, the effort is a part of the model ID, and Args are empty.
+type EffortBinding struct {
+	Style EffortStyle `json:"style"`
+	Args  []string    `json:"args,omitempty"`
+}
+
+// TerminalSpec describes the startup command of an interactive terminal, and the startup
+// steps that type values in the terminal after the CLI starts. In a terminal, a launch
+// input, the model, and the first message each have one way to the CLI: a binding of the
+// mode, or a step. See Step.
+type TerminalSpec struct {
+	ModeSpec
+	Startup []Step `json:"startup,omitempty"`
+}
+
+// Step is one startup step of a plugin, for a CLI that asks for a value after it
+// starts. The step waits until the output of the terminal matches Expect. Then it types
+// Send and a carriage return. Send is one line with one placeholder: {input.ID} for a
+// launch input, {model} for the chosen model, or {message} alone for the first message.
+// A step that types an input or the model then waits until the output matches Confirm,
+// which can have the placeholder of Send. Expect and Confirm are regular expressions of
+// the Go regexp package. See StartupSteps.
+type Step struct {
+	Expect  string `json:"expect"`
+	Send    string `json:"send"`
+	Confirm string `json:"confirm,omitempty"`
+}
+
+// ChatProtocol is the way that a chat turn talks to the CLI. The empty protocol is the
+// print mode of the CLI with JSON events.
+type ChatProtocol string
+
+// ChatACP is the Agent Client Protocol (ACP) over the standard input and output of the
+// CLI.
+const ChatACP ChatProtocol = "acp"
+
+// ChatSpec describes the command of a chat turn. Each message of a chat runs the CLI
+// once, without a terminal.
+//
+// Without Protocol, the arguments of the mode make the CLI print its steps and its result
+// as JSON events, in one of the formats that the server reads. Resume continues the
+// native session of the CLI, and its {id} is the native session ID that the earlier turns
+// printed. Handoff gives a turn without Resume read access to the handoff folder. Its
+// token {folder} is the path of that folder. Such a chat needs Message, because the
+// message is the prompt argument of each turn.
+//
+// With Protocol ChatACP, the command starts the ACP server of the CLI, and the server of
+// bbflow talks to it. The turn passes the message, the resume, the handoff folder, the
+// model, and the effort over ACP, so Model, Effort, Message, Resume, and Handoff stay
+// empty. The binding of a permission mode has Args, or the Mode that the turn sets.
+type ChatSpec struct {
+	Protocol ChatProtocol `json:"protocol,omitempty"`
+	ModeSpec
+	Resume  []string `json:"resume,omitempty"`
+	Handoff []string `json:"handoff,omitempty"`
+}
+
+// ACP tells if the chat turns of the plugin talk ACP.
+func (c *ChatSpec) ACP() bool { return c != nil && c.Protocol == ChatACP }
+
+// TitleSpec describes the automatic session title command of a plugin. The server sends
+// the request on standard input and parses a line starting with "bbflow-title:" on
+// standard output. With Message, the command ends with an argument that reads the request
+// from standard input with "$(cat)". A title command has no permission mode and no launch
+// inputs.
+type TitleSpec struct {
+	Name          string            `json:"name,omitempty"`
+	Env           map[string]string `json:"env,omitempty"`
+	Args          []string          `json:"args,omitempty"`
+	Model         *Binding          `json:"model,omitempty"`
+	Effort        *EffortBinding    `json:"effort,omitempty"`
+	ArgsSuffix    []string          `json:"argsSuffix,omitempty"`
+	Message       *MessageArgSpec   `json:"message,omitempty"`
+	DefaultModel  string            `json:"defaultModel,omitempty"`
+	DefaultEffort string            `json:"defaultEffort,omitempty"`
 }
 
 // MessageArgSpec describes how a command passes message text as its last argument.
@@ -249,24 +343,26 @@ type UsageSpec struct {
 }
 
 // ModelDescriptor is the client-facing view of ModelSpec (omitting Command and Items).
+// Effort is present when the modes of the plugin bind the thinking effort.
 type ModelDescriptor struct {
 	Source ModelSource       `json:"source"`
 	Effort *EffortDescriptor `json:"effort,omitempty"`
 }
 
-// EffortDescriptor is the client-facing view of EffortSpec.
+// EffortDescriptor is the client-facing view of the thinking effort: the style of its
+// binding, and the efforts that the CLI accepts with any model.
 type EffortDescriptor struct {
 	Style          EffortStyle `json:"style"`
 	DefaultChoices []string    `json:"defaultChoices,omitempty"`
 }
 
-// PermissionDescriptor is the client-facing view of Permission (omitting Args).
+// PermissionDescriptor is the client-facing view of Permission.
 type PermissionDescriptor struct {
 	Value string `json:"value"`
 	Label string `json:"label"`
 }
 
-// InputDescriptor is the client-facing view of Input (omitting Flag).
+// InputDescriptor is the client-facing view of Input.
 type InputDescriptor struct {
 	ID    InputID `json:"id"`
 	Label string  `json:"label"`
@@ -287,8 +383,13 @@ type Descriptor struct {
 	Permissions      []PermissionDescriptor `json:"permissions,omitempty"`
 	Inputs           []InputDescriptor      `json:"inputs,omitempty"`
 	FirstMessage     bool                   `json:"firstMessage,omitempty"`
-	Chat             bool                   `json:"chat,omitempty"`
-	HasUsage         bool                   `json:"hasUsage,omitempty"`
+	// StartupSteps reports that the plugin has startup steps, which type values in the
+	// terminal after the CLI starts. MessageStep reports that a step types the first
+	// message, so the message is not in the startup command.
+	StartupSteps bool `json:"startupSteps,omitempty"`
+	MessageStep  bool `json:"messageStep,omitempty"`
+	Chat         bool `json:"chat,omitempty"`
+	HasUsage     bool `json:"hasUsage,omitempty"`
 }
 
 // Describe returns the client-facing Descriptor of a plugin.
@@ -302,34 +403,45 @@ func Describe(p *Plugin) Descriptor {
 		HasSession:       m.HasSession(),
 		HasTitle:         m.HasTitle(),
 		TitleUsesPath:    m.HasTitle() && m.HasSession(),
-		TitleInArguments: m.Title != nil && m.Title.Prompt != nil,
-		FirstMessage:     m.Session != nil && m.Session.FirstMessage != nil,
-		Chat:             m.Session != nil && m.Session.Chat != nil,
+		TitleInArguments: m.Title != nil && m.Title.Message != nil,
+		FirstMessage:     TakesFirstMessage(m),
+		StartupSteps:     m.Terminal != nil && len(m.Terminal.Startup) > 0,
+		MessageStep:      hasMessageStep(m),
+		Chat:             m.Chat != nil,
 		HasUsage:         m.Usage != nil,
 	}
 	if m.Models != nil {
 		md := &ModelDescriptor{Source: m.Models.Source}
-		if m.Models.Effort != nil {
-			md.Effort = &EffortDescriptor{
-				Style:          m.Models.Effort.Style,
-				DefaultChoices: m.Models.Effort.DefaultChoices,
-			}
+		if effort := m.effort(); effort != nil {
+			md.Effort = &EffortDescriptor{Style: effort.Style, DefaultChoices: m.Models.Efforts}
 		}
 		d.Models = md
 	}
-	if m.Session != nil && len(m.Session.Permissions) > 0 {
-		d.Permissions = make([]PermissionDescriptor, len(m.Session.Permissions))
-		for i, perm := range m.Session.Permissions {
-			d.Permissions[i] = PermissionDescriptor{Value: perm.Value, Label: perm.Label}
+	if len(m.Permissions) > 0 {
+		d.Permissions = make([]PermissionDescriptor, len(m.Permissions))
+		for i, perm := range m.Permissions {
+			d.Permissions[i] = PermissionDescriptor{Value: perm.ID, Label: perm.Label}
 		}
 	}
-	if m.Session != nil && len(m.Session.Inputs) > 0 {
-		d.Inputs = make([]InputDescriptor, len(m.Session.Inputs))
-		for i, input := range m.Session.Inputs {
-			d.Inputs[i] = InputDescriptor{ID: input.ID, Label: input.Label}
+	if len(m.Inputs) > 0 {
+		d.Inputs = make([]InputDescriptor, len(m.Inputs))
+		for i, input := range m.Inputs {
+			d.Inputs[i] = InputDescriptor(input)
 		}
 	}
 	return d
+}
+
+// effort returns the effort binding of the first mode that has one, or nil when the
+// plugin has no thinking effort. ValidateManifest checks that each mode binds the effort
+// when one mode does.
+func (m Manifest) effort() *EffortBinding {
+	for _, mode := range []Mode{ModeTerminal, ModeChat, ModeTitle} {
+		if spec := m.Mode(mode); spec != nil && spec.Effort != nil {
+			return spec.Effort
+		}
+	}
+	return nil
 }
 
 // Plugin is an active CLI plugin: a valid manifest and its origin. Its model list and its

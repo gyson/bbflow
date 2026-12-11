@@ -49,7 +49,7 @@ start sessions. It also uses the path for each model list, usage check, and auto
 title command that the plugin provides.
 
 For a command with other options, such as `codex --search`, [add a CLI
-plugin](#add-a-cli-plugin) with these options in `session.presetArgs`. To run a
+plugin](#add-a-cli-plugin) with these options in `terminal.args`. To run a
 command one time, start a session with **Shell** and type the command in its terminal.
 
 For plugin tools that declare models, thinking effort, or permission modes, bbflow adds
@@ -79,6 +79,12 @@ you wrote in the editor. **Pass in the startup command** gives the message to th
 when it starts. **Keep in the message editor** starts the agent without the message, and
 you click **Send** when the agent is ready. See [Message at the
 start](SPEC.md#message-at-the-start) for the command and the limits.
+
+A plugin can type the message at a prompt of its CLI. Its first choice is then
+**Send at the prompt of the CLI**. After **Start session**, the message stays in the
+editor until the CLI shows that prompt. A line above the message editor tells that the
+message waits. When you type in the terminal before that, bbflow does not send the
+message, and the line tells the cause. Click **Send** then.
 
 In a worktree, bbflow also tells Antigravity to trust the session folder for that
 session. Thus Antigravity does not ask about each new worktree. It does this also when
@@ -121,8 +127,9 @@ the rules and limits.
 
 A CLI plugin adds another agent CLI, with the same support as a built-in tool: sessions,
 automatic titles, models, permissions, the first message, and the usage check. A plugin
-can also declare fields that each start needs, such as an issue key. A plugin is a JSON
-manifest. It can support sessions, automatic titles, or both. See
+can also declare fields that each start needs, such as an issue key. For a CLI that
+asks for such a value after it starts, the plugin can type the value at that prompt. A
+plugin is a JSON manifest. It can support sessions, automatic titles, or both. See
 [PLUGIN.md](PLUGIN.md) for the fields, the commands that bbflow builds, and an example.
 
 1. Click **Settings**, then **Sessions**.

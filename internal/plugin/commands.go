@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -26,7 +27,7 @@ func ExpandTilde(path string) string {
 // baseEnv returns the environment of a command of the manifest.
 func (p *Plugin) baseEnv(program string) []string {
 	return []string{
-		"BBFLOW_PLUGIN_API=1",
+		"BBFLOW_PLUGIN_API=" + strconv.Itoa(CurrentAPIVersion),
 		"BBFLOW_PLUGIN_ID=" + string(p.manifest.ID),
 		"BBFLOW_PROGRAM=" + ExpandTilde(ResolveProgram(p.manifest, program)),
 	}
@@ -53,8 +54,8 @@ func (p *Plugin) ListModels(ctx context.Context, run Runner, program string) (Ca
 	if raw.Source == "" {
 		raw.Source = spec.Command
 	}
-	if len(raw.Efforts) == 0 && spec.Effort != nil {
-		raw.Efforts = spec.Effort.DefaultChoices
+	if len(raw.Efforts) == 0 {
+		raw.Efforts = spec.Efforts
 	}
 	return ValidateCatalog(raw)
 }

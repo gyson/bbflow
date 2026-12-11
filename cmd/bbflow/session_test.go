@@ -165,6 +165,7 @@ type sessionView struct {
 	mu          sync.Mutex
 	output      bytes.Buffer
 	statuses    []string // The session statuses that the server sent, in order.
+	startups    []string // The states of the startup steps that the server sent, in order.
 	shell       string   // The side terminal shell of the session message.
 	launchInput []byte
 }
@@ -201,6 +202,10 @@ func openSessionView(t *testing.T, request protocol.Request) *sessionView {
 			case "status":
 				c.mu.Lock()
 				c.statuses = append(c.statuses, m.Status)
+				c.mu.Unlock()
+			case "startup":
+				c.mu.Lock()
+				c.startups = append(c.startups, m.Status+": "+m.Notice)
 				c.mu.Unlock()
 			case "exit", "history-end", "error":
 				c.done <- m
@@ -247,6 +252,11 @@ func (c *sessionView) Write(data []byte) (int, error) {
 }
 func (c *sessionView) Close() error { return c.conn.Close() }
 func (c *sessionView) text() string { c.mu.Lock(); defer c.mu.Unlock(); return c.output.String() }
+func (c *sessionView) startup() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return strings.Join(c.startups, "\n")
+}
 func (c *sessionView) status() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()

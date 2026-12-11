@@ -353,12 +353,18 @@ func TestDraftLaunchUsesTheCurrentManifestAndRefusesAMissingPlugin(t *testing.T)
 	}
 
 	size := protocol.Size{Rows: 24, Cols: 80}
-	reinstall := func(permissions []plugin.Permission) {
+	// reinstall updates the plugin to a manifest with only the permission mode id, or
+	// with no permission mode for an empty id.
+	reinstall := func(id string, args ...string) {
 		t.Helper()
 		changed := manifest
-		session := *manifest.Session
-		session.Permissions = permissions
-		changed.Session = &session
+		terminal := *manifest.Terminal
+		changed.Permissions, terminal.Permissions = nil, nil
+		if id != "" {
+			changed.Permissions = []plugin.Permission{{ID: id, Label: "Read Only"}}
+			terminal.Permissions = map[string]plugin.Binding{id: {Args: args}}
+		}
+		changed.Terminal = &terminal
 		if _, err := s.addPlugin(&protocol.Request{Plugin: manifestJSON(t, changed), Enable: true}); err != nil {
 			t.Fatal(err)
 		}
@@ -369,17 +375,17 @@ func TestDraftLaunchUsesTheCurrentManifestAndRefusesAMissingPlugin(t *testing.T)
 	if _, err := s.removePlugin("acme/guard"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.launchPrepared(context.Background(), saved.ID, saved.Preparation.Revision, 0, size); err == nil || !strings.Contains(err.Error(), "not installed") {
+	if _, _, err := s.launchPrepared(context.Background(), saved.ID, saved.Preparation.Revision, 0, size, false); err == nil || !strings.Contains(err.Error(), "not installed") {
 		t.Fatalf("expected launch refusal when plugin removed, got %v", err)
 	}
-	reinstall(nil)
-	if _, _, err := s.launchPrepared(context.Background(), saved.ID, saved.Preparation.Revision, 0, size); err == nil || !strings.Contains(err.Error(), "no longer valid") {
+	reinstall("")
+	if _, _, err := s.launchPrepared(context.Background(), saved.ID, saved.Preparation.Revision, 0, size, false); err == nil || !strings.Contains(err.Error(), "no longer valid") {
 		t.Fatalf("expected launch refusal without the permission mode, got %v", err)
 	}
 
 	// The start builds the options from the manifest at that time.
-	reinstall([]plugin.Permission{{Value: "read-only", Label: "Read Only", Args: []string{"--ro"}}})
-	_, run, err := s.launchPrepared(context.Background(), saved.ID, saved.Preparation.Revision, 0, size)
+	reinstall("read-only", "--ro")
+	_, run, err := s.launchPrepared(context.Background(), saved.ID, saved.Preparation.Revision, 0, size, false)
 	if err != nil || run.Command != "guard --ro" {
 		t.Fatalf("launch with the updated manifest: run=%+v err=%v", run, err)
 	}
@@ -426,17 +432,13 @@ func TestExternalPluginModelsUsageTildeAndCacheInvalidation(t *testing.T) {
 	usageBad := `echo '{"groups":[{"windows":[{"label":"5-hour","used":4200}]}]}'`
 
 	dynamic := plugin.Manifest{
-		APIVersion: 1,
+		APIVersion: plugin.CurrentAPIVersion,
 		ID:         "acme/dyn",
 		Name:       "Acme Dyn",
 		Program:    "~/bin/dyn-cli",
-		Session:    &plugin.SessionSpec{},
-		Models: &plugin.ModelSpec{
-			Source:  plugin.SourceCommand,
-			Flag:    []string{"--model", "{model}"},
-			Command: modelsV1,
-		},
-		Usage: &plugin.UsageSpec{Command: usageOK},
+		Models:     &plugin.ModelSpec{Source: plugin.SourceCommand, Command: modelsV1},
+		Terminal:   &plugin.TerminalSpec{ModeSpec: plugin.ModeSpec{Model: &plugin.Binding{Args: []string{"--model", "{model}"}}}},
+		Usage:      &plugin.UsageSpec{Command: usageOK},
 	}
 	if _, err := s.addPlugin(&protocol.Request{Plugin: manifestJSON(t, dynamic), Enable: true}); err != nil {
 		t.Fatal(err)
@@ -449,7 +451,7 @@ func TestExternalPluginModelsUsageTildeAndCacheInvalidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantEnv := "1\nacme/dyn\n" + filepath.Join(home, "bin/dyn-cli") + "\n"
+	wantEnv := "2\nacme/dyn\n" + filepath.Join(home, "bin/dyn-cli") + "\n"
 	if string(logged) != wantEnv {
 		t.Fatalf("env = %q, want %q", string(logged), wantEnv)
 	}
@@ -484,16 +486,12 @@ func TestInFlightModelListDoesNotOverwriteAfterPluginUpdate(t *testing.T) {
 	fastV2 := `echo '{"models":[{"id":"fresh-v2","name":"Fresh V2"}]}'`
 
 	manifest := plugin.Manifest{
-		APIVersion: 1,
+		APIVersion: plugin.CurrentAPIVersion,
 		ID:         "acme/race",
 		Name:       "Acme Race",
 		Program:    "race-cli",
-		Session:    &plugin.SessionSpec{},
-		Models: &plugin.ModelSpec{
-			Source:  plugin.SourceCommand,
-			Flag:    []string{"--model", "{model}"},
-			Command: slowV1,
-		},
+		Models:     &plugin.ModelSpec{Source: plugin.SourceCommand, Command: slowV1},
+		Terminal:   &plugin.TerminalSpec{ModeSpec: plugin.ModeSpec{Model: &plugin.Binding{Args: []string{"--model", "{model}"}}}},
 	}
 	if _, err := s.addPlugin(&protocol.Request{Plugin: manifestJSON(t, manifest), Enable: true}); err != nil {
 		t.Fatal(err)
@@ -563,9 +561,11 @@ func TestSavedManifestChecksAgainNearTheSizeLimit(t *testing.T) {
 	for i := range items {
 		items[i] = fmt.Sprintf(`{"id":"m%04d","name":"R&D R&D"}`, i)
 	}
-	file := []byte(`{"apiVersion":1,"id":"acme/large","name":"Acme Large","program":"acme-large",` +
-		`"session":{"permissions":[{"value":"default","label":"Use CLI default"}],"firstMessage":{"style":"positional-after-dash"}},` +
-		`"title":{},"models":{"source":"static","flag":["--model","{model}"],"items":[` + strings.Join(items, ",") + `],"effort":{"style":"model-suffix"}},` +
+	file := []byte(`{"apiVersion":2,"id":"acme/large","name":"Acme Large","program":"acme-large",` +
+		`"models":{"source":"static","items":[` + strings.Join(items, ",") + `]},` +
+		`"permissions":[{"id":"default","label":"Use CLI default"}],` +
+		`"terminal":{"model":{"args":["--model","{model}"]},"effort":{"style":"model-suffix"},"permissions":{"default":{}},"message":{"style":"positional-after-dash"}},` +
+		`"title":{"model":{"args":["--model","{model}"]},"effort":{"style":"model-suffix"}},` +
 		`"usage":{"command":"acme-large usage"}}`)
 	if len(file) > plugin.MaxManifestBytes {
 		t.Fatalf("the manifest has %d bytes", len(file))

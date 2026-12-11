@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"bbflow/internal/acp"
 	"bbflow/internal/history"
 	"bbflow/internal/plugin"
 	"bbflow/internal/plugin/builtin"
@@ -16,7 +18,8 @@ import (
 	agent "bbflow/internal/runtime"
 )
 
-// The startup commands of the recordings, as a turn types them into its shell.
+// The startup commands of the recordings, as a turn of bbflow 0.0.39 typed them into its
+// shell. Such a turn ran in a PTY.
 const (
 	claudeCommand = `claude -p --output-format stream-json --verbose -- "$(cat 'FILE')"; exit`
 	codexCommand  = `codex --no-alt-screen exec --json -- "$(cat 'FILE')"; exit`
@@ -40,7 +43,7 @@ const chatRecording = "\x1b[?2004hdemo% " + claudeCommand + "\r\n\x1b[?2004l\r" 
 
 func TestParseChatTurn(t *testing.T) {
 	var turn protocol.ChatTurn
-	parseChatTurn([]byte(chatRecording), nil, claudeCommand, &turn)
+	parseTerminalTurn([]byte(chatRecording), nil, claudeCommand, &turn)
 	if turn.Native != "s-1" || !turn.Result || turn.Reply != "The tests need approval." || turn.DurationMS != 2100 || turn.Problem != "" {
 		t.Fatalf("turn = %+v", turn)
 	}
@@ -67,12 +70,12 @@ func TestParseChatTurn(t *testing.T) {
 func TestParseChatTurnWithoutResult(t *testing.T) {
 	live := chatRecording[:strings.Index(chatRecording, `{"type":"user"`)]
 	var turn protocol.ChatTurn
-	parseChatTurn([]byte(live), nil, claudeCommand, &turn)
+	parseTerminalTurn([]byte(live), nil, claudeCommand, &turn)
 	if turn.Result || len(turn.Steps) != 2 || turn.Steps[1].Done || turn.Problem != "" {
 		t.Fatalf("live turn = %+v", turn)
 	}
 	var failed protocol.ChatTurn
-	parseChatTurn([]byte("demo% "+claudeCommand+"\r\nError: Invalid API key\r\nexit\r\n"), nil, claudeCommand, &failed)
+	parseTerminalTurn([]byte("demo% "+claudeCommand+"\r\nError: Invalid API key\r\nexit\r\n"), nil, claudeCommand, &failed)
 	if failed.Result || failed.Problem != "Error: Invalid API key" {
 		t.Fatalf("failed turn = %+v", failed)
 	}
@@ -84,14 +87,14 @@ func TestParseChatTurnWithoutResult(t *testing.T) {
 		"zsh":  "demo% " + claudeCommand[:split] + " \r\x1b[K" + claudeCommand[split:split+1] + "\r" + claudeCommand[split:],
 	} {
 		var wrapped protocol.ChatTurn
-		parseChatTurn([]byte("The default interactive shell is now zsh.\r\n"+echo+"\r\nError: Invalid API key\r\n"), nil, claudeCommand, &wrapped)
+		parseTerminalTurn([]byte("The default interactive shell is now zsh.\r\n"+echo+"\r\nError: Invalid API key\r\n"), nil, claudeCommand, &wrapped)
 		if wrapped.Problem != "Error: Invalid API key" {
 			t.Fatalf("%s: problem = %q", name, wrapped.Problem)
 		}
 	}
 	// An error of the CLI that names its exec command keeps each line.
 	var usage protocol.ChatTurn
-	parseChatTurn([]byte("demo% "+codexCommand+"\r\nerror: unexpected argument '--bogus-option' found\r\n\r\nUsage: codex exec [OPTIONS] [PROMPT]\r\n\r\nFor more information, try '--help'.\r\n"), nil, codexCommand, &usage)
+	parseTerminalTurn([]byte("demo% "+codexCommand+"\r\nerror: unexpected argument '--bogus-option' found\r\n\r\nUsage: codex exec [OPTIONS] [PROMPT]\r\n\r\nFor more information, try '--help'.\r\n"), nil, codexCommand, &usage)
 	if want := "error: unexpected argument '--bogus-option' found\nUsage: codex exec [OPTIONS] [PROMPT]\nFor more information, try '--help'."; usage.Problem != want {
 		t.Fatalf("problem = %q, want %q", usage.Problem, want)
 	}
@@ -144,7 +147,7 @@ func TestChatStepTimes(t *testing.T) {
 	second := func(s float64) string { return chatTime(time.Duration(s * float64(time.Second))) }
 	var claude protocol.ChatTurn
 	output, times := timedOutput(chatRecording, 7)
-	parseChatTurn(output, times, claudeCommand, &claude)
+	parseTerminalTurn(output, times, claudeCommand, &claude)
 	if s := claude.Steps[0]; s.Started != "" || s.Ended != "" {
 		t.Fatalf("thinking = %+v", s)
 	}
@@ -156,7 +159,7 @@ func TestChatStepTimes(t *testing.T) {
 	}
 	var codex protocol.ChatTurn
 	output, times = timedOutput(codexRecording, -1)
-	parseChatTurn(output, times, codexCommand, &codex)
+	parseTerminalTurn(output, times, codexCommand, &codex)
 	if s := codex.Steps[1]; s.Started != second(5) || s.Ended != second(6) {
 		t.Fatalf("ls = %+v", s)
 	}
@@ -169,7 +172,7 @@ func TestChatStepTimes(t *testing.T) {
 	live := codexRecording[:strings.Index(codexRecording, `{"type":"item.completed","item":{"id":"item_1"`)]
 	var running protocol.ChatTurn
 	output, times = timedOutput(live, -1)
-	parseChatTurn(output, times, codexCommand, &running)
+	parseTerminalTurn(output, times, codexCommand, &running)
 	if s := running.Steps[1]; s.Done || s.Started != second(5) || s.Ended != "" {
 		t.Fatalf("running = %+v", s)
 	}
@@ -183,7 +186,7 @@ func TestChatStepTimes(t *testing.T) {
 		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"b","content":""}]}}` + "\r\n"
 	var queued protocol.ChatTurn
 	output, times = timedOutput(twoCalls, -1)
-	parseChatTurn(output, times, claudeCommand, &queued)
+	parseTerminalTurn(output, times, claudeCommand, &queued)
 	if s := queued.Steps[1]; s.Started != second(1) || s.Ended != second(5) || s.DurationMS != 3022 {
 		t.Fatalf("second call = %+v", s)
 	}
@@ -191,19 +194,19 @@ func TestChatStepTimes(t *testing.T) {
 	// its execution, a call has no start.
 	var pi protocol.ChatTurn
 	output, times = timedOutput(piRecording, -1)
-	parseChatTurn(output, times, piCommand, &pi)
+	parseTerminalTurn(output, times, piCommand, &pi)
 	if s := pi.Steps[1]; s.Kind != protocol.ChatTool || s.Started != second(5) || s.Ended != second(6) {
 		t.Fatalf("pi call = %+v", s)
 	}
 	var queuedPi protocol.ChatTurn
 	output, times = timedOutput(piRecording[:strings.Index(piRecording, `{"type":"tool_execution_start"`)], -1)
-	parseChatTurn(output, times, piCommand, &queuedPi)
+	parseTerminalTurn(output, times, piCommand, &queuedPi)
 	if s := queuedPi.Steps[1]; s.Kind != protocol.ChatTool || s.Done || s.Started != "" {
 		t.Fatalf("queued pi call = %+v", s)
 	}
 	var agy protocol.ChatTurn
 	output, times = timedOutput(agyRecording[:strings.Index(agyRecording, `{"event":"step_update","step_update":{"step_index":4,"state":"DONE"`)], -1)
-	parseChatTurn(output, times, agyCommand, &agy)
+	parseTerminalTurn(output, times, agyCommand, &agy)
 	if s := agy.Steps[0]; s.Started != second(4) || s.Ended != second(5) {
 		t.Fatalf("agy denied call = %+v", s)
 	}
@@ -226,7 +229,7 @@ func TestLongReplyIsNotAStep(t *testing.T) {
 	}
 	for command, recording := range recordings {
 		var turn protocol.ChatTurn
-		parseChatTurn([]byte(recording), nil, command, &turn)
+		parseTerminalTurn([]byte(recording), nil, command, &turn)
 		if !turn.Result || strings.TrimSpace(turn.Reply) != strings.TrimSpace(long) || len(turn.Steps) != 0 {
 			t.Fatalf("%s: reply %d bytes, steps = %d", command, len(turn.Reply), len(turn.Steps))
 		}
@@ -235,7 +238,7 @@ func TestLongReplyIsNotAStep(t *testing.T) {
 
 func TestParseCodexTurn(t *testing.T) {
 	var turn protocol.ChatTurn
-	parseChatTurn([]byte(codexRecording), nil, codexCommand, &turn)
+	parseTerminalTurn([]byte(codexRecording), nil, codexCommand, &turn)
 	if turn.Native != "th-1" || !turn.Result || turn.ReplyError || turn.Reply != "I could not create x.txt." || turn.Problem != "" {
 		t.Fatalf("turn = %+v", turn)
 	}
@@ -260,12 +263,12 @@ func TestParseCodexTurn(t *testing.T) {
 	}
 	live := codexRecording[:strings.Index(codexRecording, `{"type":"item.completed","item":{"id":"item_1"`)]
 	var running protocol.ChatTurn
-	parseChatTurn([]byte(live), nil, codexCommand, &running)
+	parseTerminalTurn([]byte(live), nil, codexCommand, &running)
 	if running.Result || len(running.Steps) != 2 || running.Steps[1].Done {
 		t.Fatalf("live turn = %+v", running)
 	}
 	var failed protocol.ChatTurn
-	parseChatTurn([]byte(`{"type":"thread.started","thread_id":"th-2"}`+"\n"+`{"type":"turn.failed","error":{"message":"usage limit"}}`+"\n"), nil, codexCommand, &failed)
+	parseTerminalTurn([]byte(`{"type":"thread.started","thread_id":"th-2"}`+"\n"+`{"type":"turn.failed","error":{"message":"usage limit"}}`+"\n"), nil, codexCommand, &failed)
 	if !failed.Result || !failed.ReplyError || failed.Reply != "usage limit" {
 		t.Fatalf("failed turn = %+v", failed)
 	}
@@ -286,7 +289,7 @@ const piRecording = "demo% " + piCommand + "\r\n" +
 
 func TestParsePiTurn(t *testing.T) {
 	var turn protocol.ChatTurn
-	parseChatTurn([]byte(piRecording), nil, piCommand, &turn)
+	parseTerminalTurn([]byte(piRecording), nil, piCommand, &turn)
 	if turn.Native != "pi-1" || !turn.Result || turn.ReplyError || turn.Reply != "`ls` listed a.txt." || turn.Problem != "" {
 		t.Fatalf("turn = %+v", turn)
 	}
@@ -297,7 +300,7 @@ func TestParsePiTurn(t *testing.T) {
 		t.Fatalf("bash = %+v", s)
 	}
 	var failed protocol.ChatTurn
-	parseChatTurn([]byte(`{"type":"session","id":"pi-2"}`+"\n"+`{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"No API key"}}`+"\n"+`{"type":"agent_end","messages":[]}`+"\n"), nil, piCommand, &failed)
+	parseTerminalTurn([]byte(`{"type":"session","id":"pi-2"}`+"\n"+`{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"No API key"}}`+"\n"+`{"type":"agent_end","messages":[]}`+"\n"), nil, piCommand, &failed)
 	if !failed.Result || !failed.ReplyError || failed.Reply != "No API key" {
 		t.Fatalf("failed turn = %+v", failed)
 	}
@@ -320,7 +323,7 @@ const agyRecording = "demo% " + agyCommand + "\r\n" +
 
 func TestParseAgyTurn(t *testing.T) {
 	var turn protocol.ChatTurn
-	parseChatTurn([]byte(agyRecording), nil, agyCommand, &turn)
+	parseTerminalTurn([]byte(agyRecording), nil, agyCommand, &turn)
 	if turn.Native != "agy-1" || !turn.Result || turn.ReplyError || turn.Reply != "I could not remove x." || turn.DurationMS != 0 || turn.Problem != "" {
 		t.Fatalf("turn = %+v", turn)
 	}
@@ -339,7 +342,7 @@ func TestParseAgyTurn(t *testing.T) {
 	}
 	live := agyRecording[:strings.Index(agyRecording, `{"event":"step_update","step_update":{"step_index":4,"state":"DONE"`)]
 	var running protocol.ChatTurn
-	parseChatTurn([]byte(live), nil, agyCommand, &running)
+	parseTerminalTurn([]byte(live), nil, agyCommand, &running)
 	if running.Result || len(running.Steps) != 3 || running.Steps[2].Text != "I could not" {
 		t.Fatalf("live turn = %+v", running)
 	}
@@ -347,7 +350,7 @@ func TestParseAgyTurn(t *testing.T) {
 
 func TestChatTranscript(t *testing.T) {
 	var turn protocol.ChatTurn
-	parseChatTurn([]byte(codexRecording), nil, codexCommand, &turn)
+	parseTerminalTurn([]byte(codexRecording), nil, codexCommand, &turn)
 	text := chatTranscript(turn)
 	for _, want := range []string{"- Tool Shell: `ls -a`\n", "- Tool Shell: `touch x.txt` (failed)\n", "## Reply\n\nI could not create x.txt.\n", "- `Shell: touch x.txt`\n"} {
 		if !strings.Contains(text, want) {
@@ -365,50 +368,76 @@ func builtinManifest(id plugin.ID) plugin.Manifest {
 	return plugin.Manifest{}
 }
 
-func TestChatCommand(t *testing.T) {
+func TestChatLaunch(t *testing.T) {
+	s := &Server{version: "1.2.3"}
 	m := builtinManifest("claude")
-	if _, err := chatCommand(m, "claude", "", "", 0); err == nil {
+	none := history.Choices{}
+	// turn returns the command of a chat turn before the options of its native session.
+	turn := func(m plugin.Manifest, choices history.Choices) string {
+		return plugin.WithChoices(m, plugin.ModeChat, plugin.BaseCommand(m, plugin.ModeChat, ""), choices.Model, choices.Effort, choices.Permission, nil)
+	}
+	if _, _, err := s.chatLaunch(m, turn(m, none), none, "", "", 0); err == nil {
 		t.Fatal("a chat turn without a message started")
 	}
-	first, err := chatCommand(m, "claude --model sonnet", "", "", 7)
-	if err != nil || first != "claude --model sonnet -p --output-format stream-json --verbose" {
-		t.Fatalf("first turn = %q, %v", first, err)
+	sonnet := history.Choices{Model: "sonnet"}
+	first, chat, err := s.chatLaunch(m, turn(m, sonnet), sonnet, "", "", 7)
+	if err != nil || first != "claude --model sonnet -p --output-format stream-json --verbose" || chat == nil || chat.UsesACP() {
+		t.Fatalf("first turn = %q, %+v, %v", first, chat, err)
 	}
-	next, _ := chatCommand(m, "claude", "s-1", "'/data/handoff/x'", 7)
+	next, _, _ := s.chatLaunch(m, turn(m, none), none, "s-1", "/data/handoff/x", 7)
 	if next != "claude -p --output-format stream-json --verbose --resume s-1" {
 		t.Fatalf("next turn = %q", next)
 	}
-	if _, err := chatCommand(plugin.Manifest{Session: &plugin.SessionSpec{}}, "pi", "", "", 7); err == nil {
+	if _, _, err := s.chatLaunch(plugin.Manifest{Terminal: &plugin.TerminalSpec{}}, "pi", none, "", "", 7); err == nil {
 		t.Fatal("a tool without chat started a chat turn")
 	}
 	// A new native session after another tool can read the handoff folder. The path is a
 	// quoted shell word, also with a quote in it.
-	switched, _ := chatCommand(m, "claude", "", shellQuote("/data/it's/handoff"), 7)
+	switched, _, _ := s.chatLaunch(m, turn(m, none), none, "", "/data/it's/handoff", 7)
 	if switched != `claude -p --output-format stream-json --verbose --add-dir '/data/it'\''s/handoff'` {
 		t.Fatalf("switched turn = %q", switched)
 	}
 	// An ID that the shell could read as code starts a new native session.
-	unsafe, _ := chatCommand(m, "claude", "'$(touch MARK)'", "", 7)
+	unsafe, _, _ := s.chatLaunch(m, turn(m, none), none, "'$(touch MARK)'", "", 7)
 	if unsafe != "claude -p --output-format stream-json --verbose" {
 		t.Fatalf("turn with an unsafe ID = %q", unsafe)
 	}
-	// The chat turn of agy passes the message with --print in place of
-	// --prompt-interactive.
-	agy := builtinManifest("agy")
-	agyTurn, _ := chatCommand(agy, "agy --mode plan", "", "'/data/handoff/x'", 7)
-	if agyTurn != "agy --mode plan --output-format stream-json --add-dir '/data/handoff/x'" {
-		t.Fatalf("agy turn = %q", agyTurn)
-	}
-	if got := plugin.WithMessage(plugin.ChatManifest(agy), agyTurn, "'FILE'"); got != agyTurn+` --print="$(cat 'FILE')"` {
-		t.Fatalf("agy message = %q", got)
-	}
-	if plugin.ChatManifest(agy).Session.FirstMessage.Flag != "--print" || agy.Session.FirstMessage.Flag != "--prompt-interactive" {
-		t.Fatal("ChatManifest changed the manifest of the plugin")
-	}
 	// The options of codex go before its exec command, and resume follows exec.
-	codex, _ := chatCommand(builtinManifest("codex"), "codex --no-alt-screen --sandbox read-only", "th-1", "", 7)
-	if codex != "codex --no-alt-screen --sandbox read-only exec --json resume th-1" {
+	full := history.Choices{Permission: "full-access"}
+	codex, _, _ := s.chatLaunch(builtinManifest("codex"), turn(builtinManifest("codex"), full), full, "th-1", "", 7)
+	if codex != "codex --no-alt-screen --sandbox danger-full-access --ask-for-approval never exec --json resume th-1" {
 		t.Fatalf("codex turn = %q", codex)
+	}
+	// A turn of agy runs its ACP server, and it passes the choices and the folder over
+	// ACP. The command of agy has no options of the model, the effort, or a session mode.
+	agy := builtinManifest("agy")
+	plan := history.Choices{Model: "gemini-4-neon", Effort: "high", Permission: "plan"}
+	agyTurn, chat, err := s.chatLaunch(agy, turn(agy, plan), plan, "", "/data/handoff/x", 7)
+	if err != nil || agyTurn != "agy acp" || *chat.ACP != (acp.Turn{Folder: "/data/handoff/x", Model: "gemini-4-neon", Effort: "high", Mode: "plan"}) || chat.Version != "1.2.3" {
+		t.Fatalf("agy turn = %q, %+v, %v", agyTurn, chat, err)
+	}
+	// Skip permissions is an option of the ACP command of agy, not a session mode.
+	skip := history.Choices{Permission: "skip-permissions"}
+	if got, chat, _ := s.chatLaunch(agy, turn(agy, skip), skip, "", "", 7); got != "agy acp --dangerously-skip-permissions" || *chat.ACP != (acp.Turn{}) {
+		t.Fatalf("agy turn with Skip permissions = %q, %+v", got, chat.ACP)
+	}
+	// A turn that resumes gets no folder.
+	if _, chat, _ = s.chatLaunch(agy, turn(agy, none), none, "agy-1", "/data/handoff/x", 7); *chat.ACP != (acp.Turn{Resume: "agy-1"}) {
+		t.Fatalf("resumed agy turn = %+v", chat.ACP)
+	}
+	// The launch inputs go on the command of the CLI, at the place that the mode gives.
+	ticket := plugin.Manifest{
+		Program:  "ticket",
+		Inputs:   []plugin.Input{{ID: "issue", Label: "Issue"}},
+		Terminal: &plugin.TerminalSpec{},
+		Chat: &plugin.ChatSpec{Protocol: plugin.ChatACP, ModeSpec: plugin.ModeSpec{
+			ArgsSuffix: []string{"acp"},
+			Inputs:     map[plugin.InputID]plugin.Binding{"issue": {Args: []string{"--issue", "{value}"}}},
+		}},
+	}
+	command := plugin.WithChoices(ticket, plugin.ModeChat, plugin.BaseCommand(ticket, plugin.ModeChat, ""), "", "", "", map[plugin.InputID]string{"issue": "XYZ-1"})
+	if got, _, _ := s.chatLaunch(ticket, command, none, "", "", 7); got != "ticket --issue XYZ-1 acp" {
+		t.Fatalf("turn with an input = %q", got)
 	}
 }
 
@@ -485,12 +514,12 @@ func standInChatTool(t *testing.T, s *Server, kind plugin.ID, events string) (st
 	return id, arguments
 }
 
-// runTurn runs a turn until its shell exits.
+// runTurn runs a chat turn until its CLI ends.
 func runTurn(t *testing.T, s *Server, session history.Session, run *agent.Launch) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if _, err := agent.Run(ctx, s.store, session, *run, make(chan agent.Control), func(history.Event) ([]byte, error) { return nil, nil }); err != nil {
+	if _, err := agent.RunChat(ctx, s.store, session, *run); err != nil {
 		t.Fatal(err)
 	}
 	if ctx.Err() != nil {
@@ -540,7 +569,7 @@ func TestChatTurnsThroughTheServer(t *testing.T) {
 		}
 		return state.Draft.Revision
 	}
-	session, run, err := s.launchPrepared(ctx, draft.ID, draft.Preparation.Revision, message("first"), size)
+	session, run, err := s.launchPrepared(ctx, draft.ID, draft.Preparation.Revision, message("first"), size, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -551,7 +580,7 @@ func TestChatTurnsThroughTheServer(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		session, run, err := s.prepareContinue(&protocol.Request{Session: draft.ID, LatestRun: current.Run.ID, Tool: tool, Message: message(text), Size: size})
+		session, run, err := s.prepareContinue(&protocol.Request{Session: draft.ID, LatestRun: current.Run.ID, Tool: tool, Message: message(text), Size: size}, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -567,7 +596,7 @@ func TestChatTurnsThroughTheServer(t *testing.T) {
 	}
 	// Another tool starts its own session from the handoff folder.
 	run = next(codex, "third")
-	if strings.Contains(run.Command, " resume ") || run.Handoff == "" || !strings.HasSuffix(run.Command, "; exit") {
+	if strings.Contains(run.Command, " resume ") || run.Handoff == "" {
 		t.Fatalf("the third turn: %q, handoff %q", run.Command, run.Handoff)
 	}
 	transcripts, err := filepath.Glob(filepath.Join(run.Handoff, "terminals", "*.md"))
@@ -649,31 +678,124 @@ func TestChatTurnsThroughTheServer(t *testing.T) {
 	}
 }
 
-// A turn ends when its CLI cannot start, also in bash, which stays open after a failed
-// exec. The turn shows the error of the shell, without the echo of the command, also
-// where the shell wraps the echo.
+// A chat starts with chat-start and continues with chat-send. Each turn runs without a
+// terminal: the status shows that it runs, a stop ends it, and the terminal requests
+// reject the chat. The row log of an ended turn has its text, so that search finds it.
+func TestChatStartAndSend(t *testing.T) {
+	t.Setenv("SHELL", "/bin/sh")
+	s, _ := composerServer(t)
+	s.sessions = map[history.SessionID]*runningSession{}
+	ctx, cancel := context.WithCancel(context.Background())
+	s.ctx = ctx
+	t.Cleanup(func() { cancel(); s.wg.Wait(); s.jobs.Wait() })
+	project, err := s.addProject("Chat project", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold := filepath.Join(t.TempDir(), "hold")
+	claude, _ := standInChatTool(t, s, builtin.ClaudeID,
+		"echo '{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"c-1\"}'\n"+
+			"while [ -e "+hold+" ]; do sleep 0.05; done\n"+
+			"echo '{\"type\":\"result\",\"is_error\":false,\"result\":\"The zebra reply\",\"session_id\":\"c-1\"}'\n")
+	draft, err := s.prepareProject(ctx, project.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if draft, err = s.savePreparation(&protocol.Request{Session: draft.ID, Preparation: &protocol.PreparationConfig{Revision: draft.Preparation.Revision, ToolID: claude, Chat: true}}); err != nil {
+		t.Fatal(err)
+	}
+	message := func(text string) int64 {
+		latest := mustDraft(t, s, draft.ID)
+		state, err := s.composer(draft.ID, &protocol.Draft{Revision: latest.Revision, Text: text, Attachments: []int64{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state.Draft.Revision
+	}
+	// The end of a turn is complete after its row log.
+	ended := func() {
+		t.Helper()
+		for deadline := time.Now().Add(15 * time.Second); s.running(draft.ID) != nil; time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("the turn did not end")
+			}
+		}
+		s.wg.Wait()
+	}
+	first := message("first")
+	if _, _, err = s.launchPrepared(ctx, draft.ID, draft.Preparation.Revision, first, protocol.Size{Rows: 24, Cols: 80}, false); err == nil || !strings.Contains(err.Error(), "mode of this draft") {
+		t.Fatalf("a terminal start of a chat draft: %v", err)
+	}
+	if err = os.WriteFile(hold, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	detail, err := s.startChatDraft(ctx, &protocol.Request{Session: draft.ID, Revision: draft.Preparation.Revision, Message: first})
+	if err != nil || detail.Status != protocol.StatusRunning || s.liveStatuses(time.Now())[draft.ID] != protocol.StatusRunning {
+		t.Fatalf("chat-start: %+v, %v", detail, err)
+	}
+	os.Remove(hold)
+	ended()
+	turns, err := s.chatTurns(ctx, draft.ID)
+	if err != nil || len(turns) != 1 || turns[0].Reply != "The zebra reply" || turns[0].Message == nil || turns[0].Message.Text != "first" {
+		t.Fatalf("turns: %+v, %v", turns, err)
+	}
+	if mustDraft(t, s, draft.ID).Pending {
+		t.Fatal("the draft is still pending after the start")
+	}
+	page, err := s.store.Search(ctx, history.SearchFilter{Query: "zebra", Session: draft.ID}, s.liveRows)
+	if err != nil || len(page.Matches) != 1 || !page.Matches[0].Chat || page.Matches[0].Anchor.Run != turns[0].Run {
+		t.Fatalf("search: %+v, %v", page, err)
+	}
+	// A server start builds the row log of a chat turn from its events.
+	if rows, err := s.runRows(ctx, history.Run{ID: turns[0].Run, SessionID: draft.ID}); err != nil || len(rows) != 1 || rows[0].Text != "The zebra reply" {
+		t.Fatalf("the rows of the turn: %+v, %v", rows, err)
+	}
+	current, err := s.store.Session(draft.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := &protocol.Request{Session: draft.ID, LatestRun: current.Run.ID, Tool: claude, Message: message("second"), Size: protocol.Size{Rows: 24, Cols: 80}}
+	if _, _, err = s.prepareContinue(next, false); err == nil || !strings.Contains(err.Error(), "is a chat") {
+		t.Fatalf("a new terminal in a chat: %v", err)
+	}
+	if err = os.WriteFile(hold, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if detail, err = s.sendChat(next); err != nil || detail.Status != protocol.StatusRunning {
+		t.Fatalf("chat-send: %+v, %v", detail, err)
+	}
+	if _, err = s.sendChat(next); err == nil {
+		t.Fatal("a second chat-send while the turn runs")
+	}
+	if result, err := s.stopSession(draft.ID, nil); err != nil || !result.(map[string]bool)["stopped"] {
+		t.Fatalf("stop: %v, %v", result, err)
+	}
+	ended()
+	if turns, err = s.chatTurns(ctx, draft.ID); err != nil || len(turns) != 2 || turns[1].Status != history.RunStopped || turns[1].Result {
+		t.Fatalf("the stopped turn: %+v, %v", turns, err)
+	}
+}
+
+// A turn ends when its CLI cannot start. The turn shows the error of the shell and the
+// exit status.
 func TestChatTurnEndsWhenTheCLICannotStart(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	t.Setenv("TERM_PROGRAM", "")
 	for _, shell := range []string{"/bin/sh", "/bin/bash", "/bin/zsh"} {
 		if _, err := os.Stat(shell); err != nil {
 			continue
 		}
-		for _, cols := range []uint16{200, 100, 80, 60, 45} {
-			t.Run(fmt.Sprintf("%s/%d", filepath.Base(shell), cols), func(t *testing.T) {
-				t.Setenv("SHELL", shell)
-				turn := failedChatTurn(t, cols)
-				if turn.Ended == "" || turn.Result || !strings.Contains(turn.Problem, "missing-claude") || strings.Contains(turn.Problem, "--output-format") || strings.Contains(turn.Problem, "exit") {
-					t.Fatalf("turn: %+v", turn)
-				}
-			})
-		}
+		t.Run(filepath.Base(shell), func(t *testing.T) {
+			t.Setenv("SHELL", shell)
+			turn := failedChatTurn(t)
+			if turn.Ended == "" || turn.Result || !strings.Contains(turn.Problem, "missing-claude") || !strings.Contains(turn.Problem, "exit status 127") || strings.Contains(turn.Problem, "--output-format") {
+				t.Fatalf("turn: %+v", turn)
+			}
+		})
 	}
 }
 
-// failedChatTurn runs a chat turn whose CLI does not exist, in a terminal of cols
-// columns, and returns the turn.
-func failedChatTurn(t *testing.T, cols uint16) protocol.ChatTurn {
+// failedChatTurn runs a chat turn whose CLI does not exist, and returns the turn.
+func failedChatTurn(t *testing.T) protocol.ChatTurn {
 	t.Helper()
 	s, _ := composerServer(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -707,7 +829,7 @@ func failedChatTurn(t *testing.T, cols uint16) protocol.ChatTurn {
 	if err != nil {
 		t.Fatal(err)
 	}
-	session, run, err := s.launchPrepared(ctx, draft.ID, draft.Preparation.Revision, state.Draft.Revision, protocol.Size{Rows: 24, Cols: cols})
+	session, run, err := s.launchPrepared(ctx, draft.ID, draft.Preparation.Revision, state.Draft.Revision, protocol.Size{}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -723,66 +845,97 @@ func failedChatTurn(t *testing.T, cols uint16) protocol.ChatTurn {
 	return turns[0]
 }
 
-// The limit of a startup command counts the end of a chat command. A start whose command
-// fits only without that end fails, and the draft stays.
-func TestChatCommandLimitCountsTheEnd(t *testing.T) {
+// A terminal and a chat turn of one plugin build their commands from the arguments and
+// the bindings of their own modes. A chat turn starts from the CLI path of the tool, not
+// from the terminal command that the draft saved.
+func TestChatAndTerminalHaveTheirOwnCommands(t *testing.T) {
 	s, _ := composerServer(t)
-	// The file of the message is in the data folder, so a long folder makes the command long.
-	s.info.DataDir = filepath.Join(s.info.DataDir, strings.Repeat("d", 200))
-	if err := os.Mkdir(s.info.DataDir, 0700); err != nil {
-		t.Fatal(err)
-	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.ctx = ctx
 	t.Cleanup(func() { cancel(); s.jobs.Wait() })
-	project, err := s.addProject("Long command project", t.TempDir())
+	project, err := s.addProject("Modes project", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	claude, _ := standInChatTool(t, s, builtin.ClaudeID, "")
-	setPath := func(path string) {
-		settings, err := s.store.Settings()
-		if err != nil {
-			t.Fatal(err)
+	if _, err = s.addPlugin(&protocol.Request{Enable: true, Plugin: json.RawMessage(`{
+		"apiVersion": 2, "id": "acme/modes", "name": "Acme Modes", "program": "modes",
+		"models": {"source": "static", "items": [{"id": "m1", "name": "M1"}]},
+		"permissions": [{"id": "auto", "label": "Auto"}],
+		"inputs": [{"id": "issue", "label": "Issue"}],
+		"terminal": {
+			"args": ["--tui"],
+			"model": {"args": ["--model", "{model}"]},
+			"permissions": {"auto": {"args": ["--approval", "auto"]}},
+			"inputs": {"issue": {"args": ["--issue", "{value}"]}},
+			"message": {"style": "positional-after-dash"}
+		},
+		"chat": {
+			"args": ["run"],
+			"model": {"args": ["-m", "{model}"]},
+			"permissions": {"auto": {"args": ["--yes"]}},
+			"inputs": {"issue": {"args": ["--ticket={value}"]}},
+			"argsSuffix": ["--json"],
+			"message": {"style": "flag-equals", "flag": "--print"},
+			"resume": ["--resume", "{id}"]
 		}
-		for i := range settings.Tools {
-			if settings.Tools[i].ID == claude {
-				settings.Tools[i].Path = path
-			}
-		}
-		if _, err = s.store.SaveSettings(settings); err != nil {
-			t.Fatal(err)
+	}`)}); err != nil {
+		t.Fatal(err)
+	}
+	const tool = "plugin-acme/modes"
+	settings, err := s.store.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range settings.Tools {
+		if settings.Tools[i].ID == tool {
+			settings.Tools[i].Path = "/opt/modes"
 		}
 	}
-	start := func() (*agent.Launch, error) {
+	if _, err = s.store.SaveSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	start := func(chat bool) string {
+		t.Helper()
 		draft, err := s.prepareProject(ctx, project.ID, "")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if draft, err = s.savePreparation(&protocol.Request{Session: draft.ID, Preparation: &protocol.PreparationConfig{Revision: draft.Preparation.Revision, ToolID: claude, Model: strings.Repeat("m", 200), Chat: true}}); err != nil {
+		if draft, err = s.savePreparation(&protocol.Request{Session: draft.ID, Preparation: &protocol.PreparationConfig{
+			Revision: draft.Preparation.Revision, ToolID: tool, Model: "m1", Permission: "auto",
+			Inputs: map[plugin.InputID]string{"issue": "QA-1"}, Chat: chat,
+		}}); err != nil {
 			t.Fatal(err)
+		}
+		if draft.Preparation.Command != "/opt/modes --tui" {
+			t.Fatalf("the draft saved the command %q", draft.Preparation.Command)
 		}
 		state, err := s.composer(draft.ID, &protocol.Draft{Text: "Hello", Attachments: []int64{}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, run, err := s.launchPrepared(ctx, draft.ID, draft.Preparation.Revision, state.Draft.Revision, protocol.Size{Rows: 24, Cols: 80})
-		return run, err
+		_, run, err := s.launchPrepared(ctx, draft.ID, draft.Preparation.Revision, state.Draft.Revision, protocol.Size{Rows: 24, Cols: 80}, chat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (run.Chat != nil) != chat {
+			t.Fatalf("the launch of chat=%v has the chat part %+v", chat, run.Chat)
+		}
+		return run.Command
 	}
-	short := "/c"
-	setPath(short)
-	run, err := start()
-	if err != nil || !strings.HasSuffix(run.Command, "; exit") {
-		t.Fatalf("the start with a short path: %+v, %v", run, err)
+	if got, want := start(false), `/opt/modes --tui --model m1 --approval auto --issue QA-1 -- "$(cat '`; !strings.HasPrefix(got, want) {
+		t.Fatalf("terminal command = %q, want the start %q", got, want)
 	}
-	// This path makes the command 3 bytes shorter than the limit without its end.
-	long := "/" + strings.Repeat("c", len(short)-1+1000-3-len(run.Command)+len("; exit"))
-	if len(long) > 500 {
-		t.Fatalf("the path needs %d bytes", len(long))
+	if got, want := start(true), `/opt/modes run -m m1 --yes --ticket=QA-1 --json --print="$(cat '`; !strings.HasPrefix(got, want) || !strings.HasSuffix(got, `')"`) {
+		t.Fatalf("chat command = %q, want the start %q", got, want)
 	}
-	setPath(long)
-	if run, err = start(); err == nil {
-		t.Fatalf("the start with a long path: %d bytes, %q", len(run.Command), run.Command)
+	// The command preview of a chat draft shows the command of a chat turn.
+	request := protocol.Request{ToolType: "acme/modes", Base: "/opt/modes --tui", Model: "m1", Permission: "auto", Inputs: map[plugin.InputID]string{"issue": "QA-1"}}
+	if preview, err := s.previewTool(&request); err != nil || preview.Error != "" || preview.Command != "/opt/modes --tui --model m1 --approval auto --issue QA-1" {
+		t.Fatalf("terminal preview = %+v, %v", preview, err)
+	}
+	request.Chat = true
+	if preview, err := s.previewTool(&request); err != nil || preview.Error != "" || preview.Command != "/opt/modes run -m m1 --yes --ticket=QA-1 --json" {
+		t.Fatalf("chat preview = %+v, %v", preview, err)
 	}
 }
 

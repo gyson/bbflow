@@ -270,9 +270,15 @@ format 3 baseline.
 
 The saved settings hold durable data of the CLI plugins. Follow these rules for them:
 
-- When you make a manifest rule stricter, or add a manifest `apiVersion`, migrate the
-  manifests in `settings.plugins`. One saved manifest that fails the rules stops the
-  plugin features of the instance.
+- When you make a manifest rule stricter, migrate the manifests in `settings.plugins`.
+  One saved manifest that fails the rules stops the plugin features of the instance.
+- When you add a manifest `apiVersion`, keep the reader of each earlier version in
+  `internal/plugin`, as `v1.go` does. bbflow converts a manifest of an earlier version
+  when it reads a file or the saved settings. Thus an installed plugin and its file
+  stay valid, and the saved manifests need no SQL conversion. Each command of a
+  converted manifest must keep its text. Add a frozen copy of each built-in manifest of
+  the earlier version to `internal/plugin/builtin/testdata/`, and test that it converts
+  to the built-in manifest.
 - When you add a built-in plugin with sessions, add a migration that adds its tool to
   `settings.tools`. The server adds no tool at a start.
 - When you change the stored JSON of the settings, also update `cmd/bbflow/skill.md`.

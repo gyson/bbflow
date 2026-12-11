@@ -13,43 +13,62 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"bbflow/internal/acp"
 	"bbflow/internal/history"
 	"bbflow/internal/plugin"
 	"bbflow/internal/protocol"
+	agent "bbflow/internal/runtime"
 )
 
-// A chat session runs the CLI once for each message, without an interactive terminal.
-// Each turn is a run of the session. Its shell runs the CLI and then exits, so the run
-// ends with the CLI. The recorded output of the run is the original evidence, and the
-// steps and the reply of a turn are derived from it.
+// A chat session runs the CLI once for each message, without a PTY. Each turn is a run
+// of the session. The stdin, stdout, and stderr events of the run are the original
+// evidence, and the steps and the reply of a turn are derived from them. See
+// agent.RunChat. The turns of bbflow 0.0.39 and 0.0.40 ran in a PTY, and the server reads
+// them from their recorded output.
 
-// chatCommand adds the chat options to the startup command of a turn. native is the
-// native session ID of the earlier turns of the same tool, or empty for a new native
+// sessionMode returns the mode of the command of a session: plugin.ModeChat for a chat
+// with a tool that has a chat mode, else plugin.ModeTerminal. chatLaunch rejects a chat
+// with another tool.
+func sessionMode(m plugin.Manifest, chat bool) plugin.Mode {
+	if chat && m.Chat != nil {
+		return plugin.ModeChat
+	}
+	return plugin.ModeTerminal
+}
+
+// chatLaunch returns the command of a chat turn and the chat part of its launch. command
+// is the command of the chat mode of the plugin with the options of choices. native is
+// the native session ID of the earlier turns of the same tool, or empty for a new native
 // session. folder is the handoff folder of a new native session, or empty.
-func chatCommand(m plugin.Manifest, command string, native protocol.NativeSessionID, folder string, message int64) (string, error) {
-	if m.Session == nil || m.Session.Chat == nil {
-		return "", errors.New("this tool has no chat mode; choose another tool")
+//
+// A turn of a plugin with the ACP protocol runs command as it is. It passes the model,
+// the effort, the session mode of the permission mode, the message, and the folder over
+// ACP. Another turn adds the resume or handoff options of the plugin to command. The
+// caller adds the message to that command.
+func (s *Server) chatLaunch(m plugin.Manifest, command string, choices history.Choices, native protocol.NativeSessionID, folder string, message int64) (string, *agent.Chat, error) {
+	if m.Chat == nil {
+		return "", nil, errors.New("this tool has no chat mode; choose another tool")
 	}
 	if message == 0 {
-		return "", errors.New("write a message first; each message of a chat starts the CLI with it")
+		return "", nil, errors.New("write a message first; each message of a chat starts the CLI with it")
 	}
-	return plugin.WithChat(m, command, string(native), folder), nil
+	chat := &agent.Chat{Version: s.version}
+	if m.Chat.ACP() {
+		chat.ACP = &acp.Turn{Resume: string(native), Model: choices.Model, Effort: choices.Effort, Mode: m.Chat.Permissions[choices.Permission].Mode}
+		if native == "" {
+			chat.ACP.Folder = folder
+		}
+		return command, chat, nil
+	}
+	if folder != "" {
+		folder = shellQuote(folder)
+	}
+	return plugin.WithChat(m, command, string(native), folder), chat, nil
 }
 
 // isChat tells that a session is a chat.
 func isChat(session history.Session) bool {
 	return session.Preparation != nil && session.Preparation.Chat
-}
-
-// commandEnd returns the end of the startup command after the message. In a chat, it
-// makes the shell of a turn exit after the CLI, so that the run ends with the CLI, also
-// when the CLI cannot start. The shell runs the command as typed, so an alias or a
-// shell function works as in a terminal session.
-func commandEnd(chat bool) string {
-	if chat {
-		return "; exit"
-	}
-	return ""
 }
 
 // startupCommand reads the command that the start event of a run typed into its shell.
@@ -205,11 +224,9 @@ func (s *Server) chatTurns(ctx context.Context, sid history.SessionID) ([]protoc
 				break
 			}
 		}
-		output, times, err := s.runOutput(ctx, sid, run.ID)
-		if err != nil {
+		if err = s.parseTurn(ctx, sid, run, &turn); err != nil {
 			return nil, err
 		}
-		parseChatTurn(output, times, startupCommand(run.Start), &turn)
 		if !run.Status.Ended() {
 			turn.Problem = ""
 		}
@@ -275,14 +292,76 @@ func (s *Server) chatReady(id string) bool {
 	return false
 }
 
+// parseTurn derives the steps and the reply of a turn from the recording of its run. A
+// turn that ended without a result also shows the detail of its run, such as the error of
+// an ACP turn. A stop has no detail to show. A turn of bbflow 0.0.39 or 0.0.40 ran in a
+// PTY, and its recorded output has the stream of the CLI.
+func (s *Server) parseTurn(ctx context.Context, sid history.SessionID, run history.RunRecord, turn *protocol.ChatTurn) error {
+	if history.RunChat(run.Start) == "" {
+		output, times, err := s.runOutput(ctx, sid, run.ID)
+		if err == nil {
+			parseTerminalTurn(output, times, startupCommand(run.Start), turn)
+		}
+		return err
+	}
+	p := newChatParser(turn, "")
+	// The events of a line longer than one event join to the line. The line has the time
+	// of the event that ends it.
+	var lines [3][]byte
+	for after := int64(0); ; {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		events, err := s.store.ChatPage(sid, run.ID, after)
+		if err != nil {
+			return err
+		}
+		if len(events) == 0 {
+			break
+		}
+		for _, event := range events {
+			after = event.Seq
+			stream := chatStream(event.Kind)
+			if stream < 0 {
+				continue
+			}
+			lines[stream] = append(lines[stream], event.Data...)
+			if bytes.HasSuffix(event.Data, []byte("\n")) {
+				p.at = event.Created
+				p.line(event.Kind, bytes.TrimRight(lines[stream], "\r\n"))
+				lines[stream] = nil
+			}
+		}
+	}
+	for i, kind := range chatStreams {
+		if len(lines[i]) > 0 {
+			p.line(kind, lines[i])
+		}
+	}
+	p.finish()
+	if !turn.Result && run.Detail != "" && run.Status != history.RunStopped {
+		turn.Problem = cut(strings.TrimSpace(turn.Problem+"\n"+run.Detail), chatProblem)
+	}
+	return nil
+}
+
+// chatStreams are the kinds of the events of a turn without a PTY.
+var chatStreams = [...]history.EventKind{history.EventStdin, history.EventStdout, history.EventStderr}
+
+// chatStream numbers the stdin, stdout, and stderr events. It is negative for another
+// kind.
+func chatStream(kind history.EventKind) int {
+	return slices.Index(chatStreams[:], kind)
+}
+
 // outputTime is the time when the server recorded the output bytes of a run before end.
 type outputTime struct {
 	end     int
 	created string
 }
 
-// runOutput returns the recorded output bytes of a run, and the time of each output
-// event.
+// runOutput returns the recorded output bytes of a run in a PTY, and the time of each
+// output event.
 func (s *Server) runOutput(ctx context.Context, sid history.SessionID, run history.RunID) ([]byte, []outputTime, error) {
 	var output bytes.Buffer
 	var times []outputTime
@@ -315,9 +394,10 @@ var terminalEscape = regexp.MustCompile(`\x1b(\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*
 
 // streamEvent is one line of the output of a chat turn. Claude prints the events of
 // claude -p --output-format stream-json --verbose, Codex the events of codex exec --json,
-// and pi the events of pi -p --mode json. Antigravity prints the events of agy
-// --output-format stream-json, which have an event field in place of type. The type of
-// the event tells the format.
+// and pi the events of pi -p --mode json. The turns of Antigravity before its ACP chat
+// recorded the events of agy --output-format stream-json, which have an event field in
+// place of type. The type of the event tells the format. An ACP turn records JSON-RPC
+// messages. See acpReceived.
 type streamEvent struct {
 	Type           string          `json:"type"`
 	Subtype        string          `json:"subtype"`
@@ -404,7 +484,7 @@ type agyResult struct {
 // approval request.
 const codexRejected = `Rejected(\"approval request failed\")`
 
-// chatParser holds the state of parseChatTurn. tools maps the ID of a tool call, an item,
+// chatParser holds the state of the parse of a turn. tools maps the ID of a tool call, an item,
 // or a step to its step in turn. reply is the latest text of the agent, the reply of a
 // format whose result does not repeat it. at is the time when the server recorded the
 // end of the current line.
@@ -417,6 +497,7 @@ type chatParser struct {
 	other  []string
 	echo   string
 	at     string
+	acp    acpState
 }
 
 // echoMark returns the end of a startup command without its spaces. The shell echoes the
@@ -444,12 +525,18 @@ func hasEcho(line, mark string) bool {
 	return mark != "" && i == len(mark)
 }
 
-// parseChatTurn derives the steps and the reply of a turn from its recorded output. times
-// are the times of the output events, and give the times of the tool steps. A line that
-// is not an event counts as a problem line, after the echo of command, the startup
-// command of the turn.
-func parseChatTurn(output []byte, times []outputTime, command string, turn *protocol.ChatTurn) {
-	p := chatParser{turn: turn, tools: map[string]int{}, texts: map[string]string{}, echo: echoMark(command)}
+// newChatParser returns a parser of the lines of a turn. command is the startup command
+// of a turn of bbflow 0.0.39 or 0.0.40, which ran in a PTY, or empty.
+func newChatParser(turn *protocol.ChatTurn, command string) *chatParser {
+	return &chatParser{turn: turn, tools: map[string]int{}, texts: map[string]string{}, echo: echoMark(command), acp: acpState{chunk: -1}}
+}
+
+// parseTerminalTurn derives the steps and the reply of a turn of bbflow 0.0.39 or 0.0.40
+// from its recorded output in a PTY, after the echo of command, the startup command of
+// the turn. times are the times of the output events, and give the times of the tool
+// steps.
+func parseTerminalTurn(output []byte, times []outputTime, command string, turn *protocol.ChatTurn) {
+	p := newChatParser(turn, command)
 	start, k := 0, 0
 	for _, raw := range bytes.Split(output, []byte("\n")) {
 		// A line ends with its line feed, in the event that holds that byte.
@@ -461,77 +548,106 @@ func parseChatTurn(output []byte, times []outputTime, command string, turn *prot
 		if k < len(times) {
 			p.at = times[k].created
 		}
-		line := terminalEscape.ReplaceAll(raw, nil)
-		var event streamEvent
-		start := bytes.IndexByte(line, '{')
-		if start < 0 || json.Unmarshal(line[start:], &event) != nil || (event.Type == "" && event.Event == "") {
-			p.text(strings.TrimSpace(string(line)))
-			continue
-		}
-		turn.Native = nativeID(event.SessionID, turn.Native)
-		if event.Event != "" {
-			p.agy(event)
-			continue
-		}
-		switch event.Type {
-		case "assistant", "user":
-			p.claudeMessage(event)
-		case "system":
-			// Claude Code reports the duration of a Bash call. A call can wait for an earlier
-			// call of the same message, so the time between its lines can be longer.
-			if i, ok := p.tools[event.ToolUseID]; ok && event.Subtype == "task_notification" && event.DurationMS > 0 {
-				turn.Steps[i].DurationMS = event.DurationMS
-			}
-		case "result":
-			var text string
-			json.Unmarshal(event.Result, &text)
-			turn.Result, turn.Reply, turn.ReplyError = true, text, event.IsError
-			turn.DurationMS = event.DurationMS
-			turn.Denials = nil
-			for _, denial := range event.PermissionDenials {
-				turn.Denials = append(turn.Denials, denial.ToolName+": "+toolInput(denial.ToolInput))
-			}
-		case "thread.started":
-			turn.Native = nativeID(event.ThreadID, turn.Native)
-		case "item.started", "item.updated", "item.completed":
-			p.codexStep(event)
-		case "turn.completed":
-			turn.Result, turn.Reply = true, p.reply
-		case "turn.failed":
-			turn.Result, turn.ReplyError = true, true
-			if event.Error != nil {
-				turn.Reply = event.Error.Message
-			}
-		case "error":
-			var message string
-			if json.Unmarshal(event.Message, &message) == nil && message != "" {
-				p.other = append(p.other, message)
-			}
-		case "session":
-			turn.Native = nativeID(event.ID, turn.Native)
-		case "message_end":
-			p.piMessage(event)
-		case "tool_execution_start":
-			if i, ok := p.tools[event.ToolCallID]; ok && !turn.Steps[i].Done {
-				turn.Steps[i].Started = p.at
-			}
-		case "tool_execution_end":
-			if i, ok := p.tools[event.ToolCallID]; ok {
-				var result struct {
-					Content json.RawMessage `json:"content"`
-				}
-				json.Unmarshal(event.Result, &result)
-				turn.Steps[i].Done, turn.Steps[i].Error = true, event.ToolIsError
-				turn.Steps[i].Output = cut(resultText(result.Content), chatStepOutput)
-				p.end(i)
-			}
-		case "agent_end":
-			if !turn.ReplyError {
-				turn.Reply = p.reply
-			}
-			turn.Result = true
-		}
+		p.output(terminalEscape.ReplaceAll(raw, nil))
 	}
+	p.finish()
+}
+
+// line handles a line of a stdin, a stdout, or a stderr event. The line of a stderr
+// event is never an event of the CLI.
+func (p *chatParser) line(kind history.EventKind, line []byte) {
+	switch kind {
+	case history.EventStdin:
+		p.acpSent(line)
+	case history.EventStdout:
+		p.output(line)
+	default:
+		p.text(strings.TrimSpace(string(line)))
+	}
+}
+
+// output handles a line that the CLI wrote. A line that is not an event counts as a
+// problem line.
+func (p *chatParser) output(line []byte) {
+	start := bytes.IndexByte(line, '{')
+	if start >= 0 && p.acpReceived(line[start:]) {
+		return
+	}
+	var event streamEvent
+	if start < 0 || json.Unmarshal(line[start:], &event) != nil || (event.Type == "" && event.Event == "") {
+		p.text(strings.TrimSpace(string(line)))
+		return
+	}
+	turn := p.turn
+	turn.Native = nativeID(event.SessionID, turn.Native)
+	if event.Event != "" {
+		p.agy(event)
+		return
+	}
+	switch event.Type {
+	case "assistant", "user":
+		p.claudeMessage(event)
+	case "system":
+		// Claude Code reports the duration of a Bash call. A call can wait for an earlier
+		// call of the same message, so the time between its lines can be longer.
+		if i, ok := p.tools[event.ToolUseID]; ok && event.Subtype == "task_notification" && event.DurationMS > 0 {
+			turn.Steps[i].DurationMS = event.DurationMS
+		}
+	case "result":
+		var text string
+		json.Unmarshal(event.Result, &text)
+		turn.Result, turn.Reply, turn.ReplyError = true, text, event.IsError
+		turn.DurationMS = event.DurationMS
+		turn.Denials = nil
+		for _, denial := range event.PermissionDenials {
+			turn.Denials = append(turn.Denials, denial.ToolName+": "+toolInput(denial.ToolInput))
+		}
+	case "thread.started":
+		turn.Native = nativeID(event.ThreadID, turn.Native)
+	case "item.started", "item.updated", "item.completed":
+		p.codexStep(event)
+	case "turn.completed":
+		turn.Result, turn.Reply = true, p.reply
+	case "turn.failed":
+		turn.Result, turn.ReplyError = true, true
+		if event.Error != nil {
+			turn.Reply = event.Error.Message
+		}
+	case "error":
+		var message string
+		if json.Unmarshal(event.Message, &message) == nil && message != "" {
+			p.other = append(p.other, message)
+		}
+	case "session":
+		turn.Native = nativeID(event.ID, turn.Native)
+	case "message_end":
+		p.piMessage(event)
+	case "tool_execution_start":
+		if i, ok := p.tools[event.ToolCallID]; ok && !turn.Steps[i].Done {
+			turn.Steps[i].Started = p.at
+		}
+	case "tool_execution_end":
+		if i, ok := p.tools[event.ToolCallID]; ok {
+			var result struct {
+				Content json.RawMessage `json:"content"`
+			}
+			json.Unmarshal(event.Result, &result)
+			turn.Steps[i].Done, turn.Steps[i].Error = true, event.ToolIsError
+			turn.Steps[i].Output = cut(resultText(result.Content), chatStepOutput)
+			p.end(i)
+		}
+	case "agent_end":
+		if !turn.ReplyError {
+			turn.Reply = p.reply
+		}
+		turn.Result = true
+	}
+}
+
+// finish completes the turn after its last line.
+func (p *chatParser) finish() {
+	turn := p.turn
+	p.endChunk()
 	for _, i := range p.denied {
 		turn.Denials = append(turn.Denials, turn.Steps[i].Name+": "+turn.Steps[i].Input)
 	}
@@ -829,6 +945,42 @@ func cut(text string, limit int) string {
 		end--
 	}
 	return text[:end] + "…"
+}
+
+// chatRows returns the row log of an ended chat turn, so that search finds its text: the
+// lines of its steps, its reply, its problem, and its denials, without empty lines. Each
+// row has the last event of the turn.
+func (s *Server) chatRows(ctx context.Context, sid history.SessionID, id history.RunID) ([]history.LoggedRow, error) {
+	runs, err := s.store.Runs(sid)
+	if err != nil {
+		return nil, err
+	}
+	i := slices.IndexFunc(runs, func(run history.RunRecord) bool { return run.ID == id })
+	if i < 0 {
+		return nil, fmt.Errorf("session %s has no run %s", sid, id)
+	}
+	var turn protocol.ChatTurn
+	if err = s.parseTurn(ctx, sid, runs[i], &turn); err != nil {
+		return nil, err
+	}
+	var parts []string
+	for _, step := range turn.Steps {
+		if step.Kind == protocol.ChatTool {
+			parts = append(parts, step.Name+" "+step.Input, step.Output)
+		} else {
+			parts = append(parts, step.Text)
+		}
+	}
+	parts = append(append(parts, turn.Reply, turn.Problem), turn.Denials...)
+	var rows []history.LoggedRow
+	for _, part := range parts {
+		for line := range strings.Lines(part) {
+			if line = strings.TrimRight(line, " \t\r\n"); line != "" {
+				rows = append(rows, history.LoggedRow{TerminalRow: history.TerminalRow{Text: line}, Row: int64(len(rows)), Seq: runs[i].Last})
+			}
+		}
+	}
+	return rows, nil
 }
 
 // chatTranscript gives the steps and the reply of a chat turn as Markdown, for the handoff

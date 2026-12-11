@@ -68,7 +68,7 @@ func (s *Server) previewTool(req *protocol.Request) (protocol.ToolPreview, error
 		}
 		return protocol.ToolPreview{Command: tool.Command}, nil
 	}
-	reg, _, err := s.registry()
+	reg, settings, err := s.registry()
 	if err != nil {
 		return protocol.ToolPreview{}, err
 	}
@@ -77,18 +77,22 @@ func (s *Server) previewTool(req *protocol.Request) (protocol.ToolPreview, error
 		return protocol.ToolPreview{Error: err.Error()}, nil
 	}
 	m := plug.Manifest()
-	base := req.Base
-	if base != "" {
+	mode, base := sessionMode(m, req.Chat), req.Base
+	switch {
+	case mode == plugin.ModeChat:
+		// A chat turn starts from the CLI path of the tool, as launchPrepared builds it.
+		base = plugin.BaseCommand(m, mode, settings.PluginPath(m.ID))
+	case base != "":
 		if err := plugin.ValidateCommand(base); err != nil {
 			return protocol.ToolPreview{Command: base, Error: err.Error()}, nil
 		}
-	} else {
+	default:
 		if err := plugin.ValidPath(req.Path); err != nil {
 			return protocol.ToolPreview{Error: err.Error()}, nil
 		}
-		base = plugin.BaseCommand(m, req.Path)
+		base = plugin.BaseCommand(m, mode, req.Path)
 	}
-	if err := plugin.ValidateChoices(m, req.Model, req.Effort, req.Permission); err != nil {
+	if err := plugin.ValidateChoices(m, mode, req.Model, req.Effort, req.Permission); err != nil {
 		return protocol.ToolPreview{Command: base, Error: err.Error()}, nil
 	}
 	// A draft can lack the value of an input until its start, so the preview shows the
@@ -97,7 +101,7 @@ func (s *Server) previewTool(req *protocol.Request) (protocol.ToolPreview, error
 	if err := plugin.ValidateInputs(m, inputs, false); err != nil {
 		return protocol.ToolPreview{Command: base, Error: err.Error()}, nil
 	}
-	command := plugin.WithInputs(m, plugin.BuildCommand(m, base, req.Model, req.Effort, req.Permission), inputs)
+	command := plugin.WithChoices(m, mode, base, req.Model, req.Effort, req.Permission, inputs)
 	if err := plugin.ValidateCommand(command); err != nil {
 		return protocol.ToolPreview{Command: command, Error: err.Error()}, nil
 	}
@@ -128,7 +132,7 @@ func (s *Server) checkPlugin(req *protocol.Request) (protocol.PluginCheck, error
 	path := settings.PluginPath(m.ID)
 	check := protocol.PluginCheck{Plugin: plugin.Describe(plugin.NewExternal(m))}
 	if m.HasSession() {
-		check.Session = plugin.BaseCommand(m, path)
+		check.Session = plugin.BaseCommand(m, plugin.ModeTerminal, path)
 	}
 	if m.HasTitle() {
 		check.Title = plugin.TitleCommand(m, path, m.Title.DefaultModel, m.Title.DefaultEffort)

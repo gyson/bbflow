@@ -330,6 +330,10 @@ func (s *Server) answer(ctx context.Context, c call, request *protocol.Request) 
 			result, err := s.savePreparation(request)
 			c.reply(s.sessionDetail(result), err)
 		}
+	case "chat-start":
+		c.reply(s.startChatDraft(ctx, request))
+	case "chat-send":
+		c.reply(s.sendChat(request))
 	case "worktree-remove":
 		err := s.removeWorktree(ctx, request.Session)
 		c.reply(map[string]bool{"removed": err == nil}, err)

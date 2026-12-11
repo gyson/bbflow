@@ -27,7 +27,8 @@ import (
 // tool that is off is not a choice for new drafts and new terminals.
 //
 // FirstMessage tells what a session start does with the message of the message editor:
-// pass it in the startup command ("argument") or keep it in the editor ("manual").
+// give it to the CLI ("argument") or keep it in the editor ("manual"). The manifest of
+// the plugin decides how the CLI gets it: in the startup command, or from a startup step.
 type Tool struct {
 	ID             string        `json:"id"`
 	Name           string        `json:"name"`
@@ -94,7 +95,7 @@ func validProfiles(tool Tool, m plugin.Manifest) ([]Profile, error) {
 			return nil, fmt.Errorf("%q has another profile with the name %q; enter a different name", tool.Name, name)
 		}
 		names[strings.ToLower(name)] = true
-		if err := plugin.ValidateChoices(m, profile.Model, profile.Effort, profile.Permission); err != nil {
+		if err := plugin.ValidateChoices(m, plugin.ModeTerminal, profile.Model, profile.Effort, profile.Permission); err != nil {
 			return nil, fmt.Errorf("the profile %q of %q: %w", name, tool.Name, err)
 		}
 		profile.Name = name
@@ -372,7 +373,7 @@ func checkPreparation(reg *plugin.Registry, p *Preparation, existing *Preparatio
 	if err != nil {
 		return fmt.Errorf("%w; choose another tool", err)
 	}
-	if err = plugin.ValidateChoices(plug.Manifest(), p.Model, p.Effort, p.Permission); err != nil {
+	if err = plugin.ValidateChoices(plug.Manifest(), plugin.ModeTerminal, p.Model, p.Effort, p.Permission); err != nil {
 		return err
 	}
 	return plugin.ValidateInputs(plug.Manifest(), p.Inputs, false)
@@ -475,7 +476,7 @@ func (s *Store) SaveSettings(settings Settings) (Settings, error) {
 		m := plug.Manifest()
 		tool.Origin = original.Origin
 		tool.Name, tool.Type = original.Name, original.Type
-		tool.Command = plugin.BaseCommand(m, tool.Path)
+		tool.Command = plugin.BaseCommand(m, plugin.ModeTerminal, tool.Path)
 		if tool.Profiles, err = validProfiles(*tool, m); err != nil {
 			return settings, err
 		}
@@ -707,7 +708,7 @@ func applyPlugin(settings *Settings, m plugin.Manifest, enable, resetInvalidDefa
 			settings.Tools = append(settings.Tools, Tool{
 				ID:           freeToolID(settings.Tools, "plugin-"+string(m.ID)),
 				Name:         freeToolName(settings.Tools, m.Name, ""),
-				Command:      plugin.BaseCommand(m, ""),
+				Command:      plugin.BaseCommand(m, plugin.ModeTerminal, ""),
 				Type:         string(m.ID),
 				Origin:       plugin.OriginExternal,
 				Profiles:     []Profile{},
@@ -717,11 +718,11 @@ func applyPlugin(settings *Settings, m plugin.Manifest, enable, resetInvalidDefa
 		} else {
 			row := &settings.Tools[toolIdx]
 			row.Name = freeToolName(settings.Tools, m.Name, row.ID)
-			row.Command = plugin.BaseCommand(m, row.Path)
+			row.Command = plugin.BaseCommand(m, plugin.ModeTerminal, row.Path)
 			if err := plugin.ValidateCommand(row.Command); err != nil {
 				return false, fmt.Errorf("the startup command of %q with its CLI path: %w", row.Name, err)
 			}
-			if m.Session.FirstMessage == nil {
+			if !plugin.TakesFirstMessage(m) {
 				row.FirstMessage = plugin.FirstManual
 			}
 			names, err := fitProfiles(row, m, resetInvalidDefaults)
@@ -785,7 +786,7 @@ func fitProfiles(row *Tool, m plugin.Manifest, reset bool) ([]string, error) {
 	var names []string
 	for i := range row.Profiles {
 		profile := &row.Profiles[i]
-		if plugin.ValidateChoices(m, profile.Model, profile.Effort, profile.Permission) == nil {
+		if plugin.ValidateChoices(m, plugin.ModeTerminal, profile.Model, profile.Effort, profile.Permission) == nil {
 			continue
 		}
 		if !reset {
@@ -794,15 +795,15 @@ func fitProfiles(row *Tool, m plugin.Manifest, reset bool) ([]string, error) {
 		}
 		if m.Models == nil {
 			profile.Model, profile.Effort = "", ""
-		} else if m.Models.Effort == nil {
+		} else if effort := m.Terminal.Effort; effort == nil {
 			profile.Effort = ""
-		} else if m.Models.Effort.Style == plugin.EffortModelSuffix && profile.Model == "" {
+		} else if effort.Style == plugin.EffortModelSuffix && profile.Model == "" {
 			profile.Effort = ""
 		}
-		if profile.Permission != "" && plugin.ValidateChoices(m, "", "", profile.Permission) != nil {
+		if profile.Permission != "" && plugin.ValidateChoices(m, plugin.ModeTerminal, "", "", profile.Permission) != nil {
 			profile.Permission = ""
 		}
-		if err := plugin.ValidateChoices(m, profile.Model, profile.Effort, profile.Permission); err != nil {
+		if err := plugin.ValidateChoices(m, plugin.ModeTerminal, profile.Model, profile.Effort, profile.Permission); err != nil {
 			return nil, fmt.Errorf("the profile %q of %q: %w", profile.Name, row.Name, err)
 		}
 	}
@@ -812,7 +813,7 @@ func fitProfiles(row *Tool, m plugin.Manifest, reset bool) ([]string, error) {
 // titleChoiceFits checks a title model and effort of the title plugin m: the manifest
 // accepts them, and the title command with them and the CLI path has at most 1,000 bytes.
 func titleChoiceFits(m plugin.Manifest, settings Settings, model, effort string) error {
-	if err := plugin.ValidateChoices(m, model, effort, ""); err != nil {
+	if err := plugin.ValidateChoices(m, plugin.ModeTitle, model, effort, ""); err != nil {
 		return err
 	}
 	return plugin.ValidateCommand(plugin.TitleCommand(m, settings.PluginPath(m.ID), model, effort))
@@ -1003,7 +1004,7 @@ func (s *Store) SetTitleTool(next, from TitleChoice) (Settings, error) {
 		}
 		plug := TitlePlugin(reg, next.Tool)
 		if plug != nil {
-			if err := plugin.ValidateChoices(plug.Manifest(), next.Model, next.Effort, ""); err != nil {
+			if err := plugin.ValidateChoices(plug.Manifest(), plugin.ModeTitle, next.Model, next.Effort, ""); err != nil {
 				return fmt.Errorf("invalid model or effort for title tool %s: %w", plug.Manifest().TitleDisplayName(), err)
 			}
 		} else if next.Model != "" || next.Effort != "" {

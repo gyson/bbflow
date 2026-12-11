@@ -29,7 +29,7 @@ func TestPanicInATerminalEndsOnlyThatSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	size := protocol.Size{Rows: 24, Cols: 80}
-	run, err := prepareRun(&protocol.Run{Workspace: session.Workspace, Size: size})
+	run, err := prepareRun(&protocol.Run{Workspace: session.Workspace, Size: size}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

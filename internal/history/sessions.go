@@ -544,6 +544,19 @@ func RunTool(start []byte, first bool, preparation *Preparation) string {
 	return event.Tool
 }
 
+// RunChat reads the protocol of a chat turn that ran without a PTY: "print" or "acp". It
+// is empty for a terminal, and for a chat turn of bbflow 0.0.39 or 0.0.40, which ran in
+// a PTY.
+func RunChat(start []byte) string {
+	var event struct {
+		Chat string `json:"chat"`
+	}
+	if len(start) > 0 {
+		json.Unmarshal(start, &event)
+	}
+	return event.Chat
+}
+
 // RunInputs reads the values of the launch inputs that the start event of a run
 // recorded, or nil.
 func RunInputs(start []byte) map[plugin.InputID]string {

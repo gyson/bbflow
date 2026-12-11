@@ -301,9 +301,9 @@ func formatManifest(t *testing.T, models, usage Format) *Plugin {
 	t.Helper()
 	m := Manifest{
 		APIVersion: CurrentAPIVersion, ID: "acme/formats", Name: "Formats", Program: "formats",
-		Session: &SessionSpec{},
-		Models:  &ModelSpec{Source: SourceCommand, Command: `"$BBFLOW_PROGRAM" models`, Format: models, Flag: []string{"--model", "{model}"}},
-		Usage:   &UsageSpec{Command: `"$BBFLOW_PROGRAM" usage`, Format: usage},
+		Models:   &ModelSpec{Source: SourceCommand, Command: `"$BBFLOW_PROGRAM" models`, Format: models},
+		Terminal: &TerminalSpec{ModeSpec: ModeSpec{Model: &Binding{Args: []string{"--model", "{model}"}}}},
+		Usage:    &UsageSpec{Command: `"$BBFLOW_PROGRAM" usage`, Format: usage},
 	}
 	if err := ValidateManifest(m, OriginExternal); err != nil {
 		t.Fatal(err)
@@ -351,9 +351,9 @@ func TestManifestFormatsAreChecked(t *testing.T) {
 	base := func() Manifest {
 		return Manifest{
 			APIVersion: CurrentAPIVersion, ID: "acme/formats", Name: "Formats", Program: "formats",
-			Session: &SessionSpec{},
-			Models:  &ModelSpec{Source: SourceCommand, Command: "list", Flag: []string{"--model", "{model}"}},
-			Usage:   &UsageSpec{Command: "usage"},
+			Models:   &ModelSpec{Source: SourceCommand, Command: "list"},
+			Terminal: &TerminalSpec{ModeSpec: ModeSpec{Model: &Binding{Args: []string{"--model", "{model}"}}}},
+			Usage:    &UsageSpec{Command: "usage"},
 		}
 	}
 	for name, change := range map[string]func(*Manifest){
@@ -362,7 +362,7 @@ func TestManifestFormatsAreChecked(t *testing.T) {
 			m.Models.Format = FormatCodexUsage
 		},
 		"format of a static list": func(m *Manifest) {
-			m.Models = &ModelSpec{Source: SourceStatic, Format: FormatCodexModels, Flag: []string{"--model", "{model}"}, Items: []ModelItem{{ID: "m", Name: "M"}}}
+			m.Models = &ModelSpec{Source: SourceStatic, Format: FormatCodexModels, Items: []ModelItem{{ID: "m", Name: "M"}}}
 		},
 		"unknown usage format":   func(m *Manifest) { m.Usage.Format = "gemini-usage" },
 		"model format for usage": func(m *Manifest) { m.Usage.Format = FormatAgyModels },

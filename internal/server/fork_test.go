@@ -316,7 +316,7 @@ func TestForkDraftsAndWorkspaces(t *testing.T) {
 	fails("a draft", source.ID, "start this session before you fork it")
 	fails("a missing session", "missing", "session not found")
 	id, revision := choose(source, true)
-	if source, _, err = s.launchPrepared(ctx, id, revision, 0, size); err != nil {
+	if source, _, err = s.launchPrepared(ctx, id, revision, 0, size, false); err != nil {
 		t.Fatal(err)
 	}
 	live := recordRun(t, s, source.ID, map[string]any{"tool": "Shell"}, "source output\r\n", "stopped", false)
@@ -343,7 +343,7 @@ func TestForkDraftsAndWorkspaces(t *testing.T) {
 	// Without a worktree, the fork starts in the workspace of its source. The start
 	// writes the handoff folder with that workspace and records the folder.
 	id, revision = choose(shared, false)
-	launched, run, err := s.launchPrepared(ctx, id, revision, 0, size)
+	launched, run, err := s.launchPrepared(ctx, id, revision, 0, size, false)
 	if err != nil || launched.Workspace != source.Workspace || run.Workspace != source.Workspace || launched.Worktree != nil {
 		t.Fatal(launched, err)
 	}
@@ -371,7 +371,7 @@ func TestForkDraftsAndWorkspaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	id, revision = choose(separate, true)
-	launched, _, err = s.launchPrepared(ctx, id, revision, 0, size)
+	launched, _, err = s.launchPrepared(ctx, id, revision, 0, size, false)
 	if err != nil || launched.Worktree == nil || launched.Worktree.Base != source.Worktree.Branch || launched.Workspace == source.Workspace {
 		t.Fatal(launched, err)
 	}
@@ -405,14 +405,14 @@ func TestForkDraftsAndWorkspaces(t *testing.T) {
 	}
 	id, revision = choose(retried, false)
 	block(true)
-	if _, _, err = s.launchPrepared(ctx, id, revision, 0, size); err == nil || !strings.Contains(err.Error(), "write the handoff folder") {
+	if _, _, err = s.launchPrepared(ctx, id, revision, 0, size, false); err == nil || !strings.Contains(err.Error(), "write the handoff folder") {
 		t.Fatal(err)
 	}
 	if stored, err := s.store.Session(retried.ID); err != nil || stored.Preparation.State != "draft" || stored.Run != nil || stored.ForkCutoff != retried.ForkCutoff {
 		t.Fatal("the failed write changed the draft", stored, err)
 	}
 	block(false)
-	if launched, _, err = s.launchPrepared(ctx, id, revision, 0, size); err != nil || launched.Workspace != source.Workspace || !hasHandoff(s, retried.ID, "README.md") {
+	if launched, _, err = s.launchPrepared(ctx, id, revision, 0, size, false); err != nil || launched.Workspace != source.Workspace || !hasHandoff(s, retried.ID, "README.md") {
 		t.Fatal("the second start failed", launched, err)
 	}
 	// With a new worktree, the checkout exists at the failed write. The launch is then
@@ -423,7 +423,7 @@ func TestForkDraftsAndWorkspaces(t *testing.T) {
 	}
 	id, revision = choose(kept, true)
 	block(true)
-	if _, _, err = s.launchPrepared(ctx, id, revision, 0, size); err == nil || !strings.Contains(err.Error(), "write the handoff folder") {
+	if _, _, err = s.launchPrepared(ctx, id, revision, 0, size, false); err == nil || !strings.Contains(err.Error(), "write the handoff folder") {
 		t.Fatal(err)
 	}
 	block(false)
@@ -441,7 +441,7 @@ func TestForkDraftsAndWorkspaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	id, revision = choose(gone, false)
-	if _, _, err = s.launchPrepared(ctx, id, revision, 0, size); err == nil || !strings.Contains(err.Error(), "workspace of the source session is not available") {
+	if _, _, err = s.launchPrepared(ctx, id, revision, 0, size, false); err == nil || !strings.Contains(err.Error(), "workspace of the source session is not available") {
 		t.Fatal(err)
 	}
 	if stored, err := s.store.Session(gone.ID); err != nil || stored.Preparation.State != "draft" || hasHandoff(s, gone.ID, "README.md") {

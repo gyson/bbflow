@@ -142,7 +142,7 @@ func (s *Server) continueSession(ctx context.Context, conn *protocol.Conn, reque
 	attach, err := func() (func(), error) {
 		s.launchMu.Lock()
 		defer s.launchMu.Unlock()
-		session, run, err := s.prepareContinue(request)
+		session, run, err := s.prepareContinue(request, false)
 		if err != nil {
 			return nil, err
 		}
@@ -155,10 +155,25 @@ func (s *Server) continueSession(ctx context.Context, conn *protocol.Conn, reque
 	attach()
 }
 
+// sendChat starts the next turn of an ended chat with the message of the request. The
+// reply comes after the process start, and the turn then runs without a view.
+func (s *Server) sendChat(request *protocol.Request) (protocol.SessionDetail, error) {
+	s.launchMu.Lock()
+	defer s.launchMu.Unlock()
+	session, run, err := s.prepareContinue(request, true)
+	if err != nil {
+		return protocol.SessionDetail{}, err
+	}
+	s.startChat(session, run)
+	return s.sessionDetail(session), nil
+}
+
 // prepareContinue requires launchMu. It checks the session and writes the handoff
-// folder before it creates a process. A request with a message passes that draft
-// revision in the startup command, as a start of a draft does. See sendAtStart.
-func (s *Server) prepareContinue(request *protocol.Request) (history.Session, *agent.Launch, error) {
+// folder before it creates a process. A request with a message gives that draft
+// revision to the agent, as a start of a draft does. See sendAtStart and sendAtPrompt.
+// turn tells that the request is the next turn of a chat, which must match the mode of
+// the session.
+func (s *Server) prepareContinue(request *protocol.Request, turn bool) (history.Session, *agent.Launch, error) {
 	if s.running(request.Session) != nil {
 		return history.Session{}, nil, errors.New("this session already has a live terminal; reload the session")
 	}
@@ -167,6 +182,10 @@ func (s *Server) prepareContinue(request *protocol.Request) (history.Session, *a
 		return session, nil, err
 	}
 	switch {
+	case turn && !isChat(session):
+		return session, nil, errors.New("this session is not a chat; reload the session")
+	case !turn && isChat(session):
+		return session, nil, errors.New("this session is a chat; reload the session")
 	case session.Archived:
 		return session, nil, errors.New("restore this session before you continue it")
 	case session.Run == nil:
@@ -183,7 +202,8 @@ func (s *Server) prepareContinue(request *protocol.Request) (history.Session, *a
 		return session, nil, fmt.Errorf("the session workspace is not available: %w", err)
 	}
 	inputs := plugin.FilledInputs(request.Inputs)
-	tool, command, plug, settings, err := s.continueTool(request.Tool, request.Model, request.Effort, request.Permission, inputs)
+	choices := history.Choices{Model: request.Model, Effort: request.Effort, Permission: request.Permission}
+	tool, command, plug, settings, err := s.continueTool(request.Tool, request.Model, request.Effort, request.Permission, inputs, isChat(session))
 	if err != nil {
 		return session, nil, err
 	}
@@ -191,8 +211,10 @@ func (s *Server) prepareContinue(request *protocol.Request) (history.Session, *a
 	if plug != nil {
 		m = plug.Manifest()
 	}
-	chat, native := isChat(session), protocol.NativeSessionID("")
-	if chat {
+	mode := sessionMode(m, isChat(session))
+	var chat *agent.Chat
+	native := protocol.NativeSessionID("")
+	if isChat(session) {
 		tool, id, err := s.chatResume(session)
 		if err != nil {
 			return session, nil, err
@@ -202,40 +224,52 @@ func (s *Server) prepareContinue(request *protocol.Request) (history.Session, *a
 		}
 		folder := ""
 		if native == "" {
-			folder = shellQuote(s.handoff(session).Folder)
+			folder = s.handoff(session).Folder
 		}
-		if command, err = chatCommand(m, command, native, folder, request.Message); err != nil {
+		if command, chat, err = s.chatLaunch(m, command, choices, native, folder, request.Message); err != nil {
 			return session, nil, err
 		}
-		m = plugin.ChatManifest(m)
 	}
 	var first *firstMessage
 	if request.Message != 0 {
-		if first, err = s.firstMessage(session, m, settings, request.Tool, request.Message, chat); err != nil {
+		if first, err = s.firstMessage(session, m, mode, settings, request.Tool, request.Message); err != nil {
 			return session, nil, err
 		}
-		if err = plugin.ValidateCommand(plugin.WithMessage(m, command, first.file) + commandEnd(chat)); err != nil {
-			return session, nil, err
+		if inCommand(m, mode) {
+			if err = plugin.ValidateCommand(plugin.WithMessage(m, mode, command, first.file)); err != nil {
+				return session, nil, err
+			}
 		}
 	}
-	run, err := prepareRun(&protocol.Run{Workspace: session.Workspace, Title: session.DisplayTitle(), Command: s.trustWorktree(plug, command, session.Workspace), Size: request.Size})
+	startup, err := s.startup(session.ID, m, mode, choices, inputs, first)
+	if err != nil {
+		return session, nil, err
+	}
+	// An ACP agent asks no trust question, so its turn needs no trust option.
+	trusted := command
+	if !chat.UsesACP() {
+		trusted = s.trustWorktree(plug, command, session.Workspace)
+	}
+	run, err := prepareRun(&protocol.Run{Workspace: session.Workspace, Title: session.DisplayTitle(), Command: trusted, Size: request.Size}, chat)
 	if err != nil {
 		return session, nil, err
 	}
 	// A chat turn that resumes the native session of the CLI needs no handoff folder.
-	if !chat || native == "" {
+	if chat == nil || native == "" {
 		if err = s.writeHandoff(session); err != nil {
 			return session, nil, fmt.Errorf("write the handoff folder: %w", err)
 		}
 		run.Handoff = s.handoff(session).Folder
 	}
-	if first != nil {
-		if err = s.sendAtStart(run, m, command, first, commandEnd(chat)); err != nil {
+	// A startup step of the terminal types a message that the command does not pass.
+	if first != nil && (inCommand(m, mode) || chat.UsesACP()) {
+		if err = s.sendAtStart(run, m, mode, command, first); err != nil {
 			return session, nil, err
 		}
 	}
+	run.Startup = startup
 	run.Tool, run.ToolID, run.Inputs, run.Continues = tool, request.Tool, inputs, session.Run.ID
-	run.Choices = history.Choices{Model: request.Model, Effort: request.Effort, Permission: request.Permission}
+	run.Choices = choices
 	return session, run, nil
 }
 
@@ -244,9 +278,11 @@ func (s *Server) prepareContinue(request *protocol.Request) (history.Session, *a
 // launch inputs. An empty value selects the default of the CLI, as in a draft. Each input
 // needs a value, as at a start. The view sends the choices of the latest terminal, or of
 // the default profile of the tool, and the inputs of the latest terminal of the tool.
+// With chat, the command is the command of a chat turn of a tool with a chat mode,
+// before the options of its native session. See chatLaunch.
 // Shell has no plugin. The caller adds the trust option of a managed worktree. See
 // trustWorktree.
-func (s *Server) continueTool(id, model, effort, permission string, inputs map[plugin.InputID]string) (name, command string, plug *plugin.Plugin, settings history.Settings, err error) {
+func (s *Server) continueTool(id, model, effort, permission string, inputs map[plugin.InputID]string, chat bool) (name, command string, plug *plugin.Plugin, settings history.Settings, err error) {
 	reg, settings, err := s.registry()
 	if err != nil {
 		return "", "", nil, settings, err
@@ -265,13 +301,17 @@ func (s *Server) continueTool(id, model, effort, permission string, inputs map[p
 		return "", "", nil, settings, fmt.Errorf("%w; choose another tool", err)
 	}
 	m := plug.Manifest()
-	if err = plugin.ValidateChoices(m, model, effort, permission); err != nil {
+	mode, base := sessionMode(m, chat), tool.Command
+	if mode == plugin.ModeChat {
+		base = plugin.BaseCommand(m, mode, tool.Path)
+	}
+	if err = plugin.ValidateChoices(m, mode, model, effort, permission); err != nil {
 		return "", "", nil, settings, err
 	}
 	if err = plugin.ValidateInputs(m, inputs, true); err != nil {
 		return "", "", nil, settings, err
 	}
-	return tool.Name, plugin.WithInputs(m, plugin.BuildCommand(m, tool.Command, model, effort, permission), inputs), plug, settings, nil
+	return tool.Name, plugin.WithChoices(m, mode, base, model, effort, permission, inputs), plug, settings, nil
 }
 
 // handoffTerminal is one earlier terminal in the handoff folder. Number counts from 1 in
@@ -370,12 +410,10 @@ func (s *Server) sessionHistory(session history.Session, folder string, cutoff i
 			t.Status, t.Ended, t.Detail, t.Last = "", "", "", cutoff
 		}
 		if run.First != 0 && isChat(session) && !t.Cut {
-			output, times, err := s.runOutput(context.Background(), session.ID, run.ID)
-			if err != nil {
+			var turn protocol.ChatTurn
+			if err := s.parseTurn(context.Background(), session.ID, run, &turn); err != nil {
 				return result, fmt.Errorf("terminal %d: %w", t.Number, err)
 			}
-			var turn protocol.ChatTurn
-			parseChatTurn(output, times, startupCommand(run.Start), &turn)
 			t.Text = chatTranscript(turn)
 			t.File = fmt.Sprintf("%sterminals/%d-%s.md", folder, t.Number, run.ID)
 		} else if run.First != 0 {

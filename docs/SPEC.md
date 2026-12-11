@@ -108,9 +108,13 @@ the place of another. Their values in SQLite and in JSON are plain strings.
 | `protocol.SessionStatus` | The status of a session that the UI shows. |
 | `protocol.UpdateState` | The state of an update offer. |
 | `plugin.ID`, `plugin.Origin` | The identifier (`codex`, `namespace/name`) and origin (`builtin`, `external`) of a CLI plugin or tool. |
-| `plugin.ModelSource`, `plugin.EffortStyle`, `plugin.MessageArgStyle` | The model list source, the thinking effort style, and the style of a message argument (`firstMessage`, `title.prompt`) of a CLI plugin. |
+| `plugin.ModelSource`, `plugin.EffortStyle`, `plugin.MessageArgStyle` | The model list source, the thinking effort style, and the style of the `message` argument of a mode of a CLI plugin. |
+| `plugin.Mode` | A [mode](PLUGIN.md#modes) of a CLI plugin: `terminal`, `chat`, or `title`. |
 | `plugin.InputID` | The ID of a [launch input](PLUGIN.md#launch-inputs) of a CLI plugin. |
 | `protocol.ChatStepKind`, `protocol.NativeSessionID` | The kind of a step of a [chat turn](#chat-sessions), and the native session ID that a CLI printed. |
+| `plugin.StepKind` | What a [startup step](PLUGIN.md#startup-steps) of a CLI plugin types. |
+| `protocol.StartupState` | The state of the startup steps of a terminal. |
+| `plugin.ChatProtocol` | The way that a chat turn talks to the CLI: empty for the print mode, or `acp`. |
 
 ### Build
 
@@ -791,9 +795,10 @@ shell. For a plugin tool, the launch adds the options of the chosen model, effor
 launch also adds an option that trusts the workspace. See
 [Tool types and models](#tool-types-and-models).
 
-A start can also add the [first message](#message-at-the-start) of the user. bbflow
-adds no prompts of its own. A [chat turn](#chat-commands) also adds the chat options of
-its plugin.
+A start can also add the [first message](#message-at-the-start) of the user. A plugin
+with [startup steps](PLUGIN.md#startup-steps) types values of the start at prompts of
+its CLI: launch inputs, the model, and the first message. bbflow adds no prompts of its
+own. A [chat turn](#turn-process) also adds the chat options of its plugin.
 
 A workspace path is absolute, `~`, or `~/path`. The server expands `~` with its `HOME`
 from startup. It does not support other relative paths, `~user`, or environment
@@ -810,7 +815,8 @@ the view reconnects with increasing delays from 0.5 to 5 seconds. Until it rende
 frame, it keeps the last screen and takes no input.
 
 The page has no SQL client. Only a [chat session](#chat-sessions) shows a transcript
-that bbflow derives from the output. `bbflow query` reads the archived events.
+that bbflow derives from the recorded lines of its CLI. `bbflow query` reads the
+archived events.
 
 #### Touch scroll in a terminal
 
@@ -1022,6 +1028,11 @@ title-only `apple`) use the same format. The bbflow binary includes them in
 [`bbflow plugin`](COMMANDS.md#manage-plugins) and the manifest editor of Settings
 manage them while the server runs.
 
+bbflow saves each manifest with `apiVersion` 2. It also reads a manifest of version 1,
+from a file and from the saved settings, and it converts that manifest when it reads
+it. A saved manifest of version 1 stays as it is until the next save of the settings.
+See [Version 1 manifests](PLUGIN.md#version-1-manifests).
+
 The manifest editor checks a manifest with `plugin-check` while the user types. See
 [Plugins and command preview](PROTOCOL.md#plugins-and-command-preview). An update that
 makes saved settings invalid waits until the user selects **Reset invalid defaults** for
@@ -1036,7 +1047,7 @@ removal asks first.
   name is taken.
 - `bbflow plugin add` sends the bytes of the file without new escapes, so
   `bbflow plugin validate` and `plugin add` apply the same size limit. A saved manifest
-  has no field that its file left out, so the editor can send it again.
+  has no field that its version 2 file left out, so the editor can send it again.
 - An update keeps the CLI path, the profiles, and the switch of the plugin tool. It
   fails when it makes a saved setting invalid, unless `--reset-invalid-defaults` is
   passed or **Reset invalid defaults** is selected:
@@ -1044,13 +1055,13 @@ removal asks first.
   | Saved setting | Invalid when the update | The reset |
   | --- | --- | --- |
   | A model, effort, or permission mode of a profile of the plugin tool | does not accept it | Clears it, and keeps the profile. |
-  | The plugin tool, when it is on, is the default tool, or has profiles or a CLI path | removes `session` | Removes the tool and its profiles. Shell or the first other tool that is on becomes the default tool. |
+  | The plugin tool, when it is on, is the default tool, or has profiles or a CLI path | removes `terminal` | Removes the tool and its profiles. Shell or the first other tool that is on becomes the default tool. |
   | The title tool | removes `title` | Turns automatic titles off. |
   | The title model and effort | does not accept them, or makes the title command with them and the CLI path longer than 1,000 bytes | Sets the defaults of `title`. |
 
-- An update that removes `session` from a plugin tool without such settings removes the
-  tool. An update fails, also with the reset, when it removes `session` from the default
-  tool while no other tool is on and Shell is off. It also fails, also with the reset,
+- An update that removes `terminal` from a plugin tool without such settings removes
+  the tool. An update fails, also with the reset, when it removes `terminal` from the
+  default tool while no other tool is on and Shell is off. It also fails, also with the reset,
   when the title command of the title tool, with the defaults of `title` and the CLI
   path, has more than 1,000 bytes.
 - An install or an update fails when the startup command of the plugin tool, with its
@@ -1068,20 +1079,23 @@ removal asks first.
 
 #### Plugin commands and Start
 
-- One Go command builder (`internal/plugin/command.go`) builds every startup and title
-  command. Clients call `tool-preview` and build no shell line. A preview shows the
-  command after a `$`, which a copy leaves out. See [Commands that bbflow
+- One Go command builder (`internal/plugin/command.go`) builds every startup, chat, and
+  title command. Clients call `tool-preview` and build no shell line. A preview shows
+  the command after a `$`, which a copy leaves out. The preview of a chat draft and of
+  the next turn of a chat shows the command of a chat turn. See [Commands that bbflow
   builds](PLUGIN.md#commands-that-bbflow-builds).
 - At Start, the server checks that the plugin of a draft is installed, has sessions, and
   accepts the choices of the draft. Start builds the options from the manifest at that
-  time. A draft that fails the check stays editable.
+  time, with the bindings of the mode of the draft. A draft that fails the check stays
+  editable.
 
 #### Limits of CLI plugins
 
 - An instance holds at most 50 external plugins.
 - One saved external manifest that fails the rules stops the plugin features of the
   instance. A release that makes the manifest rules stricter must migrate
-  `settings.plugins`. See [Database migrations](DEVELOPMENT.md#database-migrations).
+  `settings.plugins`, or convert each saved manifest when it reads it. See
+  [Database migrations](DEVELOPMENT.md#database-migrations).
 - See [Limits](PLUGIN.md#limits) in PLUGIN.md for the limits of a manifest.
 
 #### Tool program
@@ -1138,6 +1152,7 @@ whose workspace is in a managed worktree.
 Antigravity trusts only the exact folder where it starts. The JSON writes a backslash as
 `\u005c` and a single quote as `\u0027`, so that sh, bash, zsh, and fish pass the
 same text. Antigravity uses the option for that session only, and it does not save it.
+A chat turn of Antigravity gets no trust option. See [ACP turns](#acp-turns).
 
 #### Model lists
 
@@ -1172,8 +1187,8 @@ or a server restart. A failed command keeps no list. See
 - Only the built-in Antigravity tool gets the trust option. An external plugin that
   runs `agy`, and `agy` typed in Shell, still ask about the folder.
 - The launch leaves out the trust option when it would make the command longer than
-  1,000 bytes, also with a [message at the start](#message-at-the-start) and the end of
-  a [chat command](#chat-commands). Antigravity then asks about the folder.
+  1,000 bytes, also with a [message at the start](#message-at-the-start). Antigravity
+  then asks about the folder.
 - `pi --list-models` lists the catalog models of each provider that has credentials,
   also models that the account cannot use. It ignores the `enabledModels` setting and
   the `--models` option of Pi.
@@ -1190,7 +1205,7 @@ or a server restart. A failed command keeps no list. See
 #### Permission modes
 
 The **Permissions** menu chooses how the agent asks before it acts. A plugin tool has it
-when its plugin declares `session.permissions`. **CLI default** adds no option, so the
+when its plugin declares `permissions`. **CLI default** adds no option, so the
 CLI uses its own setting, such as `approval_policy` in `~/.codex/config.toml`. The other
 choices are the modes of the type, with the names that each CLI shows. The settings save
 the value. The launch adds the options after the model and effort options:
@@ -1234,18 +1249,26 @@ limits. See [Title models](#title-models).
 
 #### Message at the start
 
-A start can pass the message of the message editor to the agent as its first message.
-A plugin tool whose plugin declares `session.firstMessage` saves this choice as
-`firstMessage`. With `argument` (**Pass in the startup command**), the default, the
-start adds the message to the command as the prompt argument of the agent. With `manual`
+A start can give the message of the message editor to the agent as its first message.
+A plugin tool whose plugin takes a first message saves this choice as `firstMessage`.
+With `argument`, the default, the start gives the message to the agent. With `manual`
 (**Keep in the message editor**), the message stays in the editor for the user to send.
 Shell and other plugins always keep the message in the editor. The choice applies also
 to a tool that is off, which an earlier draft can keep. A chat turn always passes its
-message in the startup command, so the choice does not apply to chat sessions.
+message, so the choice does not apply to chat sessions.
 
-bbflow never sends the message by itself after the start. A start with an empty editor
-sends nothing. **Start new terminal** in an ended session follows the same rules. See
-[Bar of a new terminal](#bar-of-a-new-terminal).
+The manifest of the plugin decides how the agent gets the message:
+
+| Manifest | Label of `argument` | Delivery |
+| --- | --- | --- |
+| `terminal.message` | **Pass in the startup command** | The start adds the message to the command as the prompt argument of the agent. |
+| A startup step with `{message}` | **Send at the prompt of the CLI** | The step types the message when the CLI shows the prompt of the step. See [Message of a startup step](#message-of-a-startup-step). |
+
+Without such a step, bbflow never sends the message by itself after the start. A start
+with an empty editor sends nothing. **Start new terminal** in an ended session follows
+the same rules. See [Bar of a new terminal](#bar-of-a-new-terminal).
+
+A message in the startup command has these rules:
 
 - The server writes the message to `start-message/SESSION.txt` in the instance
   directory, where `SESSION` is the session ID. Only the user can read the file. The
@@ -1262,7 +1285,8 @@ sends nothing. **Start new terminal** in an ended session follows the same rules
 - The server removes the file when the terminal ends, and all message files at its
   start.
 
-The archive records this start as a send of the message editor:
+The archive records a start with a message in its command as a send of the message
+editor:
 
 - The start names the draft revision that the view shows. The server starts the session
   only when that revision is the latest draft, has text or a file, is not pending, and
@@ -1281,8 +1305,31 @@ The archive records this start as a send of the message editor:
   and saves its own draft first, the message is **Not confirmed**. See [First
   message](PROTOCOL.md#first-message).
 
+#### Message of a startup step
+
+A [startup step](PLUGIN.md#startup-steps) with `{message}` types the first message at a
+prompt of the CLI, some time after the start. The start checks the draft revision as
+for a message in the startup command. The draft stays in the editor until the step
+runs, and the editor stays on.
+
+- The step sends only the revision that the start named. A later draft of a view stops
+  the steps, and that draft stays.
+- The archive records the send as [Send](#send) does. The server saves the draft as
+  pending before it writes the input. It saves the clear draft after the PTY accepts
+  the input. The message is then a confirmed entry of the
+  [sent messages](#sent-messages), and the [first message](#first-message) for an
+  automatic title.
+- A failed write leaves the draft pending, because the delivery is not known.
+- The server never sends the message a second time, also after a stop of the steps or
+  a server restart.
+- Each view of the terminal shows that the message waits, and the cause of a stop. See
+  [Startup steps](PROTOCOL.md#startup-steps).
+
 #### Limits of the message at the start
 
+- These limits apply to a message in the startup command. A message of a startup step
+  has the limits of [Send](#send) and the
+  [limits of startup steps](PLUGIN.md#limits-of-startup-steps).
 - The shell of the session must accept `"$(command)"`, as sh, bash, zsh, and fish 3.4
   do. In another shell, the agent gets no message, but the message is in the sent
   messages. For such a shell, select **Keep in the message editor**.
@@ -1338,6 +1385,11 @@ Start creates an interactive shell and records the configured command as input b
 it writes the command once to the PTY. The shell remains after an ordinary command
 exits. Shell startup files that read or discard standard input can affect queued input.
 bbflow does not detect prompt readiness or retry this input.
+
+After the command, the server runs the [startup steps](PLUGIN.md#startup-steps) of the
+plugin, when its manifest has them. A step waits for output that the manifest names,
+then types one value of the start. The server records each typed line as input before
+the write, and it never writes a line again.
 
 #### Managed worktrees
 
@@ -1715,7 +1767,7 @@ plugin gets the same first message. Its manifest decides where the message goes.
 - A passed test does not prevent later failures, for example after a sign-out or a CLI
   update. These failures go only to `server.log`.
 - bbflow cannot check that the title command of an external plugin turns off the tools
-  of its CLI or its access to files. With `title.prompt`, the request is in the
+  of its CLI or its access to files. With `title.message`, the request is in the
   arguments of the CLI process, where other programs on the Mac can read it.
 - The first message can tell the model which title to give. Thus a message can choose
   its own title.
@@ -1790,6 +1842,21 @@ multiline text and tabs. It always rejects the other terminal control characters
 C0 controls except the tab and the line breaks, the delete character, and the C1
 controls. Send does not clear existing input at the prompt, and a shell treats the text
 as shell input.
+
+The server writes the carriage return of a send alone, 100 milliseconds after the text
+and the file paths. A person who pastes a text and then presses Enter gives the same
+input. Some CLIs do not submit a text when they read its carriage return in the same
+read.
+
+- No other input goes to the PTY between the two writes.
+- The receipt comes after both writes. After a failed write of the text, the server
+  writes no carriage return.
+- The recording has two `input` events for a send: the text, and then the carriage
+  return.
+- The pause is not a check that the application is ready. An application that does not
+  read its input during the whole pause can still read the text and the carriage return
+  in one read.
+- A key or a paste in the terminal is one write, and so is the startup command.
 
 #### Draft save and sync
 
@@ -2096,12 +2163,12 @@ next request below it, and one send or start sends both. bbflow sends nothing by
 ### Chat sessions
 
 A session is a terminal session or a chat session. A chat session runs the agent CLI
-once for each message, in the print mode of the CLI with structured output. Each run is
-a turn. The CLI still runs in a PTY, and the server records its output as for a
-terminal. The server derives the steps and the reply of each turn from that recording,
-and the chat view shows them in place of the terminal. Only a plugin with
-[`session.chat`](PLUGIN.md#chat-sessions) offers chat. This mode is the exception to the
-interactive CLI rule of [Agents and launches](../AGENTS.md#agents-and-launches).
+once for each message, without a PTY. Each run is a turn. A turn runs the print mode of
+the CLI with structured output, or it talks to the CLI over the Agent Client Protocol
+(ACP). The server records the lines of the CLI, and it derives the steps and the reply
+of each turn from them. The chat view shows the turns in place of a terminal. Only a
+plugin with [`chat`](PLUGIN.md#chat-sessions) offers chat. This mode is the exception
+to the interactive CLI rule of [Agents and launches](../AGENTS.md#agents-and-launches).
 
 #### Session mode
 
@@ -2115,41 +2182,91 @@ terminal session. The mode stays fixed after the start.
 - In chat mode, a default tool without chat gives way to the first enabled tool with
   chat, by name. Without such a tool, the new draft is a terminal session.
 - A terminal session offers each enabled tool and Shell. A chat offers only the enabled
-  tools whose plugin has `session.chat`, and no Shell.
+  tools whose plugin has `chat`, and no Shell.
 - Without an enabled tool with chat, the **Chat** mode of a draft is off. A chat draft
   then cannot start, and an ended chat shows a problem in place of the tool of the next
   turn.
 - **Start chat** and **Send** in a chat stay off until the message editor has text or a
   file.
+- [`chat-start`](PROTOCOL.md#chat-start-and-chat-send) starts a chat draft, and
+  `chat-send` starts each later turn. The terminal requests reject a chat, and the chat
+  requests reject a terminal session.
 - The server rejects a chat start or a chat turn with a tool without chat, and a chat
   turn without a message.
 
-#### Chat commands
+#### Turn process
 
-The startup command of a turn is the command of the tool with its options, the chat
-arguments of the plugin, the resume or handoff options, the message, and `; exit`. The
-shell exits after the CLI, so the run ends with the CLI, also when the CLI cannot start.
-The shell runs the command as typed, so an alias or a shell function works as in a
-terminal session. The limit of 1,000 bytes of a startup command applies to the whole
-command. See [Chat sessions](PLUGIN.md#chat-sessions) in PLUGIN.md for the options of
-each plugin.
+The server starts the command of a turn with `$SHELL -c`, or `/bin/sh -c` when `$SHELL`
+is unset. The process gets the environment of the server with `BBFLOW_SESSION` and
+`BBFLOW_DIR`, as a session terminal does. bbflow sets no `TERM` for it, and the shell
+reads no interactive startup files. The process runs in the session workspace, in a
+process group of its own.
 
-- The message goes in the startup command, as a
-  [message at the start](#message-at-the-start) does, and the archive records it as a
-  sent message. A plugin can pass the message of a turn in another way than its first
-  message.
-- The start event records the command and the choices of the turn, as for a new
-  terminal. See [Request rules](#request-rules).
-- `session-continue` starts each turn after the first. It has no mode field, because
-  the server takes the mode from the session.
+- The command of a turn is the command of the `chat` mode of the plugin. It starts with
+  the variables of `chat.env` and the CLI path of the tool at the time of the turn. A
+  chat draft saves the terminal command of its tool, as a terminal draft does, and a
+  turn does not use it.
+- The command of a print mode turn has the options of the choices, the resume or
+  handoff options, and the message. The message goes in the command as a
+  [message at the start](#message-at-the-start) does. The limit of 1,000 bytes of a
+  startup command applies. See [Chat sessions](PLUGIN.md#chat-sessions) in PLUGIN.md
+  for the options of each plugin.
+- A print mode CLI reads its standard input from the null device.
+- The archive records the message as a sent message. The draft becomes pending before
+  the process starts, and it clears after the start. See
+  [Message at the start](#message-at-the-start).
+- The start event has `chat` (`print` or `acp`) and the `command` of the process, with
+  the choices of the turn, as for a new terminal. See [Request rules](#request-rules).
+- A stop and a server stop send SIGHUP to the process group, and SIGKILL after two
+  seconds. The end of the process also ends the rest of its group.
+- A chat turn has no [startup steps](PLUGIN.md#startup-steps), because it has no prompt
+  where a step can type.
+
+#### Turn recording
+
+A turn records each line that the CLI writes to its standard output as a `stdout`
+event, and each line of its standard error as a `stderr` event. An ACP turn also
+records each line that bbflow writes to the standard input of the CLI as a `stdin`
+event, before the write. The data of an event is the original bytes of the line, with
+its line end. These events are the original record of a turn.
+
+- A line longer than 1 MiB takes more than one event. The events of a line join to it.
+- The server records a line before it handles the line. Thus a message that bbflow
+  sends comes before the answer to it.
+- The order of a `stdout` line and a `stderr` line that the CLI writes at almost the
+  same time is not exact.
+- The events stay rows. [Compaction](#compacted-terminals) does not move them.
+
+#### ACP turns
+
+In a turn of a plugin with the `acp` protocol, the command starts the ACP server of the
+CLI, such as `agy acp`. It has the fixed arguments of `chat`, the `args` of the
+permission mode when its binding has them, and the `args` of the launch inputs. The
+bbflow server is the ACP client. See [ACP chat](PLUGIN.md#acp-chat) for the way that
+each choice reaches the CLI.
+
+- The prompt is the message of the turn. The server sends it after the CLI answers
+  `session/new`, `session/resume`, or `session/load`, and the requests that set the
+  choices. It sends no other prompt.
+- The steps of a turn come from the session updates after the prompt. Updates before it
+  replay the history of `session/load`.
+- The native session ID is the `sessionId` of the prompt. It counts only when the CLI
+  declared `session/resume` or `session/load` in its answer to `initialize`.
+- The turn ends when the CLI answers the prompt. The server then closes the standard
+  input of the CLI, and it stops a CLI that does not end within 5 seconds.
+- An error of the protocol ends the turn. The run detail has the error.
+- The server rejects each permission request of the CLI once, because a chat has no
+  permission prompts. The turn lists the request as a denial.
+- An ACP turn gets no trust option of a managed worktree. `agy acp` has no
+  `--settings` option, and it does not ask about folder trust.
 
 #### Next turn
 
 After a turn ends, the [bar of a new terminal](#bar-of-a-new-terminal) chooses the tool
 and the options of the next turn. The button of the message editor is **Send**.
 
-- The server reads the native session ID of the CLI from the recorded output of the
-  turns. The output is untrusted, so an ID counts only when it has 1 to 128 characters
+- The server reads the native session ID of the CLI from the recorded lines of the
+  turns. The lines are untrusted, so an ID counts only when it has 1 to 128 characters
   of `A` to `Z`, `a` to `z`, `0` to `9`, `.`, `_`, and `-`, and starts with a letter or
   a digit. The next turn resumes that native session only when the latest turns used
   the same tool and one of them printed an ID. bbflow does not resume a native session
@@ -2174,50 +2291,61 @@ and the options of the next turn. The button of the message editor is **Send**.
   already wrote the next message. The block goes above that text. After a draft that
   had the block, the server offers it no more, so a removal stays.
 - The handoff folder stores each turn as `terminals/<number>-<run-id>.md`: a Markdown
-  transcript of the steps and the reply, derived from the recorded output.
+  transcript of the steps and the reply, derived from the recorded lines.
 
 #### Chat turns
 
-[`chat-turns`](PROTOCOL.md#chat-turns) returns the turns of a session. The recording
-stays the original record, and a turn is derived content.
+[`chat-turns`](PROTOCOL.md#chat-turns) returns the turns of a session. The recorded
+lines stay the original record, and a turn is derived content.
 
 - The message of a turn is the first send after the end of the turn before it.
 - A step is thinking, a text of the agent, or a tool call with its input and output.
   The reply is the result of the CLI. The server cuts long text.
 - A tool step has the times when the server recorded the line that started the call and
-  the line that ended it. A line ends in the output event that holds its line feed. A
+  the line that ended it. A line has the time of the event that holds its line end. A
   call that is done in its first line, such as a file change of Codex, has no times.
   Pi can run the calls of a message one after the other, so a Pi call starts at its
   `tool_execution_start` line and has no start before it.
 - A tool step also has the duration that the CLI reported for the call. Claude Code
   reports it for a Bash call, in its `task_notification` line.
-- A turn that ended without a result has the output lines that are not events, such as
-  an error of the CLI.
-- Claude Code reports the duration of a turn. For Codex, Pi, and Antigravity, the
-  duration is the time from the start to the end of the run.
+- A turn that ended without a result has the lines that are not events, such as the
+  standard error of the CLI, and the run detail, such as an exit status or an error of
+  an ACP turn. A stopped turn has no run detail.
+- Claude Code reports the duration of a turn. For the other formats, the duration is
+  the time from the start to the end of the run.
 - While a turn runs, the view reads the turns again each second, on a connection of its
   own.
+- The turns of bbflow 0.0.39 and 0.0.40 ran in a PTY. The server reads them from their
+  recorded output, after the echo of the startup command. It also reads the stream-json
+  events of the Antigravity turns that ran before Antigravity used ACP. The next turn
+  of such a chat resumes the same conversation over ACP.
+- The end of a turn writes its text to the [row log](#row-log): the lines of its steps,
+  its reply, its problem, and its denials. Each row has the last event of the turn. A
+  server start builds the rows of a turn whose log is not complete.
 
 #### Approvals in a chat
 
 A chat has no terminal for approval prompts. The CLI denies each action that needs an
-approval. The turn lists the denials, and the view links them to the permissions of the
-next turn. Thus the user chooses the permissions before a send.
+approval. In an ACP turn, the server rejects each permission request once. The turn
+lists the denials, and the view links them to the permissions of the next turn. Thus
+the user chooses the permissions before a send.
 
 | Type | Source of a denial |
 | --- | --- |
 | Claude Code | `permission_denials` of the result. |
-| Codex | The log line `Rejected("approval request failed")`. It marks the running command. |
-| Antigravity | A tool error with `denied permission`, or else `denied_actions` of the result. |
+| Codex | The line `Rejected("approval request failed")` of the standard error. It marks the running command. |
+| ACP, such as Antigravity | Each `session/request_permission` of the CLI. |
 | Pi | None. Pi has no approvals. Its **Read only** permission limits the tools. |
+
+A stream-json turn of Antigravity from before ACP shows a tool error with
+`denied permission`, or else `denied_actions` of the result.
 
 #### Chat view
 
 The chat view replaces the terminal of a chat session. It shows each turn with its
-message, its steps, its reply, and its denials. It has no terminal selector, no message
-bar, and no terminal keys. The terminal under the chat view takes no focus and no keys,
-so that a key does not reach the CLI of a turn. The [workspace pane](#workspace-pane) has
-no **Messages** view, because the chat shows the messages.
+message, its steps, its reply, and its denials. It has no terminal, no terminal
+selector, no message bar, and no terminal keys. The [workspace pane](#workspace-pane)
+has no **Messages** view, because the chat shows the messages.
 
 - A message without a receipt of its delivery has the **Not confirmed** badge of the
   **Messages** view. See [Sent messages](#sent-messages).
@@ -2241,14 +2369,15 @@ no **Messages** view, because the chat shows the messages.
   before them. A large turn shows its latest steps and the number of the steps that it
   leaves out, and its first 100 denials. A refresh keeps the earlier turns that the view
   read.
+- While a turn runs, the view reads the turns again each second, on a connection of its
+  own.
 - In [History search](#history-search), the heading of a result of a chat names its
   turn. **Show in chat** opens the chat and scrolls it to that turn, also when the view
   must read earlier turns first.
 - Between turns, the session is `ended`. The toolbar hides the status then, and it shows
-  **Working** during a turn.
-- When another view starts a turn, each open view of the chat opens the session again,
-  so that it shows the new turn. A chat has no view of an earlier terminal, and **More
-  actions** has no **Fit to this view**.
+  **Working** during a turn. The [status watch](PROTOCOL.md#session-status) and the
+  turns tell the view when a turn starts or ends, also a turn of another view. A chat
+  has no view of an earlier terminal, and **More actions** has no **Fit to this view**.
 - **Change permissions** in the denials of the latest turn opens the choices of the next
   turn. It shows only when the view can start the next turn.
 - The details of a turn give the label of its permission mode from the plugin of its
@@ -2261,25 +2390,41 @@ no **Messages** view, because the chat shows the messages.
 
 - A step appears when the CLI completes it, not token by token. The view polls once a
   second during a turn.
-- [History search](#history-search) reads the terminal rows. In a chat turn, these rows
-  are the JSON lines of the CLI.
-- Pi prints an event for each token, so its recording is large. `chat-turns` reads the
-  whole recorded output of each turn at each read.
+- [History search](#history-search) finds the text of a turn only after the turn ends.
+  It finds no message of a chat. In a turn of bbflow 0.0.39 or 0.0.40, the rows are the
+  JSON lines of the CLI.
+- Pi prints an event for each token, so its recording is large. `chat-turns` reads all
+  recorded lines of each turn at each read.
 - A turn can block when the CLI waits for an answer. `codex exec` was seen to wait in a
   loop after it asked a question. **Stop session** ends the turn.
 - A resume depends on the session files of the CLI. bbflow keeps no native state.
 - Codex and Pi have no handoff options. They read the handoff folder only with their
-  usual file access.
-- The chat options, the output formats, and the denials were verified with Claude Code
-  2.1.341, Codex CLI 0.174.0, Pi 1.8.0, and Antigravity 1.5.28. Other versions can
-  change them.
+  usual file access. An ACP CLI without additional directories does the same.
+- An ACP turn fails when the CLI does not offer a chosen model, effort, or session
+  mode. The turn shows the values that the CLI offers.
+- A turn runs no interactive startup files of the shell. Thus an alias, a shell
+  function, or a variable that only such a file sets does not work in a chat. Set such
+  a variable in `chat.env` of the manifest, or in a startup file that the shell reads
+  for each command, such as `~/.zshenv`.
+- The command preview of an ACP chat shows only the command of the ACP server. The turn
+  passes the model, the effort, and a session mode over ACP.
+- The server offers no file or terminal methods over ACP, so the CLI uses its own
+  tools. It offers no login. A CLI that needs a login fails the turn. Log in with the
+  CLI in a terminal session first.
 - Without a reported duration, the time of a tool call is the time between the line of
   the call and the line of its result. Claude Code can run the calls of one message one
   after the other. Then a later call counts the wait for the earlier calls while it
   runs. After its end, it also counts the wait, unless it is a Bash call.
 - Codex starts a command a little before it prints its line, so the time of a command
-  is a little short. The times were verified with Claude Code 2.1.345, Codex CLI
-  0.177.0, and Antigravity 1.5.28, but not with Pi.
+  is a little short.
+- The times of tool calls were verified in a PTY with Claude Code 2.1.345 and Codex CLI
+  0.177.0, but not with Pi.
+- The print mode without a PTY was verified with Claude Code 2.1.345 and Codex CLI
+  0.177.0. Pi 1.8.0 gave only a usage limit error there, which bbflow read. The denials
+  of Codex were verified with Codex CLI 0.174.0 in a PTY, and not without one.
+- The ACP chat was verified with Antigravity 1.5.29: its session modes, the model and
+  the effort as config options, **Skip permissions** as an option of `agy acp`, a tool
+  call, and the resume of a session. Other versions can change these.
 
 ### Session forks
 
@@ -2437,7 +2582,7 @@ the screen.
 ### History search
 
 **Search history** finds literal text in the rows that the terminals of one session, one
-project, or all sessions showed. It is the Search view of the
+project, or all sessions showed, and in the text of chat turns. It is the Search view of the
 [workspace pane](#workspace-pane). It reads the [row log](#row-log) and the screen of
 each live terminal, but not input events, unsent drafts, or attachment contents. It
 does not send input, resize a PTY, or change a session or the selected session.
@@ -3108,7 +3253,8 @@ All durable bbflow data is in one SQLite database, `history.sqlite`, in the inst
 directory, with private permissions. SQLite also keeps committed data in its
 write-ahead log (WAL) file, so the main file alone is not a consistent copy while writes
 are active. Events are append-only and have stable sequence numbers. The original
-terminal bytes are authoritative, and the readable text is derived from them.
+terminal bytes and the original lines of a [chat turn](#turn-recording) are
+authoritative, and the readable text is derived from them.
 
 ### Archive contents
 
@@ -3134,7 +3280,8 @@ directory with `main.instanceDirName=.bbflow`. See
 
 The row log holds the text rows that left the screen of each terminal, in the
 `terminal_rows` table. [History search](#history-search) reads it. The log is derived:
-a replay of the output events gives the same rows.
+a replay of the output events gives the same rows. A chat turn has no screen. Its log
+has the lines of its text. See [Chat turns](#chat-turns).
 
 - A row enters the log when it moves from the screen of the server emulator into the
   scrollback of the normal buffer. A row that the application draws again while the
@@ -3262,8 +3409,8 @@ reader reads the blocks and the rows of a run together.
 ### Database upgrades
 
 The server upgrades the database by itself at start, in one transaction. A failed
-upgrade changes nothing and stops the start. The current format is 36, and formats 3
-through 36 are supported. See [Database migrations](DEVELOPMENT.md#database-migrations)
+upgrade changes nothing and stops the start. The current format is 37, and formats 3
+through 37 are supported. See [Database migrations](DEVELOPMENT.md#database-migrations)
 for the procedure of a new migration.
 
 - The server opens the archive after it takes the exclusive instance lock, before
@@ -3287,7 +3434,7 @@ for the procedure of a new migration.
 
 #### Formats
 
-An empty database runs the format 3 baseline and migrations 4 through 36. A new database
+An empty database runs the format 3 baseline and migrations 4 through 37. A new database
 also sets `worktree` to true, so new installations select **Use worktree**. In the
 table, a format is the format before its migration. Unless the table says otherwise, an
 upgrade keeps existing records, IDs, order, and revisions, and each launch submits the
@@ -3329,6 +3476,7 @@ changes.
 | 33 | 34 | Removes the custom tools and the custom title tool. A custom default tool becomes Shell, or the first tool that is on, and Shell turns on when no tool is on. A `draft` preparation of a custom tool becomes a Shell draft. Preparations that record a start keep their values. |
 | 34 | 35 | The tool of the built-in Pi plugin, off, after the last built-in tool. `checkTools` stays. |
 | 35 | 36 | No data change. A preparation and the settings can then have `chat`, and a saved manifest can have `session.chat`, so a bbflow that supports only format 35 rejects the database. See [Chat sessions](#chat-sessions). |
+| 36 | 37 | No data change. A saved manifest can then have `apiVersion` 2, with `terminal.startup`, the `env` of a mode, and `chat.protocol`. A chat turn can then record `stdin`, `stdout`, and `stderr` events. Thus a bbflow that supports only format 36 rejects the database. A saved manifest of version 1 stays as it is until the next save of the settings. See [Version 1 manifests](PLUGIN.md#version-1-manifests) and [Turn recording](#turn-recording). |
 
 Format 33 can also hold `session.inputs` in a saved manifest and `inputs` in a
 preparation, for [launch inputs](PLUGIN.md#launch-inputs), without a new format. bbflow
@@ -3523,15 +3671,32 @@ gets the message unchanged as one argument. Other fixtures check a stale draft r
 and a save from another view during a start. Web fixtures run the Settings view with
 replies at chosen times, and they check edits against newer settings from another view.
 
-Plugin fixtures check manifest decoding, the quoting of commands for each shell, the
-built-in commands, and the parsers and runners of each format. Server fixtures check the
-plugin operations, saved settings that an update makes invalid and their reset, the
-length limits of commands, launch inputs, and the built-in model lists and usage checks
-with fake CLIs. CLI fixtures check `bbflow tool`, `bbflow settings`, and
-`bbflow plugin`. Web fixtures check the plugin controls and the manifest editor.
+Plugin fixtures check manifest decoding, the list of each error of a manifest, the
+bindings of each mode, the quoting of commands for each shell, the built-in commands,
+and the parsers and runners of each format. They also check the conversion of a
+version 1 manifest: each built-in manifest equals its version 1 file of bbflow 0.0.40
+after the conversion, except for the chat of Antigravity, and a store test opens a
+format 36 database with a saved version 1 manifest. Server fixtures check the plugin
+operations, saved settings that an update makes invalid and their reset, the length
+limits of commands, launch inputs, and the built-in model lists and usage checks with
+fake CLIs. CLI fixtures check `bbflow tool`, `bbflow settings`, and `bbflow plugin`.
+Web fixtures check the plugin controls and the manifest editor.
+
+Plugin fixtures also check the rules of startup steps and of environment variables.
+Runtime tests run startup steps against a fake CLI in a real PTY: each value at its
+prompt, a stop without a confirmation, a stop at input of a view, and no line for the
+shell. Server tests through a real shell check the message of a startup step: the
+recorded send, a changed draft, and a message that needs bracketed paste. A test of a
+real temporary server checks the steps of a start and of a new terminal, and the
+`startup` messages of each view. Runtime tests check the reads of a CLI in raw mode for
+a send and for typed input, and the real temporary server checks the recorded input of
+each send.
 
 After a change of the Antigravity trust option, start Antigravity in a managed worktree,
 and check that it asks no trust question and keeps its settings file unchanged.
+
+After a change of the startup steps, start a CLI with steps from bbflow, and check that
+each value goes to its prompt and that a refused value stops the steps.
 
 After a change of the options of a model, an effort, or a permission mode, compare them
 with the help of the installed CLI, and check each Codex mode in `/status`.
@@ -3626,32 +3791,54 @@ run.
 ### Checks of chat sessions
 
 Server fixtures parse synthetic output of each chat format, with tool calls, denials,
-errors, a turn without a result, an error of the CLI that names its `exec` command, an
-echo of the command that bash or zsh wraps, and a line with an invalid session ID. They
-check the times of tool steps, the duration that Claude Code reports, and the start of
-a Pi call. They check the Markdown transcript of a turn, the
-chat command of each built-in plugin with its resume and handoff options, a quoted
-handoff folder, the rejection of an unsafe ID, of a tool without chat, and of a turn
-without a message, and the mode of new drafts. A server test runs four turns with
-stand-in CLIs of Claude Code and Codex. It checks the resume with the same tool, the
-handoff folder and its transcripts after another tool, `resume` of `session-handoff`,
-the message of each turn, and the turns that `chat-turns` returns. Another test runs a
-turn whose CLI cannot start, in sh, bash, and zsh at five widths. It checks that the turn
-ends, that its problem has no echo of the command, and that the server offers the
-handoff block. A server test checks that the limit of a startup command counts the
-`; exit` of a chat. A page fixture checks that a chat larger than the limit of a
-WebSocket message comes in pages that each fit, and that a large turn keeps its latest
-steps and its first denials. The server test of four turns also checks the offer of the
-handoff block after a written message and after a removal, and the times of a command
-from its recorded output events. Manifest fixtures check the rules of `session.chat`.
-Web fixtures check the tool cards, the **Not confirmed** badge of a message in a chat,
-the time of a tool call, the line of the steps, the rule at a change of tool, the
-details of a turn, **Show in chat**, and the join of the pages of a chat after a refresh
-and after a repeated read.
+errors, a turn without a result, an error of the CLI that names its `exec` command, and
+a line with an invalid session ID. The fixtures of these formats are PTY recordings of
+bbflow 0.0.39, with an echo of the command that bash or zsh wraps. They check the times
+of tool steps, the duration that Claude Code reports, and the start of a Pi call. They
+check the Markdown transcript of a turn, the command of each built-in plugin with its
+resume and handoff options, a quoted handoff folder, the ACP choices of a turn, the
+rejection of an unsafe ID, of a tool without chat, and of a turn without a message, and
+the mode of new drafts. Runtime tests run print mode and ACP turns with shell
+stand-ins. They check the `stdout`, `stderr`, and `stdin` events, a line longer than
+one event, the null standard input, the start event, a stop that ends a child process,
+a launch that `Before` stops, an ACP agent that stays after its turn, and an ACP error
+before the prompt.
 
-After a change of the chat options or of a chat format, run a chat with each installed
-CLI. Send a second turn with the same tool, and check that it resumes the native
-session. Then send a turn with another tool, and check the handoff and the denials.
+A server test runs four turns with stand-in CLIs of Claude Code and Codex. It checks the
+resume with the same tool, the handoff folder and its transcripts after another tool,
+`resume` of `session-handoff`, the message of each turn, the turns that `chat-turns`
+returns, and the offer of the handoff block after a written message and after a
+removal. Another test runs `chat-start` and `chat-send`. It checks the status during a
+turn, the rejection of the terminal requests, a second send during a turn, a stop, and
+the row log of a turn for search. Another test runs a turn whose CLI cannot start, in
+sh, bash, and zsh. It checks that the turn ends with the error of the shell and the exit
+status, and that the server offers the handoff block. A page fixture checks that a chat
+larger than the limit of a WebSocket message comes in pages that each fit, and that a
+large turn keeps its latest steps and its first denials. A server test checks that a
+terminal and a chat turn of one plugin build the commands of their own modes, also in
+the command preview.
+
+Manifest fixtures check the rules of `chat`, also with the `acp` protocol. A fixture
+parses an ACP turn with the message shapes of Antigravity 1.5.28: a replay before the
+prompt, thought and text chunks, a denied tool call, a diff, a failed prompt, another
+stop reason, and a CLI that cannot resume. Tests of the ACP client run a fake agent
+over pipes. They check the choices, the session modes, the additional directory,
+`session/resume` and `session/load`, the rejection of permission requests and of file
+reads, a choice that the agent lacks, a login error, another protocol version, and an
+agent that ends early. A server test runs a Claude Code turn and two ACP turns with a
+stand-in agent. It checks the handoff folder, the model, and the resume. Another
+server test runs two turns of an external ACP plugin whose terminal types its launch
+input with a startup step, and whose chat passes it as an option. Web fixtures check
+the tool cards, the **Not confirmed** badge of a message in a chat, the time of a tool
+call, the line of the steps, the rule at a change of tool, the details of a turn,
+**Show in chat**, and the join of the pages of a chat after a refresh and after a
+repeated read. A fixture of the draft checks that the command preview of a chat draft
+asks for the command of a chat turn.
+
+After a change of the chat options, of a chat format, or of the turn process, run a
+chat with each installed CLI. Send a second turn with the same tool, and check that it
+resumes the native session. Then send a turn with another tool, and check the handoff
+and the denials.
 
 ### Checks of session forks
 

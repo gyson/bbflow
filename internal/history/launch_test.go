@@ -756,9 +756,10 @@ func TestExternalPluginsAddUpdateRemoveAndSaveIsolation(t *testing.T) {
 
 	// Updating manifest to remove "read-only" must fail unless resetInvalidDefaults is true.
 	updatedManifest := manifest
-	sessionCopy := *manifest.Session
-	sessionCopy.Permissions = []plugin.Permission{{Value: "auto", Label: "Auto", Args: []string{"--auto"}}}
-	updatedManifest.Session = &sessionCopy
+	terminal := *manifest.Terminal
+	terminal.Permissions = map[string]plugin.Binding{"auto": {Args: []string{"--auto"}}}
+	updatedManifest.Permissions = []plugin.Permission{{ID: "auto", Label: "Auto"}}
+	updatedManifest.Terminal = &terminal
 	if _, _, err := store.AddPlugin(updatedManifest, false, false); err == nil || !strings.Contains(err.Error(), "reset-invalid-defaults") || !strings.Contains(err.Error(), `saved profiles "Careful" of`) {
 		t.Fatalf("expected error on an invalidated profile, got %v", err)
 	}

@@ -458,7 +458,7 @@ func inferredType(command string) string {
 }
 
 func TestMigrationsPreserveReleasedArchives(t *testing.T) {
-	for _, version := range []int{3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35} {
+	for _, version := range []int{3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) {
 			path, db := oldDatabase(t, version)
 			before := snapshotDatabase(t, db)
@@ -1498,7 +1498,7 @@ func TestUnsupportedDatabasesRemainUnchanged(t *testing.T) {
 }
 
 func TestConcurrentUpgrade(t *testing.T) {
-	for _, version := range []int{3, 6, 7, 8, 9, 11, 12, 17, 18, 19, 20, 21, 23, 24, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35} {
+	for _, version := range []int{3, 6, 7, 8, 9, 11, 12, 17, 18, 19, 20, 21, 23, 24, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) { concurrentUpgrade(t, version) })
 	}
 }
@@ -1778,11 +1778,132 @@ func TestTitlePromptUpgrade(t *testing.T) {
 	}
 	defer store.Close()
 	settings, err := store.Settings()
-	if err != nil || len(settings.Plugins) != 1 || !reflect.DeepEqual(settings.Plugins[0].Title.Prompt, &plugin.MessageArgSpec{Style: plugin.MessageArgFlagEquals, Flag: "--prompt"}) {
+	if err != nil || len(settings.Plugins) != 1 || !reflect.DeepEqual(settings.Plugins[0].Title.Message, &plugin.MessageArgSpec{Style: plugin.MessageArgFlagEquals, Flag: "--prompt"}) {
 		t.Fatal("the saved manifest lost title.prompt", settings.Plugins, err)
 	}
-	if got := sqlRows(t, store.db, "SELECT json_extract(data, '$.plugins[0].title.prompt.flag') FROM settings"); got[0][0] != "--prompt" {
+	// A save writes the manifest in the current format, where title.prompt is title.message.
+	if got := sqlRows(t, store.db, "SELECT json_extract(data, '$.plugins[0].title.message.flag') FROM settings"); got[0][0] != "--prompt" {
 		t.Fatal("the stored manifest lost title.prompt", got)
+	}
+}
+
+// Migration 37 changes no data. A saved manifest of apiVersion 1 keeps its bytes until the
+// next save of the settings. bbflow reads it in the current format, with the commands of
+// version 1, and the tool, its profile, and the title tool stay valid. A save then writes
+// apiVersion 2.
+func TestManifestVersion2Upgrade(t *testing.T) {
+	const pluginsQuery = "SELECT revision, json_extract(data, '$.plugins') FROM settings"
+	path, db := oldDatabase(t, 36)
+	execSQL(t, db, `UPDATE settings SET data=json_set(json_insert(data,'$.tools[#]',json('{"id":"plugin-acme/ticket","name":"Ticket Agent","command":"ticket-agent --tui","type":"acme/ticket","origin":"external","profiles":[{"id":"careful","name":"Careful","model":"deep","effort":"high","permission":"ask"}],"defaultProfile":"careful","enabled":true,"path":"","firstMessage":"argument"}')),
+'$.titleTool','acme/ticket','$.titleModel','deep','$.titleEffort','low',
+'$.plugins',json('[{"apiVersion":1,"id":"acme/ticket","name":"Ticket Agent","program":"ticket-agent",
+"session":{"presetArgs":["--tui"],"permissions":[{"value":"ask","label":"Ask first","args":["--approval","ask"]},{"value":"default","label":"Default"}],
+"firstMessage":{"style":"positional-after-dash"},"inputs":[{"id":"issue","label":"Issue","flag":["--issue","{value}"]}],
+"chat":{"args":["run","--json"],"resume":["--resume","{id}"],"handoff":["--add-dir","{folder}"]}},
+"title":{"argsPrefix":["title"],"argsSuffix":["-"],"defaultModel":"deep"},
+"models":{"source":"static","flag":["--model","{model}"],"items":[{"id":"deep","name":"Deep","efforts":["low","high"]}],
+"effort":{"style":"separate","flag":["--effort","{effort}"],"defaultChoices":["low","high"]}},
+"usage":{"command":"ticket-agent usage"}}]')) WHERE id=1`)
+	before := sqlRows(t, db, pluginsQuery)
+	db.Close()
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := sqlRows(t, store.db, pluginsQuery); !reflect.DeepEqual(got, before) {
+		t.Fatalf("migration 37 changed the saved manifests:\ngot  %v\nwant %v", got, before)
+	}
+	settings, err := store.Settings()
+	if err != nil || len(settings.Plugins) != 1 {
+		t.Fatal("cannot read the settings after the upgrade", settings.Plugins, err)
+	}
+	if _, err = settings.Registry(); err != nil {
+		t.Fatal("the saved manifest is not valid after the upgrade:", err)
+	}
+	m := settings.Plugins[0]
+	if m.APIVersion != plugin.CurrentAPIVersion || m.Terminal == nil || m.Chat == nil || m.Title == nil || m.Usage == nil || len(m.Permissions) != 2 || len(m.Inputs) != 1 {
+		t.Fatalf("the saved manifest reads as %+v", m)
+	}
+	tool := settings.Tools[len(settings.Tools)-1]
+	inputs := map[plugin.InputID]string{"issue": "XYZABCD-123"}
+	terminal := plugin.WithChoices(m, plugin.ModeTerminal, tool.Command, "deep", "high", "ask", inputs)
+	if want := "ticket-agent --tui --model deep --effort high --approval ask --issue XYZABCD-123"; terminal != want {
+		t.Fatalf("terminal command = %q, want %q", terminal, want)
+	}
+	chat := plugin.WithChat(m, plugin.WithChoices(m, plugin.ModeChat, plugin.BaseCommand(m, plugin.ModeChat, tool.Path), "deep", "high", "ask", inputs), "abc", "")
+	if want := terminal + " run --json --resume abc"; chat != want {
+		t.Fatalf("chat command = %q, want %q", chat, want)
+	}
+	if got := plugin.WithMessage(m, plugin.ModeChat, chat, "'/tmp/m'"); got != chat+" -- \"$(cat '/tmp/m')\"" {
+		t.Fatalf("chat message = %q", got)
+	}
+	if got := plugin.TitleCommand(m, tool.Path, settings.TitleModel, settings.TitleEffort); got != "ticket-agent title --model deep --effort low -" {
+		t.Fatalf("title command = %q", got)
+	}
+
+	saved, err := store.SaveSettings(settings)
+	if err != nil {
+		t.Fatal("cannot save the settings after the upgrade:", err)
+	}
+	if kept := saved.Tools[len(saved.Tools)-1]; kept.ID != "plugin-acme/ticket" || !kept.Enabled || kept.Command != "ticket-agent --tui" || kept.Default() == nil || kept.Default().Permission != "ask" || saved.TitleTool != "acme/ticket" || saved.TitleModel != "deep" {
+		t.Fatalf("the save changed the tool or the title tool: %+v %q %q", kept, saved.TitleTool, saved.TitleModel)
+	}
+	store.Close()
+	if store, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	want := [][]any{{int64(2), "--tui", "--approval", "run", "title", nil}}
+	if got := sqlRows(t, store.db, "SELECT json_extract(data,'$.plugins[0].apiVersion'), json_extract(data,'$.plugins[0].terminal.args[0]'), json_extract(data,'$.plugins[0].chat.permissions.ask.args[0]'), json_extract(data,'$.plugins[0].chat.argsSuffix[0]'), json_extract(data,'$.plugins[0].title.args[0]'), json_extract(data,'$.plugins[0].session') FROM settings"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("a save wrote %v, want %v", got, want)
+	}
+	if settings, err = store.Settings(); err != nil {
+		t.Fatal(err)
+	} else if _, err = settings.Registry(); err != nil {
+		t.Fatal("the saved manifest is not valid after the save:", err)
+	}
+}
+
+// A manifest with terminal.env and terminal.startup keeps these fields through a save
+// and a reopen of a database that came from format 36. Its launch input and its model
+// have no binding in the terminal, because a step types them.
+func TestStartupStepsStayInTheSavedManifest(t *testing.T) {
+	path, db := oldDatabase(t, 36)
+	execSQL(t, db, `UPDATE settings SET data=json_set(data,'$.plugins',json('[{"apiVersion":1,"id":"acme/steps","name":"Steps","program":"steps","session":{}}]')) WHERE id=1`)
+	db.Close()
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := plugin.ParseManifest([]byte(`{"apiVersion":2,"id":"acme/steps","name":"Steps","program":"steps",
+"models":{"source":"static","items":[{"id":"fast","name":"Fast"}]},
+"inputs":[{"id":"ticket","label":"Ticket"}],
+"terminal":{"env":{"STEPS_MODE":"on"},"startup":[
+{"expect":"Ticket ID:","send":"{input.ticket}","confirm":"Tracking ticket: {input.ticket}"},
+{"expect":"> ","send":"/model {model}","confirm":"Model selected: {model}"},
+{"expect":"> ","send":"{message}"}]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, added, err := store.AddPlugin(m, false, false); err != nil || added {
+		t.Fatal("cannot update the plugin", added, err)
+	}
+	store.Close()
+	if store, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	settings, err := store.Settings()
+	if err != nil || len(settings.Plugins) != 1 || !reflect.DeepEqual(settings.Plugins[0], m) {
+		t.Fatal("the saved manifest changed", settings.Plugins, err)
+	}
+	got := sqlRows(t, store.db, "SELECT json_extract(data, '$.plugins[0].terminal.env.STEPS_MODE'), json_extract(data, '$.plugins[0].terminal.startup[2].send'), json_type(data, '$.plugins[0].terminal.model'), json_type(data, '$.plugins[0].terminal.inputs') FROM settings")
+	if !reflect.DeepEqual(got, [][]any{{"on", "{message}", nil, nil}}) {
+		t.Fatal("the stored manifest lost a field", got)
+	}
+	// The plugin tool gives the first message to the CLI, because a step types it.
+	if i := slices.IndexFunc(settings.Tools, func(tool Tool) bool { return tool.Type == "acme/steps" }); i < 0 || settings.Tools[i].FirstMessage != plugin.FirstArgument {
+		t.Fatal("the tool of the plugin does not take the first message", settings.Tools)
 	}
 }
 

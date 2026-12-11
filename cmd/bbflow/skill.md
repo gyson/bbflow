@@ -2,6 +2,8 @@
 
 bbflow is a desktop workspace for agent command-line tools. A bbflow server starts each
 tool in a terminal and records the terminal input and output in a local SQLite archive.
+A chat turn runs a tool without a terminal, and the archive records the lines of the
+tool.
 Use this guide to read that archive with the `bbflow` command.
 
 ## Rules
@@ -104,6 +106,7 @@ After a terminal ends, the server compacts its recording. Its `output`, `input`,
 `resize`, and `terminal-response` events then leave this table and go into
 `terminal_blocks`. To read the recording of a terminal, live or ended, use the
 `terminal_events` function. See [The `terminal_events` function](#the-terminal_events-function).
+The `stdin`, `stdout`, and `stderr` events of a chat turn stay in this table.
 
 | Column | Meaning |
 | --- | --- |
@@ -121,8 +124,8 @@ Event kinds:
 | `kind` | `data` | `text` |
 | --- | --- | --- |
 | `output` | Bytes that the terminal wrote. | The output without terminal escapes. |
-| `input` | Bytes that a view sent to the terminal. | Empty. |
-| `start` | JSON with `command`, `startupCommand`, `workspace`, `cols`, `rows`, and optional `tool`, `toolId` (empty for Shell), `choices` (the `model`, `effort`, and `permission` of the launch, each empty for the default of the CLI), `inputs` (the values of the launch inputs of a plugin tool, by input ID, such as an issue key), `continues` (the previous run, for a new terminal in an ended session), and `handoff` (the handoff folder of that terminal, or of the first terminal of a fork). A chat turn that continues the native session of its CLI has no `handoff`. | Empty. |
+| `input` | Bytes that a view sent to the terminal. A send of the message editor is two events: the text, and then its carriage return. An earlier bbflow recorded one event for a send. | Empty. |
+| `start` | JSON with `command`, `startupCommand`, `workspace`, `cols`, `rows`, and optional `tool`, `toolId` (empty for Shell), `choices` (the `model`, `effort`, and `permission` of the launch, each empty for the default of the CLI), `inputs` (the values of the launch inputs of a plugin tool, by input ID, such as an issue key), `continues` (the previous run, for a new terminal in an ended session), and `handoff` (the handoff folder of that terminal, or of the first terminal of a fork). A chat turn has `chat` (`print` or `acp`) and the `command` of its process in place of `startupCommand`, `cols`, and `rows`. A chat turn that continues the native session of its CLI has no `handoff`. | Empty. |
 | `run` | JSON copy of the `runs` row after a status change. | Empty. |
 | `resize` | JSON with the new terminal size. | Empty. |
 | `notice` | Text that reports an interrupted terminal. | Empty. |
@@ -130,6 +133,8 @@ Event kinds:
 | `attachment` | Bytes of an attached file. | JSON with `name`, `mediaType`, and `size`. |
 | `title` | JSON for the first message editor send with text that reached the terminal: `revision`, the `draft` event of the send; `tool`, the selected title tool; and `requested`, true when the send started an automatic title request. A session has at most one. | Empty. |
 | `terminal-response`, `terminal-screen` | Internal terminal state. `terminal-screen` is compressed. | Empty. |
+| `stdout`, `stderr` | One line that the CLI of a chat turn wrote to its standard output or standard error, with its line end. | Empty. |
+| `stdin` | One line that bbflow wrote to the standard input of the CLI of a chat turn over the Agent Client Protocol (ACP): a JSON-RPC message. | Empty. |
 
 Only `input` and `output` events can be quiet. Events of other kinds always have `0`.
 A focus report or a mouse report of a view is a quiet `input`. An `output` is quiet when
@@ -150,7 +155,9 @@ orders by `pinned_at` instead.
 The row log: the text rows that a terminal showed, without styles. It is derived from
 the `output` events. A row enters the table when it leaves the screen of its terminal.
 Thus a status line or a progress bar that an application draws again is not in the
-table many times. The end of a terminal adds the rows that its screen still shows.
+table many times. The end of a terminal adds the rows that its screen still shows. A
+chat turn has no screen. The end of the turn adds the lines of its steps, its reply,
+and its denials.
 
 | Column | Meaning |
 | --- | --- |
@@ -223,7 +230,7 @@ One row for each session that has launch choices.
 | `session_id` | Session of the choices. |
 | `revision` | Revision of the choices. |
 | `state` | Launch state. `draft` is a session that has not started. |
-| `data` | JSON with the selected tool, its type and command, the chosen `model`, `effort`, and `permission`, optional `inputs` (the values of the launch inputs of the plugin, by input ID), `chat` (true for a chat session, omitted for a terminal session), and the worktree choices. The launch adds the options of the model, the effort, the permission mode, and the inputs to the command. In a managed worktree, an Antigravity launch also adds a `--settings` option that trusts the workspace. A started session from an older release can have the type `custom`, a removed kind of tool that ran its command unchanged. |
+| `data` | JSON with the selected tool, its type and command, the chosen `model`, `effort`, and `permission`, optional `inputs` (the values of the launch inputs of the plugin, by input ID), `chat` (true for a chat session, omitted for a terminal session), and the worktree choices. The launch adds the options of the model, the effort, the permission mode, and the inputs to the command. In a managed worktree, an Antigravity launch of a terminal session also adds a `--settings` option that trusts the workspace. A started session from an older release can have the type `custom`, a removed kind of tool that ran its command unchanged. |
 
 ### `settings`
 
@@ -234,7 +241,7 @@ access, and saved prompts of the instance.
 | --- | --- |
 | `id` | Always `1`. |
 | `revision` | Revision of the settings. |
-| `data` | JSON with the appearance, launch defaults, tools, `titleTool`, `updateCheck`, `port`, `remoteOn`, `remoteHost`, and `remoteLogin`. Each tool has an ID, name, startup command, `type`, `profiles`, a list of named choices with an `id`, a `name`, a `model`, an `effort`, and a `permission` mode, `defaultProfile`, the `id` of the profile that new drafts start with, or empty, `firstMessage`, which is `argument` when a session start passes the first message in the startup command and `manual` when the message stays in the message editor, `origin`, which is `builtin` or `external`, `enabled`, which is false for a tool that is off, and `path`, the optional CLI path of a plugin tool. The `type` of a plugin tool is the ID of its plugin. `plugins` lists the manifests of the installed external CLI plugins. A manifest with `title.prompt` passes the title request to its title command as an argument, so the arguments of that process hold the request. A manifest with `session.inputs` declares launch inputs, text values that each start of its tool needs. A manifest with `session.chat` gives its tool chat sessions. `chat` is true when new drafts start as chat sessions. `shellOff` is true when the built-in Shell is off. `titleTool` is `none` or the ID of a plugin with titles. `titleModel` and `titleEffort` are the model and the effort of a title tool with a model choice. `port` is the port of the next server start, or `0` for the automatic port. `remoteOn` is the switch of remote access, and `remoteHost` and `remoteLogin` are its host name and Tailscale login. Remote access is on only while `remoteOn` is true and both values are set. `prompts` lists the saved prompts of the ＋ menu of the message editor, in their order. Each has an `id`, a `name`, its `text`, and `group`, the ID of its group, or empty for the top level of the menu. `promptGroups` lists the groups of the prompts, in the order of the menu. Each has an `id` and a `name`. |
+| `data` | JSON with the appearance, launch defaults, tools, `titleTool`, `updateCheck`, `port`, `remoteOn`, `remoteHost`, and `remoteLogin`. Each tool has an ID, name, startup command, `type`, `profiles`, a list of named choices with an `id`, a `name`, a `model`, an `effort`, and a `permission` mode, `defaultProfile`, the `id` of the profile that new drafts start with, or empty, `firstMessage`, which is `argument` when a session start gives the first message to the CLI, in the startup command or with a startup step of the plugin, and `manual` when the message stays in the message editor, `origin`, which is `builtin` or `external`, `enabled`, which is false for a tool that is off, and `path`, the optional CLI path of a plugin tool. The `type` of a plugin tool is the ID of its plugin. `plugins` lists the manifests of the installed external CLI plugins. A manifest with `title.message` passes the title request to its title command as an argument, so the arguments of that process hold the request. A manifest with `inputs` declares launch inputs, text values that each start of its tool needs. A manifest with `terminal.startup` declares startup steps, which type a launch input, the model, or the first message at a prompt of the CLI. The `env` of `terminal`, `chat`, and `title` holds the environment variables of that command. A manifest with `chat` gives its tool chat sessions, and `chat.protocol` is `acp` for a CLI that talks the Agent Client Protocol. A manifest has `apiVersion` 2. A manifest that bbflow 0.0.40 or earlier saved has `apiVersion` 1 until the next save of the settings: there, `session` is `terminal`, `session.chat` is `chat`, `session.inputs` is `inputs`, and `title.prompt` is `title.message`. `chat` is true when new drafts start as chat sessions. `shellOff` is true when the built-in Shell is off. `titleTool` is `none` or the ID of a plugin with titles. `titleModel` and `titleEffort` are the model and the effort of a title tool with a model choice. `port` is the port of the next server start, or `0` for the automatic port. `remoteOn` is the switch of remote access, and `remoteHost` and `remoteLogin` are its host name and Tailscale login. Remote access is on only while `remoteOn` is true and both values are set. `prompts` lists the saved prompts of the ＋ menu of the message editor, in their order. Each has an `id`, a `name`, its `text`, and `group`, the ID of its group, or empty for the top level of the menu. `promptGroups` lists the groups of the prompts, in the order of the menu. Each has an `id` and a `name`. |
 
 ### `server`
 
@@ -316,6 +323,13 @@ search of many sessions can reach the time limit of a query:
 bbflow query "SELECT e.seq,r.id AS run_id,e.created,e.text FROM runs r, terminal_events(r.id) e WHERE r.session_id='$BBFLOW_SESSION' AND e.kind='output' AND e.text LIKE '%WORD%' ORDER BY e.seq DESC LIMIT 50"
 ```
 
+Read the lines of the chat turns of your session. `stdin` lines are the messages that
+bbflow sent in an ACP turn:
+
+```sh
+bbflow query "SELECT run_id,seq,kind,CAST(data AS TEXT) AS line FROM events WHERE session_id='$BBFLOW_SESSION' AND kind IN ('stdin','stdout','stderr') ORDER BY seq LIMIT 200"
+```
+
 List the other sessions in the family of your session: its parent and its sub-sessions,
 or the parent and the other sub-sessions of a sub-session:
 
@@ -338,8 +352,11 @@ bbflow query "SELECT id,title,created,archived FROM sessions WHERE workspace='PA
   removes the earlier rows of that terminal.
 - `text` of an `output` event is not a screen copy or a chat transcript. Screen redraws
   can repeat text. Cursor movement can remove spaces.
-- In a chat session, each run is one turn: one run of the CLI for one message. Its
-  `output` events hold the JSON event lines of the CLI, not a screen.
+- In a chat session, each run is one turn: one run of the CLI for one message, without a
+  terminal. Its `stdout` events hold the JSON event lines of the CLI. In an ACP turn,
+  the `stdin` and `stdout` events hold the JSON-RPC messages in both directions. A line
+  longer than 1 MiB takes more than one event. A chat turn of bbflow 0.0.39 or 0.0.40 ran in a
+  terminal, so its `output` events hold these lines.
 - One `output` event holds one chunk of bytes. `LIKE` matches inside one chunk, so it
   can miss a phrase that two chunks share. Search for a short, unusual word.
 - Text that the user typed directly in the terminal is in `input` and `output` events.

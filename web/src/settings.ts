@@ -23,7 +23,8 @@ const maxManifestBytes = 128 * 1024;
 function supported(plugin: PluginDescriptor): string {
   const names = [
     plugin.hasSession && 'sessions', plugin.hasTitle && 'automatic titles', plugin.models && 'models',
-    plugin.permissions?.length && 'permissions', plugin.firstMessage && 'first message', plugin.hasUsage && 'usage',
+    plugin.permissions?.length && 'permissions', plugin.firstMessage && 'first message',
+    plugin.startupSteps && 'startup steps', plugin.hasUsage && 'usage',
   ].filter((name): name is string => typeof name === 'string');
   const text = names.join(', ');
   return text.charAt(0).toUpperCase() + text.slice(1);
@@ -163,10 +164,12 @@ export class SettingsView {
   private checkTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly toolPath = element('tool-path', HTMLInputElement);
   private readonly toolPathHelp = element('tool-path-help', HTMLElement);
-  // How a session start delivers the first message. Only a plugin with firstMessage has
-  // the choice.
+  // How a session start delivers the first message. Only a plugin that takes the first
+  // message at its start has the choice.
   private readonly toolFirstField = element('tool-first-message-field', HTMLElement);
   private readonly toolFirst = element('tool-first-message', HTMLSelectElement);
+  // The choice that gives the message to the CLI at the start. Its text tells how.
+  private readonly toolFirstStart = element('tool-first-message-start', HTMLOptionElement);
   private readonly toolPreview = element('tool-preview', HTMLElement);
   private readonly toolSubmit = element('tool-submit', HTMLButtonElement);
   private readonly toolCancel = element('tool-cancel', HTMLButtonElement);
@@ -764,7 +767,7 @@ export class SettingsView {
     const plugin = getPlugin(id);
     this.removingPlugin = { id, name: manifest.name };
     this.toolError.hidden = true;
-    const drafts = manifest.session ? ' A draft that uses it cannot start until you choose another tool or add the plugin again.' : '';
+    const drafts = manifest.terminal ? ' A draft that uses it cannot start until you choose another tool or add the plugin again.' : '';
     this.removeSummary.textContent = `bbflow removes the plugin “${manifest.name}” (${id}) and its settings.${drafts} A removal has no undo.`;
     this.showRemovedDefault(this.saved.tools.find(tool => tool.origin === 'external' && tool.type === id));
     this.removeTitles.textContent = `“${plugin ? this.titleName(plugin) : manifest.name}” makes the automatic titles. After the removal, automatic titles are off.`;
@@ -803,6 +806,7 @@ export class SettingsView {
     this.toolPath.placeholder = plugin?.program ?? original.type;
     this.toolPathHelp.textContent = plugin ? `When empty, bbflow runs ${plugin.program}${plugin.program.includes('/') ? '' : ' from the PATH of the server'}.` : '';
     this.toolFirstField.hidden = !plugin?.firstMessage;
+    this.toolFirstStart.textContent = plugin?.messageStep ? 'Send at the prompt of the CLI' : 'Pass in the startup command';
     this.toolFirst.value = original.firstMessage;
     showCommand(this.toolPreview, original.command);
     if (!this.editorDialog.open) this.editorDialog.showModal();
@@ -812,7 +816,7 @@ export class SettingsView {
   }
 
   // editorFirst tells what a session start does with the first message, for the tool in
-  // the editor. Only plugins declaring firstMessage accept argument delivery.
+  // the editor. Only a plugin that takes the first message at its start has the choice.
   private editorFirst(): Tool['firstMessage'] {
     return getPlugin(this.editing?.type ?? '')?.firstMessage && this.toolFirst.value === 'argument' ? 'argument' : 'manual';
   }

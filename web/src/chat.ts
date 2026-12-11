@@ -4,7 +4,7 @@ import type { ChatStep, ChatTurn, ChatTurns, SentMessage, ServerInfo } from './p
 import { toolBadge } from './tool-cards.js';
 
 // The chat view shows the turns of a chat session: each sent message, the steps of the
-// CLI, and its reply. The server derives the turns from the recorded output. A read gives
+// CLI, and its reply. The server derives the turns from the recorded lines of the CLI. A read gives
 // the latest turns that fit in one reply, and Earlier turns reads the turns before them.
 // While a turn runs, the view reads the latest turns again each second.
 export class ChatView {
@@ -27,6 +27,8 @@ export class ChatView {
 
   constructor(private readonly root: HTMLElement, private readonly host: {
     server(): ServerInfo | null;
+    // Tell whether the latest turn runs, after each read of the latest turns.
+    running(running: boolean): void;
     // Open the choices of the next message.
     change(): void;
     // True when the view can change the choices of the next message.
@@ -98,7 +100,9 @@ export class ChatView {
     this.pages.latest(page);
     this.render();
     this.tick();
-    if (page.turns.some(turn => !turn.ended)) this.timer = setTimeout(() => void this.refresh(), 1000);
+    const running = page.turns.some(turn => !turn.ended);
+    if (running) this.timer = setTimeout(() => void this.refresh(), 1000);
+    this.host.running(running);
   }
 
   // Scroll to the turn of a run. The view reads earlier turns until it has that turn.

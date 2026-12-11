@@ -77,7 +77,7 @@ func findTitleToolFor(reg *plugin.Registry, choice history.TitleChoice, programs
 	id := choice.Tool
 	plug := history.TitlePlugin(reg, id)
 	if plug != nil && plug.Manifest().Models != nil {
-		if err := plugin.ValidateChoices(plug.Manifest(), choice.Model, choice.Effort, ""); err != nil {
+		if err := plugin.ValidateChoices(plug.Manifest(), plugin.ModeTitle, choice.Model, choice.Effort, ""); err != nil {
 			return protocol.TitleTool{}, fmt.Errorf("invalid title tool options: %w", err)
 		}
 	} else if choice.Model != "" || choice.Effort != "" {
