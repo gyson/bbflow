@@ -1439,6 +1439,8 @@ the plugin tool. See [Commands that bbflow runs](PLUGIN.md#commands-that-bbflow-
 - Claude Code prints its reset times without a year. bbflow uses the first such time
   after one day ago. A time without a date is today, or tomorrow when it is more than an
   hour ago.
+- A limit line of Claude Code can show the elapsed part of its window before the reset
+  time, such as `day 2 of 7`. bbflow does not read this part.
 - A line of Claude Code that starts with `Current ` in another format is an error. Thus
   a change of the output cannot hide a limit or show a guessed number.
 - A check fails after 20 seconds. The browser waits 25 seconds for the reply.
@@ -1460,7 +1462,7 @@ the plugin tool. See [Commands that bbflow runs](PLUGIN.md#commands-that-bbflow-
 
 #### Limits
 
-- The checks were verified with Codex 0.174.0, Claude Code 2.1.337, and agy 1.5.25.
+- The checks were verified with Codex 0.174.0, Claude Code 2.1.345, and agy 1.5.25.
   `codex app-server` is an experimental interface of Codex. The output of
   `claude -p /usage` is text for people. A changed output shows as an error.
 - Pi 1.8.0 has no command that reports the limits of a plan, so the Pi tool has no
