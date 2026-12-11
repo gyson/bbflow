@@ -430,9 +430,22 @@ test('an upload is not an action of the page, and the open of another session st
   nodes.composer.onpaste({ clipboardData: { files: [file] }, preventDefault() {} });
   assert.equal(nodes['composer-status'].textContent, 'Wait for the current action to finish.');
   assert.equal(uploads.length, 1);
+  // A save during the upload keeps the upload status.
+  text.value = 'Look at this photo. It is from today.';
+  text.oninput();
+  await composer.flush();
+  assert.equal(nodes['composer-status'].textContent, 'Copying photo.jpg…');
+  uploads[0].reply({ type: 'result', result: { id: 'file-photo.jpg', name: 'photo.jpg', path: '/fixture/photo.jpg' } });
+  for (let turn = 0; turn < 5; turn++) await settle();
+  await composer.flush();
+  assert.equal(nodes['composer-status'].textContent, 'Draft saved');
+  assert.equal(nodes['composer-attach'].disabled, false);
+  nodes.composer.onpaste({ clipboardData: { files: [file] }, preventDefault() {} });
+  for (let turn = 0; turn < 5; turn++) await settle();
+  assert.equal(uploads.length, 2);
   await composer.select('two');
   await settle();
-  assert.equal(uploads[0].readyState, 3, 'the open of another session closes the upload');
+  assert.equal(uploads[1].readyState, 3, 'the open of another session closes the upload');
   assert.equal(nodes['composer-attach'].disabled, false);
   assert.doesNotMatch(nodes['composer-status'].textContent, /canceled/i);
 });

@@ -114,6 +114,7 @@ export class Composer {
   private blocked = false;
   // The upload that runs, or undefined. It is not an action of the page.
   private upload: AbortController | undefined;
+  private copying = ''; // The name of the file that the upload copies now.
   private active = false;
   private loaded = false;
   private watch: DraftWatch | null = null;
@@ -436,7 +437,8 @@ export class Composer {
   }
 
   private savedMessage(): string {
-    return this.state.draft.pending ? 'Submission may have reached the terminal. Check it before editing and submitting again.' : 'Draft saved';
+    if (this.state.draft.pending) return 'Submission may have reached the terminal. Check it before editing and submitting again.';
+    return this.copying ? `Copying ${this.copying}…` : 'Draft saved';
   }
 
   private changed(): void {
@@ -489,6 +491,7 @@ export class Composer {
   async select(session: string): Promise<void> {
     this.upload?.abort();
     this.upload = undefined;
+    this.copying = '';
     await this.flush();
     this.finishLoading();
     this.watch?.close();
@@ -628,7 +631,7 @@ export class Composer {
 
   // An upload on a slow link can take minutes. Thus it is not an action of the page, and
   // only the editor waits: Send and the files stay off until the files are stored. The
-  // open of another session stops the upload.
+  // open of another session or of Home stops the upload.
   private async copy(files: File[]): Promise<void> {
     const server = this.host.server();
     if (!server) return;
@@ -640,11 +643,13 @@ export class Composer {
       if (files.some(file => file.size > 32 * 1024 * 1024)) throw new Error('Each file must be 32 MiB or smaller.');
       await this.flush();
       for (const file of files) {
-        this.message(`Copying ${file.name}…`);
+        this.copying = file.name;
+        this.message(this.savedMessage());
         const data = encodeBytes(new Uint8Array(await file.arrayBuffer()));
         const attachment = await call(server, { operation: 'composer-attach', session,
           upload: { name: file.name, mediaType: file.type, data } }, upload.signal);
         if (upload.signal.aborted) return;
+        this.copying = '';
         this.state.attachments.push(attachment);
         this.state.draft.attachments.push(attachment.id);
         this.changed();
@@ -652,7 +657,9 @@ export class Composer {
         await this.flush();
       }
     } catch (error) {
-      if (!upload.signal.aborted) this.message(errorMessage(error), true);
+      if (upload.signal.aborted) return;
+      this.copying = '';
+      this.message(errorMessage(error), true);
     } finally {
       if (this.upload === upload) {
         this.upload = undefined;

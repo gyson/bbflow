@@ -1881,9 +1881,10 @@ the folder trust of Antigravity in a managed worktree. See
   32 MiB. A filename cannot contain path separators or control characters.
 - An upload needs an average upload rate of at least about 1 Mbit/s. For example, a
   32 MiB file can take about six minutes.
-- During an upload, the editor keeps Send and the files off. The other controls of the
-  page stay on. The open of another session stops the upload. The server keeps no part
-  of a file that did not finish.
+- During an upload, the editor keeps Send and the files off, and the status shows the
+  file that it copies. The other controls of the page stay on. The open of another
+  session or of Home stops the upload. Settings does not stop it. The server keeps no
+  part of a file that did not finish.
 - Other views show a draft after each save, about half a second after typing stops,
   not on each keystroke.
 - When two views edit at the same time, the latest save wins, without a merge. The
