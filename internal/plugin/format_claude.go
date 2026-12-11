@@ -11,12 +11,12 @@ import (
 )
 
 var (
-	claudeLine  = regexp.MustCompile(`^Current (session|week)(?: \(([^)]*)\))?: ([0-9]+(?:\.[0-9]+)?)% used(?: · resets (.+))?$`)
+	claudeLine  = regexp.MustCompile(`^Current (session|week)(?: \(([^)]*)\))?: ([0-9]+(?:\.[0-9]+)?)% used$`)
 	claudeReset = regexp.MustCompile(`^(?:([A-Z][a-z]{2}) ([0-9]{1,2}) at )?([0-9]{1,2})(?::([0-9]{2}))?(am|pm)(?: \(([^)]+)\))?$`)
 )
 
-// parseClaudeUsage reads the limit lines of `claude -p /usage`. now resolves a reset time
-// without a date.
+// parseClaudeUsage reads the limit lines of `claude -p /usage`. It ignores the segments of
+// a line other than the usage and the reset time. now resolves a reset time without a date.
 func parseClaudeUsage(output []byte, now time.Time) (UsageReport, error) {
 	var windows []UsageWindow
 	for line := range strings.Lines(string(output)) {
@@ -24,7 +24,8 @@ func parseClaudeUsage(output []byte, now time.Time) (UsageReport, error) {
 		if !strings.HasPrefix(line, "Current ") {
 			continue
 		}
-		match := claudeLine.FindStringSubmatch(line)
+		usage, rest, _ := strings.Cut(line, " · ")
+		match := claudeLine.FindStringSubmatch(usage)
 		if match == nil {
 			return UsageReport{}, fmt.Errorf("cannot read the usage line %q of Claude Code", line)
 		}
@@ -40,10 +41,14 @@ func parseClaudeUsage(output []byte, now time.Time) (UsageReport, error) {
 			return UsageReport{}, fmt.Errorf("cannot read the usage line %q of Claude Code", line)
 		}
 		window.Used = percent(used)
-		if match[4] != "" {
-			resets, err := claudeResetTime(match[4], now)
+		for segment := range strings.SplitSeq(rest, " · ") {
+			text, ok := strings.CutPrefix(segment, "resets ")
+			if !ok {
+				continue
+			}
+			resets, err := claudeResetTime(text, now)
 			if err != nil {
-				return UsageReport{}, fmt.Errorf("cannot read the reset time %q of Claude Code: %w", match[4], err)
+				return UsageReport{}, fmt.Errorf("cannot read the reset time %q of Claude Code: %w", text, err)
 			}
 			window.Resets = resets.UTC().Format(time.RFC3339)
 		}

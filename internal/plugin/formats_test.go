@@ -150,8 +150,8 @@ func TestCodexReportsErrorsAndMissingLimits(t *testing.T) {
 
 const claudeSample = `You are currently using your subscription to power your Claude Code usage
 
-Current session: 31% used · resets Nov 25 at 4:49am (America/Los_Angeles)
-Current week (all models): 71% used · resets Nov 25 at 5:59pm (America/Los_Angeles)
+Current session: 31% used · 3h 7m of 5h · resets Nov 25 at 4:49am (America/Los_Angeles)
+Current week (all models): 71% used · day 6 of 7 · resets Nov 25 at 5:59pm (America/Los_Angeles)
 Current week (Fable): 100% used · resets Nov 25 at 5:59pm (America/Los_Angeles)
 
 What's contributing to your usage?
