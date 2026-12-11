@@ -10,8 +10,8 @@ Follow these rules when you change this file:
 - Give the purpose, the scope, and the open decisions of each plan. Leave out
   implementation steps, detailed designs, and check lists, because the detailed
   research happens when the implementation starts.
-- In each implementation commit, remove the completed items.
-- For a partially completed item, describe only the remaining work.
+- In each implementation commit, remove the completed work. For a partially completed
+  item, describe only the remaining work.
 
 ## Overview
 

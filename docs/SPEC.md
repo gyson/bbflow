@@ -14,20 +14,11 @@ Follow these rules when you change this file:
   [GUIDE.md](GUIDE.md) has the steps and the labels of user tasks.
 - Leave out details that the code or the tests show, such as error texts, the order of
   checks, and the cases of a test.
-- Give each rule in one section. In other sections, link to it.
 - Leave out temporary workarounds and investigation results. Explain a temporary
   workaround in a code comment. Add its removal to [PLAN.md](PLAN.md).
 - Put the details of a change, its reasons, its alternatives, investigation results,
   and one-time manual checks in the commit message or the pull request description.
   See [Pull requests](DEVELOPMENT.md#pull-requests).
-- Start each section with a summary. Put the exact rules in topic sub-sections below
-  it. Put the limits of a feature in its "Limits" sub-section.
-- In [Validation](#validation), summarize the automated checks of each feature in a few
-  sentences. Name what they cover, not each case. Leave out the checks of a temporary
-  workaround.
-- Add a manual check to Validation only when a later change must repeat it, such as a
-  check of a live agent CLI.
-- Update the [contents](#contents) table when you add, move, or rename a section.
 
 ## Contents
 

@@ -30,14 +30,6 @@ Run the `npm` command after you clone the repository and after each lockfile cha
 `go run` also use `~/.bbflow-dev`. In a fresh checkout, run `make web-build` before
 direct `go build`, `go run`, `go test`, or `go vet` commands.
 
-Follow these rules for the build:
-
-- Prefer simple, standard tools. When you add a toolchain, document its setup,
-  development, and validation commands in this guide.
-- Commit the npm lockfile. Never commit generated files or copied vendor assets.
-- Keep deployment builds compatible with `CGO_ENABLED=0`. Keep the menu code in
-  macOS-specific Go files.
-
 A running server keeps its code and embedded UI. After a change, do these steps:
 
 1. Run `make build`.
@@ -80,7 +72,7 @@ make skill-check
 | Command | Check |
 | --- | --- |
 | `make test` | Go tests with `CGO_ENABLED=0`. `TestDemo` builds both executables, then seeds and cleans real servers. `go test -short` skips it. |
-| `make check` | `go vet`, the [lint tools](#lint-tools), the goroutine rule, and a syntax check of the shell scripts. |
+| `make check` | `go vet`, the [lint tools](#lint-tools), a check that `internal/server` and `internal/runtime` start each goroutine with `guard.Go`, and a syntax check of the shell scripts. |
 | `make race` | Go tests with the race detector. |
 | `make web-check` | Frontend fixtures. It compiles modules into the ignored `web/dist/`. |
 | `make skill-check` | Fixture checks of the project skill scripts. It needs `jq` and no network access. |
@@ -126,8 +118,6 @@ make skill-check
 - Runtime tests turn off the native macOS menu with the link-time variable
   `main.menuBar=off`, or in `TestMain`. A separate helper uses a pipe to test the
   lifecycle of the menu companion.
-- Tests use temporary data directories. Stop each temporary server and agent process
-  that you start for a check.
 - See [validation](SPEC.md#validation) for the record of fixtures and manual checks.
 
 ### Lint tools
@@ -145,17 +135,6 @@ The first run downloads and builds the tools. It needs network access.
 - Give each new ID and each new state a named type with constants, as in
   `internal/history/types.go`. Convert to `string` only at a boundary, such as a file
   path or SQL text.
-- In a `switch` on a state of bbflow, list each value. Then a new value fails the check
-  until each such `switch` handles it. Use `default` only when the other values need
-  no action.
-- When nilaway reports a use that an earlier check makes safe, first try a clear nil
-  check. Otherwise add `//nolint:nilaway` with the reason, on the line or on the line
-  before it.
-- To change the version of a tool, run `go get -tool <package>@<version>` in `tools/`.
-
-The goroutine rule rejects a `go` statement in `internal/server` and
-`internal/runtime`. Start a goroutine there with `guard.Go`. See
-[Panics](SPEC.md#panics).
 
 ## Logo
 
@@ -166,12 +145,6 @@ menu bar PNG and the 180-pixel home screen PNG from this source.
 GitHub selects README images from its own theme, so the README uses fixed-color light
 and dark copies in `docs/images/`. `web/logo.test.mjs` checks that the copies keep the
 shape and colors of the source.
-
-- Keep `viewBox="0 0 32 32"`. `web/build.mjs` requires this viewBox and adds a 4-unit
-  margin around it for the menu bar and home screen PNGs. `internal/webui/webui_test.go`
-  samples fixed pixels that assume this viewBox.
-- When you change the shape or the colors, update the copies in `docs/images/` too.
-- Commit the SVG source, not the generated PNG images.
 
 ## Screenshots
 
@@ -366,14 +339,12 @@ If hosted Actions is unavailable, publish manually:
 3. Create a release for that tag in GitHub with the release notes of the version.
 4. Attach the four generated files from `bin/releases/vX.Y.Z/`.
 
-Use either the workflow or manual publishing for a tag, not both. Never replace
-published release assets or retag a published version. Publish a new version for fixes.
+Never replace published release assets or retag a published version. Publish a new version for fixes.
 
 ### Check the installer
 
 The installer uses curl and built-in macOS tools, with optional GitHub API
-authentication. Never require GitHub CLI. Keep initial installation and `bbflow update`
-on the same embedded installer under `internal/install`.
+authentication.
 
 Installer fixtures run under `make test` with synthetic binaries and GitHub API
 responses. For a live installation check, use the installer `--dir` option with a
