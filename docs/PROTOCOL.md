@@ -767,7 +767,7 @@ read.
 | `toolType` | The plugin ID of the tool, which gives the labels of the choices. It is absent when the settings no longer have the tool, except for the first turn. |
 | `message` | The sent message of the turn, as in `composer-sent`, or absent. |
 | `native` | The native session ID that the CLI printed, or absent. |
-| `steps` | The steps of the turn. Each `ChatStep` has a `kind` (`thinking`, `text`, or `tool`). A text step has `text`. A tool step has `name`, a short `input`, and `output`, `done`, and `error` after its result. `started` and `ended` are the times when the server recorded the line that started the call and the line that ended it. A call that is done in its first line has neither, and a running call has no `ended`. |
+| `steps` | The steps of the turn. Each `ChatStep` has a `kind` (`thinking`, `text`, or `tool`). A text step has `text`. A tool step has `name`, a short `input`, and `output`, `done`, and `error` after its result. `started` and `ended` are the times when the server recorded the line that started the call and the line that ended it. A call that is done in its first line has neither, and a running call has no `ended`. `durationMs` is the duration that the CLI reported for the call, when it reported one. |
 | `reply`, `result`, `replyError` | The reply of the CLI. `result` is true when the CLI printed its result. `replyError` is true when the result is an error. |
 | `denials` | The actions that the CLI denied without a prompt. |
 | `durationMs` | The duration of the turn, when it is known. |
@@ -1251,7 +1251,7 @@ starts at protocol 15.
   the matches of `history-search`. SQLite format 36.
 - 66: Removes `composer-attach`. An upload is the HTTP request `POST /upload`, and it can
   have 32 MiB.
-- 67: Adds `started` and `ended` to the tool steps of `chat-turns`.
+- 67: Adds `started`, `ended`, and `durationMs` to the tool steps of `chat-turns`.
 
 ## Source files
 

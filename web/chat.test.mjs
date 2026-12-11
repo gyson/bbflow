@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { callTime, ChatPages, detailsNodes, messageNode, switchNode, workText } from './dist/chat.js';
+import { callTime, ChatPages, detailsNodes, messageNode, runningTime, switchNode, workText } from './dist/chat.js';
 
 // A small fake DOM: the chat nodes use only these parts of it.
 class Node {
@@ -75,6 +75,20 @@ test('a tool call shows its time, and a long call stands out', () => {
   assert.deepEqual(callTime(call(10), Date.parse(at(16.8))), { text: '6 s', long: true });
   // A call without times, such as a call that was done in its first line, has no time.
   assert.equal(callTime({ kind: 'tool', name: 'file_change', done: true }, 0), null);
+  // A duration that the CLI reported wins over the time between the lines, which can
+  // include a wait for an earlier call.
+  assert.deepEqual(callTime({ ...call(0, 6.1), durationMs: 3022 }, 0), { text: '3.0 s', long: false });
+});
+
+test('a running call stands out when it reaches the time of a long call', () => {
+  const classes = new Set();
+  const cell = { dataset: { since: at(10) }, textContent: '', classList: { toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)) } };
+  runningTime(cell, Date.parse(at(13)));
+  assert.equal(cell.textContent, '3 s');
+  assert.equal(classes.has('chat-time-long'), false);
+  runningTime(cell, Date.parse(at(16)));
+  assert.equal(cell.textContent, '6 s');
+  assert.equal(classes.has('chat-time-long'), true);
 });
 
 const chatTurn = (fields = {}) => ({ number: 1, run: 'run-1', status: 'exited', started: at(0), ended: at(9), tool: 'Codex', toolId: 'codex', toolType: 'codex', steps: [], reply: 'Done.', result: true, durationMs: 9000, ...fields });

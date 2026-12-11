@@ -139,7 +139,7 @@ func chatTime(d time.Duration) string {
 
 // A tool step takes the time of the line that starts the call and of the line that ends
 // it. A line ends in the event that holds its line feed. A call that is done in its first
-// line has no times, and a running call has no end.
+// line has no times, and a running call has no end. A text step has no times.
 func TestChatStepTimes(t *testing.T) {
 	second := func(s float64) string { return chatTime(time.Duration(s * float64(time.Second))) }
 	var claude protocol.ChatTurn
@@ -172,6 +172,36 @@ func TestChatStepTimes(t *testing.T) {
 	parseChatTurn(output, times, codexCommand, &running)
 	if s := running.Steps[1]; s.Done || s.Started != second(5) || s.Ended != "" {
 		t.Fatalf("running = %+v", s)
+	}
+	// Claude Code runs the second call of a message after the first, and it reports the
+	// duration of each Bash call.
+	twoCalls := "demo% " + claudeCommand + "\r\n" +
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","name":"Bash","input":{"command":"sleep 3"}},{"type":"tool_use","id":"b","name":"Bash","input":{"command":"sleep 3"}}]}}` + "\r\n" +
+		`{"type":"system","subtype":"task_notification","tool_use_id":"a","status":"completed","duration_ms":3017}` + "\r\n" +
+		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"a","content":""}]}}` + "\r\n" +
+		`{"type":"system","subtype":"task_notification","tool_use_id":"b","status":"completed","duration_ms":3022}` + "\r\n" +
+		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"b","content":""}]}}` + "\r\n"
+	var queued protocol.ChatTurn
+	output, times = timedOutput(twoCalls, -1)
+	parseChatTurn(output, times, claudeCommand, &queued)
+	if s := queued.Steps[1]; s.Started != second(1) || s.Ended != second(5) || s.DurationMS != 3022 {
+		t.Fatalf("second call = %+v", s)
+	}
+	// A call of pi starts at its execution, not at the message that asks for it.
+	var pi protocol.ChatTurn
+	output, times = timedOutput(piRecording, -1)
+	parseChatTurn(output, times, piCommand, &pi)
+	if s := pi.Steps[1]; s.Kind != protocol.ChatTool || s.Started != second(5) || s.Ended != second(6) {
+		t.Fatalf("pi call = %+v", s)
+	}
+	var agy protocol.ChatTurn
+	output, times = timedOutput(agyRecording[:strings.Index(agyRecording, `{"event":"step_update","step_update":{"step_index":4,"state":"DONE"`)], -1)
+	parseChatTurn(output, times, agyCommand, &agy)
+	if s := agy.Steps[0]; s.Started != second(4) || s.Ended != second(5) {
+		t.Fatalf("agy denied call = %+v", s)
+	}
+	if s := agy.Steps[2]; s.Kind != protocol.ChatText || s.Started != "" || s.Ended != "" {
+		t.Fatalf("agy text = %+v", s)
 	}
 }
 

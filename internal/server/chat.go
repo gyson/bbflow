@@ -320,6 +320,7 @@ var terminalEscape = regexp.MustCompile(`\x1b(\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*
 // the event tells the format.
 type streamEvent struct {
 	Type           string          `json:"type"`
+	Subtype        string          `json:"subtype"`
 	Event          string          `json:"event"`
 	ID             string          `json:"id"`
 	SessionID      string          `json:"session_id"`
@@ -341,6 +342,7 @@ type streamEvent struct {
 	ToolCallID  string `json:"toolCallId"`
 	ToolIsError bool   `json:"isError"`
 	Aborted     bool   `json:"aborted"`
+	ToolUseID   string `json:"tool_use_id"`
 }
 
 // streamBlock is a content block of a message of Claude or of pi.
@@ -474,6 +476,12 @@ func parseChatTurn(output []byte, times []outputTime, command string, turn *prot
 		switch event.Type {
 		case "assistant", "user":
 			p.claudeMessage(event)
+		case "system":
+			// Claude Code reports the duration of a Bash call. A call can wait for an earlier
+			// call of the same message, so the time between its lines can be longer.
+			if i, ok := p.tools[event.ToolUseID]; ok && event.Subtype == "task_notification" && event.DurationMS > 0 {
+				turn.Steps[i].DurationMS = event.DurationMS
+			}
 		case "result":
 			var text string
 			json.Unmarshal(event.Result, &text)
@@ -503,6 +511,10 @@ func parseChatTurn(output []byte, times []outputTime, command string, turn *prot
 			turn.Native = nativeID(event.ID, turn.Native)
 		case "message_end":
 			p.piMessage(event)
+		case "tool_execution_start":
+			if i, ok := p.tools[event.ToolCallID]; ok && !turn.Steps[i].Done && turn.Steps[i].Started != "" {
+				turn.Steps[i].Started = p.at
+			}
 		case "tool_execution_end":
 			if i, ok := p.tools[event.ToolCallID]; ok {
 				var result struct {
@@ -550,9 +562,9 @@ func (p *chatParser) text(text string) {
 	}
 }
 
-// step adds the step of id, or replaces it when it exists. A step that starts before it
-// is done gets the times of both lines. A step that is done in its first line has no
-// times.
+// step adds the step of id, or replaces it when it exists. A tool step that starts before
+// it is done gets the times of both lines. A tool step that is done in its first line has
+// no times.
 func (p *chatParser) step(id string, step protocol.ChatStep) {
 	if i, ok := p.tools[id]; ok {
 		step.Started, step.Ended = p.turn.Steps[i].Started, p.turn.Steps[i].Ended
@@ -562,7 +574,7 @@ func (p *chatParser) step(id string, step protocol.ChatStep) {
 		}
 		return
 	}
-	if !step.Done {
+	if step.Kind == protocol.ChatTool && !step.Done {
 		step.Started = p.at
 	}
 	p.tools[id] = len(p.turn.Steps)

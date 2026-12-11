@@ -374,16 +374,18 @@ const (
 // its result when the result arrived. Text and Output are cut at a length limit. Started
 // and Ended are the times when the server recorded the line that started the call and
 // the line that ended it. A call whose first line already ends it has no times.
+// DurationMS is the duration that the CLI reported for the call, or zero.
 type ChatStep struct {
-	Kind    ChatStepKind `json:"kind"`
-	Text    string       `json:"text,omitempty"`
-	Name    string       `json:"name,omitempty"`
-	Input   string       `json:"input,omitempty"`
-	Output  string       `json:"output,omitempty"`
-	Done    bool         `json:"done,omitempty"`
-	Error   bool         `json:"error,omitempty"`
-	Started string       `json:"started,omitempty"`
-	Ended   string       `json:"ended,omitempty"`
+	Kind       ChatStepKind `json:"kind"`
+	Text       string       `json:"text,omitempty"`
+	Name       string       `json:"name,omitempty"`
+	Input      string       `json:"input,omitempty"`
+	Output     string       `json:"output,omitempty"`
+	Done       bool         `json:"done,omitempty"`
+	Error      bool         `json:"error,omitempty"`
+	Started    string       `json:"started,omitempty"`
+	Ended      string       `json:"ended,omitempty"`
+	DurationMS int64        `json:"durationMs,omitempty"`
 }
 
 // ChatTurns is a page of chat-turns: turns in start order, and More when earlier turns

@@ -385,7 +385,7 @@ button.chat-info:hover, button.chat-info:focus-visible, button.chat-info[aria-ex
 .chat-details { position: absolute; z-index: 5; top: 28px; right: -4px; margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 16px; width: max-content; max-width: 100%; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); box-shadow: 0 10px 28px var(--shadow-overlay); font-size: 12px; line-height: 1.45; }
 .chat-details dt { color: var(--text-muted); }
 .chat-details dd { margin: 0; font-weight: 550; overflow-wrap: anywhere; }
-@media (pointer: coarse) { button.chat-info { top: -5px; right: -8px; padding: 8px; } .chat-details { top: 30px; } }
+@media (pointer: coarse) { button.chat-info { top: -5px; right: -4px; padding: 8px; } .chat-details { top: 30px; } }
 /* A running turn shows its latest step when its steps are closed. */
 .chat-now { display: none; align-items: center; gap: 8px; color: var(--text-muted); font-size: 13px; overflow-wrap: anywhere; }
 .chat-agent:has(> details.chat-work:not([open])) + .chat-now { display: flex; }

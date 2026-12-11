@@ -185,9 +185,7 @@ export class ChatView {
 
   // Update the time of each running tool call.
   private tick(): void {
-    for (const node of this.root.querySelectorAll<HTMLElement>('[data-since]')) {
-      node.textContent = callTime({ kind: 'tool', started: node.dataset.since ?? '' }, Date.now())?.text ?? '';
-    }
+    for (const cell of this.root.querySelectorAll<HTMLElement>('[data-since]')) runningTime(cell, Date.now());
   }
 
   // Show the details of the turn of run, or of no turn.
@@ -364,18 +362,27 @@ export function workText(turn: ChatTurn): string {
 // A tool call of at least this time is long, and its time stands out.
 const longCall = 5000;
 
-// callTime gives the time of a tool call: from its start to its end, or to now while it
-// runs. A running call counts in whole seconds. It is null without a start time. The
-// time of a running call uses the clock of the device.
+// callTime gives the time of a tool call: the duration that the CLI reported, or else the
+// time from its start to its end, or to now while it runs. A running call counts in whole
+// seconds. It is null without a start time. The time of a running call uses the clock of
+// the device.
 export function callTime(step: ChatStep, now: number): { text: string; long: boolean } | null {
   const start = Date.parse(step.started ?? ''), end = step.ended ? Date.parse(step.ended) : now;
   if (Number.isNaN(start) || Number.isNaN(end)) return null;
-  const ms = Math.max(0, end - start);
+  const ms = step.ended && step.durationMs ? step.durationMs : Math.max(0, end - start);
   let text = `${(ms / 1000).toFixed(1)} s`;
   if (!step.ended) text = seconds(Math.floor(ms / 1000) * 1000);
   else if (ms >= 10000) text = seconds(ms);
   else if (ms < 100) text = '<0.1 s';
   return { text, long: ms >= longCall };
+}
+
+// runningTime shows the time of a running tool call in its cell, which has the start time
+// in data-since.
+export function runningTime(cell: HTMLElement, now: number): void {
+  const time = callTime({ kind: 'tool', started: cell.dataset.since ?? '' }, now);
+  cell.textContent = time?.text ?? '';
+  cell.classList.toggle('chat-time-long', !!time?.long);
 }
 
 // switchNode marks the change of tool before a turn: a turn with another tool starts a
