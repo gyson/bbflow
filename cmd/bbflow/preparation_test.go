@@ -200,8 +200,7 @@ func TestProjectDraftSurvivesRestartAndBecomesSession(t *testing.T) {
 	if original.ID == other.ID {
 		t.Fatal("projects share a draft")
 	}
-	var file protocol.Attachment
-	rpc(protocol.Request{Operation: "composer-attach", Session: original.ID, Upload: &protocol.Upload{Name: "note.txt", Data: []byte("project attachment")}}, &file)
+	file := uploadFile(t, directory, original.ID, "note.txt", []byte("project attachment"))
 	rpc(protocol.Request{Operation: "composer-draft", Session: original.ID, Draft: &protocol.Draft{Text: "unsent project message", Attachments: []int64{file.ID}}}, nil)
 	config := preparationConfig(*original.Preparation)
 	rpc(protocol.Request{Operation: "session-config", Session: original.ID, Name: "Saved project draft", Preparation: &config}, &original)

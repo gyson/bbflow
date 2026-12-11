@@ -37,7 +37,14 @@ async function fixture(t, writeInput, host = {}) {
   let failure = ''; // The error of the next save, when it fails.
   let gate = null; // The saves that wait for release, when the test delays them.
   let uploadsHeld = false; // True when the server does not reply to an upload.
-  const uploads = []; // The connections of the uploads.
+  const uploads = []; // The requests of the uploads. resolve gives the reply of one.
+  const fetch = (url, init) => new Promise((resolve, reject) => {
+    const name = new URL(url, 'http://localhost:1234').searchParams.get('name');
+    const upload = { url, init, resolve: result => resolve({ ok: true, text: async () => JSON.stringify(result) }) };
+    uploads.push(upload);
+    init.signal.addEventListener('abort', () => reject(new DOMException('The upload was aborted.', 'AbortError')));
+    if (!uploadsHeld) upload.resolve({ id: `file-${name}`, name, path: `/fixture/${name}` });
+  });
   class Socket {
     readyState = 1;
     bufferedAmount = 0;
@@ -53,10 +60,6 @@ async function fixture(t, writeInput, host = {}) {
       this.operation = request.operation;
       const empty = { revision, text: '', attachments: [], pending: false };
       if (request.operation === 'composer-watch') this.reply({ type: 'draft', session: request.session, composer: { draft: empty, attachments: [] } });
-      if (request.operation === 'composer-attach') {
-        uploads.push(this);
-        if (!uploadsHeld) this.reply({ type: 'result', id, result: { id: `file-${request.upload.name}`, name: request.upload.name, path: `/fixture/${request.upload.name}` } });
-      }
       if (request.operation !== 'composer-draft') return;
       const save = () => {
         if (failure) {
@@ -81,7 +84,7 @@ async function fixture(t, writeInput, host = {}) {
     // The connection ends without a close from this page.
     drop() { this.readyState = 3; this.onclose(); }
   }
-  const globals = { WebSocket: Socket, location: { host: 'localhost:1234' }, HTMLElement: Node, HTMLButtonElement: Node,
+  const globals = { WebSocket: Socket, fetch, location: { host: 'localhost:1234' }, HTMLElement: Node, HTMLButtonElement: Node,
     HTMLTextAreaElement: Node, HTMLInputElement: Node, ResizeObserver: class { observe() {} }, window: { addEventListener() {} },
     document: { getElementById: id => nodes[id], activeElement: null, createElement: tag => Object.assign(new Node(), { tag }) } };
   for (const [name, value] of Object.entries(globals)) {
@@ -435,7 +438,7 @@ test('an upload is not an action of the page, and the open of another session st
   text.oninput();
   await composer.flush();
   assert.equal(nodes['composer-status'].textContent, 'Copying photo.jpg…');
-  uploads[0].reply({ type: 'result', result: { id: 'file-photo.jpg', name: 'photo.jpg', path: '/fixture/photo.jpg' } });
+  uploads[0].resolve({ id: 'file-photo.jpg', name: 'photo.jpg', path: '/fixture/photo.jpg' });
   for (let turn = 0; turn < 5; turn++) await settle();
   await composer.flush();
   assert.equal(nodes['composer-status'].textContent, 'Draft saved');
@@ -445,7 +448,7 @@ test('an upload is not an action of the page, and the open of another session st
   assert.equal(uploads.length, 2);
   await composer.select('two');
   await settle();
-  assert.equal(uploads[1].readyState, 3, 'the open of another session closes the upload');
+  assert.equal(uploads[1].init.signal.aborted, true, 'the open of another session stops the upload');
   assert.equal(nodes['composer-attach'].disabled, false);
   assert.doesNotMatch(nodes['composer-status'].textContent, /canceled/i);
 });

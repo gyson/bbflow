@@ -42,8 +42,7 @@ func TestIndependentDraftsArchiveAndRestoreAcrossRestart(t *testing.T) {
 	config := preparationConfig(*first.Preparation)
 	config.Branch = "unfinished branch name"
 	rpc(protocol.Request{Operation: "session-config", Session: first.ID, Name: "Find me later", Preparation: &config}, &first)
-	var file protocol.Attachment
-	rpc(protocol.Request{Operation: "composer-attach", Session: first.ID, Upload: &protocol.Upload{Name: "note.txt", Data: []byte("durable attachment")}}, &file)
+	file := uploadFile(t, directory, first.ID, "note.txt", []byte("durable attachment"))
 	rpc(protocol.Request{Operation: "composer-draft", Session: first.ID, Draft: &protocol.Draft{Text: "first unsent message", Attachments: []int64{file.ID}}}, nil)
 	rpc(protocol.Request{Operation: "composer-draft", Session: second.ID, Draft: &protocol.Draft{Text: "second unsent message"}}, nil)
 	rpc(protocol.Request{Operation: "session-archive", Session: first.ID, Archived: true}, nil)

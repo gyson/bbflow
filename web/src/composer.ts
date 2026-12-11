@@ -1,6 +1,6 @@
 import { element } from './dom.js';
 import { DraftWatch } from './draft-watch.js';
-import { call, encodeBytes, errorMessage } from './protocol.js';
+import { call, encodeBytes, errorMessage, upload as sendFile } from './protocol.js';
 import type { Attachment, ComposerState, Draft, Peer, ServerInfo } from './protocol.js';
 
 const encoder = new TextEncoder();
@@ -633,8 +633,7 @@ export class Composer {
   // only the editor waits: Send and the files stay off until the files are stored. The
   // open of another session or of Home stops the upload.
   private async copy(files: File[]): Promise<void> {
-    const server = this.host.server();
-    if (!server) return;
+    if (!this.host.server()) return;
     const upload = this.upload = new AbortController();
     const session = this.session;
     this.controls();
@@ -646,9 +645,7 @@ export class Composer {
         if (upload.signal.aborted) return;
         this.copying = file.name;
         this.message(this.savedMessage());
-        const data = encodeBytes(new Uint8Array(await file.arrayBuffer()));
-        const attachment = await call(server, { operation: 'composer-attach', session,
-          upload: { name: file.name, mediaType: file.type, data } }, upload.signal);
+        const attachment = await sendFile(session, file, upload.signal);
         if (upload.signal.aborted) return;
         this.copying = '';
         this.state.attachments.push(attachment);

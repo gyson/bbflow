@@ -248,7 +248,6 @@ type DraftRequest = { operation: 'composer-draft'; session: string; draft?: Draf
 // and when revision is still the latest draft revision. The reply is the latest draft.
 type HandoffAddRequest = { operation: 'composer-handoff'; session: string; revision: number };
 type SentRequest = { operation: 'composer-sent'; session: string; revision?: number };
-type UploadRequest = { operation: 'composer-attach'; session: string; upload: { name: string; mediaType: string; data: string } };
 
 // limit applies to the families of each listed group. limit times the number of groups
 // must be at most 100. offset skips the first families of one group. A group key is a
@@ -305,7 +304,7 @@ type TerminalsRequest = { operation: 'session-terminals'; session: string };
 type ChatTurnsRequest = { operation: 'chat-turns'; session: string; run?: string };
 // shell stops only that shell. Without shell, the request stops the live shell.
 type StopSideRequest = { operation: 'side-terminal-stop'; session: string; shell?: string };
-type RPCRequest = PluginListRequest | PluginCheckRequest | PluginAddRequest | PluginRemoveRequest | ToolPreviewRequest | ToolCheckRequest | ToolModelsRequest | ToolUsageRequest | UpdateRequest | UpdateCheckRequest | DiffRPC | TitleTestRequest | TitleToolSetRequest | TitleToolsRequest | StopSideRequest | HistorySearchRequest | HistoryContextRequest | HandoffRequest | TerminalsRequest | ChatTurnsRequest | ArchiveRequest | PinRequest | SettingsRequest | InspectRequest | PrepareRequest | ForkRequest | ConfigRequest | RemoveWorktreeRequest | ListRequest | StopSessionRequest | DraftRequest | HandoffAddRequest | SentRequest | UploadRequest | ProjectListRequest | ProjectAddRequest | RenameRequest | ProjectRemoveRequest;
+type RPCRequest = PluginListRequest | PluginCheckRequest | PluginAddRequest | PluginRemoveRequest | ToolPreviewRequest | ToolCheckRequest | ToolModelsRequest | ToolUsageRequest | UpdateRequest | UpdateCheckRequest | DiffRPC | TitleTestRequest | TitleToolSetRequest | TitleToolsRequest | StopSideRequest | HistorySearchRequest | HistoryContextRequest | HandoffRequest | TerminalsRequest | ChatTurnsRequest | ArchiveRequest | PinRequest | SettingsRequest | InspectRequest | PrepareRequest | ForkRequest | ConfigRequest | RemoveWorktreeRequest | ListRequest | StopSessionRequest | DraftRequest | HandoffAddRequest | SentRequest | ProjectListRequest | ProjectAddRequest | RenameRequest | ProjectRemoveRequest;
 export type StreamRequest =
   // message names the draft revision that the startup command passes to the agent.
   | { operation: 'session-start'; session: string; revision: number; message?: number; size: Size }
@@ -393,6 +392,32 @@ export class ConnectionError extends Error {
   constructor(message: string, readonly retryable = false, readonly fromServer = false) { super(message); }
 }
 
+// upload sends a file to the attachments of a session in an HTTP request. An abort stops
+// the transfer. The wait allows 1 Mbit/s, 125 bytes in each millisecond.
+export async function upload(session: string, file: File, signal: AbortSignal): Promise<Attachment> {
+  const stop = new AbortController();
+  const abort = () => stop.abort();
+  signal.addEventListener('abort', abort, { once: true });
+  let late = false;
+  const timer = setTimeout(() => { late = true; stop.abort(); }, 12000 + file.size / 125);
+  try {
+    const response = await fetch(`/upload?${new URLSearchParams({ session, name: file.name })}`, {
+      method: 'POST', body: file, signal: stop.signal, headers: { 'Bbflow-Protocol': VERSION },
+    });
+    const text = await response.text();
+    if (!response.ok) throw new ConnectionError(text.trim() || response.statusText, false, true);
+    return JSON.parse(text) as Attachment;
+  } catch (error) {
+    if (signal.aborted) throw canceled();
+    if (late) throw new ConnectionError('Server response timed out.', true);
+    if (error instanceof ConnectionError) throw error;
+    throw new ConnectionError('Connection failed. The file was not attached.', true);
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', abort);
+  }
+}
+
 // A title test runs an agent CLI. The server stops it after 90 seconds, so the browser
 // waits a little longer for the reply. See titleTimeout in internal/server/titles.go.
 export const titleTestLimit = 100000;
@@ -406,8 +431,6 @@ export const responseLimit = (request: Request) => {
   if (request.operation === 'title-test' || request.operation === 'title-tool-set') return titleTestLimit;
   if (request.operation === 'tool-models') return modelListLimit;
   if (request.operation === 'tool-usage') return usageLimit;
-  // An upload adds the time to send its data at 1 Mbit/s, 125 bytes in each millisecond.
-  if (request.operation === 'composer-attach') return 12000 + request.upload.data.length / 125;
   return 12000;
 };
 
@@ -593,7 +616,6 @@ export function call(server: ServerInfo, request: HandoffAddRequest): Promise<Co
 export function call(server: ServerInfo, request: SentRequest): Promise<SentPage>;
 export function call(server: ServerInfo, request: HistorySearchRequest, signal?: AbortSignal): Promise<HistoryPage>;
 export function call(server: ServerInfo, request: HistoryContextRequest, signal?: AbortSignal): Promise<HistoryContext>;
-export function call(server: ServerInfo, request: UploadRequest, signal?: AbortSignal): Promise<Attachment>;
 export function call(server: ServerInfo, request: ChangesRequest, signal?: AbortSignal): Promise<WorkspaceChanges>;
 export function call(server: ServerInfo, request: FilesRequest, signal?: AbortSignal): Promise<WorkspaceFiles>;
 export function call(server: ServerInfo, request: FoldersRequest, signal?: AbortSignal): Promise<WorkspaceFolders>;
@@ -609,10 +631,10 @@ export function call(server: ServerInfo, request: RPCRequest, signal?: AbortSign
   return shared.call(request, signal);
 }
 
-// A file view, an upload, and the turns of a chat carry a large message. On the shared
-// connection, such a message would delay the replies of the other calls. Thus each uses a connection of its
-// own.
-const ownConnection = new Set<string>(['workspace-file', 'composer-attach', 'chat-turns']);
+// A file view and the turns of a chat carry a large message. On the shared connection,
+// such a message would delay the replies of the other calls. Thus each uses a connection
+// of its own.
+const ownConnection = new Set<string>(['workspace-file', 'chat-turns']);
 
 let shared: SharedCalls | undefined;
 

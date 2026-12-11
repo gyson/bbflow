@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -127,6 +128,31 @@ func startTestServer(t *testing.T, directory string) string {
 		t.Fatal(err)
 	}
 	return strconv.Itoa(info.Port)
+}
+
+// uploadFile attaches data to the session through the upload of the server of directory.
+func uploadFile(t *testing.T, directory string, sid history.SessionID, name string, data []byte) protocol.Attachment {
+	t.Helper()
+	info, err := (client.Target{Dir: directory}).Health()
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := "http://127.0.0.1:" + strconv.Itoa(info.Port) + protocol.UploadPath + "?session=" + string(sid) + "&name=" + name
+	request, err := http.NewRequest(http.MethodPost, address, bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set(protocol.ProtocolHeader, protocol.Version)
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	var attachment protocol.Attachment
+	if err = json.NewDecoder(response.Body).Decode(&attachment); response.StatusCode != http.StatusOK || err != nil {
+		t.Fatalf("upload: %s, %v", response.Status, err)
+	}
+	return attachment
 }
 
 func TestServerLifecycleAndRestartStopsActiveRun(t *testing.T) {

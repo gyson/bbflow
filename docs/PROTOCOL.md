@@ -15,11 +15,10 @@ and `::1`, because browsers open the UI at `localhost`. See
 connection information.
 
 Each WebSocket text message holds one JSON object, without a length prefix or a binary
-envelope. A message from the server is at most 16 MiB. A message from a client is at
-most 48 MiB, so that an upload fits in base64. Both limits include all fragments. The
-server rejects binary messages, malformed JSON, and several JSON values in one message.
-Terminal bytes use base64 in `data`, which keeps arbitrary bytes and control codes. The
-Go client of the CLI sends `&`, `<`, and `>` without escapes such as `\u0026`.
+envelope. A message is at most 16 MiB, including all fragments. The server rejects
+binary messages, malformed JSON, and several JSON values in one message. Terminal bytes
+use base64 in `data`, which keeps arbitrary bytes and control codes. The Go client of
+the CLI sends `&`, `<`, and `>` without escapes such as `\u0026`.
 
 The greeting and the first request verify the protocol version `bbflow/66`, without a
 WebSocket subprotocol header. Session operations, queries, and health checks reject
@@ -59,13 +58,12 @@ against a later `server.json`, so it cannot stop a replacement server.
 
 ### Request
 
-After the greeting, start to send `{"type":"request","request":{...}}` within five
-seconds. A large request, such as an upload, can take longer, but its data must not stop
-for five seconds. The `request` object has `protocol`, `operation`, and the fields of the
-operation. HTTP headers, the WebSocket upgrade, and server writes also time out after
-five seconds. A request has no archive path, because the connection reaches one server
-and its archive. The browser is the session client. The management CLI uses the health
-check, `stop`, `query`, and `storage-report`.
+After the greeting, send `{"type":"request","request":{...}}` within five seconds. The
+`request` object has `protocol`, `operation`, and the fields of the operation. HTTP
+headers, the WebSocket upgrade, and server writes also time out after five seconds. A
+request has no archive path, because the connection reaches one server and its archive.
+The browser is the session client. The management CLI uses the health check, `stop`,
+`query`, and `storage-report`.
 
 ### Replies and retries
 
@@ -118,8 +116,9 @@ Each `result` or `error` has the `id` of its call. The connection follows these 
   [Remote host](#remote-host).
 
 Send an operation with a large message on a connection of its own, because it delays the
-replies of the other calls on a shared connection. The web UI sends `workspace-file`,
-`composer-attach`, and `chat-turns` on connections of their own.
+replies of the other calls on a shared connection. The web UI sends `workspace-file` and
+`chat-turns` on connections of their own. An upload is an HTTP request. See
+[Uploads](#uploads).
 
 ## Operations
 
@@ -196,7 +195,6 @@ stream.
 | `composer-watch` | Stream the latest draft, and then each newer saved draft. |
 | `composer-handoff` | Put the offered handoff prompt at the top of the draft revision that the view shows, and return the latest draft. See [composer-handoff](#composer-handoff). |
 | `composer-sent` | List the messages that the message editor sent, newest first, at most 20 in a reply. |
-| `composer-attach` | Store an uploaded file. The reply has its attachment metadata and its local file path. |
 
 ### Settings and title operations
 
@@ -1044,6 +1042,32 @@ cache of the instance. See [Attachments](SPEC.md#attachments). An upload does no
 itself to a draft: add the returned ID with `composer-draft`. Uploads are not retried
 automatically, and unused uploads stay in the archive.
 
+### Uploads
+
+An upload is an HTTP request outside the WebSocket protocol, so that a client can stop
+the transfer. Send the file bytes as the body of this request:
+
+```text
+POST /upload?session=SESSION&name=NAME
+Bbflow-Protocol: bbflow/66
+Content-Type: MEDIA-TYPE
+```
+
+- `session` is the session ID, and `name` is the file name. Encode both as URL query
+  values.
+- `Content-Type` is the media type of the file, at most 200 bytes. It can be absent.
+- `Bbflow-Protocol` must be the protocol version of the server.
+- A browser sends `Origin`. It must be the origin of the page: `http://` and the Host of
+  a local request, or `https://` and the Host of a remote request.
+- The data must not stop for five seconds. A large upload on a slow link can take
+  minutes.
+- A remote request needs remote access at its start and again after the end of the
+  body.
+
+The server reads the whole body before it stores the file. A request that ends early
+stores nothing. A success has status 200 and the JSON attachment metadata, as in a
+draft. An error has status 400, 403, or 413 and a text message.
+
 ### Pending drafts and sent messages
 
 The browser saves `pending: true` before it sends input, and it clears the draft only
@@ -1208,7 +1232,8 @@ starts at protocol 15.
 - 65: Adds chat sessions: `chat-turns`, `chat` in preparations, in `session-config`, in
   the settings, and in plugin descriptors, `resume` in `session-handoff`, and `chat` in
   the matches of `history-search`. SQLite format 36.
-- 66: A message from a client can have 48 MiB, and an upload can have 32 MiB.
+- 66: Removes `composer-attach`. An upload is the HTTP request `POST /upload`, and it can
+  have 32 MiB.
 
 ## Source files
 

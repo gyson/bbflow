@@ -167,6 +167,19 @@ func Serve(ctx context.Context, listener net.Listener, store *history.Store, ver
 		}
 		s.handle(ctx, wire)
 	})
+	mux.HandleFunc("POST "+protocol.UploadPath, func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		if ctx.Err() != nil {
+			s.mu.Unlock()
+			http.Error(w, "server is stopping", http.StatusServiceUnavailable)
+			return
+		}
+		// The store stays open until each upload ends.
+		s.wg.Add(1)
+		s.mu.Unlock()
+		defer s.wg.Done()
+		s.receiveUpload(w, r, local(r))
+	})
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Apply the Host restriction to both assets and WebSockets. A request that is not
 		// local needs remote access. The upgrader also rejects foreign browser origins.
@@ -200,10 +213,6 @@ func Serve(ctx context.Context, listener net.Listener, store *history.Store, ver
 	return s.info, err
 }
 
-// requestIdle limits the time without data before the first request of a connection
-// arrives. A large upload can take longer, while its data keeps arriving.
-var requestIdle = 5 * time.Second
-
 func (s *Server) handle(ctx context.Context, conn *protocol.Conn) {
 	// Let attached clients receive the final screen and exit status during normal
 	// shutdown. A stalled peer must release its handler within five seconds.
@@ -220,10 +229,12 @@ func (s *Server) handle(ctx context.Context, conn *protocol.Conn) {
 	if err := conn.Send(protocol.Message{Type: "server", Server: &s.info}); err != nil {
 		return
 	}
-	message, err := conn.ReceiveIdle(requestIdle)
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	message, err := conn.Receive()
 	if err != nil || message.Type != "request" || message.Request == nil {
 		return
 	}
+	conn.SetReadDeadline(time.Time{})
 	request := message.Request
 	if request.Protocol != protocol.Version {
 		s.reply(conn, nil, errors.New("unsupported client protocol; rebuild the client and restart the server"))
@@ -468,9 +479,6 @@ func (s *Server) answer(ctx context.Context, c call, request *protocol.Request) 
 		c.reply(result, err)
 	case "composer-sent":
 		result, err := s.sentMessages(request.Session, request.Revision)
-		c.reply(result, err)
-	case "composer-attach":
-		result, err := s.upload(request.Session, request.Upload)
 		c.reply(result, err)
 	default:
 		c.reply(nil, errors.New("unknown request"))

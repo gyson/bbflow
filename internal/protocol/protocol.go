@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"io"
 	"sync"
 	"time"
 
@@ -17,7 +16,10 @@ import (
 const Version = "bbflow/66"
 const Path = "/ws"
 const maxMessage = 16 << 20
-const maxReceive = 48 << 20
+
+// UploadPath is the HTTP path of an upload. ProtocolHeader carries Version in an upload.
+const UploadPath = "/upload"
+const ProtocolHeader = "Bbflow-Protocol"
 
 var ErrMessageTooLarge = errors.New("protocol message exceeds 16 MiB")
 
@@ -123,7 +125,6 @@ type Request struct {
 	Offset               int             `json:"offset,omitempty"` // The sessions of the group to skip.
 	Size                 Size            `json:"size,omitempty"`
 	Draft                *Draft          `json:"draft,omitempty"`
-	Upload               *Upload         `json:"upload,omitempty"`
 	Version              string          `json:"version,omitempty"` // The release of the offer that update-start confirms.
 
 	Search  *history.SearchFilter   `json:"search,omitempty"`
@@ -279,12 +280,6 @@ type Draft struct {
 	Text        string  `json:"text"`
 	Attachments []int64 `json:"attachments"`
 	Pending     bool    `json:"pending"`
-}
-
-type Upload struct {
-	Name      string `json:"name"`
-	MediaType string `json:"mediaType"`
-	Data      []byte `json:"data"`
 }
 
 type Attachment struct {
@@ -637,7 +632,7 @@ type Conn struct {
 }
 
 func Wrap(socket *websocket.Conn) *Conn {
-	socket.SetReadLimit(maxReceive)
+	socket.SetReadLimit(maxMessage)
 	return &Conn{socket: socket}
 }
 
@@ -688,43 +683,11 @@ func (c *Conn) Receive() (Message, error) {
 	if err != nil {
 		return Message{}, err
 	}
-	return decode(kind, data)
-}
-
-// ReceiveIdle reads one message. It fails when no data arrives for limit. A large
-// message that keeps arriving has no total time limit. ReceiveIdle clears the read
-// deadline before it returns.
-func (c *Conn) ReceiveIdle(limit time.Duration) (Message, error) {
-	defer c.SetReadDeadline(time.Time{})
-	c.SetReadDeadline(time.Now().Add(limit))
-	kind, reader, err := c.socket.NextReader()
-	if err != nil {
-		return Message{}, err
-	}
-	data, err := io.ReadAll(idleReader{reader, c, limit})
-	if err != nil {
-		return Message{}, err
-	}
-	return decode(kind, data)
-}
-
-type idleReader struct {
-	reader io.Reader
-	conn   *Conn
-	limit  time.Duration
-}
-
-func (r idleReader) Read(p []byte) (int, error) {
-	r.conn.SetReadDeadline(time.Now().Add(r.limit))
-	return r.reader.Read(p)
-}
-
-func decode(kind int, data []byte) (Message, error) {
 	if kind != websocket.TextMessage {
 		return Message{}, errors.New("protocol requires JSON text messages")
 	}
 	var message *Message
-	err := json.Unmarshal(data, &message)
+	err = json.Unmarshal(data, &message)
 	if err != nil {
 		return Message{}, err
 	}
