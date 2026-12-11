@@ -205,11 +205,11 @@ func (s *Server) chatTurns(ctx context.Context, sid history.SessionID) ([]protoc
 				break
 			}
 		}
-		output, err := s.runOutput(ctx, sid, run.ID)
+		output, times, err := s.runOutput(ctx, sid, run.ID)
 		if err != nil {
 			return nil, err
 		}
-		parseChatTurn(output, startupCommand(run.Start), &turn)
+		parseChatTurn(output, times, startupCommand(run.Start), &turn)
 		if !run.Status.Ended() {
 			turn.Problem = ""
 		}
@@ -275,25 +275,34 @@ func (s *Server) chatReady(id string) bool {
 	return false
 }
 
-// runOutput returns the recorded output bytes of a run.
-func (s *Server) runOutput(ctx context.Context, sid history.SessionID, run history.RunID) ([]byte, error) {
+// outputTime is the time when the server recorded the output bytes of a run before end.
+type outputTime struct {
+	end     int
+	created string
+}
+
+// runOutput returns the recorded output bytes of a run, and the time of each output
+// event.
+func (s *Server) runOutput(ctx context.Context, sid history.SessionID, run history.RunID) ([]byte, []outputTime, error) {
 	var output bytes.Buffer
+	var times []outputTime
 	var after int64
 	for {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		events, err := s.store.TerminalPage(sid, run, after, math.MaxInt64)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if len(events) == 0 {
-			return output.Bytes(), nil
+			return output.Bytes(), times, nil
 		}
 		for _, event := range events {
 			after = event.Seq
 			if event.Kind == history.EventOutput {
 				output.Write(event.Data)
+				times = append(times, outputTime{end: output.Len(), created: event.Created})
 			}
 		}
 	}
@@ -395,7 +404,8 @@ const codexRejected = `Rejected(\"approval request failed\")`
 
 // chatParser holds the state of parseChatTurn. tools maps the ID of a tool call, an item,
 // or a step to its step in turn. reply is the latest text of the agent, the reply of a
-// format whose result does not repeat it.
+// format whose result does not repeat it. at is the time when the server recorded the
+// end of the current line.
 type chatParser struct {
 	turn   *protocol.ChatTurn
 	tools  map[string]int
@@ -404,6 +414,7 @@ type chatParser struct {
 	denied []int
 	other  []string
 	echo   string
+	at     string
 }
 
 // echoMark returns the end of a startup command without its spaces. The shell echoes the
@@ -431,12 +442,23 @@ func hasEcho(line, mark string) bool {
 	return mark != "" && i == len(mark)
 }
 
-// parseChatTurn derives the steps and the reply of a turn from its recorded output. A
-// line that is not an event counts as a problem line, after the echo of command, the
-// startup command of the turn.
-func parseChatTurn(output []byte, command string, turn *protocol.ChatTurn) {
+// parseChatTurn derives the steps and the reply of a turn from its recorded output. times
+// are the times of the output events, and give the times of the tool steps. A line that
+// is not an event counts as a problem line, after the echo of command, the startup
+// command of the turn.
+func parseChatTurn(output []byte, times []outputTime, command string, turn *protocol.ChatTurn) {
 	p := chatParser{turn: turn, tools: map[string]int{}, texts: map[string]string{}, echo: echoMark(command)}
+	start, k := 0, 0
 	for _, raw := range bytes.Split(output, []byte("\n")) {
+		// A line ends with its line feed, in the event that holds that byte.
+		end := start + len(raw)
+		start = end + 1
+		for k < len(times)-1 && times[k].end <= end {
+			k++
+		}
+		if k < len(times) {
+			p.at = times[k].created
+		}
 		line := terminalEscape.ReplaceAll(raw, nil)
 		var event streamEvent
 		start := bytes.IndexByte(line, '{')
@@ -489,6 +511,7 @@ func parseChatTurn(output []byte, command string, turn *protocol.ChatTurn) {
 				json.Unmarshal(event.Result, &result)
 				turn.Steps[i].Done, turn.Steps[i].Error = true, event.ToolIsError
 				turn.Steps[i].Output = cut(resultText(result.Content), chatStepOutput)
+				p.end(i)
 			}
 		case "agent_end":
 			if !turn.ReplyError {
@@ -527,14 +550,30 @@ func (p *chatParser) text(text string) {
 	}
 }
 
-// step adds the step of id, or replaces it when it exists.
+// step adds the step of id, or replaces it when it exists. A step that starts before it
+// is done gets the times of both lines. A step that is done in its first line has no
+// times.
 func (p *chatParser) step(id string, step protocol.ChatStep) {
 	if i, ok := p.tools[id]; ok {
+		step.Started, step.Ended = p.turn.Steps[i].Started, p.turn.Steps[i].Ended
 		p.turn.Steps[i] = step
+		if step.Done {
+			p.end(i)
+		}
 		return
+	}
+	if !step.Done {
+		step.Started = p.at
 	}
 	p.tools[id] = len(p.turn.Steps)
 	p.turn.Steps = append(p.turn.Steps, step)
+}
+
+// end gives the step at i the time of the current line as its end.
+func (p *chatParser) end(i int) {
+	if step := &p.turn.Steps[i]; step.Started != "" && step.Ended == "" {
+		step.Ended = p.at
+	}
 }
 
 // claudeMessage adds the steps of an assistant or a user message of Claude.
@@ -559,6 +598,7 @@ func (p *chatParser) claudeMessage(event streamEvent) {
 			if i, ok := p.tools[block.ToolUseID]; ok {
 				p.turn.Steps[i].Done, p.turn.Steps[i].Error = true, block.IsError
 				p.turn.Steps[i].Output = cut(resultText(block.Content), chatStepOutput)
+				p.end(i)
 			}
 		}
 	}

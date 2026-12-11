@@ -40,7 +40,7 @@ const chatRecording = "\x1b[?2004hdemo% " + claudeCommand + "\r\n\x1b[?2004l\r" 
 
 func TestParseChatTurn(t *testing.T) {
 	var turn protocol.ChatTurn
-	parseChatTurn([]byte(chatRecording), claudeCommand, &turn)
+	parseChatTurn([]byte(chatRecording), nil, claudeCommand, &turn)
 	if turn.Native != "s-1" || !turn.Result || turn.Reply != "The tests need approval." || turn.DurationMS != 2100 || turn.Problem != "" {
 		t.Fatalf("turn = %+v", turn)
 	}
@@ -67,12 +67,12 @@ func TestParseChatTurn(t *testing.T) {
 func TestParseChatTurnWithoutResult(t *testing.T) {
 	live := chatRecording[:strings.Index(chatRecording, `{"type":"user"`)]
 	var turn protocol.ChatTurn
-	parseChatTurn([]byte(live), claudeCommand, &turn)
+	parseChatTurn([]byte(live), nil, claudeCommand, &turn)
 	if turn.Result || len(turn.Steps) != 2 || turn.Steps[1].Done || turn.Problem != "" {
 		t.Fatalf("live turn = %+v", turn)
 	}
 	var failed protocol.ChatTurn
-	parseChatTurn([]byte("demo% "+claudeCommand+"\r\nError: Invalid API key\r\nexit\r\n"), claudeCommand, &failed)
+	parseChatTurn([]byte("demo% "+claudeCommand+"\r\nError: Invalid API key\r\nexit\r\n"), nil, claudeCommand, &failed)
 	if failed.Result || failed.Problem != "Error: Invalid API key" {
 		t.Fatalf("failed turn = %+v", failed)
 	}
@@ -84,14 +84,14 @@ func TestParseChatTurnWithoutResult(t *testing.T) {
 		"zsh":  "demo% " + claudeCommand[:split] + " \r\x1b[K" + claudeCommand[split:split+1] + "\r" + claudeCommand[split:],
 	} {
 		var wrapped protocol.ChatTurn
-		parseChatTurn([]byte("The default interactive shell is now zsh.\r\n"+echo+"\r\nError: Invalid API key\r\n"), claudeCommand, &wrapped)
+		parseChatTurn([]byte("The default interactive shell is now zsh.\r\n"+echo+"\r\nError: Invalid API key\r\n"), nil, claudeCommand, &wrapped)
 		if wrapped.Problem != "Error: Invalid API key" {
 			t.Fatalf("%s: problem = %q", name, wrapped.Problem)
 		}
 	}
 	// An error of the CLI that names its exec command keeps each line.
 	var usage protocol.ChatTurn
-	parseChatTurn([]byte("demo% "+codexCommand+"\r\nerror: unexpected argument '--bogus-option' found\r\n\r\nUsage: codex exec [OPTIONS] [PROMPT]\r\n\r\nFor more information, try '--help'.\r\n"), codexCommand, &usage)
+	parseChatTurn([]byte("demo% "+codexCommand+"\r\nerror: unexpected argument '--bogus-option' found\r\n\r\nUsage: codex exec [OPTIONS] [PROMPT]\r\n\r\nFor more information, try '--help'.\r\n"), nil, codexCommand, &usage)
 	if want := "error: unexpected argument '--bogus-option' found\nUsage: codex exec [OPTIONS] [PROMPT]\nFor more information, try '--help'."; usage.Problem != want {
 		t.Fatalf("problem = %q, want %q", usage.Problem, want)
 	}
@@ -114,6 +114,67 @@ const codexRecording = "demo% " + codexCommand + "\r\n" +
 	`{"type":"item.completed","item":{"id":"item_4","type":"agent_message","text":"I could not create x.txt."}}` + "\r\n" +
 	`{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":5}}` + "\r\n"
 
+// timedOutput records each line of a recording as one output event, one second after
+// the line before it. The line at split comes in two events, half a second apart.
+func timedOutput(recording string, split int) ([]byte, []outputTime) {
+	var times []outputTime
+	end := 0
+	for i, line := range strings.SplitAfter(recording, "\n") {
+		at := time.Duration(i) * time.Second
+		if i == split {
+			end += len(line) / 2
+			times = append(times, outputTime{end, chatTime(at)})
+			line, at = line[len(line)/2:], at+500*time.Millisecond
+		}
+		end += len(line)
+		times = append(times, outputTime{end, chatTime(at)})
+	}
+	return []byte(recording), times
+}
+
+// chatTime is the time of an event of timedOutput, d after the start of the recording.
+func chatTime(d time.Duration) string {
+	return time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC).Add(d).Format(time.RFC3339Nano)
+}
+
+// A tool step takes the time of the line that starts the call and of the line that ends
+// it. A line ends in the event that holds its line feed. A call that is done in its first
+// line has no times, and a running call has no end.
+func TestChatStepTimes(t *testing.T) {
+	second := func(s float64) string { return chatTime(time.Duration(s * float64(time.Second))) }
+	var claude protocol.ChatTurn
+	output, times := timedOutput(chatRecording, 7)
+	parseChatTurn(output, times, claudeCommand, &claude)
+	if s := claude.Steps[0]; s.Started != "" || s.Ended != "" {
+		t.Fatalf("thinking = %+v", s)
+	}
+	if s := claude.Steps[1]; s.Started != second(4) || s.Ended != second(5) {
+		t.Fatalf("bash = %+v", s)
+	}
+	if s := claude.Steps[2]; s.Started != second(6) || s.Ended != second(7.5) {
+		t.Fatalf("read = %+v", s)
+	}
+	var codex protocol.ChatTurn
+	output, times = timedOutput(codexRecording, -1)
+	parseChatTurn(output, times, codexCommand, &codex)
+	if s := codex.Steps[1]; s.Started != second(5) || s.Ended != second(6) {
+		t.Fatalf("ls = %+v", s)
+	}
+	if s := codex.Steps[2]; s.Started != second(7) || s.Ended != second(9) {
+		t.Fatalf("touch = %+v", s)
+	}
+	if s := codex.Steps[3]; s.Started != "" || s.Ended != "" {
+		t.Fatalf("file change = %+v", s)
+	}
+	live := codexRecording[:strings.Index(codexRecording, `{"type":"item.completed","item":{"id":"item_1"`)]
+	var running protocol.ChatTurn
+	output, times = timedOutput(live, -1)
+	parseChatTurn(output, times, codexCommand, &running)
+	if s := running.Steps[1]; s.Done || s.Started != second(5) || s.Ended != "" {
+		t.Fatalf("running = %+v", s)
+	}
+}
+
 // A reply longer than a step keeps no cut copy of itself as the last step.
 func TestLongReplyIsNotAStep(t *testing.T) {
 	long := strings.Repeat("word ", 2000)
@@ -128,7 +189,7 @@ func TestLongReplyIsNotAStep(t *testing.T) {
 	}
 	for command, recording := range recordings {
 		var turn protocol.ChatTurn
-		parseChatTurn([]byte(recording), command, &turn)
+		parseChatTurn([]byte(recording), nil, command, &turn)
 		if !turn.Result || strings.TrimSpace(turn.Reply) != strings.TrimSpace(long) || len(turn.Steps) != 0 {
 			t.Fatalf("%s: reply %d bytes, steps = %d", command, len(turn.Reply), len(turn.Steps))
 		}
@@ -137,7 +198,7 @@ func TestLongReplyIsNotAStep(t *testing.T) {
 
 func TestParseCodexTurn(t *testing.T) {
 	var turn protocol.ChatTurn
-	parseChatTurn([]byte(codexRecording), codexCommand, &turn)
+	parseChatTurn([]byte(codexRecording), nil, codexCommand, &turn)
 	if turn.Native != "th-1" || !turn.Result || turn.ReplyError || turn.Reply != "I could not create x.txt." || turn.Problem != "" {
 		t.Fatalf("turn = %+v", turn)
 	}
@@ -162,12 +223,12 @@ func TestParseCodexTurn(t *testing.T) {
 	}
 	live := codexRecording[:strings.Index(codexRecording, `{"type":"item.completed","item":{"id":"item_1"`)]
 	var running protocol.ChatTurn
-	parseChatTurn([]byte(live), codexCommand, &running)
+	parseChatTurn([]byte(live), nil, codexCommand, &running)
 	if running.Result || len(running.Steps) != 2 || running.Steps[1].Done {
 		t.Fatalf("live turn = %+v", running)
 	}
 	var failed protocol.ChatTurn
-	parseChatTurn([]byte(`{"type":"thread.started","thread_id":"th-2"}`+"\n"+`{"type":"turn.failed","error":{"message":"usage limit"}}`+"\n"), codexCommand, &failed)
+	parseChatTurn([]byte(`{"type":"thread.started","thread_id":"th-2"}`+"\n"+`{"type":"turn.failed","error":{"message":"usage limit"}}`+"\n"), nil, codexCommand, &failed)
 	if !failed.Result || !failed.ReplyError || failed.Reply != "usage limit" {
 		t.Fatalf("failed turn = %+v", failed)
 	}
@@ -188,7 +249,7 @@ const piRecording = "demo% " + piCommand + "\r\n" +
 
 func TestParsePiTurn(t *testing.T) {
 	var turn protocol.ChatTurn
-	parseChatTurn([]byte(piRecording), piCommand, &turn)
+	parseChatTurn([]byte(piRecording), nil, piCommand, &turn)
 	if turn.Native != "pi-1" || !turn.Result || turn.ReplyError || turn.Reply != "`ls` listed a.txt." || turn.Problem != "" {
 		t.Fatalf("turn = %+v", turn)
 	}
@@ -199,7 +260,7 @@ func TestParsePiTurn(t *testing.T) {
 		t.Fatalf("bash = %+v", s)
 	}
 	var failed protocol.ChatTurn
-	parseChatTurn([]byte(`{"type":"session","id":"pi-2"}`+"\n"+`{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"No API key"}}`+"\n"+`{"type":"agent_end","messages":[]}`+"\n"), piCommand, &failed)
+	parseChatTurn([]byte(`{"type":"session","id":"pi-2"}`+"\n"+`{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"No API key"}}`+"\n"+`{"type":"agent_end","messages":[]}`+"\n"), nil, piCommand, &failed)
 	if !failed.Result || !failed.ReplyError || failed.Reply != "No API key" {
 		t.Fatalf("failed turn = %+v", failed)
 	}
@@ -222,7 +283,7 @@ const agyRecording = "demo% " + agyCommand + "\r\n" +
 
 func TestParseAgyTurn(t *testing.T) {
 	var turn protocol.ChatTurn
-	parseChatTurn([]byte(agyRecording), agyCommand, &turn)
+	parseChatTurn([]byte(agyRecording), nil, agyCommand, &turn)
 	if turn.Native != "agy-1" || !turn.Result || turn.ReplyError || turn.Reply != "I could not remove x." || turn.DurationMS != 0 || turn.Problem != "" {
 		t.Fatalf("turn = %+v", turn)
 	}
@@ -241,7 +302,7 @@ func TestParseAgyTurn(t *testing.T) {
 	}
 	live := agyRecording[:strings.Index(agyRecording, `{"event":"step_update","step_update":{"step_index":4,"state":"DONE"`)]
 	var running protocol.ChatTurn
-	parseChatTurn([]byte(live), agyCommand, &running)
+	parseChatTurn([]byte(live), nil, agyCommand, &running)
 	if running.Result || len(running.Steps) != 3 || running.Steps[2].Text != "I could not" {
 		t.Fatalf("live turn = %+v", running)
 	}
@@ -249,7 +310,7 @@ func TestParseAgyTurn(t *testing.T) {
 
 func TestChatTranscript(t *testing.T) {
 	var turn protocol.ChatTurn
-	parseChatTurn([]byte(codexRecording), codexCommand, &turn)
+	parseChatTurn([]byte(codexRecording), nil, codexCommand, &turn)
 	text := chatTranscript(turn)
 	for _, want := range []string{"- Tool Shell: `ls -a`\n", "- Tool Shell: `touch x.txt` (failed)\n", "## Reply\n\nI could not create x.txt.\n", "- `Shell: touch x.txt`\n"} {
 		if !strings.Contains(text, want) {
@@ -418,6 +479,9 @@ func TestChatTurnsThroughTheServer(t *testing.T) {
 			"echo '{\"type\":\"result\",\"is_error\":false,\"duration_ms\":5,\"result\":\"Claude reply\",\"session_id\":\"c-'$id'\"}'\n")
 	codex, codexArgs := standInChatTool(t, s, builtin.CodexID,
 		"echo '{\"type\":\"thread.started\",\"thread_id\":\"x-'$id'\"}'\n"+
+			"echo '{\"type\":\"item.started\",\"item\":{\"id\":\"c\",\"type\":\"command_execution\",\"command\":\"make\",\"status\":\"in_progress\"}}'\n"+
+			"sleep 0.3\n"+
+			"echo '{\"type\":\"item.completed\",\"item\":{\"id\":\"c\",\"type\":\"command_execution\",\"command\":\"make\",\"exit_code\":0,\"status\":\"completed\"}}'\n"+
 			"echo '{\"type\":\"item.completed\",\"item\":{\"id\":\"i\",\"type\":\"agent_message\",\"text\":\"Codex reply\"}}'\n"+
 			"echo '{\"type\":\"turn.completed\"}'\n")
 	draft, err := s.prepareProject(ctx, project.ID, "")
@@ -491,6 +555,13 @@ func TestChatTurnsThroughTheServer(t *testing.T) {
 		if turn.Message == nil || turn.Message.Text != want.message || turn.Reply != want.reply || string(turn.Native) != want.native || turn.ToolID != want.tool || turn.ToolType != strings.TrimPrefix(want.tool, "builtin-") || !turn.Result {
 			t.Fatalf("turn %d: %+v", i+1, turn)
 		}
+	}
+	// The times of a tool step come from the recorded output events of the turn.
+	step := turns[2].Steps[0]
+	started, err1 := time.Parse(time.RFC3339Nano, step.Started)
+	ended, err2 := time.Parse(time.RFC3339Nano, step.Ended)
+	if err1 != nil || err2 != nil || ended.Sub(started) < 250*time.Millisecond {
+		t.Fatalf("the times of the command: %+v", step)
 	}
 	// A page before a turn has the turns before it.
 	if page, err := s.chatTurnPage(ctx, draft.ID, ""); err != nil || len(page.Turns) != 4 || page.More {

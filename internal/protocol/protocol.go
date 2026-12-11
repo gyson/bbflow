@@ -13,7 +13,7 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-const Version = "bbflow/66"
+const Version = "bbflow/67"
 const Path = "/ws"
 const maxMessage = 16 << 20
 
@@ -371,15 +371,19 @@ const (
 
 // ChatStep is one step of a chat turn, derived from the recorded output of the turn. A
 // tool step has the name and a short form of the input of the call, and the output of
-// its result when the result arrived. Text and Output are cut at a length limit.
+// its result when the result arrived. Text and Output are cut at a length limit. Started
+// and Ended are the times when the server recorded the line that started the call and
+// the line that ended it. A call whose first line already ends it has no times.
 type ChatStep struct {
-	Kind   ChatStepKind `json:"kind"`
-	Text   string       `json:"text,omitempty"`
-	Name   string       `json:"name,omitempty"`
-	Input  string       `json:"input,omitempty"`
-	Output string       `json:"output,omitempty"`
-	Done   bool         `json:"done,omitempty"`
-	Error  bool         `json:"error,omitempty"`
+	Kind    ChatStepKind `json:"kind"`
+	Text    string       `json:"text,omitempty"`
+	Name    string       `json:"name,omitempty"`
+	Input   string       `json:"input,omitempty"`
+	Output  string       `json:"output,omitempty"`
+	Done    bool         `json:"done,omitempty"`
+	Error   bool         `json:"error,omitempty"`
+	Started string       `json:"started,omitempty"`
+	Ended   string       `json:"ended,omitempty"`
 }
 
 // ChatTurns is a page of chat-turns: turns in start order, and More when earlier turns

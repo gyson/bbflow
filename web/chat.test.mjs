@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ChatPages, messageNode } from './dist/chat.js';
+import { callTime, ChatPages, detailsNodes, messageNode, switchNode, workText } from './dist/chat.js';
 
-// A small fake DOM: the message uses only these parts of it.
+// A small fake DOM: the chat nodes use only these parts of it.
 class Node {
-  children = []; textContent = ''; className = ''; title = '';
+  children = []; textContent = ''; className = ''; title = ''; dataset = {}; attributes = {}; hidden = false; innerHTML = '';
   append(...nodes) { this.children.push(...nodes); }
+  setAttribute(name, value) { this.attributes[name] = value; }
 }
 globalThis.document = { createElement: tag => Object.assign(new Node(), { tag }) };
 
@@ -59,4 +60,47 @@ test('an earlier page that does not reach the first turn is out of date', () => 
   pages.latest(page([7, 8], true));
   pages.earlier(page([1, 2], false), 3);
   assert.deepEqual([numbers(pages), pages.more], [[7, 8], true]);
+});
+
+const at = seconds => new Date(Date.UTC(2026, 11, 10, 10, 0, 0) + seconds * 1000).toISOString();
+const call = (start, end) => ({ kind: 'tool', name: 'Bash', input: 'make race', done: end !== undefined, started: at(start), ended: end === undefined ? undefined : at(end) });
+
+test('a tool call shows its time, and a long call stands out', () => {
+  assert.deepEqual(callTime(call(0, 0.42), 0), { text: '0.4 s', long: false });
+  assert.deepEqual(callTime(call(0, 0.04), 0), { text: '<0.1 s', long: false });
+  assert.deepEqual(callTime(call(0, 7.4), 0), { text: '7.4 s', long: true });
+  assert.deepEqual(callTime(call(0, 14.6), 0), { text: '15 s', long: true });
+  assert.deepEqual(callTime(call(0, 125), 0), { text: '2 min 5 s', long: true });
+  // A running call counts whole seconds to now.
+  assert.deepEqual(callTime(call(10), Date.parse(at(16.8))), { text: '6 s', long: true });
+  // A call without times, such as a call that was done in its first line, has no time.
+  assert.equal(callTime({ kind: 'tool', name: 'file_change', done: true }, 0), null);
+});
+
+const chatTurn = (fields = {}) => ({ number: 1, run: 'run-1', status: 'exited', started: at(0), ended: at(9), tool: 'Codex', toolId: 'codex', toolType: 'codex', steps: [], reply: 'Done.', result: true, durationMs: 9000, ...fields });
+
+test('the work line counts the tool calls, and a turn without steps has only its time', () => {
+  const steps = [{ kind: 'thinking', text: 'Look first.' }, call(1, 2), { ...call(3, 4), name: 'Read' }];
+  assert.equal(workText(chatTurn({ steps })), 'Worked for 9 s · 2 tool calls: Bash, Read');
+  assert.equal(workText(chatTurn()), 'Worked for 9 s');
+  assert.equal(workText(chatTurn({ durationMs: undefined })), '');
+  assert.equal(workText(chatTurn({ ended: '', steps: [call(1)] })), 'Working · 1 tool call: Bash');
+});
+
+test('a rule marks each change of tool, with the handoff prompt when the message has it', () => {
+  const claude = chatTurn({ tool: 'Claude Code', toolId: 'claude', toolType: 'claude' });
+  const codex = chatTurn({ message: { revision: 1, created: at(0), text: 'Read the handoff.\n\nRun the tests', attachments: [], confirmed: true } });
+  assert.equal(switchNode(undefined, codex, 'Read the handoff.'), null);
+  assert.equal(switchNode(codex, { ...codex, number: 2 }, 'Read the handoff.'), null);
+  assert.deepEqual(texts(switchNode(claude, codex, 'Read the handoff.')), ['C', 'Codex', '· new session with the handoff prompt']);
+  assert.deepEqual(texts(switchNode(codex, claude, 'Read the handoff.')), ['C', 'Claude Code', '· new session']);
+});
+
+test('the details of a turn list only the known choices', () => {
+  const [button, list] = detailsNodes(chatTurn({ choices: { model: 'gpt-5.3-codex', effort: '', permission: 'read-only' } }), 'Read Only', false);
+  assert.equal(button.attributes['aria-expanded'], 'false');
+  assert.equal(button.dataset.tip, 'Codex · gpt-5.3-codex · Read Only · 9 s');
+  assert.equal(list.hidden, true);
+  assert.deepEqual(texts(list), ['Tool', 'Codex', 'Model', 'gpt-5.3-codex', 'Permissions', 'Read Only', 'Time', '9 s']);
+  assert.equal(detailsNodes(chatTurn({ ended: '' }), '', true)[1].hidden, false);
 });

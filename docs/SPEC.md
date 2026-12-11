@@ -2182,6 +2182,9 @@ stays the original record, and a turn is derived content.
 - The message of a turn is the first send after the end of the turn before it.
 - A step is thinking, a text of the agent, or a tool call with its input and output.
   The reply is the result of the CLI. The server cuts long text.
+- A tool step has the times when the server recorded the line that started the call and
+  the line that ended it. A line ends in the output event that holds its line feed. A
+  call that is done in its first line, such as a file change of Codex, has no times.
 - A turn that ended without a result has the output lines that are not events, such as
   an error of the CLI.
 - Claude Code reports the duration of a turn. For Codex, Pi, and Antigravity, the
@@ -2212,6 +2215,21 @@ no **Messages** view, because the chat shows the messages.
 
 - A message without a receipt of its delivery has the **Not confirmed** badge of the
   **Messages** view. See [Sent messages](#sent-messages).
+- A hairline separates two turns. When the tool of a turn differs from the tool of the
+  turn before, a rule takes the place of the hairline. The rule names the tool and
+  **new session**, or **new session with the handoff prompt** when the message starts
+  with that prompt.
+- A line below the message summarizes the steps, for example **Worked for 12 s · 3 tool
+  calls: Read, Edit, Bash**. A turn without steps shows only its time. The steps of a
+  running turn are open, and the steps of an ended turn are closed, until the user
+  opens or closes them. While the steps of a running turn are closed, its latest step
+  shows below the line.
+- A tool call shows its time. A call of 5 s or more is in bold. A running call counts
+  whole seconds with the clock of the device. A click on a call opens its output. A
+  refresh keeps the steps and the outputs that the user opened.
+- **Details** (ⓘ) at the end of the line opens the tool, the model, the thinking effort,
+  the permissions, and the time of the turn below the button. A hover shows the same
+  values as a tooltip. A click outside the details or Escape closes them.
 - The view reads the latest turns that fit in one reply of
   [`chat-turns`](PROTOCOL.md#chat-turns). **Earlier turns** at the top reads the turns
   before them. A large turn shows its latest steps and the number of the steps that it
@@ -2249,6 +2267,10 @@ no **Messages** view, because the chat shows the messages.
 - The chat options, the output formats, and the denials were verified with Claude Code
   2.1.341, Codex CLI 0.174.0, Pi 1.8.0, and Antigravity 1.5.28. Other versions can
   change them.
+- The time of a tool call is the time between the line of the call and the line of its
+  result in the recording. Codex starts a command a little before it prints its line, so
+  the time of a command is a little short. The times were verified with Claude Code
+  2.1.345, Codex CLI 0.177.0, and Antigravity 1.5.28, but not with Pi.
 
 ### Session forks
 
@@ -3596,7 +3618,9 @@ run.
 
 Server fixtures parse synthetic output of each chat format, with tool calls, denials,
 errors, a turn without a result, an error of the CLI that names its `exec` command, an
-echo of the command that bash or zsh wraps, and a line with an invalid session ID. They check the Markdown transcript of a turn, the
+echo of the command that bash or zsh wraps, and a line with an invalid session ID. They
+check the times of tool steps, with a line in two output events, a call that is done in
+its first line, and a running call. They check the Markdown transcript of a turn, the
 chat command of each built-in plugin with its resume and handoff options, a quoted
 handoff folder, the rejection of an unsafe ID, of a tool without chat, and of a turn
 without a message, and the mode of new drafts. A server test runs four turns with
@@ -3609,10 +3633,12 @@ handoff block. A server test checks that the limit of a startup command counts t
 `; exit` of a chat. A page fixture checks that a chat larger than the limit of a
 WebSocket message comes in pages that each fit, and that a large turn keeps its latest
 steps and its first denials. The server test of four turns also checks the offer of the
-handoff block after a written message and after a removal. Manifest fixtures check the
-rules of `session.chat`. Web fixtures check the tool cards, the **Not confirmed** badge of
-a message in a chat, **Show in chat**, and the join of the pages of a chat after a
-refresh and after a repeated read.
+handoff block after a written message and after a removal, and the times of a command
+from its recorded output events. Manifest fixtures check the rules of `session.chat`.
+Web fixtures check the tool cards, the **Not confirmed** badge of a message in a chat,
+the time of a tool call, the line of the steps, the rule at a change of tool, the
+details of a turn, **Show in chat**, and the join of the pages of a chat after a refresh
+and after a repeated read.
 
 After a change of the chat options or of a chat format, run a chat with each installed
 CLI. Send a second turn with the same tool, and check that it resumes the native
