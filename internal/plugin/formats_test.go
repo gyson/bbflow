@@ -10,7 +10,7 @@ import (
 )
 
 // The outputs are synthetic. They have the shape of the output of Codex 0.172.0, Claude
-// Code 2.1.332, agy 1.5.17, and pi 1.8.0.
+// Code 2.1.345, agy 1.5.17, and pi 1.8.0.
 
 func TestParseCodexModels(t *testing.T) {
 	output := `{"models":[
@@ -218,9 +218,14 @@ func TestClaudeResetTimesGetTheirYear(t *testing.T) {
 
 func TestClaudeRejectsUnknownLimitLines(t *testing.T) {
 	for output, message := range map[string]string{
-		"Current session: 31% used · resets soon\n":    "reset time",
-		"Current session: about a third\n":             "usage line",
-		"You are using an API key.\n\nNo limits here.": "printed no usage limits: You are using an API key.",
+		"Current session: 31% used · resets soon\n": "reset time",
+		"Current session: about a third\n":          "usage line",
+		// A changed segment is an error, not a limit without a reset time.
+		"Current session: 31% used · renews Nov 25 at 4:49am\n":              "usage line",
+		"Current session: 31% used · 3h 7m of 5h · reset Nov 25 at 4:49am\n": "usage line",
+		"Current session: 31% used · 90% of extra usage used · resets 4am\n": "usage line",
+		"Current session: 31% used · resets 4am · 3h 7m of 5h\n":             "reset time",
+		"You are using an API key.\n\nNo limits here.":                       "printed no usage limits: You are using an API key.",
 		"": "printed no usage limits",
 	} {
 		if _, err := parseClaudeUsage([]byte(output), time.Now()); err == nil || !strings.Contains(err.Error(), message) {
@@ -228,9 +233,11 @@ func TestClaudeRejectsUnknownLimitLines(t *testing.T) {
 		}
 	}
 	// A limit line without a reset time is valid.
-	report, err := parseClaudeUsage([]byte("Current session: 0% used\n"), time.Now())
-	if err != nil || report.Groups[0].Windows[0] != (UsageWindow{Label: "5-hour"}) {
-		t.Fatalf("got %+v %v", report, err)
+	for _, line := range []string{"Current session: 0% used\n", "Current session: 0% used · 0m of 5h\n"} {
+		report, err := parseClaudeUsage([]byte(line), time.Now())
+		if err != nil || report.Groups[0].Windows[0] != (UsageWindow{Label: "5-hour"}) {
+			t.Fatalf("%q: got %+v %v", line, report, err)
+		}
 	}
 }
 
