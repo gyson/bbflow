@@ -339,7 +339,8 @@ If hosted Actions is unavailable, publish manually:
 3. Create a release for that tag in GitHub with the release notes of the version.
 4. Attach the four generated files from `bin/releases/vX.Y.Z/`.
 
-Never replace published release assets or retag a published version. Publish a new version for fixes.
+Never replace published release assets or retag a published version. Publish a new
+version for fixes.
 
 ### Check the installer
 

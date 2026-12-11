@@ -20,8 +20,15 @@ Follow these rules in all text:
   omit necessary articles or other words.
 - Keep legal text, quoted source text, compiler directives, released migrations, and
   frozen fixtures unchanged during style edits.
-- In documents, UI text, and code comments, use short, clear sentences. Prefer
-  sentences of fewer than 25 words.
+
+Chat replies, progress updates, reviews, commit messages, pull request descriptions,
+`GOAL.md`, `PLAN.md`, and release notes explain reasons and decisions. Use clear, normal
+prose there. A sentence can give a reason, a condition, or a tradeoff. Keep the text
+short and specific.
+
+Other text states rules, procedures, or behavior. It includes the other documents, UI
+text, and code comments. Use short, clear sentences there. Prefer sentences of fewer
+than 25 words.
 
 Follow these additional rules in UI text:
 
@@ -31,11 +38,6 @@ Follow these additional rules in UI text:
   already shows. For example, do not put "On" beside a switch.
 - Add help text only for a fact that the user cannot see and needs before an action,
   such as a risk or a limit.
-
-Chat replies, progress updates, reviews, commit messages, pull request descriptions,
-`GOAL.md`, `PLAN.md`, and release notes explain reasons and decisions. Use clear, normal
-prose there. A sentence can give a reason, a condition, or a tradeoff. Keep the text
-short and specific.
 
 ## Less is more
 
