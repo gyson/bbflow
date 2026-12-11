@@ -254,6 +254,12 @@ var uploadIdle = 5 * time.Second
 // remote request needs the HTTPS origin of its Host. A request from another origin also
 // needs a preflight for the protocol header, and the server answers no preflight.
 func (s *Server) receiveUpload(w http.ResponseWriter, r *http.Request, local bool) {
+	// net/http can read the rest of a short body before it sends a reply, also after an
+	// early rejection. The deadline limits that read. Each read of the body moves it, and
+	// only a complete read clears it.
+	controller := http.NewResponseController(w)
+	extend := func() { controller.SetReadDeadline(time.Now().Add(uploadIdle)) }
+	extend()
 	origins := r.Header.Values("Origin")
 	if !local && !remoteOrigin(r) || local && (len(origins) > 1 || len(origins) == 1 && origins[0] != "http://"+r.Host) {
 		http.Error(w, "invalid origin", http.StatusForbidden)
@@ -271,11 +277,7 @@ func (s *Server) receiveUpload(w http.ResponseWriter, r *http.Request, local boo
 		http.Error(w, "file larger than 32 MiB", http.StatusRequestEntityTooLarge)
 		return
 	}
-	controller := http.NewResponseController(w)
-	body := idleReader{http.MaxBytesReader(w, r.Body, maxAttachment), func() { controller.SetReadDeadline(time.Now().Add(uploadIdle)) }}
-	data, err := io.ReadAll(body)
-	// After a failure, the deadline also limits the read of the rest of the body before
-	// the reply.
+	data, err := io.ReadAll(idleReader{http.MaxBytesReader(w, r.Body, maxAttachment), extend})
 	if err == nil {
 		controller.SetReadDeadline(time.Time{})
 	}

@@ -1050,6 +1050,7 @@ the transfer. Send the file bytes as the body of this request:
 ```text
 POST /upload?session=SESSION&name=NAME
 Bbflow-Protocol: bbflow/66
+Bbflow-Instance: INSTANCE
 Content-Type: MEDIA-TYPE
 ```
 
@@ -1060,10 +1061,11 @@ Content-Type: MEDIA-TYPE
 - `Bbflow-Instance` must be the instance ID of the server. A page has it from
   `GET /client-config`. Thus a page of an earlier server cannot upload to a restarted
   server with the same protocol.
-- `Origin` follows the rules of the WebSocket upgrade. See
+- A local request can omit `Origin`. If it has one, it must be exactly `http://` and the
+  Host. A remote request needs exactly one `Origin`, `https://` and the Host. See
   [Host and Origin](#host-and-origin) and [Remote host](#remote-host).
-- The data must not stop for five seconds. A large upload on a slow link can take
-  minutes.
+- The data must not stop for five seconds, also when the server rejects the request
+  before it reads the body. A large upload on a slow link can take minutes.
 - A remote request needs remote access at its start and again after the end of the
   body.
 
@@ -1096,8 +1098,8 @@ is empty and not pending, which the browser saves only after an input receipt.
 Each HTTP request, including a WebSocket upgrade, must be local, or it must pass the
 checks of the [remote host](#remote-host) while remote access is on. A local WebSocket
 upgrade or [upload](#uploads) with an Origin header must have the same host and port in
-that header. A local request without an Origin header passes. The other HTTP routes have
-no origin check.
+that header. An upload also needs the `http` scheme there. A local request without an
+Origin header passes. The other HTTP routes have no origin check.
 These checks stop other web sites. They do not authenticate local programs.
 
 ### Host and Origin
@@ -1114,8 +1116,9 @@ checks of the [remote host](#remote-host). A reverse proxy keeps the Host that i
 client sent, and a client can send a loopback Host. Thus the Host alone does not make a
 request local.
 
-The WebSocket upgrade and `POST /upload` check the Origin header. For a local request,
-an Origin header, if present, must have the same host and port as the Host. CLI clients
+The WebSocket upgrade and `POST /upload` check the Origin header. For a local upgrade,
+an Origin header, if present, must have the same host and port as the Host. For a local
+upload, it must be exactly `http://` and the Host. CLI clients
 omit Origin, and browsers send it automatically. Thus the server rejects WebSocket
 connections and uploads from other sites, other ports, and opaque origins such as
 `file:` pages.

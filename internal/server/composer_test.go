@@ -416,35 +416,42 @@ func TestSlowLargestUpload(t *testing.T) {
 	}
 }
 
+// A stalled body ends the request within the idle limit, also when the server rejects
+// the request before it reads the body. net/http reads the rest of a short body before
+// it sends the reply, so the body has less than 256 KiB.
 func TestStalledUploadEnds(t *testing.T) {
-	s, sid := composerServer(t)
-	address, done := uploadServer(t, s, true)
-	stop := make(chan struct{})
-	defer close(stop)
-	data := make([]byte, 1<<20)
-	request, err := http.NewRequest(http.MethodPost, "http://"+address+protocol.UploadPath+"?session="+string(sid)+"&name=photo.jpg", &slowBody{data: data, size: len(data) / 10, parts: 9, stop: stop})
-	if err != nil {
-		t.Fatal(err)
-	}
-	request.ContentLength = int64(len(data))
-	request.Header.Set(protocol.ProtocolHeader, protocol.Version)
-	request.Header.Set(protocol.InstanceHeader, fixtureInstance)
-	replied := make(chan struct{})
-	go func() {
-		defer close(replied)
-		if response, err := http.DefaultClient.Do(request); err == nil {
-			response.Body.Close()
-		}
-	}()
-	for _, end := range []chan struct{}{done, replied} {
-		select {
-		case <-end:
-		case <-time.After(5 * time.Second):
-			t.Fatal("the server waited for a stalled upload")
-		}
-	}
-	if count := attachmentCount(t, s); count != 0 {
-		t.Fatalf("stored %d attachments", count)
+	for name, instance := range map[string]string{"a read": fixtureInstance, "a rejection": "earlier-server"} {
+		t.Run(name, func(t *testing.T) {
+			s, sid := composerServer(t)
+			address, done := uploadServer(t, s, true)
+			stop := make(chan struct{})
+			defer close(stop)
+			data := make([]byte, 200<<10)
+			request, err := http.NewRequest(http.MethodPost, "http://"+address+protocol.UploadPath+"?session="+string(sid)+"&name=photo.jpg", &slowBody{data: data, size: len(data) / 10, parts: 9, stop: stop})
+			if err != nil {
+				t.Fatal(err)
+			}
+			request.ContentLength = int64(len(data))
+			request.Header.Set(protocol.ProtocolHeader, protocol.Version)
+			request.Header.Set(protocol.InstanceHeader, instance)
+			replied := make(chan struct{})
+			go func() {
+				defer close(replied)
+				if response, err := http.DefaultClient.Do(request); err == nil {
+					response.Body.Close()
+				}
+			}()
+			for _, end := range []chan struct{}{done, replied} {
+				select {
+				case <-end:
+				case <-time.After(5 * time.Second):
+					t.Fatal("the server waited for a stalled upload")
+				}
+			}
+			if count := attachmentCount(t, s); count != 0 {
+				t.Fatalf("stored %d attachments", count)
+			}
+		})
 	}
 }
 
