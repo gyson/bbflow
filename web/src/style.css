@@ -4,6 +4,8 @@
   font-size: 14px;
   color: var(--text);
   background: var(--workspace);
+  /* Scroll bars show only the thumb, with no track. */
+  scrollbar-color: var(--inactive) transparent;
 
   --text: #232a30;
   --text-muted: #65736a;
@@ -292,7 +294,7 @@ h1 { margin: 0; font-size: 18px; font-weight: 600; overflow: hidden; text-overfl
 /* The start warning of a session shows on its workspace line. A click or keyboard focus shows the text. */
 #workspace-warning { flex: none; padding: 0 7px; border: 0; border-radius: 999px; background: var(--warning-surface); color: var(--warning-text); font-size: 11px; font-weight: 600; line-height: 1.6; }
 #workspace-warning:hover:not(:disabled) { background: var(--warning-surface); text-decoration: underline; }
-#session-view { flex: 1; min-height: 480px; display: flex; flex-direction: column; padding: 20px 26px 18px; }
+#session-view { --session-top: 20px; --session-side: 26px; flex: 1; min-height: 480px; display: flex; flex-direction: column; padding: var(--session-top) var(--session-side) 18px; }
 #terminal-pane { flex: 1; min-height: 180px; display: flex; flex-direction: column; }
 /* The row above the terminal holds the terminal selector. Without it, the row does not show. */
 /* The terminal selector and the message bar share one row. In a narrow session, the bar
@@ -328,8 +330,9 @@ h1 { margin: 0; font-size: 18px; font-weight: 600; overflow: hidden; text-overfl
 #terminal-stack { flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
 #terminal-stack > * { grid-area: 1 / 1; min-width: 0; min-height: 0; }
 #terminal-stack > #terminal { isolation: isolate; }
-#chat-view { z-index: 1; overflow-y: auto; scrollbar-gutter: stable both-edges; background: var(--workspace); padding: 4px 4px 24px; }
-#session-view.chat-mode :is(#terminal-keys, #terminal-picker, #message-bar), #chat-view[hidden] { display: none; }
+/* The chat view reaches the top and the right edge of the session area. */
+#chat-view { z-index: 1; overflow-y: auto; scrollbar-gutter: stable both-edges; background: var(--workspace); margin: calc(-1 * var(--session-top)) calc(-1 * var(--session-side)) 0 0; padding: calc(var(--session-top) + 4px) calc(var(--session-side) + 4px) 24px 4px; }
+#session-view.chat-mode :is(#terminal-keys, .view-heading), #chat-view[hidden] { display: none; }
 .chat-turns { max-width: var(--content-width); margin: 0 auto; display: flex; flex-direction: column; }
 .chat-earlier { align-self: center; margin-bottom: 12px; }
 /* A hairline separates two turns. A rule at a change of tool takes its place. */
@@ -537,7 +540,7 @@ form input, form textarea, form select { margin-top: 8px; font-weight: 400; }
 .form-error { color: var(--danger); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 [hidden] { display: none !important; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
-@media (max-width: 950px) { .sidebar { width: var(--sidebar-width, 240px); } .toolbar { padding: 18px; flex-wrap: wrap; } #page-bar { padding: 10px 18px; } #session-view { padding: 16px; } .actions { flex-wrap: wrap; } }
+@media (max-width: 950px) { .sidebar { width: var(--sidebar-width, 240px); } .toolbar { padding: 18px; flex-wrap: wrap; } #page-bar { padding: 10px 18px; } #session-view { --session-top: 16px; --session-side: 16px; padding-bottom: 16px; } .actions { flex-wrap: wrap; } }
 
 .project-group { margin-bottom: 16px; }
 .project-heading { display: flex; align-items: center; gap: 2px; }
@@ -1222,7 +1225,7 @@ body.resizing-file-list, body.resizing-file-list * { cursor: col-resize !importa
   /* The session keeps the minimum heights of its terminal and its message editor. In a
      lower window, the main area scrolls. */
   #page-row { min-height: 340px; }
-  #page-row > #session-view { min-height: 0; padding: 10px 12px 12px; }
+  #page-row > #session-view { --session-top: 10px; --session-side: 12px; min-height: 0; padding-bottom: 12px; }
   #composer { margin-top: 10px; }
   /* iOS zooms the page when a text field with a smaller font gets the focus. The ID
      gives this rule the specificity of the rule of that field. */
