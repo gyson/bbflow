@@ -1,0 +1,168 @@
+import { render } from 'preact';
+import { pinnedGroup, placeText, sessionGroups, shownChildren, type Family, type SessionGroup } from './projects.js';
+import { sessionTitle, type Project, type SessionInfo } from './protocol.js';
+import { RowMenus, type RowAction } from './row-menu.js';
+import { forkShows, listStatusLabel, listStatusText, live, statusIcon, stopShows, workspacePathShows } from './session-status.js';
+
+interface ListState {
+  projects: Project[];
+  sessions: SessionInfo[];
+  archived: boolean;
+  query: string;
+  selected: string | undefined;
+  collapsed: Set<string>;
+  expanded: Set<string>;
+  more: Set<string>;
+}
+
+interface Host {
+  menus: RowMenus;
+  step: number;
+  status(session: SessionInfo): string;
+  open(session: SessionInfo): void;
+  pin(session: SessionInfo, keyboard: boolean): void;
+  addChild(session: SessionInfo): void;
+  fork(session: SessionInfo): void;
+  copyID(session: SessionInfo): void;
+  copyPath(session: SessionInfo): void;
+  archive(session: SessionInfo, keyboard: boolean): void;
+  stop(session: SessionInfo, family: boolean, keyboard: boolean): void;
+  add(project: Project): void;
+  projectActions(project: Project): RowAction[];
+  toggle(id: string): void;
+  expand(id: string, focus: string | undefined): void;
+  loadMore(id: string, name: string, keyboard: boolean): void;
+}
+
+// An open menu holds its row in place. The status watch can still change which
+// actions apply to that row while the next list waits for the menu to close.
+export class SessionList {
+  private state: ListState | undefined;
+
+  constructor(private readonly root: HTMLElement, private readonly host: Host) {
+    render(<p class="muted">Connecting…</p>, root);
+  }
+
+  update(next: ListState): void {
+    if (!this.state || !this.host.menus.open) this.state = { ...next };
+    const state = this.state;
+    const { projects, sessions, query, archived } = state;
+    const groups = sessionGroups(projects, sessions, query, archived).filter(group => !archived || group.families.length);
+    render(<>
+      {groups.map(group => this.group(group, state))}
+      {!groups.length && <p class="muted">{archived ? 'No archived sessions found.' : query.trim() ? 'No matching projects or sessions.' : 'No projects yet.'}</p>}
+    </>, this.root);
+  }
+
+  clear(): void {
+    this.state = undefined;
+    render(null, this.root);
+  }
+
+  private group({ project, pinned, families }: SessionGroup, state: ListState) {
+    const { host } = this;
+    const id = pinned ? pinnedGroup : project?.id ?? '';
+    const name = pinned ? 'Pinned' : project?.name ?? 'Standalone';
+    const list = `project-sessions-${id || 'standalone'}`;
+    const collapsed = !state.query && state.collapsed.has(id);
+    return (
+      <section key={id} class={pinned ? 'project-group pinned-group' : 'project-group'}>
+        <div class="project-heading">
+          <button class="project-toggle" data-focus={`toggle:${id}`} aria-controls={list} aria-expanded={!collapsed}
+            aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${name}`} onClick={() => host.toggle(id)}>{collapsed ? '▸' : '▾'}</button>
+          <span class="project-name" title={pinned ? undefined : project?.workspace ?? 'Sessions without a saved project'}>{name}</span>
+          {project && !state.archived && <>
+            <button class="project-action" title={`New draft in ${name}`} aria-label={`New draft in ${name}`}
+              data-focus={`add:${id}`} onClick={() => host.add(project)}>＋</button>
+            {host.menus.render(name, `project-menu:${id}`, host.projectActions(project), { className: 'project-action', text: '⋯' })}
+          </>}
+        </div>
+        <div class="project-sessions" id={list} hidden={collapsed}>
+          {families.map(family => this.family(family, state, !project, !!pinned))}
+          {state.more.has(id) && <button class="project-more" title={`Show ${host.step} more families of ${name}`} data-focus={`more:${id}`}
+            onClick={event => host.loadMore(id, name, document.activeElement === event.currentTarget)}>Show more</button>}
+          {!families.length && <p class="project-empty">{state.query ? 'No matching sessions.' : 'Create a draft with ＋.'}</p>}
+        </div>
+      </section>
+    );
+  }
+
+  private family(family: Family, state: ListState, workspace: boolean, pinned: boolean) {
+    const { root, children } = family;
+    const project = pinned ? state.projects.find(item => item.id === root.projectId) : undefined;
+    const all = !!state.query.trim() || state.expanded.has(root.id);
+    const { shown, hidden } = shownChildren(children, all, state.selected);
+    return (
+      <div key={root.id} class="family">
+        {this.row(root, state, family, project?.name ?? (workspace ? root.workspace : ''))}
+        {!!children.length && <div class="family-children" id={`family-${root.id}`}>
+          {shown.map(child => this.row(child, state, family, ''))}
+          {!!hidden && <div class="session-row family-more-row">
+            <button class="family-more" data-focus={`family-more:${root.id}`}
+              aria-label={`Show ${hidden} more sub-sessions of ${sessionTitle(root) || 'this session'}`}
+              onClick={event => {
+                const next = document.activeElement === event.currentTarget ? children.find(child => !shown.includes(child)) : undefined;
+                this.host.expand(root.id, next?.id);
+              }}>Show {hidden} more</button>
+          </div>}
+        </div>}
+      </div>
+    );
+  }
+
+  private row(session: SessionInfo, state: ListState, family: Family, subtitle: string) {
+    const { host } = this;
+    const child = family.root !== session;
+    const context = !child && family.context;
+    const selected = session.id === state.selected;
+    const place = child ? placeText(session, family.root) : '';
+    const status = context ? session.status : host.status(session);
+    const title = sessionTitle(session) || (session.status === 'draft' ? 'Untitled draft' : 'Untitled session');
+    const text = listStatusText(status, session, place);
+    const tip = `${sessionTitle(session)}\n${text}\n${session.workspace}\n${session.id}\n${session.updated}`;
+    return (
+      <div key={session.id} class={'session-row' + (child ? ' sub-session' : '') + (context ? ' context' : '')}>
+        <button class={selected ? 'session-item selected' : 'session-item'} aria-current={selected}
+          data-focus={`session:${session.id}`} title={tip} onClick={() => host.open(session)}>
+          <span class="session-line">
+            <span class={`status-icon ${statusIcon(status, session.runStatus)}`} title={text} />
+            <strong>{title}</strong>
+            {(place === 'own worktree' || place === 'new worktree') && <span class="worktree-mark" aria-hidden="true"
+              title={place === 'new worktree' ? 'Starts in a new worktree' : 'Own worktree'}>⑂</span>}
+          </span>
+          <span class="sr-only">, {listStatusLabel(status, session, place)}</span>
+          {context && <small class="context-tag">{session.archived === state.archived ? 'Parent of a match' : session.archived ? 'Archived' : 'Not archived'}</small>}
+          {subtitle && <small>{subtitle}</small>}
+        </button>
+        {!context && host.menus.render(title, `menu:${session.id}`, this.actions(session, state, family, status))}
+      </div>
+    );
+  }
+
+  private actions(session: SessionInfo, state: ListState, family: Family, status: string): RowAction[] {
+    const { host } = this;
+    const current = { ...session, status };
+    const root = family.root === session;
+    const actions: RowAction[] = [];
+    if (!state.archived) {
+      if (root) actions.push({ label: session.pinned ? 'Unpin' : 'Pin', run: keyboard => host.pin(session, keyboard) });
+      if (state.projects.some(project => project.id === session.projectId)) {
+        if (root) actions.push({ label: 'New sub-session', run: () => host.addChild(session) });
+        actions.push({ label: 'Fork session', hidden: !forkShows(current), run: () => host.fork(session) });
+      }
+    }
+    actions.push(
+      { label: 'Copy session ID', hidden: status === 'draft', run: () => host.copyID(session) },
+      { label: 'Copy workspace path', hidden: !workspacePathShows(current), run: () => host.copyPath(session) },
+      { label: session.archived ? 'Restore' : 'Archive', hidden: live(status), run: keyboard => host.archive(session, keyboard) },
+    );
+    if (!state.archived) {
+      actions.push({ label: 'Stop session', danger: true, divider: true, hidden: !stopShows([current], false), run: keyboard => host.stop(session, false, keyboard) });
+      if (root && family.children.length) {
+        const members = [current, ...family.children.map(child => ({ ...child, status: host.status(child) }))];
+        actions.push({ label: 'Stop family', danger: true, hidden: !stopShows(members, true), run: keyboard => host.stop(session, true, keyboard) });
+      }
+    }
+    return actions;
+  }
+}

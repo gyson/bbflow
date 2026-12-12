@@ -1,12 +1,11 @@
-import { readFileSync } from 'node:fs';
-import { afterEach, test } from 'node:test';
+import { mountPage, node } from './test/page.js';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { SettingsView } from './settings.js';
 import { forgetModelLists } from './model-choice.js';
 import { allPlugins, applyPluginsRevision, setPlugins } from './plugins.js';
 import { ConnectionError } from './protocol.js';
 
-import { Window } from 'happy-dom';
 import { create } from '@bufbuild/protobuf';
 import { ManifestSchema, SettingsSchema } from './gen/bbflow/v1/model_pb.js';
 import { readManifest, readSettings, type Operation, type RequestFor, type Replies } from './gen/api.js';
@@ -79,32 +78,6 @@ function previewReply(req: ToolPreviewRequest) {
   if (req.permission === 'approve-for-me') parts.push('--approve-for-me');
   if (req.permission === 'safe') parts.push('--safe');
   return { command: parts.join(' ') };
-}
-
-const page = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-function mountPage() {
-  const browser = new Window();
-  const { document } = browser;
-  document.body.innerHTML = page.split('<body>')[1]!.split('</body>')[0]!;
-  // happy-dom provides option elements but no Option constructor.
-  function Option(text: string, value: string) {
-    const option = document.createElement('option');
-    option.textContent = text;
-    option.value = value;
-    return option;
-  }
-  Object.assign(globalThis, { window: browser, document, Option });
-  for (const name of ['HTMLElement', 'HTMLFormElement', 'HTMLInputElement', 'HTMLSelectElement', 'HTMLOptionElement', 'HTMLButtonElement', 'HTMLDialogElement', 'HTMLTextAreaElement'] as const) {
-    Object.assign(globalThis, { [name]: browser[name] });
-  }
-}
-
-afterEach(() => window.close());
-
-function node<T extends HTMLElement = HTMLElement>(id: string): T {
-  const element = document.getElementById(id);
-  assert.ok(element, `Missing ${id}`);
-  return element as T;
 }
 
 const control = (id: string) => node<HTMLButtonElement | HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(id);

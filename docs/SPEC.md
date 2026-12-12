@@ -571,6 +571,9 @@ has Esc, Tab, Shift+Tab, Ctrl, the arrow keys, and Enter. A held arrow key repea
 
 ### Sidebar
 
+Preact renders the [session list](../web/src/session-list.tsx) and its row menus.
+An open menu keeps its row while the status watch updates the available actions.
+
 The sidebar lists the saved projects in name order, which ignores the case of ASCII
 letters only. Each project has a group of its most recent sessions.
 [Pinned](#pinned-sessions) comes first. The user can resize and hide the sidebar, and a
@@ -627,6 +630,10 @@ terminals continue and the history stays. See [Session stop](PROTOCOL.md#session
   without a dialog. See [Session status](#session-status).
 
 ### Home
+
+Preact renders the project menu, group headings, and row contents in
+[Home](../web/src/home.tsx). Home moves the same button between groups to keep
+keyboard focus and the scroll position.
 
 Home is the page at `/`. It lists the sessions of all projects that have a live
 terminal, in the groups **Running** and **Idle**. **＋ New session** creates a draft in

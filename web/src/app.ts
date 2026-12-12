@@ -12,7 +12,7 @@ import type { ToolCardChoice } from './tool-cards.js';
 import { fillToolMenu, modeTools, toolChoices } from './tool-menu.js';
 import { UsageDialog, usageTools } from './usage.js';
 import { continueAction, continueSummary, defaultContinueTool } from './continue.js';
-import { endReasonText, exitReason, forkShows, hasTerminal, listStatus, listStatusLabel, listStatusText, live, statusIcon, statusText, stopAsks, stopMembers, stopShows, stopText, terminalsChanged, workspacePathShows } from './session-status.js';
+import { endReasonText, exitReason, forkShows, hasTerminal, listStatus, live, statusText, stopAsks, stopMembers, stopText, terminalsChanged, workspacePathShows } from './session-status.js';
 import type { EndReason } from './session-status.js';
 import { Watch } from './watch.js';
 import { Terminal } from '@xterm/xterm';
@@ -22,7 +22,7 @@ import { element, showCommand } from './dom.js';
 import { Composer, stopKept } from './composer.js';
 import { ActionMenu } from './action-menu.js';
 import { RowMenus } from './row-menu.js';
-import type { RowAction } from './row-menu.js';
+import { SessionList } from './session-list.js';
 import { followKeyboard, hideKeyboard, keyboardShown } from './keyboard.js';
 import { followCursor, showCursor, showRow, wheelScroll } from './terminal-clip.js';
 import { fitEndedRows } from './ended-fit.js';
@@ -34,9 +34,8 @@ import { onTerminalInput } from './terminal-input.js';
 import { KeyBar } from './key-bar.js';
 import { Sidebar, nearestRow } from './sidebar.js';
 import { FileListWidth } from './file-list-width.js';
-import { familyGroup, mergeSessions, pinLimit, pinnedGroup, placeText, sessionGroups, sessionWindow, shownChildren } from './projects.js';
+import { familyGroup, mergeSessions, pinLimit, pinnedGroup, sessionWindow } from './projects.js';
 import { HomeView, serverReads } from './home.js';
-import type { Family } from './projects.js';
 import { SessionConnection } from './session-connection.js';
 import { PreparationEditor } from './preparation.js';
 import { ModelPicker } from './model-choice.js';
@@ -202,14 +201,6 @@ let removingProject: { project: Project; keyboard: boolean } | null = null;
 const collapsedProjects = new Set<string>();
 // The families that show all of their sub-sessions in this view until reload.
 const shownFamilies = new Set<string>();
-let renderedSidebar = '';
-// The status elements of each session row in the list. A status change updates them in
-// place, so the buttons and the keyboard focus stay. place tells where a sub-session
-// works. The archive item and the ⋯ button of the row menu follow the status too. fixed
-// is true when the menu has an item that applies in each status. fork is the Fork
-// session item, which a draft does not show. Each stop item follows
-// the statuses of the sessions that it stops. family is true for Stop family.
-const statusMarks: { session: SessionInfo; button: HTMLElement; icon: HTMLElement; label: HTMLElement; place: string; copyId: HTMLButtonElement; copyWorkspace: HTMLButtonElement; archive: HTMLButtonElement; fork: HTMLButtonElement | undefined; menu: HTMLButtonElement; fixed: boolean; stops: { item: HTMLButtonElement; members: SessionInfo[]; family: boolean }[] }[] = [];
 let selected: SessionView | null = null;
 // The tools that are on when the bar of a new terminal loaded.
 let continueTools: Tool[] = [];
@@ -842,174 +833,6 @@ function action(work: () => Promise<unknown>, failure = 'The action failed.', op
   return done;
 }
 
-interface RowOptions {
-  showWorkspace: boolean;
-  // The project of a row in Pinned. The row shows its name below the title.
-  projectName?: string;
-  // The top-level session of a sub-session.
-  parent?: SessionInfo;
-  // The family of a top-level session.
-  family?: Family;
-}
-
-// Places of a sub-session that get the worktree mark after its title.
-const worktreePlaces = new Set(['own worktree', 'new worktree']);
-
-// Return a list row with the session button and its row actions. A button cannot
-// contain another button, so the row holds them all. The row has one line: a status
-// icon, the title, and a worktree mark for a sub-session with its own worktree. The
-// status text shows in the tooltip of the icon and in a label for screen readers.
-function sessionRow(session: SessionInfo, options: RowOptions): HTMLElement {
-  const { showWorkspace, projectName, parent, family } = options;
-  const context = !!family?.context;
-  const place = parent ? placeText(session, parent) : '';
-  const button = document.createElement('button');
-  button.className = 'session-item' + (selected?.id === session.id ? ' selected' : '');
-  button.setAttribute('aria-current', selected?.id === session.id ? 'true' : 'false');
-  button.dataset.focus = `session:${session.id}`;
-  const line = document.createElement('span');
-  line.className = 'session-line';
-  const icon = document.createElement('span');
-  const title = document.createElement('strong');
-  title.textContent = sessionTitle(session) || (session.status === 'draft' ? 'Untitled draft' : 'Untitled session');
-  line.append(icon, title);
-  if (worktreePlaces.has(place)) {
-    const mark = document.createElement('span');
-    mark.className = 'worktree-mark';
-    mark.textContent = '⑂';
-    mark.title = place === 'new worktree' ? 'Starts in a new worktree' : 'Own worktree';
-    mark.setAttribute('aria-hidden', 'true');
-    line.append(mark);
-  }
-  const label = document.createElement('span');
-  label.className = 'sr-only';
-  button.append(line, label);
-  if (context) {
-    // The top-level session is in the other collection, or it does not match the search.
-    const tag = document.createElement('small');
-    tag.className = 'context-tag';
-    tag.textContent = session.archived === archivedList ? 'Parent of a match' : session.archived ? 'Archived' : 'Not archived';
-    button.append(tag);
-  }
-  if (projectName) {
-    const project = document.createElement('small');
-    project.textContent = projectName;
-    button.append(project);
-  } else if (showWorkspace) {
-    const workspace = document.createElement('small');
-    workspace.textContent = session.workspace;
-    button.append(workspace);
-  }
-  button.onclick = () => action(() => openSession(session), failed('open', session), true);
-  const row = document.createElement('div');
-  row.className = 'session-row' + (parent ? ' sub-session' : '') + (context ? ' context' : '');
-  row.append(button);
-  // The ⋯ button opens the actions of the row, so one click never runs an action.
-  const actions: RowAction[] = [];
-  // Only a top-level session outside Archived can have a pin.
-  const canPin = !parent && !context && !archivedList;
-  if (canPin) actions.push({ label: session.pinned ? 'Unpin' : 'Pin', run: keyboard => void pinFromList(session, keyboard) });
-  // A sub-session draft needs a saved project. A family has one level.
-  const canAdd = !parent && !context && !archivedList && projects.some(project => project.id === session.projectId);
-  if (canAdd) actions.push({ label: 'New sub-session', run: () => void action(() => showSubLaunch(session.id), failed('add a sub-session to', session)) });
-  // A fork needs a saved project and a source with a terminal. It is a new top-level
-  // session, so a sub-session can be its source too.
-  const fork: RowAction = { label: 'Fork session', run: () => void action(() => showFork(session.id), failed('fork', session)) };
-  const canFork = !context && !archivedList && projects.some(project => project.id === session.projectId);
-  if (canFork) actions.push(fork);
-  // Copy session ID applies to started sessions. Copy workspace path also needs an active workspace.
-  const copyId: RowAction = { label: 'Copy session ID', run: () => void copySessionID(session) };
-  const copyWorkspace: RowAction = { label: 'Copy workspace path', run: () => void copyWorkspacePath(session) };
-  if (!context) actions.push(copyId, copyWorkspace);
-  // A context row is not in this collection. Its own row in the other list changes it.
-  const archive: RowAction = { label: session.archived ? 'Restore' : 'Archive', run: keyboard => void archiveFromList(session, keyboard) };
-  if (!context) actions.push(archive);
-  // A stop ends a process, so the stop items are the last items, below a line. Stop
-  // session stops the session of the row only. Stop family stops a top-level session and
-  // its sub-sessions. Archived sessions have no live terminal.
-  const stops: { action: RowAction; members: SessionInfo[]; family: boolean }[] = [];
-  if (!context && !archivedList) {
-    stops.push({ action: { label: 'Stop session', danger: true, divider: true, run: keyboard => void stopFromList(session, false, keyboard) }, members: [session], family: false });
-    if (!parent && family?.children.length) {
-      stops.push({ action: { label: 'Stop family', danger: true, run: keyboard => void stopFromList(session, true, keyboard) }, members: [family.root, ...family.children], family: true });
-    }
-  }
-  actions.push(...stops.map(stop => stop.action));
-  const mark = { session, button, icon, label, place };
-  if (actions.length) {
-    const menu = rowMenus.create(title.textContent, `menu:${session.id}`, actions);
-    row.append(menu.box);
-    if (!context) {
-      statusMarks.push({
-        ...mark,
-        copyId: menu.items[actions.indexOf(copyId)]!,
-        copyWorkspace: menu.items[actions.indexOf(copyWorkspace)]!,
-        archive: menu.items[actions.indexOf(archive)]!,
-        fork: canFork ? menu.items[actions.indexOf(fork)] : undefined,
-        menu: menu.button,
-        fixed: canAdd || canPin,
-        stops: stops.map(stop => ({ item: menu.items[actions.indexOf(stop.action)]!, members: stop.members, family: stop.family })),
-      });
-    }
-  }
-  // A context row is not in the status watch of this list. It shows the listed status.
-  if (context) showRowStatus(mark, session.status);
-  return row;
-}
-
-// Show a status on the icon, the tooltips, and the screen reader label of a row.
-function showRowStatus(mark: { session: SessionInfo; button: HTMLElement; icon: HTMLElement; label: HTMLElement; place: string }, status: string): void {
-  const { session, button, icon, label, place } = mark;
-  const className = `status-icon ${statusIcon(status, session.runStatus)}`;
-  const text = listStatusText(status, session, place);
-  if (icon.className !== className) icon.className = className;
-  if (icon.title !== text) icon.title = text;
-  const tip = `${sessionTitle(session)}\n${text}\n${session.workspace}\n${session.id}\n${session.updated}`;
-  if (button.title !== tip) button.title = tip;
-  const spoken = `, ${listStatusLabel(status, session, place)}`;
-  if (label.textContent !== spoken) label.textContent = spoken;
-}
-
-// Return a family: the row of its top-level session, then the rows of its sub-sessions.
-// A family is always open. After the first sub-sessions, Show more shows the others in
-// this view. The top-level row shows the workspace in Standalone. In Pinned, it shows the
-// project name, or the workspace without a saved project.
-function familyBlock(family: Family, showWorkspace: boolean, pinned = false): HTMLElement {
-  const block = document.createElement('div');
-  block.className = 'family';
-  const project = pinned ? projects.find(item => item.id === family.root.projectId) : undefined;
-  block.append(sessionRow(family.root, { showWorkspace: showWorkspace || (pinned && !project), ...(project ? { projectName: project.name } : {}), family }));
-  if (!family.children.length) return block;
-  const id = family.root.id;
-  const all = !!$('filter').value.trim() || shownFamilies.has(id);
-  const { shown, hidden } = shownChildren(family.children, all, selected?.id);
-  const list = document.createElement('div');
-  list.id = `family-${id}`;
-  list.className = 'family-children';
-  for (const child of shown) list.append(sessionRow(child, { showWorkspace: false, parent: family.root }));
-  if (hidden) {
-    const row = document.createElement('div');
-    row.className = 'session-row family-more-row';
-    const more = document.createElement('button');
-    more.className = 'family-more';
-    more.textContent = `Show ${hidden} more`;
-    more.setAttribute('aria-label', `Show ${hidden} more sub-sessions of ${sessionTitle(family.root) || 'this session'}`);
-    more.dataset.focus = `family-more:${id}`;
-    more.onclick = () => {
-      // A keyboard user continues at the first sub-session that was hidden.
-      const keyboard = document.activeElement === more;
-      const next = family.children.find(child => !shown.includes(child));
-      shownFamilies.add(id);
-      renderSessions();
-      if (keyboard && next) focusSidebar(`session:${next.id}`);
-    };
-    row.append(more);
-    list.append(row);
-  }
-  block.append(list);
-  return block;
-}
-
 // Copy the ID of a session from its row menu.
 async function copySessionID(session: SessionInfo): Promise<void> {
   try {
@@ -1076,125 +899,50 @@ function rowStatus(session: SessionInfo): string {
   return connection?.peer?.active && selected?.id === session.id ? selected.status : listStatus(session, liveStatuses);
 }
 
-// Show the current status of each session in the list, without new buttons.
-function showListStatuses() {
-  for (const mark of statusMarks) {
-    const shown = rowStatus(mark.session);
-    showRowStatus(mark, shown);
-    mark.copyId.hidden = shown === 'draft';
-    mark.copyWorkspace.hidden = !workspacePathShows({ ...mark.session, status: shown });
-    // The server archives only drafts and ended sessions. See stopShows for the stop
-    // items. A menu without items does not show its button.
-    mark.archive.hidden = live(shown);
-    // A session without a terminal has no history, so it cannot be the source of a fork.
-    if (mark.fork) mark.fork.hidden = !forkShows({ ...mark.session, status: shown });
-    for (const stop of mark.stops) stop.item.hidden = !stopShows(stop.members.map(member => ({ ...member, status: rowStatus(member) })), stop.family);
-    mark.menu.hidden = !mark.fixed && mark.copyId.hidden && mark.copyWorkspace.hidden && mark.archive.hidden && (mark.fork?.hidden ?? true) && mark.stops.every(stop => stop.item.hidden);
-  }
-}
+const sessionList = new SessionList($('sessions'), {
+  menus: rowMenus, step: sessionStep, status: rowStatus,
+  open: session => action(() => openSession(session), failed('open', session), true),
+  pin: pinFromList, copyID: copySessionID, copyPath: copyWorkspacePath, archive: archiveFromList, stop: stopFromList,
+  addChild: session => action(() => showSubLaunch(session.id), failed('add a sub-session to', session)),
+  fork: session => action(() => showFork(session.id), failed('fork', session)),
+  add: project => action(() => showLaunch(project.id), `Could not add a draft to ${project.name}.`),
+  projectActions: project => [
+    { label: 'Edit', run: () => showProject(project) },
+    { label: 'Copy folder path', run: () => void copyFolder(project) },
+    { label: 'Search this project', run: () => searchProject(project.id, project.name) },
+    { label: 'Remove project', danger: true, divider: true, run: keyboard => showRemoveProject(project, keyboard) },
+  ],
+  toggle(id) {
+    if (collapsedProjects.has(id)) collapsedProjects.delete(id); else collapsedProjects.add(id);
+    renderSessions();
+  },
+  expand(id, focus) {
+    shownFamilies.add(id);
+    renderSessions();
+    if (focus) focusSidebar(`session:${focus}`);
+  },
+  async loadMore(id, name, keyboard) {
+    await action(async () => {
+      limits().set(id, (limits().get(id) ?? sessionStep) + sessionStep);
+      await refreshSessions();
+    }, `Could not show more sessions of ${name}.`);
+    // The busy action disabled the button and took its focus.
+    if (keyboard && (document.activeElement === document.body || !document.activeElement)) focusSidebar(`more:${id}`);
+  },
+});
 
 function renderSessions() {
   home.update(projects, sessions, liveStatuses);
-  const query = $('filter').value.toLowerCase();
-  // A status is not part of the fingerprint. A status change must not replace the buttons.
-  const fingerprint = JSON.stringify([projects, sessions, query, archivedList, [...moreGroups], selected?.id, showingSettings, [...collapsedProjects], [...shownFamilies]]);
-  // An open row menu keeps the buttons of the list. Its close renders the list again.
-  if (fingerprint === renderedSidebar || rowMenus.open) { showListStatuses(); controls(); return; }
-  renderedSidebar = fingerprint;
-  // New buttons replace the list. Give the keyboard focus to the new button of the same item.
   const focused = document.activeElement instanceof HTMLElement && $('sessions').contains(document.activeElement) ? document.activeElement.dataset.focus : undefined;
-  statusMarks.length = 0;
-  $('sessions').replaceChildren();
   $('archives-open').setAttribute('aria-pressed', String(archivedList));
   $('archived-heading').hidden = !archivedList;
   $('sessions').setAttribute('aria-label', archivedList ? 'Archived sessions' : 'Projects and sessions');
   $('filter').placeholder = archivedList ? 'Search archived sessions…' : 'Search names and folders…';
-  const groups = sessionGroups(projects, sessions, query, archivedList).filter(group => !archivedList || group.families.length);
-  for (const group of groups) {
-    const project = group.project;
-    const id = group.pinned ? pinnedGroup : project?.id ?? '';
-    const name = group.pinned ? 'Pinned' : project?.name ?? 'Standalone';
-    const section = document.createElement('section');
-    section.className = 'project-group' + (group.pinned ? ' pinned-group' : '');
-    const heading = document.createElement('div');
-    heading.className = 'project-heading';
-    const toggle = document.createElement('button');
-    toggle.className = 'project-toggle';
-    const label = document.createElement('span');
-    label.className = 'project-name';
-    label.textContent = name;
-    if (!group.pinned) label.title = project?.workspace ?? 'Sessions without a saved project';
-    const list = document.createElement('div');
-    list.id = `project-sessions-${id || 'standalone'}`;
-    list.className = 'project-sessions';
-    const update = () => {
-      list.hidden = !query && collapsedProjects.has(id);
-      toggle.textContent = list.hidden ? '▸' : '▾';
-      toggle.setAttribute('aria-label', `${list.hidden ? 'Expand' : 'Collapse'} ${name}`);
-      toggle.setAttribute('aria-expanded', String(!list.hidden));
-    };
-    toggle.dataset.focus = `toggle:${id}`;
-    toggle.setAttribute('aria-controls', list.id);
-    toggle.onclick = () => {
-      if (collapsedProjects.has(id)) collapsedProjects.delete(id); else collapsedProjects.add(id);
-      update();
-    };
-    update();
-    heading.append(toggle, label);
-    if (project && !archivedList) {
-      const add = document.createElement('button');
-      add.className = 'project-action';
-      add.textContent = '＋';
-      add.title = `New draft in ${name}`;
-      add.setAttribute('aria-label', add.title);
-      add.dataset.focus = `add:${id}`;
-      add.onclick = () => action(() => showLaunch(project.id), `Could not add a draft to ${name}.`);
-      heading.append(add);
-      // The ⋯ button opens the actions of the project, so one click never removes it.
-      const menu = rowMenus.create(name, `project-menu:${id}`, [
-        { label: 'Edit', run: () => showProject(project) },
-        { label: 'Copy folder path', run: () => void copyFolder(project) },
-        { label: 'Search this project', run: () => searchProject(project.id, name) },
-        { label: 'Remove project', danger: true, divider: true, run: keyboard => showRemoveProject(project, keyboard) },
-      ], { className: 'project-action', text: '⋯' });
-      heading.append(menu.box);
-    }
-    for (const family of group.families) list.append(familyBlock(family, !project && !group.pinned, group.pinned));
-    if (moreGroups.has(id)) {
-      const more = document.createElement('button');
-      more.className = 'project-more';
-      more.textContent = 'Show more';
-      more.title = `Show ${sessionStep} more families of ${name}`;
-      more.dataset.focus = `more:${id}`;
-      more.onclick = async () => {
-        // A busy action disables the sidebar buttons, and a disabled button loses the focus.
-        // Thus give the focus back after the action.
-        const keyboard = document.activeElement === more;
-        await action(async () => {
-          limits().set(id, (limits().get(id) ?? sessionStep) + sessionStep);
-          await refreshSessions();
-        }, `Could not show more sessions of ${name}.`);
-        if (keyboard && (document.activeElement === document.body || !document.activeElement)) focusSidebar(more.dataset.focus!);
-      };
-      list.append(more);
-    }
-    if (!group.families.length) {
-      const empty = document.createElement('p');
-      empty.className = 'project-empty';
-      empty.textContent = query ? 'No matching sessions.' : 'Create a draft with ＋.';
-      list.append(empty);
-    }
-    section.append(heading, list);
-    $('sessions').append(section);
-  }
-  if (!groups.length) {
-    const empty = document.createElement('p');
-    empty.className = 'muted';
-    empty.textContent = archivedList ? 'No archived sessions found.' : query.trim() ? 'No matching projects or sessions.' : 'No projects yet.';
-    $('sessions').append(empty);
-  }
-  showListStatuses();
-  if (focused) focusSidebar(focused);
+  sessionList.update({
+    projects, sessions, archived: archivedList, query: $('filter').value, selected: selected?.id,
+    collapsed: collapsedProjects, expanded: shownFamilies, more: moreGroups,
+  });
+  if (focused && document.activeElement === document.body) focusSidebar(focused);
   controls();
 }
 
@@ -2839,7 +2587,7 @@ async function initialize() {
   } catch (error) {
     server = null;
     showConnection(false);
-    $('sessions').replaceChildren();
+    sessionList.clear();
     listProblem(`Cannot connect to the bbflow server. ${errorMessage(error)}`);
   }
   // A session or Settings that did not open leaves Home. Home also shows a failed
