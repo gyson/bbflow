@@ -409,12 +409,25 @@ func (r *runningSession) finish(code int, status history.RunStatus, err error) {
 	}
 }
 
-// startChat starts a chat turn and returns when the server owns it. The turn has no
-// view. A view reads its steps with chat-turns, and the status watch shows that it runs.
-// A server stop ends the turn. After the turn ends, the server writes its text to the row
-// log, so that search finds it. A failed write leaves the log incomplete, and the next
-// server start builds it again.
-func (s *Server) startChat(session history.Session, run *agent.Launch) {
+// startChat starts a chat turn. It returns after the start of the process, with the error
+// of the start, and the turn then runs on. The turn has no view. A view reads its steps
+// with chat-turns, and the status watch shows that it runs. A server stop ends the turn.
+// After the turn ends, the server writes its text to the row log, so that search finds
+// it. A failed write leaves the log incomplete, and the next server start builds it
+// again.
+func (s *Server) startChat(session history.Session, run *agent.Launch) error {
+	// The first value is the result of the start. A failed start gives its error at the
+	// end of the turn, after the run records the failure.
+	started := make(chan error, 2)
+	after := run.After
+	run.After = func(err error) {
+		if after != nil {
+			after(err)
+		}
+		if err == nil {
+			started <- nil
+		}
+	}
 	ctx, cancel := context.WithCancel(s.ctx)
 	task := fmt.Sprintf("session %s: chat turn", session.ID)
 	r := &runningSession{id: session.ID, cancel: cancel, done: make(chan struct{}), chat: true, tool: run.Tool, toolID: run.ToolID}
@@ -443,6 +456,7 @@ func (s *Server) startChat(session history.Session, run *agent.Launch) {
 			code, err = agent.RunChat(ctx, s.store, session, *run)
 			s.removeFirstMessage(session.ID)
 		})
+		started <- errors.Join(err, failure)
 		latest, lookupErr := s.store.LatestRun(session.ID)
 		var status history.RunStatus
 		if lookupErr == nil && latest != nil {
@@ -468,6 +482,7 @@ func (s *Server) startChat(session history.Session, run *agent.Launch) {
 			log.Printf("%s: %v", task, err)
 		}
 	})
+	return <-started
 }
 
 func (s *Server) sessionAttachment(ctx context.Context, conn *protocol.Conn, session history.Session, run *agent.Launch, notice string) func() {

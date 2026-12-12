@@ -26,16 +26,6 @@ import (
 // agent.RunChat. The turns of bbflow 0.0.39 and 0.0.40 ran in a PTY, and the server reads
 // them from their recorded output.
 
-// sessionMode returns the mode of the command of a session: plugin.ModeChat for a chat
-// with a tool that has a chat mode, else plugin.ModeTerminal. chatLaunch rejects a chat
-// with another tool.
-func sessionMode(m plugin.Manifest, chat bool) plugin.Mode {
-	if chat && m.Chat != nil {
-		return plugin.ModeChat
-	}
-	return plugin.ModeTerminal
-}
-
 // chatLaunch returns the command of a chat turn and the chat part of its launch. command
 // is the command of the chat mode of the plugin with the options of choices. native is
 // the native session ID of the earlier turns of the same tool, or empty for a new native
@@ -224,7 +214,7 @@ func (s *Server) chatTurns(ctx context.Context, sid history.SessionID) ([]protoc
 				break
 			}
 		}
-		if err = s.parseTurn(ctx, sid, run, &turn); err != nil {
+		if err = s.parseTurn(ctx, sid, run, math.MaxInt64, &turn); err != nil {
 			return nil, err
 		}
 		if !run.Status.Ended() {
@@ -292,13 +282,14 @@ func (s *Server) chatReady(id string) bool {
 	return false
 }
 
-// parseTurn derives the steps and the reply of a turn from the recording of its run. A
-// turn that ended without a result also shows the detail of its run, such as the error of
-// an ACP turn. A stop has no detail to show. A turn of bbflow 0.0.39 or 0.0.40 ran in a
-// PTY, and its recorded output has the stream of the CLI.
-func (s *Server) parseTurn(ctx context.Context, sid history.SessionID, run history.RunRecord, turn *protocol.ChatTurn) error {
+// parseTurn derives the steps and the reply of a turn from the events of its run through
+// the event sequence through. A turn that ended without a result also shows the detail
+// of its run, such as the error of an ACP turn. A stop has no detail to show. A turn of
+// bbflow 0.0.39 or 0.0.40 ran in a PTY, and its recorded output has the stream of the
+// CLI.
+func (s *Server) parseTurn(ctx context.Context, sid history.SessionID, run history.RunRecord, through int64, turn *protocol.ChatTurn) error {
 	if history.RunChat(run.Start) == "" {
-		output, times, err := s.runOutput(ctx, sid, run.ID)
+		output, times, err := s.runOutput(ctx, sid, run.ID, through)
 		if err == nil {
 			parseTerminalTurn(output, times, startupCommand(run.Start), turn)
 		}
@@ -312,7 +303,7 @@ func (s *Server) parseTurn(ctx context.Context, sid history.SessionID, run histo
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		events, err := s.store.ChatPage(sid, run.ID, after)
+		events, err := s.store.ChatPage(sid, run.ID, after, through)
 		if err != nil {
 			return err
 		}
@@ -360,9 +351,9 @@ type outputTime struct {
 	created string
 }
 
-// runOutput returns the recorded output bytes of a run in a PTY, and the time of each
-// output event.
-func (s *Server) runOutput(ctx context.Context, sid history.SessionID, run history.RunID) ([]byte, []outputTime, error) {
+// runOutput returns the recorded output bytes of a run in a PTY through the event
+// sequence through, and the time of each output event.
+func (s *Server) runOutput(ctx context.Context, sid history.SessionID, run history.RunID, through int64) ([]byte, []outputTime, error) {
 	var output bytes.Buffer
 	var times []outputTime
 	var after int64
@@ -370,7 +361,7 @@ func (s *Server) runOutput(ctx context.Context, sid history.SessionID, run histo
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
 		}
-		events, err := s.store.TerminalPage(sid, run, after, math.MaxInt64)
+		events, err := s.store.TerminalPage(sid, run, after, through)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -960,7 +951,7 @@ func (s *Server) chatRows(ctx context.Context, sid history.SessionID, id history
 		return nil, fmt.Errorf("session %s has no run %s", sid, id)
 	}
 	var turn protocol.ChatTurn
-	if err = s.parseTurn(ctx, sid, runs[i], &turn); err != nil {
+	if err = s.parseTurn(ctx, sid, runs[i], math.MaxInt64, &turn); err != nil {
 		return nil, err
 	}
 	var parts []string

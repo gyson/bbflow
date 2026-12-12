@@ -182,6 +182,16 @@ func (m Manifest) TitleDisplayName() string {
 	return m.Name
 }
 
+// SessionMode returns the mode of the command of a session: ModeChat for a chat with a
+// plugin that has a chat mode, else ModeTerminal. A chat start rejects a plugin without a
+// chat mode.
+func (m Manifest) SessionMode(chat bool) Mode {
+	if chat && m.Chat != nil {
+		return ModeChat
+	}
+	return ModeTerminal
+}
+
 // Mode returns the arguments and the bindings of a mode, or nil when the manifest does
 // not declare the mode.
 func (m Manifest) Mode(mode Mode) *ModeSpec {

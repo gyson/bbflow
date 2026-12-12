@@ -373,10 +373,11 @@ func checkPreparation(reg *plugin.Registry, p *Preparation, existing *Preparatio
 	if err != nil {
 		return fmt.Errorf("%w; choose another tool", err)
 	}
-	if err = plugin.ValidateChoices(plug.Manifest(), plugin.ModeTerminal, p.Model, p.Effort, p.Permission); err != nil {
+	m := plug.Manifest()
+	if err = plugin.ValidateChoices(m, m.SessionMode(p.Chat), p.Model, p.Effort, p.Permission); err != nil {
 		return err
 	}
-	return plugin.ValidateInputs(plug.Manifest(), p.Inputs, false)
+	return plugin.ValidateInputs(m, p.Inputs, false)
 }
 
 func (s *Store) Settings() (Settings, error) {

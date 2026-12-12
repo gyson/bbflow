@@ -351,6 +351,12 @@ func TestModelSuffixEffort(t *testing.T) {
 	if d := Describe(NewExternal(m)); d.Models == nil || d.Models.Effort == nil || d.Models.Effort.Style != EffortModelSuffix {
 		t.Fatalf("descriptor = %+v", d.Models)
 	}
+	// A view offers one list of efforts for a tool, so each mode has the same style.
+	chat := `,"chat":{"args":["-p"],"message":{"style":"positional-after-dash"},"resume":["--resume","{id}"],` + testModel + `,` + testEffort + `}`
+	_, err = ParseManifest([]byte(`{"apiVersion":2,"id":"acme/suffix","name":"Suffix","program":"x",` + testModels + `,"terminal":{` + testModel + `,"effort":{"style":"model-suffix"}}` + chat + `}`))
+	if err == nil || !strings.Contains(err.Error(), `chat.effort.style must be "model-suffix", as in the other modes`) {
+		t.Fatalf("a chat with another effort style: %v", err)
+	}
 }
 
 func TestTitleMessage(t *testing.T) {
@@ -712,16 +718,16 @@ func TestACPChatIsChecked(t *testing.T) {
 	if m.Chat.Permissions["auto"].Mode != "auto" || m.Chat.Permissions["skip"].Mode != "" {
 		t.Errorf("permission bindings = %+v", m.Chat.Permissions)
 	}
-	// An ACP turn takes the model and the effort of the plugin without bindings. The
-	// effort needs no model, unlike the model-suffix style of the terminal.
+	// An ACP turn takes the model and the effort of the plugin without bindings. Each
+	// mode accepts the same choices, so the model-suffix style of the terminal needs a
+	// model before the effort also in an ACP turn.
 	if err := ValidateChoices(m, ModeChat, "m1", "low", "auto"); err != nil {
 		t.Errorf("choices of an ACP turn: %v", err)
 	}
-	if err := ValidateChoices(m, ModeChat, "", "low", ""); err != nil {
-		t.Errorf("an effort without a model in an ACP turn: %v", err)
-	}
-	if err := ValidateChoices(m, ModeTerminal, "", "low", ""); err == nil {
-		t.Error("the terminal accepted an effort without a model")
+	for _, mode := range []Mode{ModeTerminal, ModeChat} {
+		if err := ValidateChoices(m, mode, "", "low", ""); err == nil || !strings.Contains(err.Error(), "choose a ACP model before its effort") {
+			t.Errorf("%s: an effort without a model: %v", mode, err)
+		}
 	}
 	if err := ValidateChoices(m, ModeChat, "", "", "other"); err == nil {
 		t.Error("an ACP turn accepted an unknown permission mode")
@@ -738,7 +744,7 @@ func TestACPChatIsChecked(t *testing.T) {
 		"mode with a control":  {terminal, `{"protocol":"acp","permissions":{"auto":{"mode":"a\u0007"},"skip":{}},"inputs":{"issue":{"args":["{value}"]}}}`, `chat.permissions "auto" mode must be 1 to 200 characters`},
 		"mode of an input":     {terminal, `{"protocol":"acp","permissions":{"auto":{},"skip":{}},"inputs":{"issue":{"args":["{value}"],"mode":"x"}}}`, `chat.inputs "issue": mode is only for a permission mode`},
 		"mode in a terminal":   {`"permissions":{"auto":{"mode":"auto"},"skip":{}}`, `{"protocol":"acp",` + bindings + `}`, `terminal.permissions "auto": mode is only for a chat with the acp protocol`},
-		"mode in a print chat": {terminal, `{"args":["-p"],` + testModel + `,` + testEffort + `,` + bindings + `,"message":{"style":"positional-after-dash"},"resume":["{id}"]}`, `chat.permissions "auto": mode is only for a chat with the acp protocol`},
+		"mode in a print chat": {terminal, `{"args":["-p"],` + testModel + `,"effort":{"style":"model-suffix"},` + bindings + `,"message":{"style":"positional-after-dash"},"resume":["{id}"]}`, `chat.permissions "auto": mode is only for a chat with the acp protocol`},
 	} {
 		_, err := ParseManifest([]byte(manifest(c.terminal, c.chat)))
 		if err == nil || !strings.Contains(err.Error(), c.want) {

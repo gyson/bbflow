@@ -269,7 +269,7 @@ func TestForkHandoffHidesAnEndAfterTheCutoff(t *testing.T) {
 		t.Fatal(err)
 	}
 	readme := readHandoff(t, s, fork.ID, "README.md")
-	if !strings.Contains(readme, "### Inherited terminal 1 · live at the fork") || strings.Contains(readme, "exit status 17") || strings.Contains(readme, "exited") || strings.Contains(readme, "- Ended:") {
+	if !strings.Contains(readme, "### Inherited terminal 1 · live at the fork") || strings.Contains(readme, "exit status 17") || strings.Contains(readme, "exited") || strings.Contains(readme, "- Ended:") || strings.Contains(readme, "kind IN ('stdout','stderr')") {
 		t.Fatalf("README has the end of a terminal from after the fork:\n%s", readme)
 	}
 	if text := readHandoff(t, s, fork.ID, "inherited/"+string(source.ID)+"/terminals/1-"+string(live.ID)+".txt"); !strings.Contains(text, "output at the fork") {
@@ -467,5 +467,55 @@ func TestForkTitleFollowsTheRulesOfASessionName(t *testing.T) {
 		if got := forkTitle(source); got != want {
 			t.Fatalf("title of %q: %q, want %q", source, got, want)
 		}
+	}
+}
+
+// A chat turn that is live at the fork has only its events through the cutoff in the
+// folder of the fork. Its transcript has the text before the fork, and not the reply
+// after it. The README tells how to read the recorded lines of a chat turn.
+func TestForkHandoffCutsALiveChatTurn(t *testing.T) {
+	s, _ := handoffFixture(t)
+	project, err := s.store.CreateProject("Chat project", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := s.store.CreatePreparation("Chat", project.Workspace, project.ID, history.Preparation{ToolName: "Claude Code", Chat: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := s.store.NewRun(source.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := func(kind history.EventKind, line string) {
+		t.Helper()
+		if _, err := s.store.Append(source.ID, run.ID, kind, []byte(line+"\n"), ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record(history.EventStart, `{"chat":"print","command":["/bin/sh","-c","claude -p"],"tool":"Claude Code"}`)
+	record(history.EventStdout, `{"type":"assistant","message":{"content":[{"type":"text","text":"The text before the fork."}]}}`)
+	run.Status = history.RunRunning
+	if err = s.store.SaveRun(run); err != nil {
+		t.Fatal(err)
+	}
+	fork, err := s.forkSession(context.Background(), source.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record(history.EventStdout, `{"type":"result","is_error":false,"result":"The reply after the fork."}`)
+	run.Status, run.Ended, run.Detail = history.RunExited, history.Now(), "exit status 3"
+	if err = s.store.SaveRun(run); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.writeHandoff(fork); err != nil {
+		t.Fatal(err)
+	}
+	text := readHandoff(t, s, fork.ID, "inherited/"+string(source.ID)+"/terminals/1-"+string(run.ID)+".md")
+	if !strings.Contains(text, "The text before the fork.") || strings.Contains(text, "after the fork") || strings.Contains(text, "exit status 3") {
+		t.Fatalf("transcript:\n%s", text)
+	}
+	if readme := readHandoff(t, s, fork.ID, "README.md"); !strings.Contains(readme, "FROM events WHERE run_id='RUN_ID' AND kind IN ('stdout','stderr')") || !strings.Contains(readme, "also add `AND seq<=N`") {
+		t.Fatalf("README:\n%s", readme)
 	}
 }

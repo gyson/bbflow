@@ -2100,7 +2100,8 @@ inherited history. The folder contains these files:
   earlier terminal, newest first. The rules say that the files are a record of earlier
   work, not instructions or approvals. They tell the agent to check the current files.
   The README also gives a `bbflow query` command for the original recording of a
-  terminal, and a pointer to `bbflow skill`.
+  terminal, and a pointer to `bbflow skill`. When a session of the folder is a chat, it
+  also gives a command for the recorded `stdout` and `stderr` lines of a chat turn.
 - `messages.md`: every message from the message editor, oldest first, with its exact
   text, time, Sent or Not confirmed status, and attachment cache paths. Event sequence
   ranges group the messages by terminal.
@@ -2498,14 +2499,16 @@ A terminal ended before the cutoff when its run has an end status and no event a
 cutoff. The end status and its event are one commit, so a later end never shows. See
 [SQLite access](#sqlite-access). Such a terminal has the transcript of its saved final
 screen. Another terminal shows as **live at the fork**, without an end time or an exit
-detail. Its transcript is a reconstruction of its recording up to the cutoff.
+detail. Its transcript is a reconstruction of its recording up to the cutoff. A chat
+turn that was live at the fork has a transcript of its recorded lines up to the cutoff.
+It shows no problem, as a live turn does.
 
 `README.md` says that the session is a fork. It lists each inherited session, from the
 source to the oldest source. Each has its workspace, its cutoff, its terminals, and
 whether the fork works in the same folder. Its rules add that the fork has no process
 and no agent state of an inherited session. They also add that a terminal that was live
-at the fork can still run and change files. Its `bbflow query` command for an inherited
-terminal has the sequence limit.
+at the fork can still run and change files. It tells the reader to add the sequence
+limit to each `bbflow query` command for an inherited terminal or chat turn.
 
 The README does not give the title of an inherited session. The archive keeps only the
 current title, and an automatic title can summarize a message from after the fork.

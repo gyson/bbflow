@@ -730,13 +730,14 @@ func TestChatStartAndSend(t *testing.T) {
 		t.Fatal(err)
 	}
 	detail, err := s.startChatDraft(ctx, &protocol.Request{Session: draft.ID, Revision: draft.Preparation.Revision, Message: first})
-	if err != nil || detail.Status != protocol.StatusRunning || s.liveStatuses(time.Now())[draft.ID] != protocol.StatusRunning {
+	if err != nil || detail.Status != protocol.StatusRunning || detail.Run == nil || s.liveStatuses(time.Now())[draft.ID] != protocol.StatusRunning {
 		t.Fatalf("chat-start: %+v, %v", detail, err)
 	}
+	firstRun := detail.Run.ID
 	os.Remove(hold)
 	ended()
 	turns, err := s.chatTurns(ctx, draft.ID)
-	if err != nil || len(turns) != 1 || turns[0].Reply != "The zebra reply" || turns[0].Message == nil || turns[0].Message.Text != "first" {
+	if err != nil || len(turns) != 1 || turns[0].Run != firstRun || turns[0].Reply != "The zebra reply" || turns[0].Message == nil || turns[0].Message.Text != "first" {
 		t.Fatalf("turns: %+v, %v", turns, err)
 	}
 	if mustDraft(t, s, draft.ID).Pending {
@@ -761,7 +762,7 @@ func TestChatStartAndSend(t *testing.T) {
 	if err = os.WriteFile(hold, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if detail, err = s.sendChat(next); err != nil || detail.Status != protocol.StatusRunning {
+	if detail, err = s.sendChat(next); err != nil || detail.Status != protocol.StatusRunning || detail.Run == nil || detail.Run.ID == firstRun {
 		t.Fatalf("chat-send: %+v, %v", detail, err)
 	}
 	if _, err = s.sendChat(next); err == nil {
@@ -791,6 +792,53 @@ func TestChatTurnEndsWhenTheCLICannotStart(t *testing.T) {
 				t.Fatalf("turn: %+v", turn)
 			}
 		})
+	}
+}
+
+// chat-start and chat-send reply with the error when the process of the turn cannot
+// start. The turn is then a failed run.
+func TestChatStartReportsAFailedProcessStart(t *testing.T) {
+	shell := filepath.Join(t.TempDir(), "shell")
+	if err := os.WriteFile(shell, []byte("#!/missing/interpreter\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SHELL", shell)
+	s, _ := composerServer(t)
+	s.sessions = map[history.SessionID]*runningSession{}
+	ctx, cancel := context.WithCancel(context.Background())
+	s.ctx = ctx
+	t.Cleanup(func() { cancel(); s.wg.Wait(); s.jobs.Wait() })
+	project, err := s.addProject("Start project", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	claude, _ := standInChatTool(t, s, builtin.ClaudeID, "")
+	draft, err := s.prepareProject(ctx, project.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if draft, err = s.savePreparation(&protocol.Request{Session: draft.ID, Preparation: &protocol.PreparationConfig{Revision: draft.Preparation.Revision, ToolID: claude, Chat: true}}); err != nil {
+		t.Fatal(err)
+	}
+	state, err := s.composer(draft.ID, &protocol.Draft{Text: "Hello", Attachments: []int64{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.startChatDraft(ctx, &protocol.Request{Session: draft.ID, Revision: draft.Preparation.Revision, Message: state.Draft.Revision}); err == nil {
+		t.Fatal("chat-start replied without an error")
+	}
+	latest, err := s.store.LatestRun(draft.ID)
+	if err != nil || latest == nil || latest.Status != history.RunFailed {
+		t.Fatalf("run: %+v, %v", latest, err)
+	}
+	next := &protocol.Request{Session: draft.ID, LatestRun: latest.ID, Tool: claude, Message: mustDraft(t, s, draft.ID).Revision}
+	for deadline := time.Now().Add(10 * time.Second); s.running(draft.ID) != nil; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the failed turn did not end")
+		}
+	}
+	if _, err = s.sendChat(next); err == nil {
+		t.Fatal("chat-send replied without an error")
 	}
 }
 
@@ -936,6 +984,37 @@ func TestChatAndTerminalHaveTheirOwnCommands(t *testing.T) {
 	request.Chat = true
 	if preview, err := s.previewTool(&request); err != nil || preview.Error != "" || preview.Command != "/opt/modes run -m m1 --yes --ticket=QA-1 --json" {
 		t.Fatalf("chat preview = %+v, %v", preview, err)
+	}
+}
+
+// The command preview and the save of a chat draft accept the same choices. The effort of
+// Antigravity needs a model in a chat too, as in a terminal.
+func TestChatDraftChoicesAgreeWithThePreview(t *testing.T) {
+	s, _ := composerServer(t)
+	project, err := s.addProject("Effort project", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	agy, _ := standInChatTool(t, s, builtin.AgyID, "")
+	draft, err := s.prepareProject(context.Background(), project.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		model string
+		ok    bool
+	}{{"", false}, {"gemini-4-neon", true}} {
+		preview, err := s.previewTool(&protocol.Request{ToolType: string(builtin.AgyID), Chat: true, Model: c.model, Effort: "high"})
+		if err != nil || (preview.Error == "") != c.ok {
+			t.Fatalf("model %q: preview %+v, %v", c.model, preview, err)
+		}
+		saved, err := s.savePreparation(&protocol.Request{Session: draft.ID, Preparation: &protocol.PreparationConfig{Revision: draft.Preparation.Revision, ToolID: agy, Chat: true, Model: c.model, Effort: "high"}})
+		if (err == nil) != c.ok || err != nil && err.Error() != preview.Error {
+			t.Fatalf("model %q: save %v, preview %q", c.model, err, preview.Error)
+		}
+		if err == nil {
+			draft = saved
+		}
 	}
 }
 

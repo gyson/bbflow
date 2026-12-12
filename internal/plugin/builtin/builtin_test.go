@@ -133,8 +133,10 @@ func TestBuiltinCommandEquivalence(t *testing.T) {
 	if err := plugin.ValidateChoices(get(AgyID), plugin.ModeChat, "gemini-4-neon", "high", "plan"); err != nil {
 		t.Errorf("the choices of an agy chat turn: %v", err)
 	}
-	if err := plugin.ValidateChoices(get(AgyID), plugin.ModeChat, "", "high", ""); err != nil {
-		t.Errorf("an effort without a model in an agy chat turn: %v", err)
+	// The effort of Antigravity is a suffix of the model ID in a terminal. A chat turn
+	// accepts the same choices.
+	if err := plugin.ValidateChoices(get(AgyID), plugin.ModeChat, "", "high", ""); err == nil {
+		t.Error("an agy chat turn accepted an effort without a model")
 	}
 	if got := plugin.WithMessage(get(AgyID), plugin.ModeTerminal, "agy", "'/tmp/m'"); got != `agy --prompt-interactive="$(cat '/tmp/m')"` {
 		t.Errorf("agy first message = %q", got)

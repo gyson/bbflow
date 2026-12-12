@@ -1,5 +1,7 @@
 package plugin
 
+import "errors"
+
 // manifestV1 is a manifest of apiVersion 1, the format of bbflow 0.0.39 and 0.0.40. In
 // that format, session holds the terminal command and the permission modes, session.chat
 // adds its arguments to the terminal command, and models holds the arguments of the
@@ -65,6 +67,22 @@ type effortV1 struct {
 	Style          EffortStyle `json:"style"`
 	Flag           []string    `json:"flag,omitempty"`
 	DefaultChoices []string    `json:"defaultChoices,omitempty"`
+}
+
+// check applies the rules of version 1 that the conversion would hide. A converted chat
+// gets session.presetArgs and session.firstMessage, so it can pass the rules of the
+// current format without session.chat.args, the options of its print mode.
+func (v manifestV1) check() error {
+	if v.Session == nil || v.Session.Chat == nil {
+		return nil
+	}
+	if v.Session.FirstMessage == nil {
+		return errors.New("session.chat requires session.firstMessage")
+	}
+	if len(v.Session.Chat.Args) == 0 {
+		return errors.New("session.chat.args is required")
+	}
+	return nil
 }
 
 // upgrade returns the manifest in the current format. Each command of the result has the

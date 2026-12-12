@@ -765,17 +765,21 @@ with `chat-turns`, and the [status watch](#status-watch) shows that the session 
 - `chat-start` has the fields of `session-start` without `size`. It starts a chat draft,
   and it rejects a terminal draft. `message` is required. While the server fetches the
   base and creates the worktree, no reply comes, so a client waits longer for this
-  reply. The reply is the session with its `status`, and `notice` when the start used a
-  local commit after a failed fetch.
+  reply. The reply is the session with its `status` and its new `run`, and `notice`
+  when the start used a local commit after a failed fetch.
 - `chat-send` has the fields of `session-continue` without `size`. It starts the next
   turn of an ended chat, and it rejects a terminal session. `message` is required. The
   server takes the mode from the session, so the request has no mode field. It rejects
   a tool without chat. A turn that resumes the native session of the same tool writes no
-  handoff folder and records no `handoff`. The reply is the session with its `status`.
+  handoff folder and records no `handoff`. The reply is the session with its `status`
+  and its new `run`.
 - The rules of `message` are the rules of the [first message](#first-message). The
   draft becomes pending before the CLI starts, and it clears after the start.
 - A rejected request writes no files and starts no process. After a lost reply, read
   `session-config`. Do not send the request again only because a reply was lost.
+- When the process of the turn cannot start, the reply is the error, and the session
+  has a new turn with the status `failed`. After such a `chat-start`, the session is
+  started, not a draft.
 
 ### chat-turns
 

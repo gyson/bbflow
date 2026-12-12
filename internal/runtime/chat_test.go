@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -49,7 +50,7 @@ func runChat(t *testing.T, ctx context.Context, store *history.Store, session hi
 	}
 	events := map[history.EventKind]string{}
 	for after := int64(0); ; {
-		page, err := store.ChatPage(session.ID, run.ID, after)
+		page, err := store.ChatPage(session.ID, run.ID, after, math.MaxInt64)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -104,7 +105,7 @@ func TestLongLineTakesMoreEvents(t *testing.T) {
 	if got := events[history.EventStdout]; len(got) != size+1 || strings.Trim(got, "x\n") != "" {
 		t.Fatalf("stdout has %d bytes", len(got))
 	}
-	page, err := store.ChatPage(session.ID, run.ID, 0)
+	page, err := store.ChatPage(session.ID, run.ID, 0, math.MaxInt64)
 	if err != nil || len(page) != 3 || len(page[0].Data) != chatPiece {
 		t.Fatalf("events = %d, %v", len(page), err)
 	}
@@ -202,7 +203,7 @@ func TestACPTurn(t *testing.T) {
 			t.Fatalf("stay %v: events = %q", stay, events)
 		}
 		// Each sent message comes before the answer to it.
-		page, err := store.ChatPage(session.ID, run.ID, 0)
+		page, err := store.ChatPage(session.ID, run.ID, 0, math.MaxInt64)
 		if err != nil {
 			t.Fatal(err)
 		}

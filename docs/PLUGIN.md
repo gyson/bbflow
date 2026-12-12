@@ -130,7 +130,11 @@ the ID of the ACP session mode that the turn sets.
     message over ACP. Then the chat has no `model`, `effort`, or `message`.
 - A mode binds no choice that the manifest does not have.
 - A plugin has thinking efforts when a mode has `effort`. Then each mode needs
-  `effort`, except a chat with the `acp` protocol. The modes can have different styles.
+  `effort`, except a chat with the `acp` protocol. Each `effort` has the same style,
+  because the views offer one list of efforts for a tool in each mode.
+- With the `model-suffix` style, an effort needs a model in each mode, also in a chat
+  with the `acp` protocol. Thus a profile, a draft, and the next turn accept the same
+  choices in a terminal and in a chat.
 - The message of `terminal` is the first message of a draft or of a new terminal.
   Without `terminal.message`, the tool takes no first message at its start. The message
   of `chat` is the message of the turn, and a chat needs it. The message of `title` is
@@ -610,7 +614,9 @@ version 2 before that release.
 - A manifest uses only the fields of its own `apiVersion`. A field of the other version
   is an unknown field. Version 1 has no startup steps, no environment variables, and no
   `acp` protocol.
-- An error of a version 1 manifest names the fields of version 2.
+- An error of a version 1 manifest names the fields of version 2. Two rules of version 1
+  name their own fields, because the conversion would hide them: `session.chat` requires
+  `session.firstMessage`, and `session.chat.args` is required.
 - To get the version 2 text of an installed plugin, open its manifest in Settings. See
   [Add a CLI plugin](GUIDE.md#add-a-cli-plugin).
 

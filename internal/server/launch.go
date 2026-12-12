@@ -304,7 +304,7 @@ func (s *Server) launchPrepared(ctx context.Context, id history.SessionID, revis
 		// A chat turn has the arguments of its own mode, so its command starts from the
 		// CLI path of the tool, not from the terminal command that the draft saved.
 		base := p.Command
-		if mode = sessionMode(m, p.Chat); mode == plugin.ModeChat {
+		if mode = m.SessionMode(p.Chat); mode == plugin.ModeChat {
 			base = plugin.BaseCommand(m, mode, settings.PluginPath(m.ID))
 		}
 		if err = plugin.ValidateChoices(m, mode, p.Model, p.Effort, p.Permission); err != nil {
@@ -490,7 +490,8 @@ func (s *Server) prepareStart(ctx context.Context, conn *protocol.Conn, request 
 }
 
 // startChatDraft starts a chat draft with the first turn. The reply comes after the
-// worktree and the process start, and the turn then runs without a view.
+// worktree and the process start, with the new run, and the turn then runs without a
+// view.
 func (s *Server) startChatDraft(ctx context.Context, request *protocol.Request) (protocol.SessionDetail, error) {
 	problem, err := s.refreshPreparedBase(ctx, request.Session, request.Revision)
 	if err != nil {
@@ -502,7 +503,12 @@ func (s *Server) startChatDraft(ctx context.Context, request *protocol.Request) 
 	if err != nil {
 		return protocol.SessionDetail{}, err
 	}
-	s.startChat(session, run)
+	if err = s.startChat(session, run); err != nil {
+		return protocol.SessionDetail{}, err
+	}
+	if session, err = s.store.Session(session.ID); err != nil {
+		return protocol.SessionDetail{}, err
+	}
 	detail := s.sessionDetail(session)
 	detail.Notice = baseNotice(problem, session.Worktree)
 	return detail, nil

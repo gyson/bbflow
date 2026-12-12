@@ -165,10 +165,14 @@ func TestVersion1ManifestIsChecked(t *testing.T) {
 		"no model flag":     {head + `"session":{},"models":{"source":"static","items":[{"id":"m","name":"M"}]}}`, "terminal.model.args is required"},
 		"suffix flag":       {head + `"session":{},"models":{"source":"static","flag":["--model","{model}"],"items":[{"id":"m","name":"M"}],"effort":{"style":"model-suffix","flag":["--effort","{effort}"]}}}`, "model-suffix effort cannot define args"},
 		"no input flag":     {head + `"session":{"inputs":[{"id":"issue","label":"Issue"}]}}`, `terminal.inputs "issue" args is required`},
-		"chat no message":   {head + `"session":{"chat":{"args":["-p"],"resume":["{id}"]}}}`, "chat.message is required"},
-		"chat no arguments": {head + `"session":{"firstMessage":{"style":"positional-after-dash"},"chat":{"resume":["{id}"]}}}`, "chat.args or chat.argsSuffix is required"},
-		"bad quote":         {head + `"session":{"presetArgs":["it's"]}}`, "single quotes"},
-		"permission twice":  {head + `"session":{"permissions":[{"value":"a","label":"A"},{"value":"a","label":"B"}]}}`, `duplicate permission id "a"`},
+		"chat no message":   {head + `"session":{"chat":{"args":["-p"],"resume":["{id}"]}}}`, "session.chat requires session.firstMessage"},
+		"chat no arguments": {head + `"session":{"firstMessage":{"style":"positional-after-dash"},"chat":{"resume":["{id}"]}}}`, "session.chat.args is required"},
+		// The terminal arguments and the chat message of a converted chat do not hide
+		// these rules.
+		"chat with preset arguments": {head + `"session":{"presetArgs":["terminal"],"firstMessage":{"style":"positional-after-dash"},"chat":{"resume":["{id}"]}}}`, "session.chat.args is required"},
+		"chat with its own message":  {head + `"session":{"chat":{"args":["-p"],"resume":["{id}"],"message":{"style":"positional-after-dash"}}}}`, "session.chat requires session.firstMessage"},
+		"bad quote":                  {head + `"session":{"presetArgs":["it's"]}}`, "single quotes"},
+		"permission twice":           {head + `"session":{"permissions":[{"value":"a","label":"A"},{"value":"a","label":"B"}]}}`, `duplicate permission id "a"`},
 	} {
 		_, err := ParseManifest([]byte(c.body))
 		if err == nil || !strings.Contains(err.Error(), c.want) {

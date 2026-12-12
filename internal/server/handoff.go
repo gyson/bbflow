@@ -156,7 +156,8 @@ func (s *Server) continueSession(ctx context.Context, conn *protocol.Conn, reque
 }
 
 // sendChat starts the next turn of an ended chat with the message of the request. The
-// reply comes after the process start, and the turn then runs without a view.
+// reply comes after the process start, with the new run, and the turn then runs without
+// a view.
 func (s *Server) sendChat(request *protocol.Request) (protocol.SessionDetail, error) {
 	s.launchMu.Lock()
 	defer s.launchMu.Unlock()
@@ -164,7 +165,12 @@ func (s *Server) sendChat(request *protocol.Request) (protocol.SessionDetail, er
 	if err != nil {
 		return protocol.SessionDetail{}, err
 	}
-	s.startChat(session, run)
+	if err = s.startChat(session, run); err != nil {
+		return protocol.SessionDetail{}, err
+	}
+	if session, err = s.store.Session(session.ID); err != nil {
+		return protocol.SessionDetail{}, err
+	}
 	return s.sessionDetail(session), nil
 }
 
@@ -211,7 +217,7 @@ func (s *Server) prepareContinue(request *protocol.Request, turn bool) (history.
 	if plug != nil {
 		m = plug.Manifest()
 	}
-	mode := sessionMode(m, isChat(session))
+	mode := m.SessionMode(isChat(session))
 	var chat *agent.Chat
 	native := protocol.NativeSessionID("")
 	if isChat(session) {
@@ -301,7 +307,7 @@ func (s *Server) continueTool(id, model, effort, permission string, inputs map[p
 		return "", "", nil, settings, fmt.Errorf("%w; choose another tool", err)
 	}
 	m := plug.Manifest()
-	mode, base := sessionMode(m, chat), tool.Command
+	mode, base := m.SessionMode(chat), tool.Command
 	if mode == plugin.ModeChat {
 		base = plugin.BaseCommand(m, mode, tool.Path)
 	}
@@ -409,10 +415,20 @@ func (s *Server) sessionHistory(session history.Session, folder string, cutoff i
 		if t.Cut = inherited && (run.Last > cutoff || !run.Status.Ended()); t.Cut {
 			t.Status, t.Ended, t.Detail, t.Last = "", "", "", cutoff
 		}
-		if run.First != 0 && isChat(session) && !t.Cut {
+		if run.First != 0 && isChat(session) {
+			// A turn that did not end before the cutoff has only its events through the
+			// cutoff. Its detail is later than the fork, and it shows no problem yet, as a
+			// live turn does.
+			through, parsed := int64(math.MaxInt64), run
+			if t.Cut {
+				through, parsed.Status, parsed.Detail = cutoff, "", ""
+			}
 			var turn protocol.ChatTurn
-			if err := s.parseTurn(context.Background(), session.ID, run, &turn); err != nil {
+			if err := s.parseTurn(context.Background(), session.ID, parsed, through, &turn); err != nil {
 				return result, fmt.Errorf("terminal %d: %w", t.Number, err)
+			}
+			if t.Cut {
+				turn.Problem = ""
 			}
 			t.Text = chatTranscript(turn)
 			t.File = fmt.Sprintf("%sterminals/%d-%s.md", folder, t.Number, run.ID)
@@ -617,8 +633,13 @@ func handoffReadme(histories []handoffHistory, info protocol.ServerInfo, now tim
 	b.WriteString("- To read the original recorded output of a terminal, run this command with its run ID. The command connects to the bbflow server, so an agent sandbox can block it.\n\n")
 	fmt.Fprintf(&b, "  ```sh\n  %s --dir %s query \"SELECT seq,created,text FROM terminal_events('RUN_ID') WHERE kind='output' AND seq>0 ORDER BY seq LIMIT 500\"\n  ```\n",
 		shellQuote(executable), shellQuote(info.DataDir))
+	if slices.ContainsFunc(histories, func(h handoffHistory) bool { return isChat(h.Session) }) {
+		b.WriteString("\n- To read the original recorded lines of a chat turn, run this command with its run ID. A chat turn that ran in a terminal has no such lines. The command above reads it.\n\n")
+		fmt.Fprintf(&b, "  ```sh\n  %s --dir %s query \"SELECT seq,created,kind,CAST(data AS TEXT) AS line FROM events WHERE run_id='RUN_ID' AND kind IN ('stdout','stderr') ORDER BY seq LIMIT 500\"\n  ```\n",
+			shellQuote(executable), shellQuote(info.DataDir))
+	}
 	if fork {
-		b.WriteString("\n- For an inherited terminal, also add `AND seq<=N` to that query, with the event sequence of its fork. Later events are not part of the history of this session.\n")
+		b.WriteString("\n- For an inherited terminal or chat turn, also add `AND seq<=N` to the query, with the event sequence of its fork. Later events are not part of the history of this session.\n")
 	}
 	fmt.Fprintf(&b, "\n- To learn the archive tables and more query examples, run `%s skill`. It prints a guide and does not connect to the server.\n", shellQuote(executable))
 	return b.String()

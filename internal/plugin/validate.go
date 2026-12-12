@@ -113,6 +113,9 @@ func decodeManifest(data []byte, strict bool) (Manifest, error) {
 		if err := decode(&v1); err != nil {
 			return Manifest{}, err
 		}
+		if err := v1.check(); err != nil {
+			return Manifest{}, err
+		}
 		return v1.upgrade(), nil
 	}
 	// plain has the fields of Manifest without UnmarshalJSON.
@@ -572,6 +575,10 @@ func validateMode(p *problems, m Manifest, mode Mode, effort, program bool, type
 		default:
 			p.addf("%s.effort.style must be %q or %q", mode, EffortSeparate, EffortModelSuffix)
 		}
+		// A view offers one list of efforts for each tool, in each mode.
+		if first := m.effort(); first != nil && spec.Effort.Style != first.Style {
+			p.addf("%s.effort.style must be %q, as in the other modes", mode, first.Style)
+		}
 	}
 	if spec.Message != nil {
 		p.add(validateMessageArgSpec(fmt.Sprintf("%s.message", mode), spec.Message))
@@ -720,7 +727,8 @@ func validateMessageArgSpec(field string, spec *MessageArgSpec) error {
 // ValidateChoices checks model, effort, and permission selections against one mode of a
 // plugin's manifest. Empty values select the CLI default. A terminal with a startup step
 // for the model takes a model without a binding. A chat with the acp protocol takes the
-// model and the effort of the plugin without bindings.
+// model and the effort of the plugin without bindings. An effort with the model-suffix
+// style needs a model in each mode, so that each mode accepts the same choices.
 func ValidateChoices(m Manifest, mode Mode, model, effort, permission string) error {
 	spec := m.Mode(mode)
 	if spec == nil {
@@ -742,7 +750,7 @@ func ValidateChoices(m Manifest, mode Mode, model, effort, permission string) er
 		if !effortPattern.MatchString(effort) {
 			return errors.New("an effort is one lowercase word")
 		}
-		if spec.Effort != nil && spec.Effort.Style == EffortModelSuffix && model == "" {
+		if binding := m.effort(); binding != nil && binding.Style == EffortModelSuffix && model == "" {
 			return fmt.Errorf("choose a %s model before its effort", m.Name)
 		}
 	}

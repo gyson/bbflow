@@ -77,7 +77,7 @@ func (s *Server) previewTool(req *protocol.Request) (protocol.ToolPreview, error
 		return protocol.ToolPreview{Error: err.Error()}, nil
 	}
 	m := plug.Manifest()
-	mode, base := sessionMode(m, req.Chat), req.Base
+	mode, base := m.SessionMode(req.Chat), req.Base
 	switch {
 	case mode == plugin.ModeChat:
 		// A chat turn starts from the CLI path of the tool, as launchPrepared builds it.
