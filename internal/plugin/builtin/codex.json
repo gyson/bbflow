@@ -44,18 +44,18 @@
     "permissions": {
       "ask": {
         "args": [
-          "--sandbox", "workspace-write", "--ask-for-approval", "on-request", "-c",
+          "--sandbox", "workspace-write", "-c", "approval_policy=on-request", "-c",
           "approvals_reviewer=user"
         ]
       },
       "approve-for-me": {"args": ["--approve-for-me"]},
       "read-only": {
         "args": [
-          "--sandbox", "read-only", "--ask-for-approval", "on-request", "-c",
+          "--sandbox", "read-only", "-c", "approval_policy=on-request", "-c",
           "approvals_reviewer=user"
         ]
       },
-      "full-access": {"args": ["--sandbox", "danger-full-access", "--ask-for-approval", "never"]}
+      "full-access": {"args": ["--sandbox", "danger-full-access", "-c", "approval_policy=never"]}
     },
     "argsSuffix": ["exec", "--json"],
     "message": {"style": "positional-after-dash"},
