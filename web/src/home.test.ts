@@ -452,6 +452,26 @@ test('Home keeps the button of each row when the rows change', async () => {
   }
 });
 
+test('a scrolled Home reserves the list height until the moved row reaches its group', () => {
+  const { view, $, noServer } = page();
+  noServer();
+  const list = [session('a', { status: 'idle' }), session('b', { status: 'idle' })];
+  view.update(repo, list, { a: 'idle', b: 'idle' });
+  $('home').scrollTop = 50;
+  const groups = $('home-groups');
+  // The fixture has no layout. Record which group holds the row at each height read.
+  const reserved = new Set<string>();
+  Object.defineProperty(groups, 'offsetHeight', { get() {
+    if (groups.style.minHeight === '200px') {
+      reserved.add($('home-running').nextElementSibling?.querySelector('[data-session="a"]') ? 'running' : 'idle');
+    }
+    return 200;
+  } });
+  view.update(repo, list, { a: 'running', b: 'idle' });
+  assert.deepEqual([...reserved], ['idle', 'running']);
+  assert.equal(groups.style.minHeight, '');
+});
+
 test('Home shows why the page cannot read the session list, also before the first list', () => {
   const { view, $ } = page();
   view.problem('Cannot connect to the bbflow server.');

@@ -422,14 +422,14 @@ export class HomeView {
     // Without a project, ＋ Project takes the place of ＋ New session.
     this.addProject.hidden = model.projects > 0;
     this.groups.hidden = !!model.text;
-    // A render keeps the button of each session and changes its contents, so that the
-    // main area keeps its scroll position.
-    // The main area is a query container. Safari lays it out in the middle of a style
-    // update that also has changes outside the main area. That layout is without the
-    // rows that moved, and the scroll position does not stay below the shorter contents.
-    // Thus the row changes get a style update of their own: one read of a height before
-    // them and one after them.
-    void this.groups.offsetHeight;
+    // Safari can lay out the main query container while moving rows are absent.
+    // Keep the previous height until the rows reach their new positions, so that
+    // the shorter list cannot limit the scroll position.
+    if (this.view.scrollTop > 0) {
+      this.groups.style.minHeight = `${this.groups.offsetHeight}px`;
+      // Apply the minimum before the first button moves.
+      void this.groups.offsetHeight;
+    }
     const focused = document.activeElement instanceof HTMLElement && this.groups.contains(document.activeElement) ? document.activeElement.dataset.session : undefined;
     const byId = new Map([...running, ...idle].map(session => [session.id, session]));
     const groups = [['Running', 'running'], ['Idle', 'idle']] as const;
@@ -474,6 +474,7 @@ export class HomeView {
       }
     }
     void this.groups.offsetHeight;
+    this.groups.style.minHeight = '';
     const button = focused ? this.buttons.get(focused) : undefined;
     if (button && document.activeElement !== button) button.focus({ preventScroll: true });
   }

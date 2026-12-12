@@ -632,8 +632,9 @@ terminals continue and the history stays. See [Session stop](PROTOCOL.md#session
 ### Home
 
 Preact renders the project menu, group headings, and row contents in
-[Home](../web/src/home.tsx). Home moves the same button between groups to keep
-keyboard focus and the scroll position.
+[Home](../web/src/home.tsx). Home keeps the same button and restores keyboard focus
+when a row moves between groups. It keeps the previous list height during the move
+so that Safari keeps the scroll position.
 
 Home is the page at `/`. It lists the sessions of all projects that have a live
 terminal, in the groups **Running** and **Idle**. **＋ New session** creates a draft in
@@ -3696,6 +3697,11 @@ list, the unsent draft, the latest sent message, and the text without a project.
 Fixtures with simulated replies check when each row reads its data, and that a hidden
 Home reads nothing. Fixtures with a small fake page check the rows of a removed project,
 the buttons during an action, and a row that keeps its place across a list change.
+
+To check scrolling in iPhone Safari, open Home with 12 live sessions in a demo
+instance. Scroll to the bottom. From another view, send `/work` to four idle Demo
+agent terminals. Check that Home keeps its scroll position as the rows move to
+**Running** and return to **Idle**. Repeat with `overflow-anchor: none` on `#home`.
 
 ### Checks of session families
 
