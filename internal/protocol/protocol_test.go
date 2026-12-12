@@ -103,3 +103,15 @@ func TestModelRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestDisplayTextPreservesSourceAndBinaryData(t *testing.T) {
+	source := protocol.WorkspaceFiles{Paths: []string{"path-\xff"}}
+	files := bridge.ToWorkspaceFiles(source)
+	if files.Paths[0] != "path-\uFFFD" || source.Paths[0] != "path-\xff" {
+		t.Fatal("invalid display text or changed source")
+	}
+	side := protocol.FileSide{Data: []byte{0xff, 0, 0xfe}}
+	if !bytes.Equal(bridge.ToFileSide(side).Data, side.Data) {
+		t.Fatal("changed binary data")
+	}
+}

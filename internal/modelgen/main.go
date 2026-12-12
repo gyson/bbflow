@@ -177,7 +177,7 @@ func (g *generator) assign(dir, out, v string, dst, src reflect.Type, omit bool)
 		g.add(dst, src)
 		v = fmt.Sprintf("From%s(%s)", src.Name(), strings.TrimPrefix(v, "*"))
 	case reflect.Slice:
-		if src == dst && src.Elem().Kind() != reflect.Struct {
+		if src == dst && src.Elem().Kind() != reflect.Struct && !(dir == "To" && src.Elem().Kind() == reflect.String) {
 			fmt.Fprintf(g, "%s=slices.Clone(%s)\n", out, v)
 			return
 		}
@@ -187,7 +187,11 @@ func (g *generator) assign(dir, out, v string, dst, src reflect.Type, omit bool)
 		return
 	case reflect.Map:
 		fmt.Fprintf(g, "if %s!=nil{ %s=make(%s,len(%s)); for k,x:=range %s{\n", v, out, dst, v, v)
-		g.assign(dir, fmt.Sprintf("%s[%s(k)]", out, dst.Key()), "x", dst.Elem(), src.Elem(), false)
+		key := fmt.Sprintf("%s(k)", dst.Key())
+		if dir == "To" && dst.Key().Kind() == reflect.String {
+			key = "protocol.WireText(" + key + ")"
+		}
+		g.assign(dir, out+"["+key+"]", "x", dst.Elem(), src.Elem(), false)
 		g.WriteString("}}\n")
 		return
 	default:
@@ -197,6 +201,9 @@ func (g *generator) assign(dir, out, v string, dst, src reflect.Type, omit bool)
 				panic(fmt.Sprintf("%s (%s) does not match %s (%s)", out, dst, v, src))
 			}
 			v = fmt.Sprintf("%s(%s)", dst, v)
+		}
+		if dir == "To" && dst.Kind() == reflect.String {
+			v = "protocol.WireText(" + v + ")"
 		}
 	}
 	if ptr {

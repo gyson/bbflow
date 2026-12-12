@@ -88,8 +88,13 @@ executable embeds the web UI, so the deployed binary needs no other files.
 
 ### Go core
 
+Clients and the server use `connectrpc.com/connect/v2` and
+`google.golang.org/protobuf`. Connect uses `github.com/coder/websocket` for
+bidirectional streams. Only tests and the CLI code that identifies and stops
+an older server use `github.com/gorilla/websocket`.
+
 The core uses `github.com/creack/pty`, `golang.org/x/sys`, `golang.org/x/term`,
-`github.com/gorilla/websocket`, and the pure Go SQLite driver
+and the pure Go SQLite driver
 `github.com/ncruces/go-sqlite3`. Deployment builds use no CGO. The headless emulator is
 the pinned pure-Go `github.com/eugenioenko/xterm-go`. This fork of
 `github.com/gitpod-io/xterm-go` fixes a panic when a narrower size reflows more rows
@@ -2887,8 +2892,8 @@ inside each block. The server finds the changed lines with these rules:
   binary side with the signature of a PNG, JPEG, GIF, or WebP file is an image. Text
   stays text, so an SVG file has the limit of a text side. Other image formats, such as
   AVIF, HEIC, TIFF, BMP, and ICO, show as binary files.
-- The limit of an image side lets two image sides in base64 fit in one 16 MiB protocol
-  message.
+- The clients use binary Protobuf for images. The size limit also lets two image
+  sides fit in one 16 MiB message when ProtoJSON encodes the bytes as base64.
 - An untracked file above 1 MiB has no line count, so the line total is a minimum. Such
   a file counts as binary instead when its first 512 bytes are binary data with one of
   these image signatures.

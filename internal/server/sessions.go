@@ -146,7 +146,7 @@ func (r *runningSession) leave(a *attachment) {
 func (a *attachment) inputAck(id string, err error) {
 	message := &pb.Receipt{Id: id}
 	if err != nil {
-		message.Error = "Input delivery is uncertain: " + err.Error()
+		message.Error = "Input delivery is uncertain: " + protocol.WireText(err.Error())
 	}
 	select {
 	case <-a.closed:
@@ -403,7 +403,7 @@ func (r *runningSession) finish(code int, status history.RunStatus, err error) {
 	r.revision++
 	r.exit = &pb.Exit{Code: int32(code), Status: string(status), Run: string(r.runID)}
 	if err != nil {
-		r.exit.Error = err.Error()
+		r.exit.Error = protocol.WireText(err.Error())
 	}
 	for client := range r.clients {
 		client.wake()
@@ -693,7 +693,7 @@ func (s *Server) attach(conn *protocol.Conn, r *runningSession, size protocol.Si
 	}
 	defer a.close()
 	defer r.leave(a)
-	if err := conn.Send(&pb.Event{Body: &pb.Event_Session{Session: &pb.OpenedSession{Session: string(r.id), Active: true, Shell: r.shell, Notice: notice}}}); err != nil {
+	if err := conn.Send(&pb.Event{Body: &pb.Event_Session{Session: &pb.OpenedSession{Session: string(r.id), Active: true, Shell: r.shell, Notice: protocol.WireText(notice)}}}); err != nil {
 		return
 	}
 	// Each live view gets the session status now and after each change.
@@ -730,7 +730,7 @@ func (s *Server) attach(conn *protocol.Conn, r *runningSession, size protocol.Si
 			return nil
 		}
 		startupSent = change
-		return conn.Send(&pb.Event{Body: &pb.Event_Startup{Startup: &pb.Startup{Status: string(state), Notice: notice}}})
+		return conn.Send(&pb.Event{Body: &pb.Event_Startup{Startup: &pb.Startup{Status: string(state), Notice: protocol.WireText(notice)}}})
 	}
 	if sendStartup() != nil {
 		return

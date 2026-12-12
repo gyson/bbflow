@@ -21,6 +21,7 @@ import (
 	"bbflow/internal/protocol"
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"google.golang.org/protobuf/proto"
 )
 
 func testRPC(t *testing.T, s *Server, remote bool) (rpc.WorkspaceServiceClient, func() (context.Context, context.CancelFunc)) {
@@ -283,5 +284,39 @@ func TestRemoteRevocationDuringRPCBody(t *testing.T) {
 	session, err := s.store.Session(id)
 	if err != nil || session.Title == "Revoked" {
 		t.Fatalf("rename after revocation: %q, %v", session.Title, err)
+	}
+}
+
+func TestUsageReplyWithInvalidUTF8(t *testing.T) {
+	kind := string(builtin.AgyID)
+	script := usageScript(t, "agy", `printf 'caf\351 \377 bad output\n' >&2
+exit 1
+`)
+	s := usageServer(t, map[string]string{kind: script}, kind)
+	client, open := testRPC(t, s, false)
+	ctx, cancel := open()
+	defer cancel()
+	reply, err := client.ToolUsage(ctx, &pb.ToolUsageRequest{ToolType: kind, Refresh: true})
+	if err != nil || !strings.Contains(reply.GetError(), "caf\uFFFD \uFFFD bad output") {
+		t.Fatalf("usage error %q, RPC error %v", reply.GetError(), err)
+	}
+}
+
+func TestViewErrorWithInvalidUTF8(t *testing.T) {
+	var event pb.Event
+	conn := &protocol.Conn{Cancel: func() {}, Write: func(v *pb.Event) error {
+		data, err := proto.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = proto.Unmarshal(data, &event); err != nil {
+			t.Fatal(err)
+		}
+		return nil
+	}}
+	defer conn.Close()
+	viewError(conn, errors.New("failure: \xff"))
+	if event.GetError() != "failure: \uFFFD" {
+		t.Fatalf("view error %q", event.GetError())
 	}
 }

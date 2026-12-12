@@ -17,6 +17,8 @@ The CLI reads the port from `<instance>/server.json` and connects to
   `/bbflow.v1.WorkspaceService/View`. Connect carries it over a WebSocket.
 - A message has a limit of 16 MiB. Protobuf carries input and frame data as bytes.
   ProtoJSON uses base64 for bytes and decimal strings for 64-bit integers.
+  The server replaces invalid UTF-8 in outgoing text with U+FFFD. This leaves
+  the archived data and the bytes of terminal frames unchanged.
 - HTTP also serves the embedded web UI, `GET /client-config`, and [uploads](#uploads).
 
 ## Connections and requests
@@ -943,9 +945,10 @@ message editor of a browser view share one input stream.
 
 A frame has the PTY size, and it never changes the size or the wrapping of the shared
 emulator. A view keeps the newest scrollback rows that fit in 8 MiB of rendered data. A
-frame holds at most 11 MiB of rendered data, so it stays below the 16 MiB message limit
-after base64 encoding. A full frame always holds the visible screen, and it omits the
-oldest scrollback rows that do not fit.
+frame holds at most 11 MiB of rendered data. The clients use binary Protobuf.
+The frame also fits the 16 MiB message limit when ProtoJSON encodes the bytes
+as base64. A full frame always holds the visible screen and omits the oldest
+scrollback rows that do not fit.
 
 The first frame is always full. It has the normal-buffer scrollback rows that the view
 keeps, and the visible screen, also an active alternate screen. A full frame has the

@@ -39,7 +39,10 @@ func (s *workspaceAPI) Query(ctx context.Context, request *pb.QueryRequest) (*pb
 	if err != nil {
 		return nil, err
 	}
-	result := &pb.QueryResult{Columns: v.Columns, Truncated: v.Truncated}
+	result := &pb.QueryResult{Truncated: v.Truncated}
+	for _, column := range v.Columns {
+		result.Columns = append(result.Columns, protocol.WireText(column))
+	}
 	for _, row := range v.Rows {
 		data, err := json.Marshal(row)
 		if err != nil {

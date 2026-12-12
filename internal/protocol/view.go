@@ -3,6 +3,7 @@ package protocol
 import (
 	"errors"
 	"math"
+	"strings"
 	"sync"
 	"time"
 
@@ -58,6 +59,12 @@ func (c *Stream[In, Out]) Send(m *Out) error {
 }
 
 func (c *Stream[In, Out]) Receive() (*In, error) { return c.Read() }
+
+// WireText makes external program output safe for Protobuf string fields.
+// Apply it only when building a message so the archive retains the original bytes.
+func WireText(s string) string {
+	return strings.ToValidUTF8(s, "\uFFFD")
+}
 
 func WireSize(s Size) *pb.Size { return &pb.Size{Rows: uint32(s.Rows), Cols: uint32(s.Cols)} }
 

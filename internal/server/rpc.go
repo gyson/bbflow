@@ -49,11 +49,11 @@ func protect(next connect.ServerFunc) connect.ServerFunc {
 	return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
 		var err error
 		if failure := guard.Run(spec.Procedure, func() { err = next(ctx, spec, checkedStream{stream, ctx}) }); failure != nil {
-			return connect.NewError(connect.CodeInternal, failure.Error())
+			return connect.NewError(connect.CodeInternal, protocol.WireText(failure.Error()))
 		}
 		var rpcErr *connect.Error
 		if err != nil && !errors.As(err, &rpcErr) && ctx.Err() == nil {
-			return connect.NewError(connect.CodeInvalidArgument, err.Error())
+			return connect.NewError(connect.CodeInvalidArgument, protocol.WireText(err.Error()))
 		}
 		return err
 	}
@@ -215,5 +215,5 @@ func (s *workspaceAPI) View(ctx context.Context, stream rpc.WorkspaceServiceView
 }
 
 func viewError(conn *protocol.Conn, err error) {
-	conn.Send(&pb.Event{Body: &pb.Event_Error{Error: err.Error()}})
+	conn.Send(&pb.Event{Body: &pb.Event_Error{Error: protocol.WireText(err.Error())}})
 }
