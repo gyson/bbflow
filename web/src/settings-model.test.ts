@@ -1,12 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { defaultProfileChoices, defaultProfileChange, duplicateProfileError, matchingProfile, maxProfiles, profileEdit, profileMove, profileProblem, profileRemoval } from './dist/settings-model.js';
-import { fallbackTool, toolSwitch, defaultLabels, duplicateGroupError, duplicatePromptError, groupEdit, groupMove, groupProblem, groupRemoval, maxPromptGroups, failedTitleChange, maxPrompts, mergeToolEdit, NewestSettings, parsePort, FieldEdit, portStatus, portText, promptEdit, promptMove, promptProblem, promptRemoval, RemoteChanged, remoteStatus, remoteValue, sameSettings, SettingsSaves, statusText, titleControls, toolEdit } from './dist/settings-model.js';
+import { create } from '@bufbuild/protobuf';
+import { SettingsSchema } from './gen/bbflow/v1/model_pb.js';
+import { readSettings } from './gen/api.js';
+import type { Settings, Tool } from './protocol.js';
+import { defaultProfileChoices, defaultProfileChange, duplicateProfileError, matchingProfile, maxProfiles, profileEdit, profileMove, profileProblem, profileRemoval } from './settings-model.js';
+import { fallbackTool, toolSwitch, defaultLabels, duplicateGroupError, duplicatePromptError, groupEdit, groupMove, groupProblem, groupRemoval, maxPromptGroups, failedTitleChange, maxPrompts, mergeToolEdit, NewestSettings, parsePort, FieldEdit, portStatus, portText, promptEdit, promptMove, promptProblem, promptRemoval, RemoteChanged, remoteStatus, remoteValue, sameSettings, SettingsSaves, statusText, titleControls, toolEdit } from './settings-model.js';
 
-const agent = { id: 'a', name: 'Agent', command: 'agent', type: 'codex', origin: 'builtin', profiles: [], defaultProfile: '', path: '', enabled: true, firstMessage: 'manual' };
-const other = { id: 'b', name: 'Other', command: 'other', type: 'claude', origin: 'builtin', profiles: [], defaultProfile: '', path: '', enabled: true, firstMessage: 'manual' };
-const settings = { revision: 4, appearance: 'system', defaultTool: 'a', worktree: false, base: 'HEAD', tools: [agent, other] };
+const agent: Tool = { id: 'a', name: 'Agent', command: 'agent', type: 'codex', origin: 'builtin' as const, profiles: [], defaultProfile: '', path: '', enabled: true, firstMessage: 'manual' as const };
+const other: Tool = { id: 'b', name: 'Other', command: 'other', type: 'claude', origin: 'builtin' as const, profiles: [], defaultProfile: '', path: '', enabled: true, firstMessage: 'manual' as const };
+const settings: Settings = { ...readSettings(create(SettingsSchema)), revision: 4, appearance: 'system', defaultTool: 'a', worktree: false, base: 'HEAD', tools: [agent, other] };
 
 test('an unchanged tool or defaults do not need another save', () => {
   assert.ok(sameSettings(settings, { ...structuredClone(settings), revision: 5 }));
@@ -23,7 +26,7 @@ test('a saved edit applies its changed fields to the latest tool', () => {
 });
 
 test('a tool edit keeps the profiles and the default profile of the latest tool', () => {
-  const codex = { ...agent, type: 'codex', origin: 'builtin' };
+  const codex = { ...agent, type: 'codex', origin: 'builtin' as const };
   const daily = { id: 'daily', name: 'Daily', model: 'gpt-6-luna', effort: 'medium', permission: '' };
   // Another view added a profile and made it the default after this view opened the editor.
   const latest = { ...codex, profiles: [daily], defaultProfile: 'daily' };
@@ -35,11 +38,11 @@ test('a tool edit keeps the profiles and the default profile of the latest tool'
 });
 
 test('an edit of the first message saves only that choice, and another edit keeps the latest choice', () => {
-  const claude = { ...agent, type: 'claude', firstMessage: 'argument' };
-  const latest = { ...claude, path: '/opt/claude', firstMessage: 'manual' };
-  assert.deepEqual(mergeToolEdit([{ ...claude, path: '/opt/claude' }], { ...claude, firstMessage: 'manual' }, claude), [latest]);
+  const claude = { ...agent, type: 'claude', firstMessage: 'argument' as const };
+  const latest = { ...claude, path: '/opt/claude', firstMessage: 'manual' as const };
+  assert.deepEqual(mergeToolEdit([{ ...claude, path: '/opt/claude' }], { ...claude, firstMessage: 'manual' as const }, claude), [latest]);
   assert.deepEqual(mergeToolEdit([latest], { ...claude, path: '/usr/local/bin/claude' }, claude), [{ ...latest, path: '/usr/local/bin/claude' }]);
-  assert.ok(!sameSettings(settings, { ...settings, tools: [{ ...agent, firstMessage: 'argument' }, other] }));
+  assert.ok(!sameSettings(settings, { ...settings, tools: [{ ...agent, firstMessage: 'argument' as const }, other] }));
 });
 
 test('a running title test or title tool change keeps the title controls disabled', () => {
@@ -63,11 +66,11 @@ test('the status names each entry that is not saved', () => {
 });
 
 // A save service whose first save conflicts. The read then gives latest.
-function conflictOnce(latest) {
-  const sent = [];
+function conflictOnce(latest: Settings) {
+  const sent: Settings[] = [];
   return {
     sent,
-    async save(next) {
+    async save(next: Settings) {
       sent.push(next);
       if (sent.length === 1) throw new Error('settings changed');
       return { ...next, revision: next.revision + 1 };
@@ -85,38 +88,6 @@ test('an edit saves after a revision conflict, with the latest tools', async () 
   await saves.save(toolEdit({ ...agent, path: '/opt/agent' }, agent));
   assert.equal(server.sent.length, 2);
   assert.deepEqual(saves.saved.tools, [{ ...agent, path: '/opt/agent' }, { ...other, enabled: false }]);
-});
-
-test('the Settings page has categories, one tool table, one editor dialog, and asks before a removal', () => {
-  const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
-  // Each category has a pane. General comes first, and it shows first.
-  const categories = [...html.matchAll(/<button id="settings-cat-(\w+)"/g)].map(match => match[1]);
-  assert.deepEqual(categories, ['general', 'sessions', 'prompts', 'server']);
-  assert.match(html, /<button id="settings-cat-general" type="button" aria-current="page">General<\/button>/);
-  assert.match(html, /<div id="settings-pane-general">/);
-  for (const name of ['sessions', 'prompts', 'server']) assert.match(html, new RegExp(`<div id="settings-pane-${name}" hidden>`));
-  // One table has all tools. The editor dialog opens from Add tool or Edit.
-  assert.match(html, /<tbody id="settings-tools">/);
-  assert.match(html, /<th scope="col">On<\/th><th scope="col">Name<\/th><th scope="col">Command<\/th><th scope="col"><span class="sr-only">Actions/);
-  assert.doesNotMatch(html, /<th scope="col">Type<\/th>/);
-  assert.match(html, /<button id="tool-add" type="button">＋ Add tool<\/button>/);
-  // Add tool shows the manifest form. Edit shows the form of a tool.
-  assert.match(html, /<dialog id="tool-editor-dialog" class="tool-editor-dialog" aria-labelledby="tool-editor-title">/);
-  assert.doesNotMatch(html, /id="tool-tabs"|Custom/);
-  assert.match(html, /<form id="tool-editor" class="tool-editor">/);
-  assert.match(html, /<form id="plugin-editor" class="tool-editor" hidden novalidate>/);
-  assert.match(html, /<button id="plugin-submit" type="submit" class="primary" disabled>Install plugin<\/button>/);
-  assert.match(html, /<dialog id="tool-remove-dialog"/);
-  // Session defaults come before the tools. Default tool selects one of them. The
-  // Profiles card follows the tools, in the same category. The tool editor has no model
-  // fields, because the profiles have them.
-  assert.ok(html.indexOf('id="settings-tool"') < html.indexOf('id="settings-tools"'));
-  assert.ok(html.indexOf('id="settings-tools"') < html.indexOf('id="settings-profiles"') && html.indexOf('id="settings-profiles"') < html.indexOf('id="settings-pane-prompts"'));
-  assert.doesNotMatch(html, /id="tool-models"|Default model|Default thinking effort|Default permissions/);
-  assert.match(html, /<dialog id="profile-editor-dialog"/);
-  assert.match(html, /<dialog id="profile-remove-dialog"/);
-  // Test does not show before the first render.
-  assert.match(html, /<button id="title-test" type="button" hidden disabled>/);
 });
 
 test('a settings save does not save the title tool', () => {
@@ -153,9 +124,7 @@ test('a title change that another change replaced does not ask for a fix', () =>
 
 test('a delayed settings read after a conflict does not undo a title tool change', async () => {
   const saves = new SettingsSaves({
-    sent: [],
-    async save(next) {
-      this.sent.push(next);
+    async save() {
       throw new Error('settings changed');
     },
     get() {
@@ -176,7 +145,7 @@ test('a save reply older than a title tool change does not undo it', async () =>
   const server = service();
   const saves = new SettingsSaves(server, () => {}, () => {});
   saves.saved = { ...settings, titleTool: 'none', port: 0 };
-  let reply;
+  let reply!: () => void;
   server.save = next => new Promise(resolve => { reply = () => resolve({ ...next, revision: next.revision + 1 }); });
   const saving = saves.saveDefault('appearance', 'dark');
   await new Promise(resolve => setImmediate(resolve));
@@ -220,10 +189,10 @@ test('a remote access change needs a save, and its status needs the switch and b
 });
 
 // remoteServer keeps one copy of the settings and rejects a save with an earlier revision.
-function remoteServer(stored) {
+function remoteServer(stored: Settings) {
   return {
     get stored() { return stored; },
-    async save(next) {
+    async save(next: Settings) {
       if (next.revision !== stored.revision) throw new Error('settings changed');
       return stored = { ...next, revision: next.revision + 1 };
     },
@@ -317,21 +286,12 @@ test('the port status tells when a saved port applies', () => {
   assert.match(portStatus(50001, 50000), /uses port 50000 now\. It uses port 50001 after the next server start/);
 });
 
-test('the Port field gives all of its text to the parser', () => {
-  const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
-  const input = html.match(/<input id="settings-port"[^>]*>/)?.[0];
-  assert.ok(input, 'the Port field is missing');
-  // A maxlength of 5 cuts 123456 to 12345, another valid port, before the parser sees it.
-  assert.doesNotMatch(input, /maxlength/);
-  assert.equal(parsePort('123456'), null);
-});
-
 // A save service that rejects port 80 and records each save.
 function service() {
-  const sent = [];
+  const sent: Settings[] = [];
   return {
     sent,
-    async save(next) {
+    async save(next: Settings) {
       sent.push(next);
       if (next.port === 80) throw new Error('port must be from 1024 to 65535');
       return { ...next, revision: next.revision + 1 };
@@ -348,8 +308,8 @@ test('a rejected port does not join a later save of another setting', async () =
   await assert.rejects(saves.savePort(80), /port must be/);
   await saves.saveDefault('appearance', 'dark');
   assert.equal(server.sent.length, 2);
-  assert.equal(server.sent[1].appearance, 'dark');
-  assert.equal(server.sent[1].port, 0);
+  assert.equal(server.sent[1]!.appearance, 'dark');
+  assert.equal(server.sent[1]!.port, 0);
   assert.equal(saves.saved.appearance, 'dark');
   assert.equal(saves.saved.port, 0);
   assert.deepEqual(saves.defaults, {});
@@ -389,13 +349,13 @@ test('a discarded rejected default does not join a later save', async () => {
   assert.deepEqual(saves.defaults, {});
   assert.equal(saves.rejected.size, 0);
   await saves.saveDefault('appearance', 'dark');
-  assert.equal(server.sent.at(-1).base, 'HEAD');
+  assert.equal(server.sent.at(-1)!.base, 'HEAD');
   assert.equal(saves.saved.appearance, 'dark');
 });
 
 test('a discard keeps a default whose save waits or runs', async () => {
   const server = service();
-  let reply;
+  let reply!: () => void;
   server.save = next => new Promise(resolve => { reply = () => resolve({ ...next, revision: next.revision + 1 }); });
   const saves = new SettingsSaves(server, () => {}, () => {});
   saves.saved = { ...settings, port: 0 };
@@ -414,7 +374,7 @@ test('a save after a revision conflict applies the change to the latest settings
   const latest = { ...settings, revision: 9, worktree: true, port: 0 };
   let first = true;
   const saves = new SettingsSaves({
-    async save(next) {
+    async save(next: Settings) {
       if (first) { first = false; throw new Error('settings changed'); }
       return { ...next, revision: next.revision + 1 };
     },
@@ -430,13 +390,13 @@ test('a save after a revision conflict applies the change to the latest settings
 
 test('an edit during a port save stays when the save reply comes later', async () => {
   // request() gives the next save request. Its release() sends the reply.
-  let asked;
-  const request = () => new Promise(resolve => { asked = resolve; });
+  let asked: (release: () => void) => void;
+  const request = () => new Promise<() => void>(resolve => { asked = resolve; });
   const saves = new SettingsSaves({
     save: next => new Promise(resolve => asked(() => resolve({ ...next, revision: next.revision + 1 }))),
     async get() { throw new Error('no conflict in this test'); },
     conflict: () => false,
-  }, () => field.render(saves.saved.port), () => {});
+  }, () => field.render(saves.saved!.port), () => {});
   const field = new FieldEdit(portText);
   saves.saved = { ...settings, port: 0 };
   assert.equal(field.render(0), '');
@@ -450,7 +410,7 @@ test('an edit during a port save stays when the save reply comes later', async (
   await saved;
   field.done(token, true);
   assert.equal(saves.saved.port, 50001);
-  assert.equal(field.render(saves.saved.port), '');
+  assert.equal(field.render(saves.saved!.port), '');
   assert.ok(field.edited, 'the newer edit was discarded');
   // A save of the newer edit with no later input clears the edit.
   token = field.begin();
@@ -460,7 +420,7 @@ test('an edit during a port save stays when the save reply comes later', async (
   await automatic;
   field.done(token, true);
   assert.ok(!field.edited);
-  assert.equal(field.render(saves.saved.port), '');
+  assert.equal(field.render(saves.saved!.port), '');
   assert.equal(saves.saved.port, 0);
 });
 
@@ -579,7 +539,7 @@ const commit = { id: 'c', name: 'Commit', text: 'Commit.', group: 'g' };
 const race = { id: 'r', name: 'Race', text: 'Run the race detector.', group: 't' };
 const rebase = { id: 'b', name: 'Rebase', text: 'Rebase on main.', group: 'g' };
 const grouped = { ...settings, prompts: [review, commit, race, checks, rebase], promptGroups: [git, tests] };
-const ids = settings => settings.prompts.map(prompt => `${prompt.id}${prompt.group ? `@${prompt.group}` : ''}`);
+const ids = (settings: Settings) => settings.prompts.map(prompt => `${prompt.id}${prompt.group ? `@${prompt.group}` : ''}`);
 
 test('a prompt moves only inside its group, and the other groups keep their order', () => {
   assert.deepEqual(ids(promptMove('c', 1)(grouped)), ['p1', 'b@g', 'r@t', 'p2', 'c@g']);
@@ -593,7 +553,7 @@ test('a prompt that gets another group goes to the end of that group, and the ed
   const latest = { ...grouped, prompts: grouped.prompts.map(prompt => prompt.id === 'p1' ? { ...prompt, name: 'Review' } : prompt) };
   const moved = promptEdit({ ...review, group: 't' }, review)(latest);
   assert.deepEqual(ids(moved), ['c@g', 'r@t', 'p2', 'b@g', 'p1@t']);
-  assert.equal(moved.prompts.at(-1).name, 'Review');
+  assert.equal(moved.prompts.at(-1)!.name, 'Review');
   // An edit that keeps the group keeps the place.
   assert.deepEqual(ids(promptEdit({ ...commit, text: 'Commit the work.' }, commit)(grouped)), ids(grouped));
   // A new prompt with a new group adds the group at the end. A retry after a lost reply
@@ -644,52 +604,32 @@ test('the group editor names the problem of a group name', () => {
   assert.equal(groupProblem(grouped.promptGroups, 'Tests', 't'), null, 'a rename can keep the name');
   assert.equal(groupProblem(grouped.promptGroups, 'A\tB', 'd'), 'Remove the control characters from the name, such as a tab.');
   const full = Array.from({ length: maxPromptGroups }, (_, index) => ({ id: `g${index}`, name: `Group ${index}` }));
-  assert.match(groupProblem(full, 'Docs', 'd'), /at most 50 groups/);
+  assert.match(groupProblem(full, 'Docs', 'd')!, /at most 50 groups/);
   assert.equal(groupProblem(full, 'Group 0', 'g0'), null);
 });
 
 test('the prompt editor names the field of the first problem', () => {
-  const problem = (name, text, id = 'new', prompts = prompted.prompts) => promptProblem(prompts, name, text, id);
+  const problem = (name: string, text: string, id = 'new', prompts = prompted.prompts) => promptProblem(prompts, name, text, id);
   assert.equal(problem('Summary', 'Summarize.\n\tList the risks.'), null);
   assert.deepEqual(problem('', 'text'), { field: 'name', message: 'Enter a name.' });
   assert.deepEqual(problem('review pr', 'text'), { field: 'name', message: duplicatePromptError });
   // An edit can keep its own name.
   assert.equal(problem('Review PR', 'Review PR #', 'p1'), null);
-  assert.equal(problem('Summary', ' \n').field, 'text');
-  assert.match(problem('Summary', 'é'.repeat(8 * 1024 + 1)).message, /16 KiB/);
+  assert.equal(problem('Summary', ' \n')!.field, 'text');
+  assert.match(problem('Summary', 'é'.repeat(8 * 1024 + 1))!.message, /16 KiB/);
   assert.equal(problem('Summary', 'é'.repeat(8 * 1024)), null);
-  assert.match(problem('Summary', 'one\rtwo').message, /control characters/);
-  assert.deepEqual(problem('Summary', 'pasted \x1b[31m red').field, 'text');
+  assert.match(problem('Summary', 'one\rtwo')!.message, /control characters/);
+  assert.deepEqual(problem('Summary', 'pasted \x1b[31m red')!.field, 'text');
   // The server rejects each control character in a name, also a tab, and it counts code
   // points. An emoji is one character, though it has two UTF-16 code units.
   assert.deepEqual(problem('A\tB', 'text'), { field: 'name', message: 'Remove the control characters from the name, such as a tab.' });
-  assert.equal(problem('Bell\x07', 'text').field, 'name');
-  assert.equal(problem('Next\u0085line', 'text').field, 'name');
+  assert.equal(problem('Bell\x07', 'text')!.field, 'name');
+  assert.equal(problem('Next\u0085line', 'text')!.field, 'name');
   assert.equal(problem('🚀'.repeat(200), 'text'), null);
   assert.deepEqual(problem('🚀'.repeat(201), 'text'), { field: 'name', message: 'Use a name of at most 200 characters.' });
   const full = Array.from({ length: maxPrompts }, (_, index) => ({ id: `p${index}`, name: `Prompt ${index}`, text: 'x', group: '' }));
-  assert.match(problem('Summary', 'text', 'new', full).message, /at most 100 prompts/);
+  assert.match(problem('Summary', 'text', 'new', full)!.message, /at most 100 prompts/);
   assert.equal(problem('Prompt 0', 'edit', 'p0', full), null, 'an edit saves when the list is full');
-});
-
-test('the Settings page has prompt blocks, one editor dialog, a group dialog, and asks before a removal', () => {
-  const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
-  assert.match(html, /<div id="settings-prompt-groups" class="prompt-groups"><\/div>/);
-  assert.match(html, /<button id="prompt-group-add" type="button" class="tool-add">＋ Add group<\/button>/);
-  assert.match(html, /<select id="prompt-group"><\/select>/);
-  assert.match(html, /<dialog id="prompt-group-dialog"/);
-  // The removal of a group selects Keep first.
-  assert.match(html, /<input id="prompt-group-keep" type="radio" name="prompt-group-fate" value="keep" checked>/);
-  assert.match(html, /<dialog id="prompt-editor-dialog" class="tool-editor-dialog" aria-labelledby="prompt-editor-title">\s*<form id="prompt-editor" class="tool-editor" novalidate>/);
-  assert.match(html, /<dialog id="prompt-remove-dialog"/);
-  // The server counts code points, so the name field has no maxlength in code units.
-  assert.match(html, /<input id="prompt-name" placeholder="Review PR" autocomplete="off">/);
-  // The ＋ menu of the message editor has the file item, the handoff prompt, the saved
-  // prompts, Manage prompts, and the flyout of a group, in this order.
-  const menu = html.slice(html.indexOf('<div id="composer-menu"'), html.indexOf('<input id="composer-picker"'));
-  const order = ['id="composer-attach"', 'id="handoff-open"', 'id="composer-prompts"', 'id="composer-prompts-note"', 'id="composer-prompts-manage"', 'id="composer-flyout"'].map(id => menu.indexOf(id));
-  assert.ok(order.every((index, i) => index >= 0 && (i === 0 || index > order[i - 1])), order.join());
-  assert.doesNotMatch(html, /＋ Attach files|Put in message editor/);
 });
 
 test('NewestSettings accepts settings in revision order and drops an older reply', () => {
@@ -704,7 +644,7 @@ test('NewestSettings accepts settings in revision order and drops an older reply
 
 const daily = { id: 'daily', name: 'Daily', model: 'opus', effort: 'high', permission: 'auto' };
 const quick = { id: 'quick', name: 'Quick fix', model: 'sonnet', effort: 'low', permission: '' };
-const claude = { ...agent, id: 'claude', name: 'Claude Code', type: 'claude', origin: 'builtin', profiles: [daily, quick], defaultProfile: 'daily' };
+const claude = { ...agent, id: 'claude', name: 'Claude Code', type: 'claude', origin: 'builtin' as const, profiles: [daily, quick], defaultProfile: 'daily' };
 const withClaude = { ...settings, tools: [claude, agent] };
 
 test('the selected profile and the start choices follow the choices of the profiles', () => {
@@ -724,7 +664,7 @@ test('a profile name is unique in its tool without regard to case, and a tool ha
   assert.equal(profileProblem([daily, quick], 'Quick fix', 'quick'), null);
   assert.equal(profileProblem([daily], '', 'new'), 'Enter a name.');
   const many = Array.from({ length: maxProfiles }, (_, i) => ({ ...daily, id: `p${i}`, name: `Profile ${i}` }));
-  assert.match(profileProblem(many, 'One more', 'new'), /at most 50 profiles/);
+  assert.match(profileProblem(many, 'One more', 'new')!, /at most 50 profiles/);
   assert.equal(profileProblem(many, 'Renamed', 'p3'), null);
 });
 
@@ -733,24 +673,24 @@ test('a profile edit applies only its changed name, model and effort, or permiss
   // effort, so the name of the other view stays.
   const latest = { ...withClaude, tools: [{ ...claude, profiles: [{ ...daily, name: 'Every day' }, quick] }, agent] };
   const edited = profileEdit('claude', { ...daily, effort: 'max' }, daily)(latest);
-  assert.deepEqual(edited.tools[0].profiles[0], { id: 'daily', name: 'Every day', model: 'opus', effort: 'max', permission: 'auto' });
+  assert.deepEqual(edited.tools[0]!.profiles[0]!, { id: 'daily', name: 'Every day', model: 'opus', effort: 'max', permission: 'auto' });
   // Another view saved Plan permissions. This view changed only the effort, so both
   // changes stay.
   const planned = { ...withClaude, tools: [{ ...claude, profiles: [{ ...daily, permission: 'plan' }, quick] }, agent] };
-  assert.deepEqual(profileEdit('claude', { ...daily, effort: 'max' }, daily)(planned).tools[0].profiles[0], { ...daily, effort: 'max', permission: 'plan' });
+  assert.deepEqual(profileEdit('claude', { ...daily, effort: 'max' }, daily)(planned).tools[0]!.profiles[0]!, { ...daily, effort: 'max', permission: 'plan' });
   // A permission edit keeps the model and the effort of the other view.
   const faster = { ...withClaude, tools: [{ ...claude, profiles: [{ ...daily, model: 'sonnet', effort: 'low' }, quick] }, agent] };
-  assert.deepEqual(profileEdit('claude', { ...daily, permission: 'plan' }, daily)(faster).tools[0].profiles[0], { ...daily, model: 'sonnet', effort: 'low', permission: 'plan' });
+  assert.deepEqual(profileEdit('claude', { ...daily, permission: 'plan' }, daily)(faster).tools[0]!.profiles[0]!, { ...daily, model: 'sonnet', effort: 'low', permission: 'plan' });
   // A rename keeps the choices of the other view.
   const renamed = profileEdit('claude', { ...daily, name: 'Main' }, daily)({ ...withClaude, tools: [{ ...claude, profiles: [{ ...daily, model: 'fable' }, quick] }, agent] });
-  assert.deepEqual(renamed.tools[0].profiles[0], { ...daily, name: 'Main', model: 'fable' });
+  assert.deepEqual(renamed.tools[0]!.profiles[0]!, { ...daily, name: 'Main', model: 'fable' });
   // An add goes to the end. A second attempt of the same add replaces its profile.
   const plan = { id: 'plan', name: 'Plan first', model: '', effort: '', permission: 'plan' };
   const added = profileEdit('claude', plan)(withClaude);
-  assert.deepEqual(added.tools[0].profiles.map(profile => profile.id), ['daily', 'quick', 'plan']);
-  assert.deepEqual(profileEdit('claude', plan)(added).tools[0].profiles.map(profile => profile.id), ['daily', 'quick', 'plan']);
+  assert.deepEqual(added.tools[0]!.profiles.map(profile => profile.id), ['daily', 'quick', 'plan']);
+  assert.deepEqual(profileEdit('claude', plan)(added).tools[0]!.profiles.map(profile => profile.id), ['daily', 'quick', 'plan']);
   // The other tools do not change.
-  assert.equal(added.tools[1], agent);
+  assert.equal(added.tools[1]!, agent);
   assert.throws(() => profileEdit('claude', { ...plan, name: 'daily' })(withClaude), /another profile with this name/);
   assert.throws(() => profileEdit('claude', daily, daily)({ ...withClaude, tools: [{ ...claude, profiles: [quick] }, agent] }), /removed in another view/);
   assert.throws(() => profileEdit('gone', plan)(withClaude), /tool was removed/);
@@ -758,14 +698,14 @@ test('a profile edit applies only its changed name, model and effort, or permiss
 
 test('a removal of the default profile clears the default, and a move keeps the other profiles', () => {
   const removed = profileRemoval('claude', 'daily')(withClaude);
-  assert.deepEqual(removed.tools[0].profiles, [quick]);
-  assert.equal(removed.tools[0].defaultProfile, '');
-  assert.equal(profileRemoval('claude', 'quick')(withClaude).tools[0].defaultProfile, 'daily');
-  assert.deepEqual(profileMove('claude', 'quick', -1)(withClaude).tools[0].profiles, [quick, daily]);
+  assert.deepEqual(removed.tools[0]!.profiles, [quick]);
+  assert.equal(removed.tools[0]!.defaultProfile, '');
+  assert.equal(profileRemoval('claude', 'quick')(withClaude).tools[0]!.defaultProfile, 'daily');
+  assert.deepEqual(profileMove('claude', 'quick', -1)(withClaude).tools[0]!.profiles, [quick, daily]);
   // A move past the end changes nothing.
-  assert.equal(profileMove('claude', 'quick', 1)(withClaude).tools[0], claude);
+  assert.equal(profileMove('claude', 'quick', 1)(withClaude).tools[0]!, claude);
   assert.throws(() => profileMove('claude', 'gone', 1)(withClaude), /removed in another view/);
-  assert.equal(defaultProfileChange('claude', 'quick')(withClaude).tools[0].defaultProfile, 'quick');
-  assert.equal(defaultProfileChange('claude', '')(withClaude).tools[0].defaultProfile, '');
+  assert.equal(defaultProfileChange('claude', 'quick')(withClaude).tools[0]!.defaultProfile, 'quick');
+  assert.equal(defaultProfileChange('claude', '')(withClaude).tools[0]!.defaultProfile, '');
   assert.throws(() => defaultProfileChange('claude', 'gone')(withClaude), /removed in another view/);
 });

@@ -1,12 +1,15 @@
-import { element, revealCard, showCommand } from './dom.js';
+import { ModelFields } from './settings-dialogs.js';
+import { render } from 'preact';
+import { ToolTable, ToolEditor } from './tool-settings.js';
+import { element, revealCard } from './dom.js';
 import { ProfileSettings } from './profile-settings.js';
 import { PromptSettings } from './prompt-settings.js';
-import { compareNames, fillToolMenu, sortedBuiltins } from './tool-menu.js';
+import { toolChoices } from './tool-menu.js';
 import { forgetModelLists, ModelPicker } from './model-choice.js';
-import { allPlugins, applyPluginsRevision, getPlugin, loadPlugins, PreviewRequester } from './plugins.js';
+import { applyPluginsRevision, getPlugin, loadPlugins, PreviewRequester } from './plugins.js';
 import { call, ConnectionError, errorMessage } from './protocol.js';
 import type { PluginCheck, PluginDescriptor, ServerInfo, Settings, TitleTool, Tool } from './protocol.js';
-import { defaultLabels, defaultProfileChoices, failedTitleChange, FieldEdit, parsePort, portStatus, portText, remoteStatus, remoteValue, fallbackTool, sameTools, SettingsSaves, statusText, titleControls, toolEdit, toolSwitch } from './settings-model.js';
+import { defaultLabels, defaultProfileChoices, failedTitleChange, FieldEdit, parsePort, portStatus, portText, remoteStatus, remoteValue, fallbackTool, SettingsSaves, statusText, titleControls, toolEdit, toolSwitch } from './settings-model.js';
 import type { Defaults, RemoteKey, RemoteValues, SettingsChange } from './settings-model.js';
 
 // The categories of Settings. Each category shows its own cards.
@@ -18,69 +21,6 @@ interface PluginRef { id: string; name: string }
 
 // The size limit of a manifest. The server checks it too.
 const maxManifestBytes = 128 * 1024;
-
-// supported names what a plugin supports, for the preview of a manifest.
-function supported(plugin: PluginDescriptor): string {
-  const names = [
-    plugin.hasSession && 'sessions', plugin.hasTitle && 'automatic titles', plugin.models && 'models',
-    plugin.permissions?.length && 'permissions', plugin.firstMessage && 'first message',
-    plugin.startupSteps && 'startup steps', plugin.hasUsage && 'usage',
-  ].filter((name): name is string => typeof name === 'string');
-  const text = names.join(', ');
-  return text.charAt(0).toUpperCase() + text.slice(1);
-}
-
-// The helpers below make the parts of a row of the tool table.
-function cell(row: HTMLTableRowElement, className: string, text = ''): HTMLTableCellElement {
-  const td = document.createElement('td');
-  td.className = className;
-  td.textContent = text;
-  row.append(td);
-  return td;
-}
-
-function groupRow(name: string): HTMLTableRowElement {
-  const row = document.createElement('tr');
-  row.className = 'tool-group';
-  cell(row, '', name).colSpan = 4;
-  return row;
-}
-
-// chip adds a mark to the name of a tool.
-function chip(name: HTMLElement, text: string, className = 'tool-chip'): void {
-  const span = document.createElement('span');
-  span.className = className;
-  span.textContent = text;
-  name.append(span);
-}
-
-// pluginID shows the ID of an external plugin below its name.
-function pluginID(name: HTMLElement, id: string): void {
-  const hint = document.createElement('div');
-  hint.className = 'tool-plugin-id';
-  hint.textContent = id;
-  name.append(hint);
-}
-
-function code(text: string): HTMLElement {
-  const element = document.createElement('code');
-  element.textContent = text;
-  return element;
-}
-
-// actionButton adds a button to the actions of a row. A quick button shows only for the
-// row under the pointer or with the focus.
-function actionButton(actions: HTMLElement, id: string, text: string, label: string, click: () => void, disabled: boolean, quick = false): void {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.id = id;
-  button.textContent = text;
-  button.setAttribute('aria-label', label);
-  if (quick) button.className = 'quick';
-  button.disabled = disabled;
-  button.onclick = click;
-  actions.append(button);
-}
 
 const portRange = 'Enter a port from 1024 to 65535, or leave the field empty for an automatic port.';
 const portNotSaved = 'The port did not save.';
@@ -96,63 +36,54 @@ const titleToolNotSaved = 'Automatic titles did not save.';
 interface RemoteField {
   key: RemoteKey;
   label: string;
-  input: HTMLInputElement;
-  error: HTMLElement;
+  id: string;
+  placeholder: string;
+  maxLength: number;
+  error: string;
   edit: FieldEdit<string>;
   sending: { text: string; saved: Promise<boolean> } | null;
 }
 
+function TitleNotes({ shown }: { shown: TitleTool | undefined }) {
+  const note = shown?.origin === 'external' ? 'external' : shown?.id;
+  const inArguments = shown?.origin === 'external' && getPlugin(shown.id)?.titleInArguments;
+  return (
+    <div id="title-notes" class="title-notes">
+      <p id="title-note-claude" class="form-help" hidden={note !== 'claude'}><strong>Claude</strong> sends your first message to its provider, with paths masked and the tools of the CLI turned off. It can save each call in its own history.</p>
+      <p id="title-note-codex" class="form-help" hidden={note !== 'codex'}><strong>Codex</strong> sends your first message to its provider, with paths masked and the tools of the CLI turned off.</p>
+      <p id="title-note-pi" class="form-help" hidden={note !== 'pi'}><strong>Pi</strong> sends your first message to the provider of its model, with paths masked and the tools of the CLI turned off.</p>
+      <p id="title-note-apple" class="form-help" hidden={note !== 'apple'}><strong>Apple</strong> uses the on-device model of macOS 27 and keeps your message on this Mac. Before you use Apple, run <code>sudo /usr/bin/fm license</code> and accept the terms.</p>
+      <p id="title-note-external" class="form-warning" hidden={note !== 'external'}>bbflow cannot check that the title command of a plugin turns off the tools of its CLI or its access to files.<span id="title-note-arguments" hidden={!inArguments}> This plugin gets your message in its command arguments, where other programs on this Mac can read it.</span></p>
+    </div>
+  );
+}
+
 export class SettingsView {
   private readonly panel = element('settings-view', HTMLElement);
-  private readonly form = element('settings-form', HTMLFormElement);
-  private readonly appearance = element('settings-appearance', HTMLSelectElement);
-  private readonly tool = element('settings-tool', HTMLSelectElement);
-  private readonly worktree = element('settings-worktree', HTMLInputElement);
-  private readonly base = element('settings-base', HTMLInputElement);
-  private readonly updateCheck = element('settings-update-check', HTMLInputElement);
-  private readonly portForm = element('settings-port-form', HTMLFormElement);
-  private readonly port = element('settings-port', HTMLInputElement);
-  private readonly portError = element('settings-port-error', HTMLElement);
-  private readonly portStatus = element('settings-port-status', HTMLElement);
-  private readonly remoteSwitch = element('settings-remote-switch', HTMLButtonElement);
-  private readonly remoteError = element('settings-remote-error', HTMLElement);
-  private readonly remoteStatus = element('settings-remote-status', HTMLElement);
+  private readonly theme = element('settings-theme', HTMLElement);
+  private readonly updateOption = element('settings-update-option', HTMLElement);
+  private base = '';
+  private readonly serverPane = element('settings-pane-server', HTMLElement);
+  private portError = '';
+  private remoteError = '';
   private readonly error = element('settings-error', HTMLElement);
   private readonly status = element('settings-status', HTMLElement);
   private readonly scroll = element('settings-scroll', HTMLElement);
   private readonly categoryViews = categories.map(name => ({ name, button: element(`settings-cat-${name}`, HTMLButtonElement), pane: element(`settings-pane-${name}`, HTMLElement) }));
   private readonly defaultsCard = element('session-defaults', HTMLElement);
-  private readonly defaultsHeading = element('session-defaults-title', HTMLElement);
   // One table has all tools: the session tools and the title-only plugins.
   private readonly tools = element('settings-tools', HTMLElement);
   // One editor dialog adds a plugin, edits a saved tool, or updates the manifest of a
   // plugin.
   private readonly toolAdd = element('tool-add', HTMLButtonElement);
   private readonly editorDialog = element('tool-editor-dialog', HTMLDialogElement);
-  private readonly editor = element('tool-editor', HTMLFormElement);
-  private readonly toolClose = element('tool-close', HTMLButtonElement);
-  private readonly editorTitle = element('tool-editor-title', HTMLElement);
-  // The editor of an external plugin tool can open the manifest or remove the plugin.
-  private readonly toolPluginActions = element('tool-plugin-actions', HTMLElement);
-  private readonly toolManifest = element('tool-manifest', HTMLButtonElement);
-  private readonly toolPluginRemove = element('tool-plugin-remove', HTMLButtonElement);
-  // The manifest editor. The server checks each manifest, and the preview shows what
-  // it found.
-  private readonly pluginEditor = element('plugin-editor', HTMLFormElement);
-  private readonly pluginJSON = element('plugin-json', HTMLTextAreaElement);
-  private readonly pluginOpen = element('plugin-open', HTMLButtonElement);
-  private readonly pluginFile = element('plugin-file', HTMLInputElement);
-  private readonly pluginPreview = element('plugin-preview', HTMLElement);
-  private readonly pluginResetReason = element('plugin-reset-reason', HTMLElement);
-  private readonly pluginResetField = element('plugin-reset-field', HTMLElement);
-  private readonly pluginReset = element('plugin-reset', HTMLInputElement);
-  // pluginResetFor is the reason of the reset that the checkbox applies to.
-  private pluginResetFor = '';
-  private readonly pluginEnableField = element('plugin-enable-field', HTMLElement);
-  private readonly pluginEnable = element('plugin-enable', HTMLInputElement);
-  private readonly pluginError = element('plugin-editor-error', HTMLElement);
-  private readonly pluginCancel = element('plugin-cancel', HTMLButtonElement);
-  private readonly pluginSubmit = element('plugin-submit', HTMLButtonElement);
+  private toolPath = '';
+  private toolFirst: Tool['firstMessage'] = 'manual';
+  private toolPreview = '';
+  private editorError = '';
+  private pluginJSON = '';
+  private pluginReset = false;
+  private pluginEnable = true;
   // The installed plugin of the manifest editor, or null for a new plugin.
   private manifestOf: PluginRef | null = null;
   // The text that the manifest editor showed at its start. Other text is an edit.
@@ -162,43 +93,15 @@ export class SettingsView {
   private checkedManifest = '';
   private checkToken = 0;
   private checkTimer: ReturnType<typeof setTimeout> | undefined;
-  private readonly toolPath = element('tool-path', HTMLInputElement);
-  private readonly toolPathHelp = element('tool-path-help', HTMLElement);
-  // How a session start delivers the first message. Only a plugin that takes the first
-  // message at its start has the choice.
-  private readonly toolFirstField = element('tool-first-message-field', HTMLElement);
-  private readonly toolFirst = element('tool-first-message', HTMLSelectElement);
-  // The choice that gives the message to the CLI at the start. Its text tells how.
-  private readonly toolFirstStart = element('tool-first-message-start', HTMLOptionElement);
-  private readonly toolPreview = element('tool-preview', HTMLElement);
-  private readonly toolSubmit = element('tool-submit', HTMLButtonElement);
-  private readonly toolCancel = element('tool-cancel', HTMLButtonElement);
-  private readonly editorError = element('tool-editor-error', HTMLElement);
   private readonly toolPreviewReq: PreviewRequester;
   private readonly titlePreviewReq: PreviewRequester;
   // adding reports that the manifest editor holds a new plugin.
   private adding = false;
   private readonly toolError = element('tool-error', HTMLElement);
   private readonly removeDialog = element('tool-remove-dialog', HTMLDialogElement);
-  private readonly removeForm = element('tool-remove-form', HTMLFormElement);
-  private readonly removeCancel = element('cancel-tool-remove', HTMLButtonElement);
-  private readonly removeSummary = element('tool-remove-summary', HTMLElement);
-  private readonly removeDefault = element('tool-remove-default', HTMLElement);
-  private readonly removeTitles = element('tool-remove-titles', HTMLElement);
-  // The plugin of the open Remove dialog.
-  private removingPlugin: PluginRef | null = null;
-  private readonly titleTool = element('title-tool', HTMLSelectElement);
-  // The controls of the title tool in the list. None shows none of them.
-  private readonly titlePanel = element('title-panel', HTMLElement);
-  private readonly titleNotes = element('title-notes', HTMLElement);
-  private readonly titleNoteArguments = element('title-note-arguments', HTMLElement);
-  private readonly titleCancel = element('title-cancel', HTMLButtonElement);
-  private readonly titleSpinner = element('title-spinner', HTMLElement);
-  private readonly titleBuiltin = element('title-builtin', HTMLElement);
-  private readonly titleCommand = element('title-tool-command', HTMLElement);
-  private readonly titlePreviewError = element('title-preview-error', HTMLElement);
-  private readonly titleTest = element('title-test', HTMLButtonElement);
-  private readonly titleModelSave = element('title-model-save', HTMLButtonElement);
+  private selectedTitle = 'none';
+  private titleCommand = '';
+  private titlePreviewError = '';
   private readonly titleModels: ModelPicker;
   // The saved title tool, model, and effort that the model controls showed last. Other
   // values are an edit.
@@ -206,10 +109,7 @@ export class SettingsView {
   // titlePending is a title tool of an agent CLI that the list shows but that is not
   // saved. Its model controls wait for Save and test, so the user can choose a model first.
   private titlePending: string | null = null;
-  private readonly testResult = element('title-test-result', HTMLElement);
-  private readonly testSample = element('title-test-sample', HTMLElement);
-  private readonly testOutcome = element('title-test-outcome', HTMLElement);
-  private readonly testDetail = element('title-test-detail', HTMLElement);
+  private testResult: { state: 'running' | 'passed' | 'failed'; sample: boolean; outcome: string; detail: string } | null = null;
 
   private readonly saves: SettingsSaves;
   // The Prompts card. It saves through saves, as the tools do.
@@ -218,8 +118,10 @@ export class SettingsView {
   private renderedBase = '';
   private readonly portField = new FieldEdit(portText);
   private readonly remoteFields: RemoteField[] = [
-    { key: 'remoteHost', label: 'Tailscale host name', input: element('settings-remote-host', HTMLInputElement), error: element('settings-remote-host-error', HTMLElement), edit: new FieldEdit((host: string) => host), sending: null },
-    { key: 'remoteLogin', label: 'Tailscale login', input: element('settings-remote-login', HTMLInputElement), error: element('settings-remote-login-error', HTMLElement), edit: new FieldEdit((login: string) => login), sending: null },
+    { key: 'remoteHost', label: 'Tailscale host name', id: 'settings-remote-host', maxLength: 259, placeholder: 'my-mac.example.ts.net',
+      error: '', edit: new FieldEdit((host: string) => host), sending: null },
+    { key: 'remoteLogin', label: 'Tailscale login', id: 'settings-remote-login', maxLength: 254, placeholder: 'you@example.com',
+      error: '', edit: new FieldEdit((login: string) => login), sending: null },
   ];
   // switchBusy reports a running save of the switch of remote access. The switch then
   // takes no click.
@@ -238,8 +140,6 @@ export class SettingsView {
   private testedTool = '';
   private editing: Tool | null = null;
   private toolBusy = false;
-  private renderedTools: Tool[] | null = null;
-  private renderedShellOff = false;
   // The agent types whose CLI the server found on PATH, or null before the check.
   private installed: Record<string, boolean> | null = null;
 
@@ -256,28 +156,13 @@ export class SettingsView {
     private readonly send: typeof call = call) {
     this.toolPreviewReq = new PreviewRequester(this.send);
     this.titlePreviewReq = new PreviewRequester(this.send);
-    this.toolPath.oninput = () => this.editorChanged(150);
-    this.toolFirst.onchange = () => this.editorChanged();
     this.toolAdd.onclick = () => this.openNewPlugin();
-    this.toolCancel.onclick = this.toolClose.onclick = this.pluginCancel.onclick = () => this.closeEditor();
-    this.editor.onsubmit = event => { event.preventDefault(); this.saveTool(); };
     for (const view of this.categoryViews) {
       view.button.onclick = () => {
         this.showCategory(view.name);
         this.scroll.scrollTop = 0;
       };
     }
-    this.toolManifest.onclick = () => {
-      if (this.editing) this.openManifest(this.editing.type);
-    };
-    this.toolPluginRemove.onclick = () => {
-      if (this.editing) this.confirmRemovePlugin(this.editing.type);
-    };
-    this.pluginJSON.oninput = () => this.checkManifest(300);
-    this.pluginOpen.onclick = () => this.pluginFile.click();
-    this.pluginFile.onchange = () => void this.readManifestFile();
-    this.pluginReset.onchange = () => this.showPluginCheck();
-    this.pluginEditor.onsubmit = event => { event.preventDefault(); void this.addPlugin(); };
     // Escape is Cancel. The dialog stays open while a save runs.
     this.editorDialog.oncancel = event => {
       event.preventDefault();
@@ -312,68 +197,8 @@ export class SettingsView {
       report: (title, detail) => this.report(title, detail),
       status: () => this.showStatus(),
     });
-    this.appearance.onchange = () => {
-      this.applyAppearance(this.appearance.value);
-      this.saveDefault('appearance', this.appearance.value);
-    };
-    this.tool.onchange = () => this.saveDefault('defaultTool', this.tool.value);
-    this.worktree.onchange = () => this.saveDefault('worktree', this.worktree.checked);
-    this.updateCheck.onchange = () => this.saveDefault('updateCheck', this.updateCheck.checked);
-    this.base.onchange = () => this.saveBase();
-    this.base.oninput = () => this.showStatus();
-    // Escape restores the saved value of a text field that saves on blur.
-    this.base.onkeydown = event => {
-      if (event.key === 'Escape' && (this.base.value !== this.renderedBase || this.saves.rejected.has('base'))) this.restoreBase();
-    };
-    this.port.onkeydown = event => {
-      if (event.key === 'Escape' && this.portField.edited) this.restorePort();
-    };
-    this.form.onsubmit = event => { event.preventDefault(); this.saveBase(); };
-    this.port.onchange = () => this.savePort();
-    this.port.oninput = () => {
-      this.portField.input(this.port.value, this.saved?.port ?? 0);
-      // The error is about the earlier text. Leaving Settings reports an error in view.
-      this.portError.hidden = true;
-      this.showStatus();
-    };
-    this.portForm.onsubmit = event => { event.preventDefault(); this.savePort(); };
-    // A press on the switch keeps the focus in a field, as Safari does for each button.
-    // Thus the field gets no blur before the click, and its save does not go out before
-    // the switch. A click that turns access off then saves first. See switchRemote.
-    this.remoteSwitch.onmousedown = event => event.preventDefault();
-    this.remoteSwitch.onclick = () => void this.switchRemote();
-    for (const field of this.remoteFields) {
-      field.input.onchange = () => void this.saveRemoteField(field);
-      field.input.oninput = () => {
-        field.sending = null;
-        field.edit.input(field.input.value, this.saved?.[field.key] ?? '');
-        // The error is about the earlier text.
-        field.error.hidden = true;
-        this.showStatus();
-      };
-      // The card has two fields, so Enter does not submit a form. The field saves itself.
-      field.input.onkeydown = event => {
-        if (event.key === 'Enter') {
-          event.preventDefault();
-          void this.saveRemoteField(field);
-        }
-        if (event.key === 'Escape' && field.edit.edited) this.restoreRemote(field);
-      };
-    }
-    this.removeCancel.onclick = () => this.removeDialog.close();
-    this.removeForm.onsubmit = event => {
-      event.preventDefault();
-      const plugin = this.removingPlugin;
-      this.removingPlugin = null;
-      this.removeDialog.close();
-      if (plugin) void this.removePlugin(plugin);
-    };
-    this.titleTool.onchange = () => this.selectTitleTool(this.titleTool.value);
-    this.titleTest.onclick = () => void this.testTitleTool();
-    this.titleCancel.onclick = () => this.cancelTitle();
+    this.renderDefaults();
     this.titleModels = new ModelPicker('title', { server: () => this.server(), changed: () => { this.showTitleTool(); this.showStatus(); }, send: this.send, hidden: () => !!this.panel.hidden });
-    // A change of the model or the effort saves only after a passed test.
-    this.titleModelSave.onclick = () => void this.setTitleTool(this.titleTool.value, this.titleModels.model, this.titleModels.effort);
     window.addEventListener('beforeunload', event => { if (this.unsaved) event.preventDefault(); });
   }
 
@@ -387,7 +212,6 @@ export class SettingsView {
     await loadPlugins(server, this.send);
     if (!this.titleTools.length) {
       ({ tools: this.titleTools, sample: this.titleSample } = await this.send(server, { operation: 'title-tools' }));
-      this.renderTitleToolOptions();
     } else void this.refreshTitleTools(server);
     await this.reload(server);
     this.panel.hidden = false;
@@ -404,7 +228,7 @@ export class SettingsView {
       await this.reload(server).catch(() => { /* The earlier settings stay. */ });
     } else if (this.editing) {
       this.editorChanged();
-    } else if (!this.pluginEditor.hidden && this.editorOpen()) {
+    } else if (this.editorOpen()) {
       // An install or an update of the manifest can have another result now.
       this.checkManifest(0);
     }
@@ -436,23 +260,9 @@ export class SettingsView {
     }
   }
 
-  // renderTitleToolOptions updates the Automatic titles <select> list while preserving
-  // the current selection (or falling back to the saved title tool if removed).
-  private renderTitleToolOptions(): void {
-    const current = this.titleTool.value;
-    // An external plugin shows its ID, so it differs from a built-in tool of the same name.
-    const label = (tool: TitleTool) => {
-      const notes = [tool.origin === 'external' ? tool.id : '', this.installed && !this.installed[tool.id] ? 'not found' : ''].filter(Boolean);
-      return notes.length ? `${tool.name} (${notes.join(', ')})` : tool.name;
-    };
-    this.titleTool.replaceChildren(
-      new Option('None', 'none'),
-      ...this.titleTools.map(tool => new Option(label(tool), tool.id)),
-    );
-    const valid = new Set(['none', ...this.titleTools.map(tool => tool.id)]);
-    if (current && valid.has(current)) this.titleTool.value = current;
-    else if (this.saved?.titleTool && valid.has(this.saved.titleTool)) this.titleTool.value = this.saved.titleTool;
-    else this.titleTool.value = 'none';
+  private titleLabel(tool: TitleTool): string {
+    const notes = [tool.origin === 'external' ? tool.id : '', this.installed && !this.installed[tool.id] ? 'not found' : ''].filter(Boolean);
+    return notes.length ? `${tool.name} (${notes.join(', ')})` : tool.name;
   }
 
   // refreshTitleTools reads the title commands again. The CLI path of a session+title
@@ -461,7 +271,11 @@ export class SettingsView {
   private async refreshTitleTools(server: ServerInfo): Promise<void> {
     try {
       this.titleTools = (await this.send(server, { operation: 'title-tools' })).tools;
-      this.renderTitleToolOptions();
+      const valid = new Set(['none', ...this.titleTools.map(tool => tool.id)]);
+      if (!valid.has(this.selectedTitle)) {
+        const saved = this.saved?.titleTool ?? 'none';
+        this.selectedTitle = valid.has(saved) ? saved : 'none';
+      }
       this.showTitleTool();
     } catch { /* The earlier commands stay. */ }
   }
@@ -476,7 +290,7 @@ export class SettingsView {
     }
     this.renderTools();
     // A title tool tells when its CLI is missing.
-    this.renderTitleToolOptions();
+    this.renderDefaults();
   }
 
   // Leave Settings. Entries that are not saved do not stay in the hidden view. There
@@ -486,7 +300,6 @@ export class SettingsView {
   close(): void {
     this.panel.hidden = true;
     this.visits++;
-    this.removingPlugin = null;
     if (this.removeDialog.open) this.removeDialog.close();
     // A default that a save rejected does not join a later save from the hidden view.
     // As for the port below, the click on Done can save a field and get the rejection
@@ -494,23 +307,23 @@ export class SettingsView {
     if (this.saves.rejected.size && !this.error.hidden) this.report(defaultNotSaved, this.error.textContent ?? '');
     this.saves.discardRejected();
     this.error.hidden = true;
-    this.base.value = this.renderedBase;
+    this.base = this.renderedBase;
     // The click on Done first takes focus from the Port field, and the field saves. The
     // server can reject the port before the click ends. The error of the field is then
     // in view only for a moment, so the toast repeats it. A reply after this close
     // gives its own toast.
     if (this.portField.edited) {
-      const reason = !this.portError.hidden ? this.portError.textContent ?? '' : parsePort(this.port.value) === null ? portRange : '';
+      const reason = this.portError || (parsePort(this.portField.text) === null ? portRange : '');
       if (reason) this.report(portNotSaved, reason);
     }
     this.restorePort();
     // The click on Done also saves a remote access field. As for the port, the toast
     // repeats an error that came before the click ended.
     for (const field of this.remoteFields) {
-      if (field.edit.edited && !field.error.hidden) this.report(remoteNotSaved, field.error.textContent ?? '');
+      if (field.edit.edited && field.error) this.report(remoteNotSaved, field.error);
       this.restoreRemote(field);
     }
-    this.remoteError.hidden = true;
+    this.remoteError = '';
     // A running title tool change continues.
     if (!this.busy) {
       this.titlePending = null;
@@ -538,15 +351,15 @@ export class SettingsView {
   private unsavedNames(): string[] {
     const names = new Set<string>();
     for (const key of Object.keys(this.saves.defaults) as (keyof Defaults)[]) names.add(defaultLabels[key]);
-    if (this.base.value !== this.renderedBase) names.add(defaultLabels.base);
+    if (this.base !== this.renderedBase) names.add(defaultLabels.base);
     if (this.portField.edited) names.add('Port');
     for (const field of this.remoteFields) if (field.edit.edited) names.add(field.label);
     if (this.titleModelEdited()) names.add('Title model');
     if (this.titlePending) names.add('Automatic titles');
-    if ((this.adding || this.manifestOf) && this.pluginJSON.value.trim() !== this.pluginText.trim()) {
+    if ((this.adding || this.manifestOf) && this.pluginJSON.trim() !== this.pluginText.trim()) {
       names.add(this.manifestOf ? `Manifest of ${this.manifestOf.name}` : 'New plugin');
     }
-    if (this.editing && (this.editorFirst() !== this.editing.firstMessage || this.toolPath.value.trim() !== this.editing.path)) {
+    if (this.editing && (this.editorFirst() !== this.editing.firstMessage || this.toolPath.trim() !== this.editing.path)) {
       names.add(`Edit of ${this.editing.name}`);
     }
     for (const name of this.prompts.unsaved()) names.add(name);
@@ -566,7 +379,7 @@ export class SettingsView {
   // pending.
   private restoreBase(): void {
     this.saves.discard('base');
-    this.base.value = this.renderedBase;
+    this.base = this.renderedBase;
     if (!this.saves.rejected.size) this.error.hidden = true;
     this.render();
   }
@@ -574,7 +387,7 @@ export class SettingsView {
   // Show the saved port again, and hide the error of the discarded text.
   private restorePort(): void {
     this.portField.reset();
-    this.portError.hidden = true;
+    this.portError = '';
     this.render();
   }
 
@@ -582,12 +395,11 @@ export class SettingsView {
   private restoreRemote(field: RemoteField): void {
     field.sending = null;
     field.edit.reset();
-    field.error.hidden = true;
+    field.error = '';
     this.render();
   }
 
   private applyAppearance(appearance: string): void {
-    this.appearance.value = appearance;
     document.documentElement.dataset.appearance = appearance;
     this.updateAppearance();
   }
@@ -596,26 +408,29 @@ export class SettingsView {
     const saved = this.saved;
     if (!saved) return;
     const defaults = this.saves.defaults;
-    this.applyAppearance(defaults.appearance ?? saved.appearance);
-    this.worktree.checked = defaults.worktree ?? saved.worktree;
-    this.updateCheck.checked = defaults.updateCheck ?? saved.updateCheck;
+    const appearance = defaults.appearance ?? saved.appearance;
+    this.applyAppearance(appearance);
+    render(<>
+      <h3>Appearance</h3>
+      <select id="settings-appearance" aria-label="Appearance" value={appearance} onChange={event => {
+        const value = event.currentTarget.value;
+        this.applyAppearance(value);
+        this.saveDefault('appearance', value);
+      }}>
+        <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
+      </select>
+    </>, this.theme);
+    render(<>
+      <input id="settings-update-check" type="checkbox" checked={defaults.updateCheck ?? saved.updateCheck}
+        onChange={event => this.saveDefault('updateCheck', event.currentTarget.checked)} />Check for a new version every day
+    </>, this.updateOption);
+    this.renderServer();
     // Keep any text entered since the last blur or submit.
-    if (this.base.value === this.renderedBase) {
+    if (this.base === this.renderedBase) {
       this.renderedBase = defaults.base ?? saved.base;
-      this.base.value = this.renderedBase;
+      this.base = this.renderedBase;
     }
-    const port = this.portField.render(saved.port);
-    if (this.port.value !== port) this.port.value = port;
-    const server = this.server();
-    this.portStatus.textContent = server ? portStatus(saved.port, server.port) : '';
-    for (const field of this.remoteFields) {
-      const text = field.edit.render(saved[field.key]);
-      if (field.input.value !== text) field.input.value = text;
-    }
-    this.remoteSwitch.setAttribute('aria-checked', String(saved.remoteOn));
-    this.remoteStatus.textContent = remoteStatus(saved.remoteOn, saved.remoteHost, saved.remoteLogin);
-    this.remoteSwitch.disabled = this.switchBusy;
-    this.titleTool.value = this.settingTool ?? this.titlePending ?? saved.titleTool ?? 'none';
+    this.selectedTitle = this.settingTool ?? this.titlePending ?? saved.titleTool ?? 'none';
     // Keep a model choice that is not saved. Otherwise show the saved model of the tool.
     // renderedTitle holds the tool, the model, and the effort that the controls show.
     const title = `${saved.titleTool}\n${saved.titleModel ?? ''}\n${saved.titleEffort ?? ''}`;
@@ -624,107 +439,22 @@ export class SettingsView {
       this.titleModels.set(this.titleType(saved.titleTool), saved.titleModel ?? '', saved.titleEffort ?? '');
     }
     this.showTitleTool();
-    if (!this.renderedTools || !sameTools(saved.tools, this.renderedTools) || !!saved.shellOff !== this.renderedShellOff) {
-      // A tool that is off cannot be the default tool. Shell too.
-      fillToolMenu(this.tool, saved.tools, !saved.shellOff);
-    }
-    // The marks and the actions of the rows show the default tool and the title tool.
     this.renderTools();
-    const defaultTool = defaults.defaultTool ?? saved.defaultTool;
-    this.tool.value = !defaultTool || saved.tools.some(tool => tool.id === defaultTool) ? defaultTool : saved.defaultTool;
     this.prompts.render();
     this.profiles.render();
     this.showStatus();
   }
 
-  // renderTools shows the tools in one table. The plugin tools and Shell come first,
-  // sorted by name, as in the tool menus. The title-only plugins follow, below a row
-  // with the name of their group. Each tool row starts with its switch.
-  // The buttons of the rows wait while the editor dialog is open or a change saves.
   private renderTools(): void {
     const saved = this.saved;
-    const tools = saved?.tools ?? [];
-    this.renderedTools = tools;
-    this.renderedShellOff = !!saved?.shellOff;
+    if (!saved) return;
     const locked = this.toolBusy || this.editorOpen();
-    const focused = document.activeElement;
-    const focusedRowButton = focused instanceof HTMLButtonElement && this.tools.contains(focused) ? focused : null;
-    // Shell is a built-in tool without a command.
-    const shell: Tool = { id: '', name: 'Shell', command: '', type: 'shell', origin: 'builtin', profiles: [], defaultProfile: '', enabled: !saved?.shellOff, path: '', firstMessage: 'manual' };
-    const rows = sortedBuiltins([shell, ...tools]).map(tool => this.toolRow(tool, locked));
-    const titleOnly = allPlugins().filter(plugin => plugin.hasTitle && !plugin.hasSession)
-      .sort((a, b) => compareNames(this.titleName(a), this.titleName(b)));
-    if (titleOnly.length) rows.push(groupRow('Title only'), ...titleOnly.map(plugin => this.titleRow(plugin, locked)));
-    this.tools.replaceChildren(...rows);
     this.toolAdd.disabled = locked;
-    if (focusedRowButton) document.getElementById(focusedRowButton.id)?.focus({ preventScroll: true });
-  }
-
-  // toolRow is the row of a tool of the settings, or of Shell.
-  private toolRow(tool: Tool, locked: boolean): HTMLTableRowElement {
-    const plugin = getPlugin(tool.type);
-    const key = tool.id || 'shell';
-    const defaultTool = this.saves.defaults.defaultTool ?? this.saved?.defaultTool ?? '';
-    const row = document.createElement('tr');
-    row.dataset.toolId = tool.id;
-    row.className = [tool.id === this.editing?.id ? 'editing' : '', tool.enabled ? '' : 'off'].filter(Boolean).join(' ');
-    const toggle = document.createElement('button');
-    toggle.type = 'button';
-    toggle.id = `tool-switch-${key}`;
-    toggle.className = 'switch';
-    toggle.setAttribute('role', 'switch');
-    toggle.setAttribute('aria-checked', String(tool.enabled));
-    toggle.setAttribute('aria-label', `${tool.name} on`);
-    toggle.disabled = locked;
-    toggle.onclick = () => this.switchTool(tool.id, tool.name, tool.enabled);
-    cell(row, 'tool-on').append(toggle);
-    const name = cell(row, 'tool-name', tool.name);
-    if (tool.origin === 'external') chip(name, 'PLUGIN', 'tool-chip plugin');
-    if (tool.id === defaultTool) chip(name, 'DEFAULT');
-    if (plugin?.hasTitle && plugin.id === this.saved?.titleTool) chip(name, 'TITLES', 'tool-chip titles');
-    if (tool.id && this.installed && !this.installed[tool.type]) chip(name, 'NOT FOUND', 'tool-chip missing');
-    if (tool.origin === 'external') pluginID(name, tool.type);
-    if (tool.id) cell(row, 'tool-command-cell').append(code(tool.command));
-    else cell(row, 'tool-command-cell muted-cell', '—');
-    const actions = cell(row, 'tool-actions');
-    if (tool.id) actionButton(actions, `tool-edit-${key}`, 'Edit', `Edit ${tool.name}`, () => this.openEditor(tool), locked);
-    if (tool.origin === 'external') {
-      actionButton(actions, `tool-remove-${key}`, 'Remove', `Remove ${tool.name}`, () => this.confirmRemovePlugin(tool.type), locked);
-    }
-    // A tool that is off cannot be the default tool.
-    if (tool.enabled && tool.id !== defaultTool) {
-      actionButton(actions, `tool-default-${key}`, 'Set default', `Make ${tool.name} the default tool`, () => this.saveDefault('defaultTool', tool.id), locked, true);
-    }
-    if (plugin?.hasTitle) this.titleButton(actions, key, plugin, locked);
-    return row;
-  }
-
-  // titleRow is the row of a plugin that makes only titles. It has no switch, because
-  // Automatic titles selects it.
-  private titleRow(plugin: PluginDescriptor, locked: boolean): HTMLTableRowElement {
-    const key = `title-${plugin.id}`;
-    const row = document.createElement('tr');
-    cell(row, 'tool-on muted-cell', '—');
-    const name = cell(row, 'tool-name', this.titleName(plugin));
-    if (plugin.origin === 'external') chip(name, 'PLUGIN', 'tool-chip plugin');
-    if (plugin.id === this.saved?.titleTool) chip(name, 'TITLES', 'tool-chip titles');
-    if (this.installed && !this.installed[plugin.id]) chip(name, 'NOT FOUND', 'tool-chip missing');
-    if (plugin.origin === 'external') pluginID(name, plugin.id);
-    cell(row, 'tool-command-cell').append(code(plugin.program));
-    const actions = cell(row, 'tool-actions');
-    if (plugin.origin === 'external') {
-      actionButton(actions, `tool-edit-${key}`, 'Edit', `Edit ${plugin.name}`, () => this.openManifest(plugin.id), locked);
-      actionButton(actions, `tool-remove-${key}`, 'Remove', `Remove ${plugin.name}`, () => this.confirmRemovePlugin(plugin.id), locked);
-    }
-    this.titleButton(actions, key, plugin, locked);
-    return row;
-  }
-
-  // titleButton adds Use for titles to the row of a plugin that makes titles, unless the
-  // list of Automatic titles shows it.
-  private titleButton(actions: HTMLElement, key: string, plugin: PluginDescriptor, locked: boolean): void {
-    if (plugin.id === this.saved?.titleTool || plugin.id === this.titleTool.value) return;
-    actionButton(actions, `tool-titles-${key}`, 'Use for titles', `Use ${this.titleName(plugin)} for automatic titles`, () => this.useForTitles(plugin.id), locked || this.busy, true);
+    render(<ToolTable saved={saved} defaultTool={this.saves.defaults.defaultTool ?? saved.defaultTool}
+      selectedTitle={this.selectedTitle} testing={this.busy} installed={this.installed} editing={this.editing} locked={locked}
+      titleName={plugin => this.titleName(plugin)} toggle={tool => this.switchTool(tool.id, tool.name, tool.enabled)}
+      edit={tool => this.openEditor(tool)} manifest={id => this.openManifest(id)} remove={id => this.confirmRemovePlugin(id)}
+      makeDefault={id => this.saveDefault('defaultTool', id)} useForTitles={id => this.useForTitles(id)} />, this.tools);
   }
 
   // titleName is the name of a plugin in the list of Automatic titles.
@@ -736,26 +466,20 @@ export class SettingsView {
   // and shows the title controls.
   private useForTitles(id: string): void {
     if (this.busy) return;
-    this.titleTool.value = id;
     this.selectTitleTool(id);
-    revealCard(this.defaultsCard, this.defaultsHeading);
-    const target = !this.titleModelSave.hidden ? this.titleModelSave : this.titleTool;
+    revealCard(this.defaultsCard, element('session-defaults-title', HTMLElement));
+    const save = element('title-model-save', HTMLButtonElement);
+    const target = !save.hidden ? save : element('title-tool', HTMLSelectElement);
     if (!target.disabled) target.focus({ preventScroll: true });
   }
 
-  // showRemovedDefault tells in the Remove dialog when the removal changes the default
-  // tool.
-  private showRemovedDefault(tool: Tool | undefined): void {
-    if (!this.saved || !tool || this.saved.defaultTool !== tool.id) {
-      this.removeDefault.hidden = true;
-      return;
-    }
+  private removedDefault(tool: Tool | undefined): string {
+    if (!this.saved || !tool || this.saved.defaultTool !== tool.id) return '';
     const fallback = fallbackTool(this.saved, tool.id);
     const next = fallback === '' ? 'Shell' : this.saved.tools.find(candidate => candidate.id === fallback)?.name;
-    this.removeDefault.textContent = next
+    return next
       ? `“${tool.name}” is the default tool. After the removal, ${next} is the default tool.`
       : `“${tool.name}” is the default tool and the only tool that is on. Turn on another tool before the removal.`;
-    this.removeDefault.hidden = false;
   }
 
   // confirmRemovePlugin asks before the removal of an external plugin. The removal also
@@ -766,13 +490,26 @@ export class SettingsView {
     if (!manifest) return;
     if (this.editorOpen()) this.discardEditor();
     const plugin = getPlugin(id);
-    this.removingPlugin = { id, name: manifest.name };
     this.toolError.hidden = true;
     const drafts = manifest.terminal ? ' A draft that uses it cannot start until you choose another tool or add the plugin again.' : '';
-    this.removeSummary.textContent = `bbflow removes the plugin “${manifest.name}” (${id}) and its settings.${drafts} A removal has no undo.`;
-    this.showRemovedDefault(this.saved.tools.find(tool => tool.origin === 'external' && tool.type === id));
-    this.removeTitles.textContent = `“${plugin ? this.titleName(plugin) : manifest.name}” makes the automatic titles. After the removal, automatic titles are off.`;
-    this.removeTitles.hidden = this.saved.titleTool !== id;
+    const warning = this.removedDefault(this.saved.tools.find(tool => tool.origin === 'external' && tool.type === id));
+    render(
+      <form id="tool-remove-form" onSubmit={event => {
+        event.preventDefault();
+        this.removeDialog.close();
+        void this.removePlugin({ id, name: manifest.name });
+      }}>
+        <div class="dialog-heading">
+          <h2 id="tool-remove-title">Remove this plugin?</h2>
+          <button type="button" id="cancel-tool-remove" class="text-button" aria-label="Close remove plugin" onClick={() => this.removeDialog.close()}>✕</button>
+        </div>
+        <p id="tool-remove-summary" class="form-help">bbflow removes the plugin “{manifest.name}” ({id}) and its settings.{drafts} A removal has no undo.</p>
+        <p id="tool-remove-default" class="form-help" hidden={!warning}>{warning}</p>
+        <p id="tool-remove-titles" class="form-help" hidden={this.saved.titleTool !== id}>
+          “{plugin ? this.titleName(plugin) : manifest.name}” makes the automatic titles. After the removal, automatic titles are off.
+        </p>
+        <button id="tool-remove-submit" type="submit" class="primary">Remove plugin</button>
+      </form>, this.removeDialog);
     this.removeDialog.showModal();
   }
 
@@ -783,43 +520,44 @@ export class SettingsView {
     if (!this.saved || this.editorOpen() || this.toolBusy) return;
     this.resetEditor();
     this.adding = true;
-    this.editorTitle.textContent = 'Add tool';
-    this.editor.hidden = true;
-    this.pluginEditor.hidden = false;
-    if (!this.editorDialog.open) this.editorDialog.showModal();
-    this.renderTools();
-    this.showPluginCheck();
-    this.showStatus();
-    this.pluginJSON.focus({ preventScroll: true });
+    this.showEditor();
   }
 
-  // openEditor shows the editor with a saved plugin tool.
   private openEditor(original: Tool): void {
     if (!this.saved || this.editorOpen() || this.toolBusy) return;
     this.resetEditor();
     this.editing = original;
-    this.editorTitle.textContent = `Edit of ${original.name}`;
-    this.editor.hidden = false;
-    this.pluginEditor.hidden = true;
-    this.toolPluginActions.hidden = original.origin !== 'external';
-    const plugin = getPlugin(original.type);
-    this.toolPath.value = original.path;
-    this.toolPath.placeholder = plugin?.program ?? original.type;
-    this.toolPathHelp.textContent = plugin ? `When empty, bbflow runs ${plugin.program}${plugin.program.includes('/') ? '' : ' from the PATH of the server'}.` : '';
-    this.toolFirstField.hidden = !plugin?.firstMessage;
-    this.toolFirstStart.textContent = plugin?.messageStep ? 'Send at the prompt of the CLI' : 'Pass in the startup command';
-    this.toolFirst.value = original.firstMessage;
-    showCommand(this.toolPreview, original.command);
+    this.toolPath = original.path;
+    this.toolFirst = original.firstMessage;
+    this.toolPreview = original.command;
+    this.showEditor();
+    this.editorChanged();
+  }
+
+  private showEditor(): void {
+    this.renderEditor();
     if (!this.editorDialog.open) this.editorDialog.showModal();
     this.renderTools();
-    this.editorChanged();
-    this.toolPath.focus({ preventScroll: true });
+    this.showStatus();
+    document.getElementById(this.editing ? 'tool-path' : 'plugin-json')?.focus({ preventScroll: true });
+  }
+
+  private renderEditor(): void {
+    render(<ToolEditor tool={this.editing} manifestName={this.manifestOf?.name} path={this.toolPath}
+      first={this.toolFirst} preview={this.toolPreview} error={this.editorError} busy={this.toolBusy}
+      text={this.pluginJSON} check={this.pluginCheck} reset={this.pluginReset} enable={this.pluginEnable}
+      close={() => this.closeEditor()} update={id => this.openManifest(id)} remove={id => this.confirmRemovePlugin(id)}
+      changePath={path => { this.toolPath = path; this.editorChanged(150); }}
+      changeFirst={first => { this.toolFirst = first; this.editorChanged(); }} save={() => this.saveTool()}
+      read={file => void this.readManifestFile(file)} input={text => { this.pluginJSON = text; this.checkManifest(300); }}
+      confirm={reset => { this.pluginReset = reset; this.renderEditor(); }}
+      setEnable={enable => { this.pluginEnable = enable; }} install={() => void this.addPlugin()} />, this.editorDialog);
   }
 
   // editorFirst tells what a session start does with the first message, for the tool in
   // the editor. Only a plugin that takes the first message at its start has the choice.
   private editorFirst(): Tool['firstMessage'] {
-    return getPlugin(this.editing?.type ?? '')?.firstMessage && this.toolFirst.value === 'argument' ? 'argument' : 'manual';
+    return getPlugin(this.editing?.type ?? '')?.firstMessage && this.toolFirst === 'argument' ? 'argument' : 'manual';
   }
 
   // editorChanged shows the command that new sessions submit, and the status. The
@@ -834,15 +572,11 @@ export class SettingsView {
     const latest = this.saved?.tools.find(tool => tool.id === editing.id) ?? editing;
     this.toolPreviewReq.request(
       this.server(),
-      { toolType: editing.type, path: this.toolPath.value.trim(), ...defaultProfileChoices(latest) },
+      { toolType: editing.type, path: this.toolPath.trim(), ...defaultProfileChoices(latest) },
       preview => {
-        if (preview.command) showCommand(this.toolPreview, preview.command);
-        if (preview.error) {
-          this.editorError.textContent = preview.error;
-          this.editorError.hidden = false;
-        } else if (!this.toolBusy) {
-          this.editorError.hidden = true;
-        }
+        if (preview.command) this.toolPreview = preview.command;
+        if (preview.error || !this.toolBusy) this.editorError = preview.error ?? '';
+        this.renderEditor();
       },
       debounceMs,
     );
@@ -861,12 +595,19 @@ export class SettingsView {
     this.toolPreviewReq.cancel();
     this.editing = null;
     this.adding = false;
-    this.editorError.hidden = true;
+    this.editorError = '';
     this.manifestOf = null;
-    this.pluginText = this.pluginJSON.value = '';
-    this.pluginReset.checked = false;
-    this.pluginEnable.checked = true;
-    this.checkManifest(0);
+    this.pluginText = this.pluginJSON = '';
+    this.pluginEnable = true;
+    this.invalidateCheck();
+  }
+
+  private invalidateCheck(): number {
+    this.pluginCheck = null;
+    // A reset applies only to the reason that the user read.
+    this.pluginReset = false;
+    clearTimeout(this.checkTimer);
+    return ++this.checkToken;
   }
 
   // closeEditor hides the editor and moves focus to Edit of the row, or to Add tool.
@@ -894,27 +635,32 @@ export class SettingsView {
     if (!manifest || this.toolBusy) return;
     this.resetEditor();
     this.manifestOf = { id, name: manifest.name };
-    this.editorTitle.textContent = `Manifest of ${manifest.name}`;
-    this.editor.hidden = true;
-    this.pluginEditor.hidden = false;
-    this.pluginText = this.pluginJSON.value = JSON.stringify(manifest, null, 2);
-    if (!this.editorDialog.open) this.editorDialog.showModal();
-    this.renderTools();
+    this.pluginText = this.pluginJSON = JSON.stringify(manifest, null, 2);
+    this.showEditor();
     this.checkManifest(0);
-    this.pluginJSON.focus({ preventScroll: true });
   }
 
-  // readManifestFile puts the text of the chosen file in the manifest field.
-  private async readManifestFile(): Promise<void> {
-    const file = this.pluginFile.files?.[0];
-    this.pluginFile.value = '';
-    if (!file) return;
+  private async readManifestFile(file: File): Promise<void> {
+    // A later edit or a different dialog invalidates this read and its preview.
+    const token = this.invalidateCheck();
+    this.editorError = '';
     if (file.size > maxManifestBytes) {
-      this.pluginError.textContent = 'A manifest has at most 128 KiB.';
-      this.pluginError.hidden = false;
+      this.editorError = 'A manifest has at most 128 KiB.';
+      this.renderEditor();
       return;
     }
-    this.pluginJSON.value = await file.text();
+    this.renderEditor();
+    let text: string;
+    try {
+      text = await file.text();
+    } catch (error) {
+      if (token !== this.checkToken) return;
+      this.editorError = errorMessage(error);
+      this.renderEditor();
+      return;
+    }
+    if (token !== this.checkToken) return;
+    this.pluginJSON = text;
     this.checkManifest(0);
   }
 
@@ -922,21 +668,19 @@ export class SettingsView {
   // milliseconds. The server parses it as plugin-add does, and it builds the commands of
   // the preview. A newer text discards the reply of an older one.
   private checkManifest(delay: number): void {
-    const token = ++this.checkToken;
-    clearTimeout(this.checkTimer);
-    this.pluginCheck = null;
-    this.pluginError.hidden = true;
-    this.showPluginCheck();
+    const token = this.invalidateCheck();
+    this.editorError = '';
+    this.renderEditor();
     this.showStatus();
-    const text = this.pluginJSON.value;
+    const text = this.pluginJSON;
     if (!text.trim()) return;
     const run = () => {
       try {
         // Show syntax errors locally. The server checks the exact editor text.
         JSON.parse(text);
       } catch (error) {
-        this.pluginError.textContent = `The manifest is not valid JSON: ${errorMessage(error)}`;
-        this.pluginError.hidden = false;
+        this.editorError = `The manifest is not valid JSON: ${errorMessage(error)}`;
+        this.renderEditor();
         return;
       }
       const server = this.server();
@@ -945,67 +689,30 @@ export class SettingsView {
         if (token !== this.checkToken) return;
         this.pluginCheck = check;
         this.checkedManifest = text;
-        this.showPluginCheck();
+        this.renderEditor();
       }, (error: unknown) => {
         if (token !== this.checkToken) return;
-        this.pluginError.textContent = errorMessage(error);
-        this.pluginError.hidden = false;
+        this.editorError = errorMessage(error);
+        this.renderEditor();
       });
     };
     if (delay > 0) this.checkTimer = setTimeout(run, delay);
     else run();
   }
 
-  // showPluginCheck shows what the server found in the manifest: the plugin, what it
-  // supports, and the commands that bbflow runs for it. An update that makes saved
-  // defaults invalid waits for Reset invalid defaults.
-  private showPluginCheck(): void {
-    const check = this.pluginCheck;
-    const rows: HTMLElement[] = [];
-    const entry = (term: string, value: string, command = false) => {
-      const dt = document.createElement('dt');
-      dt.textContent = term;
-      const dd = document.createElement('dd');
-      if (command) dd.append(code(value));
-      else dd.textContent = value;
-      rows.push(dt, dd);
-    };
-    if (check) {
-      entry('Plugin', `${check.plugin.name} (${check.plugin.id})`);
-      entry('Supports', supported(check.plugin));
-      if (check.session) entry('Session command', check.session, true);
-      if (check.title) entry('Title command', check.title, true);
-      if (check.models) entry('Model list command', check.models, true);
-      if (check.usage) entry('Usage command', check.usage, true);
-    }
-    this.pluginPreview.replaceChildren(...rows);
-    this.pluginPreview.hidden = !check;
-    const reset = check?.reset ?? '';
-    // A selection applies only to the reason that the user read.
-    if (reset !== this.pluginResetFor) {
-      this.pluginReset.checked = false;
-      this.pluginResetFor = reset;
-    }
-    this.pluginResetReason.textContent = reset ? `${reset.charAt(0).toUpperCase()}${reset.slice(1)}.` : '';
-    this.pluginResetReason.hidden = this.pluginResetField.hidden = !reset;
-    this.pluginEnableField.hidden = !check || !!check.update || !check.plugin.hasSession;
-    this.pluginSubmit.textContent = check?.update ? 'Update plugin' : 'Install plugin';
-    this.pluginSubmit.disabled = this.toolBusy || !check || (!!reset && !this.pluginReset.checked);
-  }
-
   // addPlugin installs or updates the plugin of the checked manifest.
   private async addPlugin(): Promise<void> {
     const server = this.server();
     const check = this.pluginCheck;
-    if (!server || !check || this.toolBusy || this.pluginSubmit.disabled) return;
+    if (!server || !check || this.toolBusy || (check.reset && !this.pluginReset)) return;
     const visit = this.visits;
     const plugin = check.plugin;
     const saved = await this.savePlugin(server, () => this.send(server, {
       operation: 'plugin-add',
       plugin: this.checkedManifest,
-      enable: !check.update && !!plugin.hasSession && this.pluginEnable.checked,
-      resetInvalidDefaults: !!check.reset && this.pluginReset.checked,
-    }), `The plugin “${plugin.name}” did not save.`, this.pluginError);
+      enable: !check.update && !!plugin.hasSession && this.pluginEnable,
+      resetInvalidDefaults: !!check.reset && this.pluginReset,
+    }), `The plugin “${plugin.name}” did not save.`, true);
     if (saved && visit === this.visits && this.editorOpen()) this.closeEditor(this.pluginKey(plugin.id));
   }
 
@@ -1016,19 +723,16 @@ export class SettingsView {
     if (!server || this.toolBusy) return;
     const visit = this.visits;
     await this.savePlugin(server, () => this.send(server, { operation: 'plugin-remove', pluginId: plugin.id }),
-      `The removal of “${plugin.name}” did not save.`, this.toolError);
+      `The removal of “${plugin.name}” did not save.`, false);
     if (visit === this.visits && !this.panel.hidden && document.activeElement === document.body) this.toolAdd.focus({ preventScroll: true });
   }
 
-  // savePlugin runs a plugin change in the queue of the settings saves, and it applies the
-  // plugin revision of its reply. failure names the change in the toast that shows when the
-  // user left Settings before the reply. Otherwise the error shows in error. The result
-  // tells if the change saved.
-  private async savePlugin(server: ServerInfo, change: () => Promise<{ settings: Settings; pluginsRevision: number }>, failure: string, error: HTMLElement): Promise<boolean> {
+  // Queue the plugin change with the settings saves and apply the new plugin revision.
+  // If the user left Settings, report a failure in a toast.
+  private async savePlugin(server: ServerInfo, change: () => Promise<{ settings: Settings; pluginsRevision: number }>, failure: string, editor: boolean): Promise<boolean> {
     const visit = this.visits;
+    this.toolFailure(editor, '');
     this.setToolBusy(true);
-    error.hidden = true;
-    this.renderTools();
     let revision = -1;
     try {
       await this.saves.enqueue(async () => {
@@ -1041,13 +745,9 @@ export class SettingsView {
       });
     } catch (cause) {
       if (visit !== this.visits) this.report(failure, errorMessage(cause));
-      else {
-        error.textContent = errorMessage(cause);
-        error.hidden = false;
-      }
+      else this.toolFailure(editor, errorMessage(cause));
     } finally {
       this.setToolBusy(false);
-      this.renderTools();
     }
     if (revision < 0) return false;
     await this.pluginsChanged(server, revision);
@@ -1068,8 +768,8 @@ export class SettingsView {
   private saveTool(): void {
     const original = this.editing;
     if (!this.saved || this.toolBusy || !original) return;
-    const path = this.toolPath.value.trim();
-    void this.changeTool(toolEdit({ ...original, path, firstMessage: this.editorFirst() }, original), `The edit of “${original.name}” did not save.`, this.editorError, () => {
+    const path = this.toolPath.trim();
+    void this.changeTool(toolEdit({ ...original, path, firstMessage: this.editorFirst() }, original), `The edit of “${original.name}” did not save.`, () => {
       this.closeEditor(original.id);
       // The CLI path of a plugin tool is the program of its model list, the check for its
       // CLI, and (where enabled) its title tool.
@@ -1092,38 +792,37 @@ export class SettingsView {
 
   private setToolBusy(busy: boolean): void {
     this.toolBusy = busy;
-    this.toolPath.disabled = this.toolSubmit.disabled = this.toolCancel.disabled = this.toolClose.disabled = busy;
-    this.toolFirst.disabled = busy;
-    this.toolManifest.disabled = this.toolPluginRemove.disabled = busy;
-    this.pluginJSON.disabled = this.pluginOpen.disabled = this.pluginReset.disabled = this.pluginEnable.disabled = this.pluginCancel.disabled = busy;
-    this.showPluginCheck();
+    if (this.editorOpen()) this.renderEditor();
+    this.renderTools();
   }
 
-  // Save a change of the tools. failure names the action for the error toast. The toast
-  // shows when the user left Settings before the reply, because the close discarded the
-  // entry of the row. Otherwise the error shows in error.
-  private async changeTool(change: SettingsChange, failure: string, error = this.toolError, done?: () => void): Promise<void> {
+  private toolFailure(editor: boolean, message: string): void {
+    if (editor) this.editorError = message;
+    else {
+      this.toolError.textContent = message;
+      this.toolError.hidden = !message;
+    }
+  }
+
+  // Show a save error in the editor or table. If the user left Settings, use a toast.
+  private async changeTool(change: SettingsChange, failure: string, done?: () => void): Promise<void> {
     if (this.toolBusy) return;
     const visit = this.visits;
     const focused = document.activeElement;
     const toolId = focused?.closest<HTMLElement>('[data-tool-id]')?.dataset.toolId;
     const index = this.saved?.tools.findIndex(tool => tool.id === toolId) ?? -1;
+    const editor = !!done;
+    this.toolFailure(editor, '');
     this.setToolBusy(true);
-    error.hidden = true;
-    this.renderTools();
     let saved = false;
     try {
       await this.saves.enqueue(() => this.saves.save(change));
       saved = true;
     } catch (cause) {
       if (visit !== this.visits) this.report(failure, errorMessage(cause));
-      else {
-        error.textContent = errorMessage(cause);
-        error.hidden = false;
-      }
+      else this.toolFailure(editor, errorMessage(cause));
     } finally {
       this.setToolBusy(false);
-      this.renderTools();
       // After a close, the rows have no entry of this change to reset.
       if (saved && done && visit === this.visits) done();
       else if (focused instanceof HTMLButtonElement && toolId && index >= 0 &&
@@ -1150,11 +849,10 @@ export class SettingsView {
   // shows the spinner, also across a render.
   private showTitleTool(): void {
     // Another view or a reload can change the saved tool. Hide a result of another tool.
-    if (this.titleTool.value !== this.testedTool) this.testResult.hidden = true;
-    const modelEdited = this.titleModelEdited();
-    const controls = titleControls(this.titleTools, this.titleTool.value, this.saved?.titleTool ?? 'none', this.busy);
+    if (this.selectedTitle !== this.testedTool) this.testResult = null;
+    const controls = titleControls(this.titleTools, this.selectedTitle, this.saved?.titleTool ?? 'none', this.busy);
     // The model controls show for the saved tool and for a pending tool of an agent CLI.
-    const shown = this.titleTools.find(tool => tool.id === this.titleTool.value);
+    const shown = this.titleTools.find(tool => tool.id === this.selectedTitle);
     const modelsShown = !!shown?.type && (shown.id === this.saved?.titleTool || shown.id === this.titlePending);
     this.titleModels.disabled = this.busy;
     // Hidden controls forget their values. The next render shows the saved model again.
@@ -1162,42 +860,87 @@ export class SettingsView {
       this.titleModels.set('', '', '');
       this.renderedTitle = '';
     }
-    this.titleModelSave.hidden = !modelEdited && !(this.titlePending && this.titleTool.value === this.titlePending);
-    this.titleModelSave.disabled = this.busy;
     const { model, effort } = this.titleModels;
     if (shown?.type && modelsShown && (model !== (shown.model ?? '') || effort !== (shown.effort ?? ''))) {
       this.titlePreviewReq.request(
         this.server(),
         { titleTool: shown.id, model, effort },
         preview => {
-          if (preview.command) this.titleCommand.textContent = preview.command;
-          // A model or an effort that the plugin rejects cannot save.
-          this.titlePreviewError.textContent = preview.error ?? '';
-          this.titlePreviewError.hidden = !preview.error;
-          this.titleModelSave.disabled = this.busy || !!preview.error;
+          if (preview.command) this.titleCommand = preview.command;
+          this.titlePreviewError = preview.error ?? '';
+          this.renderDefaults();
         },
       );
     } else {
       this.titlePreviewReq.cancel();
-      this.titleCommand.textContent = controls.command;
-      this.titlePreviewError.hidden = true;
+      this.titleCommand = controls.command;
+      this.titlePreviewError = '';
     }
-    this.titleBuiltin.hidden = !controls.command;
-    // Test runs the saved model, so it waits while the model has an edit. A pending tool
-    // has nothing saved to test.
-    this.titleTest.disabled = !controls.test || modelEdited;
-    this.titleTest.hidden = !controls.testShown || !!this.titlePending;
-    this.titleTool.disabled = !controls.select;
-    this.titleSpinner.hidden = !this.busy;
-    this.titleCancel.hidden = !this.titlePending && !modelEdited;
-    this.titleCancel.disabled = this.busy;
-    // A note tells what the shown tool needs, or what bbflow cannot check about it. A
-    // built-in tool has a note with its ID.
-    const note = shown?.origin === 'external' ? 'external' : shown?.id;
-    for (const child of Array.from(this.titleNotes.children)) (child as HTMLElement).hidden = child.id !== `title-note-${note}`;
-    this.titleNoteArguments.hidden = shown?.origin !== 'external' || !getPlugin(shown.id)?.titleInArguments;
-    // The panel shows the controls of the shown tool, and the result of a change to None.
-    this.titlePanel.hidden = this.titleTool.value === 'none' && this.testResult.hidden && !this.busy;
+    this.renderDefaults();
+  }
+
+  private renderDefaults(): void {
+    const saved = this.saved;
+    const defaults = this.saves.defaults;
+    const tool = defaults.defaultTool ?? saved?.defaultTool ?? '';
+    const chosen = !tool || saved?.tools.some(item => item.id === tool) ? tool : saved?.defaultTool ?? '';
+    const selected = this.selectedTitle;
+    const shown = this.titleTools.find(item => item.id === selected);
+    const controls = titleControls(this.titleTools, selected, saved?.titleTool ?? 'none', this.busy);
+    const edited = this.titleModelEdited();
+    const result = this.testResult;
+    render(<>
+      <h3 id="session-defaults-title" tabIndex={-1}>Session defaults</h3>
+      <div class="defaults-grid">
+        <label>Default tool
+          <select id="settings-tool" value={chosen} onChange={event => this.saveDefault('defaultTool', event.currentTarget.value)}>
+            {toolChoices(saved?.tools ?? [], !saved?.shellOff).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+        </label>
+        <label>Automatic titles
+          <select id="title-tool" value={selected} disabled={!controls.select} onChange={event => this.selectTitleTool(event.currentTarget.value)}>
+            <option value="none">None</option>
+            {this.titleTools.map(item => <option key={item.id} value={item.id}>{this.titleLabel(item)}</option>)}
+          </select>
+        </label>
+      </div>
+      <div id="title-panel" class="title-panel" hidden={selected === 'none' && !result && !this.busy}>
+        <ModelFields prefix="title" />
+        <p id="title-builtin" class="title-command" hidden={!controls.command}>Command <code id="title-tool-command">{this.titleCommand}</code></p>
+        <p id="title-preview-error" class="form-error" role="alert" hidden={!this.titlePreviewError}>{this.titlePreviewError}</p>
+        <TitleNotes shown={shown} />
+        <div class="title-actions">
+          <button id="title-model-save" type="button" class="primary" hidden={!edited && selected !== this.titlePending}
+            disabled={this.busy || !!this.titlePreviewError}
+            onClick={() => void this.setTitleTool(selected, this.titleModels.model, this.titleModels.effort)}>Save and test</button>
+          <button id="title-test" type="button" hidden={!controls.testShown || !!this.titlePending} disabled={!controls.test || edited}
+            onClick={() => void this.testTitleTool()}>Test</button>
+          <button id="title-cancel" type="button" hidden={!this.titlePending && !edited} disabled={this.busy}
+            onClick={() => this.cancelTitle()}>Cancel</button>
+          <span id="title-spinner" class="spinner" role="img" aria-label="Testing" hidden={!this.busy} />
+        </div>
+        <div id="title-test-result" role="status" class={result?.state} hidden={!result}>
+          <p id="title-test-sample" class="form-help" hidden={!result?.sample}>Sample message: {this.titleSample}</p>
+          <p id="title-test-outcome">{result?.outcome}</p>
+          <p id="title-test-detail" class="form-help" hidden={!result?.detail}>{result?.detail}</p>
+        </div>
+      </div>
+      <form id="settings-form" class="worktree-defaults" onSubmit={event => { event.preventDefault(); this.saveBase(); }}>
+        <label class="checkbox">
+          <input id="settings-worktree" type="checkbox" checked={defaults.worktree ?? saved?.worktree ?? false}
+            onChange={event => this.saveDefault('worktree', event.currentTarget.checked)} />Start new Git sessions in a new worktree
+        </label>
+        <label>Starting branch or commit
+          <input id="settings-base" placeholder="HEAD" maxLength={250} value={this.base}
+            onInput={event => { this.base = event.currentTarget.value; this.showStatus(); }}
+            onChange={() => this.saveBase()}
+            onKeyDown={event => {
+              if (event.key === 'Escape' && (this.base !== this.renderedBase || this.saves.rejected.has('base'))) this.restoreBase();
+            }} />
+        </label>
+        <p class="form-help">Uncommitted changes are not included.</p>
+      </form>
+    </>, this.defaultsCard);
   }
 
   // cancelTitle discards a title tool selection or a model that is not saved. The
@@ -1206,21 +949,16 @@ export class SettingsView {
     if (this.busy) return;
     this.titlePending = null;
     this.renderedTitle = '';
-    this.testResult.hidden = true;
+    this.testResult = null;
     this.render();
-    this.titleTool.focus({ preventScroll: true });
+    element('title-tool', HTMLSelectElement).focus({ preventScroll: true });
   }
 
   // Show the state of a test: the sample message, the outcome, and a note. state is
   // running, passed, or failed. A result without a test shows no sample.
   private showTest(state: 'running' | 'passed' | 'failed', outcome: string, detail = '', sample = true): void {
-    this.testResult.className = state;
-    this.testSample.textContent = `Sample message: ${this.titleSample}`;
-    this.testSample.hidden = !sample;
-    this.testOutcome.textContent = outcome;
-    this.testDetail.textContent = detail;
-    this.testDetail.hidden = !detail;
-    this.testResult.hidden = false;
+    this.testResult = { state, sample, outcome, detail };
+    this.renderDefaults();
   }
 
   // titleType returns the agent type of a title tool, or empty for a title tool without
@@ -1236,7 +974,7 @@ export class SettingsView {
   private titleModelEdited(): boolean {
     if (!this.renderedTitle) return false;
     const [tool = '', model = '', effort = ''] = this.renderedTitle.split('\n');
-    if (!this.titleType(tool) || this.titleTool.value !== tool) return false;
+    if (!this.titleType(tool) || this.selectedTitle !== tool) return false;
     return this.titleModels.model !== model || this.titleModels.effort !== effort;
   }
 
@@ -1250,12 +988,13 @@ export class SettingsView {
   // runs. A tool with a model choice shows its default model and effort. A selection of
   // the saved tool shows it again, with nothing to save.
   private selectTitleTool(tool: string): void {
+    this.selectedTitle = tool;
     const defaults = this.titleTools.find(candidate => candidate.id === tool);
     if (tool !== 'none' && tool !== this.saved?.titleTool) {
       this.titlePending = tool;
       this.renderedTitle = '';
       this.titleModels.set(defaults?.type ?? '', defaults?.model ?? '', defaults?.effort ?? '');
-      this.testResult.hidden = true;
+      this.testResult = null;
       this.render();
       return;
     }
@@ -1283,7 +1022,7 @@ export class SettingsView {
     this.settingTool = this.testedTool = tool;
     this.render();
     if (tool !== 'none') this.showTest('running', `Testing ${name}. This can take up to 90 seconds.`);
-    else this.testResult.hidden = true;
+    else this.testResult = null;
     try {
       const result = await this.send(server, { operation: 'title-tool-set', settings: { titleTool: tool, titleModel: model, titleEffort: effort } });
       this.renderedTitle = '';
@@ -1311,7 +1050,7 @@ export class SettingsView {
       }
       this.testedTool = this.titlePending ?? this.saved?.titleTool ?? 'none';
       this.render();
-      this.focusTitle(this.titleTool);
+      this.focusTitle(element('title-tool', HTMLSelectElement));
     }
   }
 
@@ -1320,13 +1059,13 @@ export class SettingsView {
   // meanwhile. A blur there would save a partial value.
   private focusTitle(control: HTMLElement): void {
     const active = document.activeElement;
-    if (!active || active === document.body || active === this.titleTool || this.titlePanel.contains(active)) control.focus({ preventScroll: true });
+    if (!active || active === document.body || active.id === 'title-tool' || active.closest('#title-panel')) control.focus({ preventScroll: true });
   }
 
   // Run the saved title tool once with the sample message. The test saves nothing.
   private async testTitleTool(): Promise<void> {
     const server = this.server();
-    const tool = this.titleTool.value;
+    const tool = this.selectedTitle;
     if (!server || tool === 'none' || this.busy) return;
     const name = this.titleToolName(tool);
     const runNumber = ++this.titleRun;
@@ -1338,49 +1077,111 @@ export class SettingsView {
       // Test runs the saved model and effort. A changed model tests with Save and test.
       const titleModel = this.saved?.titleModel ?? '', titleEffort = this.saved?.titleEffort ?? '';
       const result = await this.send(server, { operation: 'title-test', settings: { titleTool: tool, titleModel, titleEffort } });
-      if (runNumber === this.titleRun && tool === this.titleTool.value) {
+      if (runNumber === this.titleRun && tool === this.selectedTitle) {
         this.showTest('passed', `✓ Test passed. ${name} made the title “${result.title}” from the sample message.`);
       }
     } catch (error) {
-      if (runNumber === this.titleRun && tool === this.titleTool.value) {
+      if (runNumber === this.titleRun && tool === this.selectedTitle) {
         this.showTest('failed', `✕ Test failed: ${errorMessage(error)}`);
       }
     } finally {
       if (runNumber === this.titleRun) {
         this.busy = false;
         this.showTitleTool();
-        this.focusTitle(this.titleTest);
+        this.focusTitle(element('title-test', HTMLButtonElement));
       }
     }
   }
 
+  private renderServer(): void {
+    const saved = this.saved;
+    if (!saved) return;
+    const server = this.server();
+    render(<>
+      <form id="settings-port-form" onSubmit={event => { event.preventDefault(); this.savePort(); }}>
+        <section class="settings-card" aria-labelledby="settings-port-title">
+          <h3 id="settings-port-title" class="sr-only">Server port</h3>
+          <label>Port
+            <input id="settings-port" inputMode="numeric" placeholder="Automatic" spellcheck={false} autoComplete="off"
+              value={this.portField.render(saved.port)} onChange={() => this.savePort()}
+              onInput={event => {
+                this.portField.input(event.currentTarget.value, saved.port);
+                this.portError = '';
+                this.renderServer();
+                this.showStatus();
+              }}
+              onKeyDown={event => { if (event.key === 'Escape' && this.portField.edited) this.restorePort(); }} />
+          </label>
+          <p id="settings-port-error" class="form-error" role="alert" hidden={!this.portError}>{this.portError}</p>
+          <p id="settings-port-status" class="form-help" role="status">{server && portStatus(saved.port, server.port)}</p>
+          <p class="form-help">A new port applies after a server restart, which stops all sessions.</p>
+        </section>
+      </form>
+      <section class="settings-card">
+        <div class="settings-heading">
+          <h3>Remote access</h3>
+          {/* Keep focus in the edited field so a click can turn access off before the field saves. */}
+          <button id="settings-remote-switch" type="button" class="switch" role="switch" aria-checked={saved.remoteOn}
+            aria-label="Remote access" disabled={this.switchBusy} onMouseDown={event => event.preventDefault()}
+            onClick={() => void this.switchRemote()} />
+        </div>
+        <p class="form-help">A person who can use remote access can run commands on this Mac as you.</p>
+        <p id="settings-remote-error" class="form-error" role="alert" hidden={!this.remoteError}>{this.remoteError}</p>
+        {this.remoteFields.map(field => <>
+          <label>{field.label}
+            <input id={field.id} maxLength={field.maxLength} placeholder={field.placeholder} spellcheck={false}
+              autoComplete="off" autoCapitalize="off" value={field.edit.render(saved[field.key])}
+              onChange={() => void this.saveRemoteField(field)}
+              onInput={event => {
+                field.sending = null;
+                field.edit.input(event.currentTarget.value, saved[field.key]);
+                field.error = '';
+                this.renderServer();
+                this.showStatus();
+              }}
+              onKeyDown={event => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  void this.saveRemoteField(field);
+                }
+                if (event.key === 'Escape' && field.edit.edited) this.restoreRemote(field);
+              }} />
+          </label>
+          <p id={`${field.id}-error`} class="form-error" role="alert" hidden={!field.error}>{field.error}</p>
+        </>)}
+        <p id="settings-remote-status" class="form-help" role="status">{remoteStatus(saved.remoteOn, saved.remoteHost, saved.remoteLogin)}</p>
+        <p class="form-help">A remote view that turns the switch off cannot turn it on again.</p>
+      </section>
+    </>, this.serverPane);
+  }
+
   private saveBase(): void {
-    this.renderedBase = this.base.value;
-    this.saveDefault('base', this.base.value || 'HEAD');
+    this.renderedBase = this.base;
+    this.saveDefault('base', this.base || 'HEAD');
   }
 
   // An empty Port field selects the automatic port. Other text must be a whole number.
   // The port saves alone. Its error shows below the field.
   private savePort(): void {
-    const port = parsePort(this.port.value);
+    const port = parsePort(this.portField.text);
     if (port === null) {
-      this.portError.textContent = portRange;
-      this.portError.hidden = false;
+      this.portError = portRange;
+      this.renderServer();
       return;
     }
     if (!this.saved) return;
     const visit = this.visits;
     const token = this.portField.begin();
     void this.saves.savePort(port).then(() => {
-      if (this.portField.done(token, true)) this.portError.hidden = true;
+      if (this.portField.done(token, true)) this.portError = '';
       this.render();
     }, (error: unknown) => {
       if (!this.portField.done(token, false)) {
         if (visit !== this.visits) this.report(portNotSaved, errorMessage(error));
         return;
       }
-      this.portError.textContent = errorMessage(error);
-      this.portError.hidden = false;
+      this.portError = errorMessage(error);
+      this.renderServer();
     });
   }
 
@@ -1389,7 +1190,7 @@ export class SettingsView {
   // the field. Only a current save changes the error of its field. See FieldEdit. The
   // result tells if the field has no edit that failed to save.
   private saveRemoteField(field: RemoteField): Promise<boolean> {
-    const text = field.input.value.trim();
+    const text = field.edit.text.trim();
     if (!this.saved || !field.edit.edited) return Promise.resolve(true);
     if (field.sending?.text === text) return field.sending.saved;
     const visit = this.visits;
@@ -1399,10 +1200,9 @@ export class SettingsView {
       if (!field.edit.done(token, error === undefined)) {
         if (error !== undefined && visit !== this.visits) this.report(remoteNotSaved, errorMessage(error));
       } else if (error === undefined) {
-        field.error.hidden = true;
+        field.error = '';
       } else {
-        field.error.textContent = errorMessage(error);
-        field.error.hidden = false;
+        field.error = errorMessage(error);
       }
       this.render();
       return error === undefined;
@@ -1427,9 +1227,9 @@ export class SettingsView {
     if (!this.saved || this.switchBusy) return;
     const visit = this.visits;
     const on = !this.saved.remoteOn;
-    const shown = Object.fromEntries(this.remoteFields.map(field => [field.key, field.edit.edited ? remoteValue(field.key, field.input.value) : this.saved![field.key]])) as RemoteValues;
+    const shown = Object.fromEntries(this.remoteFields.map(field => [field.key, field.edit.edited ? remoteValue(field.key, field.edit.text) : this.saved![field.key]])) as RemoteValues;
     this.switchBusy = true;
-    this.remoteError.hidden = true;
+    this.remoteError = '';
     this.render();
     let error: unknown;
     let fieldNotSaved = false;
@@ -1444,10 +1244,9 @@ export class SettingsView {
     this.switchBusy = false;
     if (error !== undefined && visit !== this.visits) {
       this.report(remoteNotSaved, errorMessage(error));
-    } else if (error !== undefined && !(fieldNotSaved && this.remoteFields.some(field => !field.error.hidden))) {
+    } else if (error !== undefined && !(fieldNotSaved && this.remoteFields.some(field => field.error))) {
       // The error of a field that did not save explains why the switch stays off.
-      this.remoteError.textContent = errorMessage(error);
-      this.remoteError.hidden = false;
+      this.remoteError = errorMessage(error);
     }
     this.render();
   }

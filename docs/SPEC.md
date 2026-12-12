@@ -914,6 +914,10 @@ a base commit.
 
 #### Settings page
 
+Preact renders the settings fields, tool table, profile and prompt lists, and their
+dialogs. The [Settings view](../web/src/settings.tsx) keeps edits and queues saves.
+The shared model picker manages the model, effort, and permission controls.
+
 Settings is an instance-wide page at `/settings`, without a session ID. **Port** sets
 the port of the next server start. The page saves only a whole number from 1024 to
 65535, or an empty field for the automatic port. See [Port selection](#port-selection).
