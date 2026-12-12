@@ -80,7 +80,7 @@ const (
 )
 
 // Limits of a chat-turns page, in bytes of JSON. A page holds at least one turn, so the
-// limit of a turn keeps a page below the limit of a WebSocket message.
+// limit of a turn keeps a page below the limit of a Connect message.
 const (
 	chatPageSize = 4 << 20
 	chatTurnSize = 1 << 20

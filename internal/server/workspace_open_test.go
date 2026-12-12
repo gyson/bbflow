@@ -96,7 +96,7 @@ func TestWorkspaceOpenOpensOnlyRegularHTMLFiles(t *testing.T) {
 	}
 }
 
-func TestWorkspaceOpenOverWebSocket(t *testing.T) {
+func TestWorkspaceOpenOverConnect(t *testing.T) {
 	s := diffServer(t)
 	var opened []string
 	s.open = func(_ context.Context, path string) error { opened = append(opened, path); return nil }
@@ -181,7 +181,7 @@ func TestWorkspaceRevealShowsEntriesOfTheWorkspace(t *testing.T) {
 	}
 }
 
-func TestWorkspaceRevealOverWebSocket(t *testing.T) {
+func TestWorkspaceRevealOverConnect(t *testing.T) {
 	s := diffServer(t)
 	var revealed []string
 	s.reveal = func(_ context.Context, path string) error { revealed = append(revealed, path); return nil }

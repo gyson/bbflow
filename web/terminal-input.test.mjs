@@ -13,7 +13,7 @@ const open = options => {
   const view = new xterm.Terminal({ cols: 20, rows: 5, ...options });
   // Each entry is the text of an input, with a mark for a report.
   const sent = [];
-  onTerminalInput(view, input => { sent.push((input.report ? 'report ' : '') + atob(input.data)); return true; });
+  onTerminalInput(view, input => { sent.push((input.report ? 'report ' : '') + String.fromCharCode(...input.data)); return true; });
   return { view, sent };
 };
 // during runs action while a browser event of this type is in dispatch, as a handler of

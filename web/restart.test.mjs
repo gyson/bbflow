@@ -7,9 +7,9 @@ class Socket {
   readyState = 1;
   bufferedAmount = 0;
   sent = [];
-  send(text) { this.sent.push(JSON.parse(text)); }
+  send(text) { this.sent.push(text); }
   close() { this.readyState = 3; }
-  receive(message) { this.onmessage({ data: JSON.stringify(message) }); }
+  receive(message) { this.onmessage(message); }
 }
 const server = { protocol: VERSION, instance: 'old', pid: 1, dataDir: '/instance', port: 1234, executable: '/bbflow' };
 const request = { operation: 'status-watch' };

@@ -1,3 +1,4 @@
+import { transport, ConnectionError } from './dist/protocol.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyPluginsRevision, setPlugins } from './dist/plugins.js';
@@ -44,35 +45,25 @@ function fixture(t) {
   // of Settings. saved holds the fields of the tool that a reply to a save adds, as the
   // server does.
   const hold = { checks: false, tools: [], plugins: defaultPlugins, preview: req => ({ command: req.base || '' }), saved: {} };
-  class Socket {
-    readyState = 1;
-    bufferedAmount = 0;
-    constructor() { queueMicrotask(() => this.onmessage({ data: JSON.stringify({ type: 'server', server }) })); }
-    reply(id, result) { queueMicrotask(() => this.onmessage({ data: JSON.stringify({ type: 'result', id, result }) })); }
-    fail(id, error) { queueMicrotask(() => this.onmessage({ data: JSON.stringify({ type: 'error', id, error }) })); }
-    send(text) {
-      const { id, request } = JSON.parse(text);
-      if (!request || request.operation === 'calls') return;
-      if (request.operation === 'plugin-list') this.reply(id, { revision: 1, plugins: hold.plugins });
-      if (request.operation === 'tool-preview') { previews.push(request); this.reply(id, hold.preview(request)); }
-      if (request.operation === 'tool-models') this.reply(id, { type: request.toolType, source: '', loaded: '', efforts: [], models: [] });
-      if (request.operation === 'settings-get') reads.push(() => this.reply(id, { revision: 1, tools: hold.tools, shellOff: false }));
+  t.mock.method(transport, 'unary', (_, request) => new Promise((resolve, reject) => {
+      if (request.operation === 'plugin-list') resolve({ revision: 1, plugins: hold.plugins });
+      if (request.operation === 'tool-preview') { previews.push(request); resolve(hold.preview(request)); }
+      if (request.operation === 'tool-models') resolve({ type: request.toolType, source: '', loaded: '', efforts: [], models: [] });
+      if (request.operation === 'settings-get') reads.push(() => resolve({ revision: 1, tools: hold.tools, shellOff: false }));
       if (request.operation === 'session-config' && request.preparation) {
         saves.push(request.name);
         prepared.push(request.preparation);
-        this.reply(id, { id: request.session, title: request.name, workspace: '/w', projectId: 'repo', preparation: { ...hold.saved, ...request.preparation, revision: request.preparation.revision + 1 } });
+        resolve({ id: request.session, title: request.name, workspace: '/w', projectId: 'repo', preparation: { ...hold.saved, ...request.preparation, revision: request.preparation.revision + 1 } });
       } else if (request.operation === 'session-config') {
-        parents.push({ reply: () => this.reply(id, { id: request.session, workspace: '/parent', run: { id: 'run', status: 'running' } }), fail: () => this.fail(id, 'no parent') });
+        parents.push({ reply: () => resolve({ id: request.session, workspace: '/parent', run: { id: 'run', status: 'running' } }), fail: () => reject(new ConnectionError('no parent', false, true)) });
       }
       if (request.operation === 'workspace-inspect') {
         inspections.push(request.workspace);
-        const check = () => this.reply(id, { available: false, reason: 'Not a Git folder.' });
+        const check = () => resolve({ available: false, reason: 'Not a Git folder.' });
         if (hold.checks) checks.push(check); else check();
       }
-    }
-    close() { this.readyState = 3; }
-  }
-  const globals = { WebSocket: Socket, location: { host: 'localhost:1234' }, HTMLElement: Node, HTMLButtonElement: Node, HTMLFormElement: Node,
+  }));
+  const globals = { location: { host: 'localhost:1234' }, HTMLElement: Node, HTMLButtonElement: Node, HTMLFormElement: Node,
     HTMLInputElement: Node, HTMLSelectElement: Node, Option: function (label, value) { return { label, value }; }, window: { addEventListener() {} },
     document: { getElementById: id => nodes[id] ??= new Node(), createElement: () => new Node(), createTextNode: text => ({ textContent: text }) } };
   for (const [name, value] of Object.entries(globals)) {

@@ -62,7 +62,7 @@ When other programs hold both ports, the server takes a free port from the opera
 system, saves it, and writes a message to `server.log`.
 
 Clients read the port from `server.json`. Before a command, they verify the directory
-and the instance ID of the server on the same WebSocket connection. There is no
+and the instance ID of the server on the same TCP connection. There is no
 authentication token. The `ui`, `query`, `storage`, `tool`, `plugin` (except
 `validate`), `settings`, and `title-tool` commands need a running server and do not
 start one.

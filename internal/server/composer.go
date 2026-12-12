@@ -192,7 +192,7 @@ func (s *Server) watchComposer(ctx context.Context, conn *protocol.Conn, sid his
 	// Register before the first read. Then a save during the read is never missed.
 	state, err := s.composer(sid, nil)
 	if err != nil {
-		s.reply(conn, nil, err)
+		viewError(conn, err)
 		return
 	}
 	w.offer(state)
@@ -234,7 +234,7 @@ func (s *Server) watchComposer(ctx context.Context, conn *protocol.Conn, sid his
 			}
 		case message := <-incoming:
 			if message.Type != "ping" {
-				s.reply(conn, nil, errors.New("unsupported draft watch message"))
+				viewError(conn, errors.New("unsupported draft watch message"))
 				return
 			}
 			if conn.Send(protocol.Message{Type: "pong"}) != nil {
@@ -260,8 +260,7 @@ func (s *Server) receiveUpload(w http.ResponseWriter, r *http.Request, local boo
 	controller := http.NewResponseController(w)
 	extend := func() { controller.SetReadDeadline(time.Now().Add(uploadIdle)) }
 	extend()
-	origins := r.Header.Values("Origin")
-	if !local && !remoteOrigin(r) || local && (len(origins) > 1 || len(origins) == 1 && origins[0] != "http://"+r.Host) {
+	if !validOrigin(r, local) {
 		http.Error(w, "invalid origin", http.StatusForbidden)
 		return
 	}

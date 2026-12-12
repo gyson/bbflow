@@ -23,8 +23,8 @@ Run the `npm` command after you clone the repository and after each lockfile cha
 | --- | --- |
 | `make build` | The development binary `bin/bbflow`. It uses `~/.bbflow-dev`. It also builds the [demo tool](#demo-instance) `bin/bbflow-demo`. |
 | `make release` | The production binary `bin/release/bbflow`. It uses `~/.bbflow`. |
-| `make web-build` | The frontend only, in `internal/webui/dist/`. |
-| `npm --prefix web run typecheck` | A TypeScript check that generates no files. |
+| `make web-build` | The generated RPC code and the frontend in `internal/webui/dist/`. |
+| `npm --prefix web run typecheck` | Generate the RPC code and check TypeScript without emitting JavaScript. |
 
 `make build` and `make release` build the frontend before Go. Plain `go build` and
 `go run` also use `~/.bbflow-dev`. In a fresh checkout, run `make web-build` before
@@ -119,6 +119,18 @@ make skill-check
   `main.menuBar=off`, or in `TestMain`. A separate helper uses a pipe to test the
   lifecycle of the menu companion.
 - See [validation](SPEC.md#validation) for the record of fixtures and manual checks.
+
+### Connect RPC
+
+Edit the [Protobuf files](PROTOCOL.md#source-files) and run
+`npm --prefix web run generate` from the repository root. The web build, type check,
+and tests also run this step. Buf uses local plugins from the Go module and the
+web package. Generation needs no service account.
+
+Keep the generated directories `internal/gen/` and `web/src/gen/` out of Git.
+Keep existing field numbers stable. Reserve the numbers of deleted fields.
+Use the JSON field names of the Go models for matching Protobuf fields.
+Run `make test check web-check` after a protocol change.
 
 ### Lint tools
 

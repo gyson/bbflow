@@ -1,8 +1,11 @@
+import type { MessageInitShape } from '@bufbuild/protobuf';
+import { Code, ConnectError, createClient, type CallOptions } from '@connectrpc/connect';
+import { createConnectTransport } from '@connectrpc/connect-web';
+import { WorkspaceService } from './gen/bbflow/v1/service_pb.js';
+import { ControlSchema, type Event as ViewEvent } from './gen/bbflow/v1/view_pb.js';
 import { replaces, restartedMessage, serverReplaced } from './restart.js';
 
-// The browser and Go CLI use the same protocol. A stream uses a connection of its own.
-// The other calls of a page share one connection. See SharedCalls.
-export const VERSION = 'bbflow/68';
+export const VERSION = 'bbflow/69';
 
 // After a lost connection, a view tries again with increasing delays up to this limit.
 // A short limit lets open tabs find a restarted server soon.
@@ -343,7 +346,7 @@ export type ServerMessage =
   | { type: 'status'; status: string }
   // The state of the startup steps of the terminal. notice is a sentence for the user.
   | { type: 'startup'; status: 'waiting' | 'done' | 'stopped'; notice?: string }
-  | { type: 'frame'; data?: string; size: Size; revision: number; full?: boolean }
+  | { type: 'frame'; data: Uint8Array; size: Size; revision: number; full?: boolean }
   | { type: 'pong' }
   | { type: 'input-ack'; id: string; error?: string }
   // status is the recorded status of the run: exited, stopped, or failed. run is empty
@@ -355,12 +358,10 @@ export type ServerMessage =
   // revision counts session title changes since the server started. pluginsRevision
   // counts plugin changes. release has the release check state of the server.
   | { type: 'statuses'; statuses?: Record<string, string>; revision?: number; pluginsRevision?: number; release?: Release }
-  // id names the call of a reply on the shared connection.
-  | { type: 'result'; result: unknown; id?: string }
   | { type: 'error'; error: string; id?: string };
 
 export type Control =
-  | { type: 'input'; data: string; id?: string; report?: true }
+  | { type: 'input'; data: Uint8Array; id?: string; report?: true }
   | { type: 'resize'; size: Size }
   | { type: 'signal'; signal: number }
   | { type: 'ping' };
@@ -374,9 +375,6 @@ interface Handlers {
   userInput?(): void;
 }
 
-type Socket = Pick<WebSocket, 'readyState' | 'bufferedAmount' | 'onmessage' | 'onerror' | 'onclose' | 'send' | 'close'>;
-type SocketConstructor = new (url: string) => Socket;
-
 // Show the title that the user set. Without it, show the derived title.
 export function sessionTitle(session: { title: string; autoTitle?: string }): string {
   return session.title || session.autoTitle || '';
@@ -387,11 +385,7 @@ export function errorMessage(error: unknown): string {
 }
 
 
-export function decodeBytes(data = ''): Uint8Array {
-  return Uint8Array.from(atob(data), char => char.charCodeAt(0));
-}
-
-export function encodeBytes(bytes: Uint8Array): string {
+function encodeBytes(bytes: Uint8Array): string {
   let binary = '';
   for (let i = 0; i < bytes.length; i += 8192) {
     binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
@@ -451,11 +445,6 @@ export const responseLimit = (request: Request) => {
   return 12000;
 };
 
-// An HTTPS page cannot open ws://. Remote access through an HTTPS proxy uses wss://.
-function socketURL(host: string): string {
-  return `${globalThis.location?.protocol === 'https:' ? 'wss' : 'ws'}://${host}/ws`;
-}
-
 // Check the greeting of a connection against the server of the page. Another instance
 // of the same directory and port is a restart of the server.
 function checkGreeting(server: ServerInfo, message: ServerMessage): void {
@@ -472,7 +461,7 @@ function checkGreeting(server: ServerInfo, message: ServerMessage): void {
 }
 
 export class Peer {
-  readonly socket: Socket;
+  readonly socket: View;
   active = false;
   private finished = false;
   private heartbeat: ReturnType<typeof setInterval>;
@@ -485,12 +474,12 @@ export class Peer {
 
   constructor(
     server: ServerInfo,
-    request: Request,
+    request: StreamRequest | WatchRequest,
     private readonly handlers: Handlers,
-    Socket: SocketConstructor = WebSocket,
-    host = location.host,
+    Socket = transport.View,
+    baseUrl = location.origin,
   ) {
-    this.socket = new Socket(socketURL(host));
+    this.socket = new Socket(baseUrl);
     const limit = responseLimit(request);
     this.timer = setTimeout(() => this.fail('Server response timed out.', true), limit);
     this.heartbeat = setInterval(() => {
@@ -503,11 +492,11 @@ export class Peer {
       if (this.finished) return;
       this.receivedAt = Date.now();
       try {
-        const message = JSON.parse(event.data) as ServerMessage;
+        const message = event;
         if (!this.greeted) {
           checkGreeting(server, message);
           this.greeted = true;
-          this.socket.send(JSON.stringify({ type: 'request', request: { ...request, protocol: VERSION } }));
+          this.socket.send({ type: 'request', request, instance: server.instance });
           return;
         }
         clearTimeout(this.timer);
@@ -520,7 +509,7 @@ export class Peer {
         if (message.type === 'session') this.active = !!message.active;
         if (message.type === 'draft' || message.type === 'statuses') this.active = true;
         if (message.type === 'input-ack' && message.id === this.input?.id) this.input.settle(message.error);
-        if (['exit', 'history-end', 'result'].includes(message.type)) {
+        if (['exit', 'history-end'].includes(message.type)) {
           this.input?.settle('Input delivery was not confirmed. Check the terminal before submitting again.');
           this.finished = true;
           clearInterval(this.heartbeat);
@@ -560,7 +549,7 @@ export class Peer {
       return false;
     }
     if (message.type === 'input' && !message.report) this.handlers.userInput?.();
-    this.socket.send(JSON.stringify(message));
+    this.socket.send(message);
     return true;
   }
 
@@ -568,13 +557,13 @@ export class Peer {
   // ended views.
   acknowledgeFrame(revision: number): void {
     if (this.greeted && !this.finished && this.socket.readyState === 1) {
-      this.socket.send(JSON.stringify({ type: 'frame-ack', revision }));
+      this.socket.send({ type: 'frame-ack', revision });
     }
   }
 
   // This receipt confirms a PTY write. It does not confirm application acceptance or
   // completion. Never retry input. A successful write can have a lost receipt.
-  writeInput(data: string, id: string = crypto.randomUUID()): Promise<void> {
+  writeInput(data: Uint8Array, id: string = crypto.randomUUID()): Promise<void> {
     if (this.input) return Promise.reject(new Error('A submission is already in progress.'));
     return new Promise<void>((resolve, reject) => {
       const timeout = setTimeout(() => this.input?.settle('Input delivery was not confirmed. Check the terminal before submitting again.'), 8000);
@@ -641,195 +630,216 @@ export function call(server: ServerInfo, request: FileRequest, signal?: AbortSig
 export function call(server: ServerInfo, request: OpenRequest): Promise<{ opened: boolean }>;
 export function call(server: ServerInfo, request: RevealRequest): Promise<{ revealed: boolean }>;
 export function call(server: ServerInfo, request: RPCRequest, signal?: AbortSignal): Promise<unknown> {
-  if (ownConnection.has(request.operation)) return separateCall(server, request, signal);
-  if (!shared || !sameServer(shared.server, server)) {
-    shared?.close();
-    shared = new SharedCalls(server);
-  }
-  return shared.call(request, signal);
+  return transport.unary(server, request, signal);
 }
-
-// A file view and the turns of a chat carry a large message. On the shared connection,
-// such a message would delay the replies of the other calls. Thus each uses a connection
-// of its own.
-const ownConnection = new Set<string>(['workspace-file', 'chat-turns']);
-
-let shared: SharedCalls | undefined;
-
-const sameServer = (a: ServerInfo, b: ServerInfo) =>
-  a.protocol === b.protocol && a.instance === b.instance && a.dataDir === b.dataDir && a.port === b.port;
 
 const canceled = () => new DOMException('Request canceled.', 'AbortError');
 
-function separateCall(server: ServerInfo, request: RPCRequest, signal?: AbortSignal): Promise<unknown> {
-  if (signal?.aborted) return Promise.reject(canceled());
-  return new Promise<unknown>((resolve, reject) => {
-    const cleanup = () => signal?.removeEventListener('abort', abort);
-    const peer = new Peer(server, request, {
-      message(message) {
-        if (message.type === 'result') {
-          cleanup();
-          resolve(message.result);
-          peer.close();
-        }
-      },
-      error(error) { cleanup(); reject(error); },
-    });
-    const abort = () => {
-      cleanup();
-      peer.close();
-      reject(canceled());
-    };
-    signal?.addEventListener('abort', abort, { once: true });
-  });
+function client(baseUrl: string) {
+  return createClient(WorkspaceService, createConnectTransport({
+    baseUrl, useBinaryFormat: true,
+    fetch: (url, init) => fetch(url, { ...init, redirect: 'error' }),
+  }));
 }
 
-// The time that a tab waits for a message from the server, after it sends a call or a
-// ping. Without a message, the shared connection counts as lost. The server answers each
-// ping at once, and the tab sends one every five seconds while calls wait. The limit is
-// below the response limit of a call, so a silent connection ends before the calls on it
-// time out one by one.
-export const quietLimit = 10000;
+// The UI uses numbers for revisions and offsets. Reject an unsafe conversion
+// instead of acknowledging the wrong revision.
+function plain(value: unknown): unknown {
+  if (typeof value === 'bigint') {
+    const n = Number(value);
+    if (!Number.isSafeInteger(n)) throw new Error('The server returned an unsafe integer.');
+    return n;
+  }
+  if (value instanceof Uint8Array) return encodeBytes(value);
+  if (Array.isArray(value)) return value.map(plain);
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value)
+    .filter(([key, item]) => key !== '$typeName' && key !== '$unknown' && item !== undefined)
+    .map(([key, item]) => [key, plain(item)]));
+}
 
-interface PendingCall { resolve(result: unknown): void; reject(error: Error): void; done(): void }
-
-// SharedCalls sends the calls of a page on one connection. A browser delays each new
-// connection while other connections to the same server open. Thus a burst of calls on
-// connections of their own can wait for seconds. Each call has an ID, a number larger
-// than the ID of the call before it, and its reply has the same ID. The server runs the
-// calls at the same time. A lost connection fails each pending call, and the calls are
-// not sent again. The next call opens a new connection.
-export class SharedCalls {
-  private socket: Socket | null = null;
-  private greeted = false;
-  // The requests that wait for the greeting.
-  private waiting: { id: string; text: string }[] = [];
-  private readonly pending = new Map<string, PendingCall>();
-  private ids = 0;
-  private heartbeat: ReturnType<typeof setInterval> | undefined;
-  // Runs while the tab waits for a message from the server. Any message stops it.
-  private quiet: ReturnType<typeof setTimeout> | undefined;
-  // True from a ping to the next message from the server.
-  private pinged = false;
-
-  constructor(readonly server: ServerInfo, private readonly Socket?: SocketConstructor, private readonly host?: string) {}
-
-  call(request: RPCRequest, signal?: AbortSignal): Promise<unknown> {
-    if (signal?.aborted) return Promise.reject(canceled());
-    return new Promise<unknown>((resolve, reject) => {
-      const id = String(++this.ids);
-      const abort = () => this.cancel(id, canceled());
-      const timer = setTimeout(() => this.cancel(id, new ConnectionError('Server response timed out.', true)), responseLimit(request));
-      signal?.addEventListener('abort', abort, { once: true });
-      if (!this.pending.size) this.heartbeat = setInterval(() => this.beat(), 5000);
-      this.pending.set(id, { resolve, reject, done: () => { clearTimeout(timer); signal?.removeEventListener('abort', abort); } });
-      const text = JSON.stringify({ type: 'request', id, request });
-      if (this.socket && this.greeted) this.socket.send(text);
-      else {
-        this.waiting.push({ id, text });
-        if (!this.socket) this.open();
+async function unary(server: ServerInfo, request: RPCRequest, signal?: AbortSignal): Promise<unknown> {
+  if (signal?.aborted) throw canceled();
+  const rpc = client(location.origin);
+  const options = {
+    headers: { 'Bbflow-Protocol': VERSION, 'Bbflow-Instance': server.instance },
+    timeoutMs: responseLimit(request), ...(signal && { signal }),
+  };
+  try {
+    const result = await dispatch(rpc, request, options);
+    return plain(result);
+  } catch (error) {
+    if (signal?.aborted) throw canceled();
+    if (error instanceof ConnectError) {
+      if (error.code === Code.InvalidArgument) throw new ConnectionError(error.rawMessage, false, true);
+      if (error.code === Code.DeadlineExceeded) throw new ConnectionError('Server response timed out.', true);
+      if (error.code === Code.Aborted || error.code === Code.FailedPrecondition) {
+        const response = await fetch('/client-config', { redirect: 'error', cache: 'no-store' });
+        if (response.ok) checkGreeting(server, { type: 'server', server: await response.json() });
       }
-      this.expect();
-    });
+      throw new ConnectionError(error.rawMessage || 'Connection failed.', true);
+    }
+    throw error;
   }
+}
 
-  // close ends the connection. Its pending calls fail.
-  close(): void {
-    this.fail(new ConnectionError('The connection closed. Work may still be running.', true));
+async function dispatch(rpc: ReturnType<typeof client>, request: RPCRequest, options: CallOptions) {
+  switch (request.operation) {
+    case 'update-check': return rpc.updateCheck({}, options);
+    case 'update-start': return rpc.updateStart({ ...request, revision: BigInt(request.revision ?? 0) }, options);
+    case 'project-list': return (await rpc.projectList({}, options)).projects;
+    case 'project-add': return rpc.projectAdd(request, options);
+    case 'project-rename': return rpc.projectRename(request, options);
+    case 'project-remove': return rpc.projectRemove(request, options);
+    case 'workspace-inspect': return rpc.workspaceInspect(request, options);
+    case 'project-draft': return rpc.projectDraft(request, options);
+    case 'session-fork': return rpc.sessionFork(request, options);
+    case 'session-config': {
+      const { preparation, ...fields } = request;
+      if (!preparation) return rpc.sessionConfig(fields, options);
+      return rpc.sessionConfig({ ...fields, preparation: { ...preparation, revision: BigInt(preparation.revision) } }, options);
+    }
+    case 'session-list': return rpc.sessionList(request, options);
+    case 'session-rename': return rpc.sessionRename(request, options);
+    case 'session-archive': return rpc.sessionArchive(request, options);
+    case 'session-pin': return rpc.sessionPin(request, options);
+    case 'session-stop': return rpc.sessionStop({ session: request.session, ...(request.members && { members: { ids: request.members } }) }, options);
+    case 'side-terminal-stop': return rpc.sideTerminalStop(request, options);
+    case 'session-terminals': return (await rpc.sessionTerminals(request, options)).terminals;
+    case 'session-handoff': return rpc.sessionHandoff(request, options);
+    case 'worktree-remove': return rpc.worktreeRemove(request, options);
+    case 'chat-start': return rpc.chatStart({ ...request, revision: BigInt(request.revision ?? 0), message: BigInt(request.message ?? 0) }, options);
+    case 'chat-send': return rpc.chatSend({ ...request, message: BigInt(request.message ?? 0) }, options);
+    case 'chat-turns': return rpc.chatTurns(request, options);
+    case 'history-search': {
+      const { cursor, ...search } = request.search;
+      if (!cursor) return rpc.historySearch({ search }, options);
+      return rpc.historySearch({ search: { ...search, cursor: { ...cursor, run: BigInt(cursor.run), row: BigInt(cursor.row) } } }, options);
+    }
+    case 'history-context': {
+      const { anchor, ...context } = request.context;
+      return rpc.historyContext({ context: { ...context, anchor: { ...anchor, row: BigInt(anchor.row) } } }, options);
+    }
+    case 'workspace-changes': return rpc.workspaceChanges(request, options);
+    case 'workspace-files': return rpc.workspaceFiles(request, options);
+    case 'workspace-folders': return rpc.workspaceFolders(request, options);
+    case 'workspace-file': {
+      const file = await rpc.workspaceFile(request, options);
+      return { ...file, changes: file.hasChanges ? file.changes : null };
+    }
+    case 'workspace-open': return rpc.workspaceOpen(request, options);
+    case 'workspace-reveal': return rpc.workspaceReveal(request, options);
+    case 'composer-draft': {
+      const { session, draft } = request;
+      if (!draft) return rpc.composerDraft({ session }, options);
+      return rpc.composerDraft({ session, draft: { ...draft, revision: BigInt(draft.revision), attachments: draft.attachments.map(BigInt) } }, options);
+    }
+    case 'composer-handoff': return rpc.composerHandoff({ ...request, revision: BigInt(request.revision ?? 0) }, options);
+    case 'composer-sent': return rpc.composerSent({ ...request, revision: BigInt(request.revision ?? 0) }, options);
+    case 'settings-get': return rpc.settingsGet({}, options);
+    case 'settings-save': return rpc.settingsSave({ settings: { ...request.settings, revision: BigInt(request.settings.revision) } }, options);
+    case 'plugin-list': return rpc.pluginList({}, options);
+    case 'plugin-check': return rpc.pluginCheck({ ...request, plugin: new TextEncoder().encode(JSON.stringify(request.plugin)) }, options);
+    case 'plugin-add': return rpc.pluginAdd({ ...request, plugin: new TextEncoder().encode(JSON.stringify(request.plugin)) }, options);
+    case 'plugin-remove': return rpc.pluginRemove(request, options);
+    case 'tool-preview': return rpc.toolPreview(request, options);
+    case 'tool-check': return rpc.toolCheck({}, options);
+    case 'tool-models': return rpc.toolModels(request, options);
+    case 'tool-usage': return rpc.toolUsage(request, options);
+    case 'title-tools': return rpc.titleTools({}, options);
+    case 'title-test': return rpc.titleTest(request, options);
+    case 'title-tool-set': return rpc.titleToolSet(request, options);
   }
+}
 
-  private open(): void {
-    const socket = this.socket = new (this.Socket ?? WebSocket)(socketURL(this.host ?? location.host));
-    this.greeted = false;
-    socket.onmessage = event => {
-      if (socket !== this.socket) return;
-      clearTimeout(this.quiet);
-      this.quiet = undefined;
-      this.pinged = false;
-      let message: ServerMessage;
-      try {
-        message = JSON.parse(event.data) as ServerMessage;
-        if (!this.greeted) checkGreeting(this.server, message);
-      } catch (error) {
-        this.fail(new ConnectionError(errorMessage(error)));
-        return;
+type Outgoing = Control | { type: 'frame-ack'; revision: number }
+  | { type: 'request'; request: StreamRequest | WatchRequest; instance: string };
+
+function control(message: Outgoing): MessageInitShape<typeof ControlSchema> {
+  switch (message.type) {
+    case 'frame-ack': return { body: { case: 'frameAck', value: BigInt(message.revision) } };
+    case 'ping': return { body: { case: 'ping', value: {} } };
+    case 'input': return { body: { case: 'input', value: message } };
+    case 'resize': return { body: { case: 'resize', value: message.size } };
+    case 'signal': return { body: { case: 'signal', value: message.signal } };
+    case 'request': {
+      const r = message.request;
+      const identity = { protocol: VERSION, instance: message.instance };
+      switch (r.operation) {
+        case 'session-start': return { ...identity, body: { case: 'sessionStart', value: { ...r, revision: BigInt(r.revision), message: BigInt(r.message ?? 0) } } };
+        case 'session-resume': return { ...identity, body: { case: 'sessionResume', value: r } };
+        case 'session-continue': return { ...identity, body: { case: 'sessionContinue', value: { ...r, message: BigInt(r.message ?? 0) } } };
+        case 'side-terminal-open': return { ...identity, body: { case: 'sideTerminalOpen', value: r } };
+        case 'side-terminal-resume': return { ...identity, body: { case: 'sideTerminalResume', value: r } };
+        case 'status-watch': return { ...identity, body: { case: 'statusWatch', value: {} } };
+        case 'composer-watch': return { ...identity, body: { case: 'composerWatch', value: r } };
       }
-      if (!this.greeted) {
-        this.greeted = true;
-        socket.send(JSON.stringify({ type: 'request', request: { operation: 'calls', protocol: VERSION } }));
-        for (const { text } of this.waiting.splice(0)) socket.send(text);
-        if (this.pending.size) this.expect();
-        return;
-      }
-      if (message.type !== 'result' && message.type !== 'error') return;
-      // An error without an ID ends the connection, for example a rejected protocol.
-      if (!message.id) {
-        this.fail(new ConnectionError(message.type === 'error' ? message.error : 'The server sent a reply without a call.', false, true));
-        return;
-      }
-      // A canceled call can still get its reply.
-      const call = this.pending.get(message.id);
-      if (!call) return;
-      this.settled(message.id, call);
-      if (message.type === 'result') call.resolve(message.result);
-      else call.reject(new ConnectionError(message.error || 'Request failed.', false, true));
-    };
-    socket.onerror = () => { if (socket === this.socket) this.fail(new ConnectionError('Connection failed.', true)); };
-    socket.onclose = () => { if (socket === this.socket) this.fail(new ConnectionError('Connection lost. Work may still be running.', true)); };
-  }
-
-  // Stop the wait for one call. The server stops a read when it gets the cancel. A
-  // request that waits for the greeting is not sent.
-  private cancel(id: string, error: Error): void {
-    const call = this.pending.get(id);
-    if (!call) return;
-    this.settled(id, call);
-    call.reject(error);
-    if (this.socket && this.greeted) this.socket.send(JSON.stringify({ type: 'cancel', id }));
-    else this.waiting = this.waiting.filter(item => item.id !== id);
-  }
-
-  // While calls wait, ping the server every five seconds. A slow call thus keeps a
-  // responsive connection.
-  private beat(): void {
-    if (!this.socket || !this.greeted) return;
-    this.socket.send(JSON.stringify({ type: 'ping' }));
-    this.pinged = true;
-    this.expect();
-  }
-
-  // Wait for a message from the server. Without one within the quiet limit, the
-  // connection counts as lost, and the next call opens a new one.
-  private expect(): void {
-    this.quiet ??= setTimeout(() => this.fail(new ConnectionError('Connection timed out. Work may still be running.', true)), quietLimit);
-  }
-
-  // A canceled read sends no reply, but each ping gets one. Thus the tab expects no
-  // message when no call waits and no ping waits for its answer.
-  private settled(id: string, call: PendingCall): void {
-    this.pending.delete(id);
-    call.done();
-    if (this.pending.size) return;
-    clearInterval(this.heartbeat);
-    if (this.pinged) return;
-    clearTimeout(this.quiet);
-    this.quiet = undefined;
-  }
-
-  // End the connection, and fail each pending call.
-  private fail(error: Error): void {
-    const socket = this.socket;
-    this.socket = null;
-    this.greeted = false;
-    this.waiting = [];
-    clearTimeout(this.quiet);
-    this.quiet = undefined;
-    this.pinged = false;
-    socket?.close();
-    const calls = [...this.pending];
-    for (const [id, call] of calls) {
-      this.settled(id, call);
-      call.reject(error);
     }
   }
 }
+
+function eventMessage({ body }: ViewEvent): ServerMessage {
+  switch (body.case) {
+    case 'server': return { type: 'server', server: plain(body.value) as ServerInfo };
+    case 'error': return { type: 'error', error: body.value };
+    case 'status': return { type: 'status', status: body.value };
+    case 'pong': return { type: 'pong' };
+    case 'frame': {
+      const { size, revision, data, full } = body.value;
+      if (!size) throw new Error('Missing frame size.');
+      return { type: 'frame', size, revision: Number(revision), data, full };
+    }
+    case 'historyEnd': return { type: 'history-end' };
+    case undefined: throw new Error('Missing view event.');
+    default: return { type: body.case === 'inputAck' ? 'input-ack' : body.case, ...plain(body.value) as object } as ServerMessage;
+  }
+}
+
+class View {
+  private readonly abort = new AbortController();
+  private readonly input = new TransformStream<MessageInitShape<typeof ControlSchema>>();
+  private readonly writer = this.input.writable.getWriter();
+  bufferedAmount = 0;
+  readyState = 1;
+  onmessage?: (event: ServerMessage) => void;
+  onerror?: () => void;
+  onclose?: () => void;
+
+  constructor(baseUrl: string) {
+    void this.read(baseUrl);
+  }
+
+  private async read(baseUrl: string) {
+    const signal = this.abort.signal;
+    try {
+      // Connect also asks for the iterator during cancellation. Reuse the
+      // reader so that cleanup never tries to lock the stream a second time.
+      const controls = this.input.readable.values();
+      for await (const event of client(baseUrl).view(controls, { signal })) {
+        this.onmessage?.(eventMessage(event));
+      }
+    } catch {
+      if (!signal.aborted) this.onerror?.();
+    } finally {
+      this.close();
+      this.onclose?.();
+    }
+  }
+
+  send(message: Outgoing) {
+    const bytes = message.type === 'input' ? message.data.length : 1;
+    this.bufferedAmount += bytes;
+    this.writer.write(control(message)).catch(() => {
+      if (!this.abort.signal.aborted) this.onerror?.();
+    }).finally(() => { this.bufferedAmount -= bytes; });
+  }
+
+  close() {
+    if (this.readyState === 3) return;
+    this.readyState = 3;
+    this.abort.abort();
+    void this.writer.abort().catch(() => {});
+  }
+}
+
+export const transport = { unary, View };

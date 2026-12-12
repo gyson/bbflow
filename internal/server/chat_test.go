@@ -1055,7 +1055,7 @@ func TestChatDraftChoicesAgreeWithThePreview(t *testing.T) {
 	}
 }
 
-// A chat larger than the limit of a WebSocket message comes in pages. Each page fits, and
+// A chat larger than the limit of a Connect message comes in pages. Each page fits, and
 // the pages before each other give each turn once.
 func TestChatTurnPages(t *testing.T) {
 	var turns []protocol.ChatTurn

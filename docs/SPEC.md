@@ -43,7 +43,7 @@ The Web client section has these features:
 
 | Feature | Contents |
 | --- | --- |
-| [Page and connection](#page-and-connection) | The page URL, the server check, the shared connection, the favicon, and the home screen icon. |
+| [Page and connection](#page-and-connection) | The page URL, the server check, RPCs, the favicon, and the home screen icon. |
 | [Page messages](#page-messages) | The place of each warning and error. |
 | [Mobile layout](#mobile-layout) | The layout of a very narrow window: the sidebar drawer, the short toolbar, the message editor, the file list, the on-screen keyboard, and the terminal keys. |
 | [Sidebar](#sidebar) | Projects, session groups, width, search, refresh, the open of a session, and stops from the row menu. |
@@ -73,12 +73,10 @@ bbflow is one self-contained Go executable. A detached server owns the pseudo-te
 (PTYs) and SQLite. The browser UI and the CLI are clients of that server. The
 executable embeds the web UI, so the deployed binary needs no other files.
 
-- Clients use JSON messages over WebSocket at `/ws`, on an HTTP server bound to
-  loopback. See [PROTOCOL.md](PROTOCOL.md). HTTP also serves the embedded UI and the
-  browser connection information. See [browser access](PROTOCOL.md#browser-access).
-- All session operations and history reads use WebSocket. The one exception is the
-  upload of a file, which is an HTTP request. See [Uploads](PROTOCOL.md#uploads). There
-  is no other UI API.
+- Clients use [Connect RPC](PROTOCOL.md#transport) with Protobuf over HTTP.
+  Terminals and subscriptions use Connect bidirectional streams over WebSocket.
+  HTTP also serves the web UI, [client configuration](PROTOCOL.md#client-configuration),
+  and [uploads](PROTOCOL.md#uploads).
 - The server owns the terminal screens in a headless emulator, independently of client
   connections.
 - Database access stays inside the history package. Ordinary client commands do not
@@ -320,10 +318,9 @@ protocol version.
 
 A server shuts down in this order:
 
-1. It closes its listener and the HTTP connections.
-2. It waits for the upgraded handlers and the agent cleanup. An upgraded peer that sends
-   no request can delay this for its five-second request timeout. A shared connection
-   closes after its running calls end.
+1. It closes the listener and allows one second for HTTP responses to finish.
+2. It waits for RPC handlers, uploads, and agent cleanup. Each view has up to five
+   seconds to finish before the server cancels the stream.
 3. It closes SQLite.
 4. It closes the pipe to its [menu companion](#macos-menu-bar) and waits for it.
 5. It removes `server.json`, unless the file belongs to another server instance.
@@ -371,7 +368,7 @@ that can use remote access. [Settings](PROTOCOL.md#settings) gives the accepted 
 - The switch and each value save alone. Only a save of the switch turns it on. The
   values stay when the switch turns off.
 - A change of the switch or of a value is in effect before the reply to its save. It
-  closes each WebSocket connection of a remote request, and it keeps the local ones.
+  cancels other remote RPCs, and it keeps the local ones.
   Thus a remote view that turns the switch off cannot turn it on again.
 
 #### Remote requests
@@ -464,13 +461,10 @@ requires a reload from its current URL. A content security policy limits scripts
 network access to the origin of the page, and it blocks framing. The server serves the
 terminal libraries locally. See [Browser access](PROTOCOL.md#browser-access).
 
-The calls of a tab share one [connection](PROTOCOL.md#shared-connection). A lost
-connection fails each call that waits for a reply, and the tab does not send the call
-again. While calls wait, the tab sends a ping every 5 seconds. After a call or a ping, a
-connection without a message for 10 seconds counts as lost. A call without a reply fails
-after 12 seconds for most operations, and the tab cancels it. Streams and a file view
-use connections of their own. An upload is an HTTP request. The tab waits for it
-12 seconds and the time that its data needs at 1 Mbit/s.
+The tab cancels most calls after 12 seconds. A lost reply leaves delivery
+uncertain. The tab never resends the call. Each terminal and subscription has
+its own stream and heartbeat. An upload has 12 seconds plus the time that its
+data needs at 1 Mbit/s.
 
 ### Page messages
 
@@ -2813,7 +2807,7 @@ The server rejects a path through a symlink. On macOS, it runs `open -R` for
 `workspace-open`, it runs `open -a` with the application that opens `https` links, so an
 editor that owns HTML files does not open the file. The browser loads the file as a
 `file:` page, with its relative and external files. A `file:` page has an opaque origin,
-so the server rejects its WebSocket connections. Thus a report cannot control bbflow.
+so the server rejects its RPCs. Thus a report cannot control bbflow.
 
 #### File list in a narrow pane
 
@@ -3233,8 +3227,7 @@ terminal. Thus the server contains a panic where it occurs:
 
 | Place of the panic | Result |
 | --- | --- |
-| A call on a shared connection | The call gets an error. The connection and its other calls continue. |
-| An operation on a connection of its own | The connection closes. |
+| An RPC | The call gets an internal error. Other RPCs continue. |
 | A write of the history writer | The write gets an error. The other writes of its transaction and later writes continue. |
 | The emulator | The view starts again blank. See [Emulator panic](#emulator-panic). |
 | The start, the capture, or the control of a session terminal | The terminal ends. Its process groups get SIGKILL, and its run gets the status `failed`. |
@@ -3606,9 +3599,8 @@ views, background capture, reconnects, stops with foreground job cleanup, shared
 workspaces, SQL scope, interrupted runs without input replay, and draft watches. Panic
 fixtures check that a panic in the runtime, the server, the row log, the release check,
 or a start fails only its own run or operation. The processes of a failed run end, and
-the server keeps running. Server and web fixtures check the [shared
-connection](PROTOCOL.md#shared-connection): call IDs, errors, the result size limit,
-cancel, timeouts, lost connections without a resend, and server stops. `TestDemo` runs
+the server keeps running. Server and web fixtures check Connect calls,
+cancellation, size limits, error replies, lost connections, and server stops. `TestDemo` runs
 the demo on real servers, and `TestServerEnv` checks the environment of the demo server.
 
 ### Checks of release and update
@@ -3848,7 +3840,7 @@ turn, the rejection of the terminal requests, a second send during a turn, a sto
 the row log of a turn for search. Another test runs a turn whose CLI cannot start, in
 sh, bash, and zsh. It checks that the turn ends with the error of the shell and the exit
 status, and that the server offers the handoff block. A page fixture checks that a chat
-larger than the limit of a WebSocket message comes in pages that each fit, and that a
+larger than the limit of a Connect message comes in pages that each fit, and that a
 large turn keeps its latest steps and its first denials. A server test checks that a
 terminal and a chat turn of one plugin build the commands of their own modes, also in
 the command preview.

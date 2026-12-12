@@ -606,16 +606,16 @@ func (s *Server) running(id history.SessionID) *runningSession {
 // continues.
 func (s *Server) resumeSession(conn *protocol.Conn, id history.SessionID, runID history.RunID, size protocol.Size) {
 	if !terminal.ValidSize(size) {
-		s.reply(conn, nil, errors.New("terminal size must be 2–512 columns and 1–256 rows"))
+		viewError(conn, errors.New("terminal size must be 2–512 columns and 1–256 rows"))
 		return
 	}
 	session, err := s.store.Session(id)
 	if err != nil {
-		s.reply(conn, nil, err)
+		viewError(conn, err)
 		return
 	}
 	if isChat(session) {
-		s.reply(conn, nil, errors.New("this session is a chat, which has no terminal; reload the page"))
+		viewError(conn, errors.New("this session is a chat, which has no terminal; reload the page"))
 		return
 	}
 	if r := s.running(id); r != nil && (runID == "" || runID == r.run()) {
@@ -626,7 +626,7 @@ func (s *Server) resumeSession(conn *protocol.Conn, id history.SessionID, runID 
 	if runID != "" {
 		earlier, err := s.store.SessionRun(id, runID)
 		if err != nil {
-			s.reply(conn, nil, err)
+			viewError(conn, err)
 			return
 		}
 		run = &earlier
@@ -640,7 +640,7 @@ func (s *Server) resumeSession(conn *protocol.Conn, id history.SessionID, runID 
 	}
 	view, err := s.loadScreen(id, runID)
 	if err != nil {
-		s.reply(conn, nil, err)
+		viewError(conn, err)
 		return
 	}
 	data, _ := view.Render(nil)
@@ -658,7 +658,7 @@ func (s *Server) resumeSession(conn *protocol.Conn, id history.SessionID, runID 
 			continue
 		}
 		if ack.Type != "frame-ack" || ack.Revision != 1 {
-			s.reply(conn, nil, errors.New("expected frame acknowledgement"))
+			viewError(conn, errors.New("expected frame acknowledgement"))
 			return
 		}
 		conn.Send(protocol.Message{Type: "history-end"})
@@ -817,7 +817,7 @@ func (s *Server) attach(conn *protocol.Conn, r *runningSession, size protocol.Si
 			switch control.Type {
 			case "frame-ack":
 				if control.Revision != sent || sent == acked {
-					s.reply(conn, nil, errors.New("unexpected frame acknowledgement"))
+					viewError(conn, errors.New("unexpected frame acknowledgement"))
 					return
 				}
 				acked = sent
@@ -833,14 +833,14 @@ func (s *Server) attach(conn *protocol.Conn, r *runningSession, size protocol.Si
 				}
 			case "input", "resize", "signal":
 				if acked == 0 {
-					s.reply(conn, nil, errors.New("terminal is not ready for input"))
+					viewError(conn, errors.New("terminal is not ready for input"))
 					return
 				}
 				if control.Type == "input" && len(control.ID) > 80 {
 					return
 				}
 				if control.Type == "resize" && !terminal.ValidSize(control.Size) {
-					s.reply(conn, nil, errors.New("terminal size must be 2–512 columns and 1–256 rows"))
+					viewError(conn, errors.New("terminal size must be 2–512 columns and 1–256 rows"))
 					return
 				}
 				if control.Type == "signal" && syscall.Signal(control.Signal) != syscall.SIGINT {
@@ -848,7 +848,7 @@ func (s *Server) attach(conn *protocol.Conn, r *runningSession, size protocol.Si
 				}
 				r.control(a, control)
 			default:
-				s.reply(conn, nil, errors.New("unsupported terminal control"))
+				viewError(conn, errors.New("unsupported terminal control"))
 				return
 			}
 		}

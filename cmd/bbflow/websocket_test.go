@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	rpc "bbflow/internal/gen/bbflow/v1/bbflowv1connect"
 	"bbflow/internal/protocol"
 	"github.com/gorilla/websocket"
 )
@@ -33,47 +34,41 @@ func TestBrowserLaunchAndReconnect(t *testing.T) {
 	t.Setenv("ENV", "")
 	t.Setenv("PS1", "BBFLOW_SHELL_PROMPT> ")
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	port := startTestServer(t, directory)
-	address := "127.0.0.1:" + port
-	conn, _, err := websocket.DefaultDialer.Dial("ws://"+address+"/ws", http.Header{"Origin": {"http://" + address}})
+	startTestServer(t, directory)
+	request := shellStartRequest(t, "~/project with spaces", "Browser fixture", protocol.Size{Rows: 25, Cols: 90})
+	conn, err := testTarget(t).Connect(request)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.Close()
 	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-	readGreeting(t, conn)
-	request := shellStartRequest(t, "~/project with spaces", "Browser fixture", protocol.Size{Rows: 25, Cols: 90})
-	request.Protocol = protocol.Version
-	if err = conn.WriteJSON(protocol.Message{Type: "request", Request: &request}); err != nil {
-		t.Fatal(err)
-	}
 	var session protocol.Message
-	if err = conn.ReadJSON(&session); err != nil || session.Type != "session" || !session.Active {
+	if session, err = conn.Receive(); err != nil || session.Type != "session" || !session.Active {
 		t.Fatalf("browser launch: %+v %v", session, err)
 	}
 	var output string
 	for !strings.Contains(output, "BBFLOW_SHELL_PROMPT> ") {
 		var message protocol.Message
-		if err = conn.ReadJSON(&message); err != nil {
+		if message, err = conn.Receive(); err != nil {
 			t.Fatal(err)
 		}
 		if message.Type == "frame" {
-			conn.WriteJSON(protocol.Message{Type: "frame-ack", Revision: message.Revision})
+			conn.Send(protocol.Message{Type: "frame-ack", Revision: message.Revision})
 		}
 		output += string(message.Data)
 	}
 	launch := fixtureInput(executable, "stream")
-	if err = conn.WriteJSON(protocol.Message{Type: "input", Data: launch}); err != nil {
+	if err = conn.Send(protocol.Message{Type: "input", Data: launch}); err != nil {
 		t.Fatal(err)
 	}
 	output = ""
 	for !strings.Contains(output, "READY") {
 		var message protocol.Message
-		if err = conn.ReadJSON(&message); err != nil {
+		if message, err = conn.Receive(); err != nil {
 			t.Fatal(err)
 		}
 		if message.Type == "frame" {
-			conn.WriteJSON(protocol.Message{Type: "frame-ack", Revision: message.Revision})
+			conn.Send(protocol.Message{Type: "frame-ack", Revision: message.Revision})
 		}
 		output += string(message.Data)
 	}
@@ -88,16 +83,16 @@ func TestBrowserLaunchAndReconnect(t *testing.T) {
 	}
 	// Composer submissions use the ordinary input stream with an optional receipt.
 	input := []byte("\x1b[200~hello café\rsecond line\x1b[201~\r")
-	if err = conn.WriteJSON(protocol.Message{Type: "input", ID: "composer-fixture", Data: input}); err != nil {
+	if err = conn.Send(protocol.Message{Type: "input", ID: "composer-fixture", Data: input}); err != nil {
 		t.Fatal(err)
 	}
 	for {
 		var message protocol.Message
-		if err = conn.ReadJSON(&message); err != nil {
+		if message, err = conn.Receive(); err != nil {
 			t.Fatal(err)
 		}
 		if message.Type == "frame" {
-			conn.WriteJSON(protocol.Message{Type: "frame-ack", Revision: message.Revision})
+			conn.Send(protocol.Message{Type: "frame-ack", Revision: message.Revision})
 		}
 		if message.Type == "input-ack" {
 			if message.ID != "composer-fixture" || message.Error != "" {
@@ -195,13 +190,13 @@ func TestWebSocketEndpointAndBrowserOrigins(t *testing.T) {
 		name, host, origin, path string
 		status                   int
 	}{
-		{"CLI", address, "", "/ws", 101},
-		{"browser", address, "http://" + address, "/ws", 101},
-		{"localhost browser", "localhost:" + port, "http://localhost:" + port, "/ws", 101},
-		{"foreign origin", address, "https://example.com", "/ws", 403},
-		{"different port", address, "http://127.0.0.1:1", "/ws", 403},
-		{"opaque origin", address, "null", "/ws", 403},
-		{"foreign host", "example.com:" + port, "http://example.com:" + port, "/ws", 403},
+		{"CLI", address, "", viewPath, 101},
+		{"browser", address, "http://" + address, viewPath, 101},
+		{"localhost browser", "localhost:" + port, "http://localhost:" + port, viewPath, 101},
+		{"foreign origin", address, "https://example.com", viewPath, 403},
+		{"different port", address, "http://127.0.0.1:1", viewPath, 403},
+		{"opaque origin", address, "null", viewPath, 403},
+		{"foreign host", "example.com:" + port, "http://example.com:" + port, viewPath, 403},
 		{"unknown path", address, "", "/other", 404},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -209,7 +204,7 @@ func TestWebSocketEndpointAndBrowserOrigins(t *testing.T) {
 			if test.origin != "" {
 				headers.Set("Origin", test.origin)
 			}
-			dialer := websocket.Dialer{HandshakeTimeout: time.Second}
+			dialer := viewDialer()
 			conn, response, err := dialer.Dial("ws://"+address+test.path, headers)
 			if response != nil {
 				defer response.Body.Close()
@@ -229,60 +224,50 @@ func TestWebSocketEndpointAndBrowserOrigins(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// Use plain JSON over the public endpoint, as the browser does. Do not use bbflow's
-			// client or transport helpers.
-			conn.SetReadDeadline(time.Now().Add(3 * time.Second))
 			readGreeting(t, conn)
-			if err = conn.WriteJSON(map[string]any{
-				"type": "request", "request": map[string]any{
-					"protocol": protocol.Version, "operation": "query",
-					"sql": "SELECT 'browser-ready' AS value",
-				},
-			}); err != nil {
-				t.Fatal(err)
-			}
-			kind, data, err := conn.ReadMessage()
-			var message struct {
-				Type   string `json:"type"`
-				Result struct {
-					Rows [][]string `json:"rows"`
-				} `json:"result"`
-			}
-			if err != nil || kind != websocket.TextMessage || json.Unmarshal(data, &message) != nil || message.Type != "result" || len(message.Result.Rows) != 1 || len(message.Result.Rows[0]) != 1 || message.Result.Rows[0][0] != "browser-ready" {
-				t.Fatalf("bad JSON reply: %q %v", data, err)
-			}
-			if _, _, err = conn.ReadMessage(); !websocket.IsCloseError(err, websocket.CloseNormalClosure) {
-				t.Fatalf("RPC did not close normally: %v", err)
-			}
 		})
-	}
-	response, err := (&http.Client{Timeout: time.Second}).Get("http://" + address + "/ws")
-	if err != nil {
-		t.Fatal(err)
-	}
-	response.Body.Close()
-	if response.StatusCode != http.StatusBadRequest {
-		t.Fatalf("ordinary HTTP request returned %d", response.StatusCode)
 	}
 }
 
-func TestWebSocketRejectsWrongProtocol(t *testing.T) {
-	t.Parallel()
-	directory := t.TempDir()
-	port := startTestServer(t, directory)
-	conn, _, err := websocket.DefaultDialer.Dial("ws://127.0.0.1:"+port+"/ws", nil)
+const viewPath = rpc.WorkspaceServiceViewProcedure
+
+func viewDialer() *websocket.Dialer {
+	return &websocket.Dialer{HandshakeTimeout: time.Second, Subprotocols: []string{"connectrpc.1+json"}}
+}
+
+// Use the public Connect JSON subprotocol independently of the Go client.
+func readGreeting(t *testing.T, conn *websocket.Conn) protocol.ServerInfo {
+	t.Helper()
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if err := conn.WriteMessage(websocket.TextMessage, []byte("M[]")); err != nil {
+		t.Fatal(err)
+	}
+	_, meta, err := conn.ReadMessage()
+	if err != nil || !bytes.HasPrefix(meta, []byte("M")) {
+		t.Fatalf("metadata %q: %v", meta, err)
+	}
+	_, data, err := conn.ReadMessage()
+	var greeting struct{ Server protocol.ServerInfo }
+	if err != nil || len(data) < 2 || data[0] != 'B' || json.Unmarshal(data[1:], &greeting) != nil || greeting.Server.Protocol != protocol.Version || greeting.Server.Instance == "" {
+		t.Fatalf("greeting %q: %v", data, err)
+	}
+	return greeting.Server
+}
+
+func TestConnectRejectsWrongProtocol(t *testing.T) {
+	port := startTestServer(t, t.TempDir())
+	conn, _, err := viewDialer().Dial("ws://127.0.0.1:"+port+viewPath, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	conn.SetReadDeadline(time.Now().Add(3 * time.Second))
-	readGreeting(t, conn)
-	if err = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"request","request":{"protocol":"unsupported","operation":"session-list"}}`)); err != nil {
+	info := readGreeting(t, conn)
+	if err = conn.WriteMessage(websocket.TextMessage, []byte(`B{"protocol":"unsupported","instance":"`+info.Instance+`","statusWatch":{}}`)); err != nil {
 		t.Fatal(err)
 	}
-	var reply protocol.Message
-	if err = conn.ReadJSON(&reply); err != nil || reply.Type != "error" || !strings.Contains(reply.Error, "unsupported client protocol") {
-		t.Fatalf("accepted wrong protocol: %+v %v", reply, err)
+	_, data, err := conn.ReadMessage()
+	if err != nil || !strings.HasPrefix(string(data), "S") || !strings.Contains(string(data), "failed_precondition") {
+		t.Fatalf("status %q: %v", data, err)
 	}
 }
 
@@ -296,32 +281,27 @@ func TestServerStopClosesIdleAndStalledClients(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer idleHTTP.Close()
-	idleWS, _, err := websocket.DefaultDialer.Dial("ws://"+address+"/ws", nil)
+	idleWS, _, err := viewDialer().Dial("ws://"+address+viewPath, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer idleWS.Close()
 	readGreeting(t, idleWS)
-	stalled, _, err := websocket.DefaultDialer.Dial("ws://"+address+"/ws", nil)
+	request := shellStartRequest(t, t.TempDir(), "", protocol.Size{Rows: 24, Cols: 80})
+	stalled, err := testTarget(t).Connect(request)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer stalled.Close()
 	stalled.SetReadDeadline(time.Now().Add(5 * time.Second))
-	readGreeting(t, stalled)
-	request := shellStartRequest(t, t.TempDir(), "", protocol.Size{Rows: 24, Cols: 80})
-	request.Protocol = protocol.Version
-	if err := stalled.WriteJSON(protocol.Message{Type: "request", Request: &request}); err != nil {
-		t.Fatal(err)
-	}
 	var session, status, frame protocol.Message
-	if err := stalled.ReadJSON(&session); err != nil || session.Type != "session" {
+	if session, err = stalled.Receive(); err != nil || session.Type != "session" {
 		t.Fatalf("stalled session: %+v %v", session, err)
 	}
-	if err := stalled.ReadJSON(&status); err != nil || status.Type != "status" || status.Status != "running" {
+	if status, err = stalled.Receive(); err != nil || status.Type != "status" || status.Status != "running" {
 		t.Fatalf("stalled status: %+v %v", status, err)
 	}
-	if err := stalled.ReadJSON(&frame); err != nil || frame.Type != "frame" {
+	if frame, err = stalled.Receive(); err != nil || frame.Type != "frame" {
 		t.Fatalf("stalled frame: %+v %v", frame, err)
 	}
 	// Never acknowledge this frame. Shutdown must not wait for the usual 30-second
@@ -336,14 +316,19 @@ func TestServerStopClosesIdleAndStalledClients(t *testing.T) {
 		t.Fatal("HTTP connection was not closed", err)
 	}
 	idleWS.SetReadDeadline(time.Now().Add(time.Second))
-	if _, _, err = idleWS.ReadMessage(); err == nil {
+	// Connect may send a final status before closing the socket.
+	_, data, err := idleWS.ReadMessage()
+	if err == nil && bytes.HasPrefix(data, []byte("S")) {
+		_, _, err = idleWS.ReadMessage()
+	}
+	if err == nil {
 		t.Fatal("WebSocket connection survived stop")
 	} else if timeout, ok := err.(net.Error); ok && timeout.Timeout() {
 		t.Fatal("WebSocket connection was not closed", err)
 	}
 	stalled.SetReadDeadline(time.Now().Add(time.Second))
 	var m protocol.Message
-	if err = stalled.ReadJSON(&m); err == nil {
+	if m, err = stalled.Receive(); err == nil {
 		t.Fatalf("unexpected stalled stream event: %+v", m)
 	} else if timeout, ok := err.(net.Error); ok && timeout.Timeout() {
 		t.Fatal("stalled stream was not closed", err)
@@ -354,18 +339,10 @@ func TestServerStopClosesIdleAndStalledClients(t *testing.T) {
 	}
 }
 
-func readGreeting(t *testing.T, conn *websocket.Conn) {
-	t.Helper()
-	var message protocol.Message
-	if err := conn.ReadJSON(&message); err != nil || message.Type != "server" || message.Server == nil || message.Server.Protocol != protocol.Version {
-		t.Fatalf("invalid greeting: %+v %v", message, err)
-	}
-}
-
 func TestStoppedSessionRestoresFinalScreenWithoutReplayingEvents(t *testing.T) {
 	t.Parallel()
 	directory := t.TempDir()
-	port := startTestServer(t, directory)
+	startTestServer(t, directory)
 	view := launchAgent(t, t.TempDir(), "stream")
 	waitFor(t, func() bool { return strings.Contains(view.text(), "READY") })
 	id := sessionInfos(t, 1)[0].ID
@@ -376,23 +353,21 @@ func TestStoppedSessionRestoresFinalScreenWithoutReplayingEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	for attempt := 0; attempt < 2; attempt++ {
-		conn, _, err := websocket.DefaultDialer.Dial("ws://127.0.0.1:"+port+"/ws", nil)
+		conn, err := testTarget(t).Connect(protocol.Request{Operation: "session-resume", Session: id, Size: protocol.Size{Rows: 40, Cols: 120}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer conn.Close()
 		conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-		readGreeting(t, conn)
-		conn.WriteJSON(protocol.Message{Type: "request", Request: &protocol.Request{Protocol: protocol.Version, Operation: "session-resume", Session: id, Size: protocol.Size{Rows: 40, Cols: 120}}})
 		var m protocol.Message
-		if err := conn.ReadJSON(&m); err != nil || m.Type != "session" || m.Active || m.Status != "stopped" {
+		if m, err = conn.Receive(); err != nil || m.Type != "session" || m.Active || m.Status != "stopped" {
 			t.Fatalf("session: %+v %v", m, err)
 		}
-		if err := conn.ReadJSON(&m); err != nil || m.Type != "frame" || !m.Full || !strings.Contains(string(m.Data), "READY") {
+		if m, err = conn.Receive(); err != nil || m.Type != "frame" || !m.Full || !strings.Contains(string(m.Data), "READY") {
 			t.Fatalf("screen: %+v %v", m, err)
 		}
-		conn.WriteJSON(protocol.Message{Type: "frame-ack", Revision: m.Revision})
-		if err := conn.ReadJSON(&m); err != nil || m.Type != "history-end" {
+		conn.Send(protocol.Message{Type: "frame-ack", Revision: m.Revision})
+		if m, err = conn.Receive(); err != nil || m.Type != "history-end" {
 			t.Fatalf("ended: %+v %v", m, err)
 		}
 		conn.Close()

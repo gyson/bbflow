@@ -149,7 +149,7 @@ func (s *Server) continueSession(ctx context.Context, conn *protocol.Conn, reque
 		return s.sessionAttachment(ctx, conn, session, run, ""), nil
 	}()
 	if err != nil {
-		s.reply(conn, nil, err)
+		viewError(conn, err)
 		return
 	}
 	attach()

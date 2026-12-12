@@ -3,6 +3,7 @@ package client
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -11,9 +12,12 @@ import (
 	"testing"
 	"time"
 
+	pb "bbflow/internal/gen/bbflow/v1"
+	rpc "bbflow/internal/gen/bbflow/v1/bbflowv1connect"
 	"bbflow/internal/instance"
 	"bbflow/internal/protocol"
 	"github.com/gorilla/websocket"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestMenuQuitIsBoundToItsServerInstance(t *testing.T) {
@@ -88,6 +92,36 @@ func fixtureServer(t *testing.T, version string, change func(*protocol.Message),
 	info := protocol.ServerInfo{Protocol: version, Instance: "current", DataDir: directory}
 	received := make(chan protocol.Message, 1)
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if version == protocol.Version {
+			if r.URL.Path == "/client-config" {
+				greetingInfo := info
+				greeting := protocol.Message{Type: "server", Server: &greetingInfo}
+				if change != nil {
+					change(&greeting)
+					received <- protocol.Message{}
+				}
+				if greeting.Type != "server" {
+					greeting.Server = nil
+				}
+				json.NewEncoder(w).Encode(greeting.Server)
+				return
+			}
+			if r.URL.Path != rpc.WorkspaceServiceStopProcedure {
+				t.Errorf("unexpected %s", r.URL.Path)
+				http.NotFound(w, r)
+				return
+			}
+			data, _ := io.ReadAll(r.Body)
+			var req pb.StopRequest
+			if err := proto.Unmarshal(data, &req); err != nil {
+				t.Error(err)
+			}
+			received <- protocol.Message{Type: "request", Request: &protocol.Request{Protocol: r.Header.Get(protocol.ProtocolHeader), Operation: "stop", Instance: req.Instance}}
+			w.Header().Set("Content-Type", "application/proto")
+			data, _ = proto.Marshal(&pb.StopResult{Stopping: true})
+			w.Write(data)
+			return
+		}
 		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
 		if err != nil {
 			return
@@ -129,10 +163,7 @@ func receiveRequest(t *testing.T, received <-chan protocol.Message) protocol.Mes
 func TestClientsVerifyGreetingBeforeSendingOperation(t *testing.T) {
 	for name, operation := range map[string]func(Target) error{
 		"query": func(target Target) error {
-			conn, err := target.Connect(protocol.Request{Operation: "query", SQL: "SELECT 1"})
-			if conn != nil {
-				conn.Close()
-			}
+			_, err := target.Call(protocol.Request{Operation: "query", SQL: "SELECT 1"})
 			return err
 		},
 		"stop": Target.Stop,
@@ -186,11 +217,7 @@ func TestQueryAndHealthRequireCurrentProtocol(t *testing.T) {
 		if health {
 			_, err = target.Health()
 		} else {
-			var conn *protocol.Conn
-			conn, err = target.Connect(protocol.Request{Operation: "query", SQL: "SELECT 1"})
-			if conn != nil {
-				conn.Close()
-			}
+			_, err = target.Call(protocol.Request{Operation: "query", SQL: "SELECT 1"})
 		}
 		if err == nil {
 			t.Fatalf("health=%t accepted another protocol version", health)

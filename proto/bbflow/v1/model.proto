@@ -1,0 +1,789 @@
+syntax = "proto3";
+
+package bbflow.v1;
+
+option go_package = "bbflow/internal/gen/bbflow/v1;bbflowv1";
+
+message Attachment {
+  int64 id = 1;
+  string name = 2;
+  string mediaType = 3;
+  int32 size = 4;
+  string path = 5;
+}
+
+message Base {
+  string commit = 1;
+  optional string branch = 2;
+}
+
+message Baseline {
+  string kind = 1;
+  string label = 2;
+  string commit = 3;
+  optional string from = 4;
+  optional string to = 5;
+}
+
+message Binding {
+  repeated string args = 1;
+  optional string mode = 2;
+}
+
+message ChangedFile {
+  string path = 1;
+  optional string oldPath = 2;
+  string status = 3;
+  int32 added = 4;
+  int32 removed = 5;
+  optional bool binary = 6;
+  optional bool untracked = 7;
+}
+
+message ChatSpec {
+  optional string protocol = 1;
+  map<string, string> env = 2;
+  repeated string args = 3;
+  Binding model = 4;
+  EffortBinding effort = 5;
+  map<string, Binding> permissions = 6;
+  map<string, Binding> inputs = 7;
+  repeated string argsSuffix = 8;
+  MessageArgSpec message = 9;
+  repeated string resume = 10;
+  repeated string handoff = 11;
+}
+
+message ChatStep {
+  string kind = 1;
+  optional string text = 2;
+  optional string name = 3;
+  optional string input = 4;
+  optional string output = 5;
+  optional bool done = 6;
+  optional bool error = 7;
+  optional string started = 8;
+  optional string ended = 9;
+  optional int64 durationMs = 10;
+}
+
+message ChatTurn {
+  int32 number = 1;
+  string run = 2;
+  string status = 3;
+  string started = 4;
+  string ended = 5;
+  string tool = 6;
+  string toolId = 7;
+  optional string toolType = 8;
+  Choices choices = 9;
+  SentMessage message = 10;
+  optional string native = 11;
+  repeated ChatStep steps = 12;
+  string reply = 13;
+  bool result = 14;
+  optional bool replyError = 15;
+  repeated string denials = 16;
+  optional int64 durationMs = 17;
+  optional string problem = 18;
+  optional int32 omitted = 19;
+}
+
+message ChatTurns {
+  repeated ChatTurn turns = 1;
+  bool more = 2;
+}
+
+message Choices {
+  string model = 1;
+  string effort = 2;
+  string permission = 3;
+}
+
+message Commit {
+  string id = 1;
+  string subject = 2;
+  int32 files = 3;
+}
+
+message Composer {
+  Draft draft = 1;
+  repeated Attachment attachments = 2;
+  optional bool rejected = 3;
+}
+
+message DiffRequest {
+  optional string baseline = 1;
+  optional string from = 2;
+  optional string to = 3;
+  optional string path = 4;
+  optional string oldPath = 5;
+  repeated string folders = 6;
+}
+
+message Draft {
+  int64 revision = 1;
+  string text = 2;
+  repeated int64 attachments = 3;
+  bool pending = 4;
+}
+
+message EffortBinding {
+  string style = 1;
+  repeated string args = 2;
+}
+
+message EffortDescriptor {
+  string style = 1;
+  repeated string defaultChoices = 2;
+}
+
+message FileSide {
+  string state = 1;
+  optional string text = 2;
+  optional string mediaType = 3;
+  bytes data = 4;
+  int64 size = 5;
+  optional bool symlink = 6;
+}
+
+message FolderEntry {
+  string name = 1;
+  string kind = 2;
+  optional bool ignored = 3;
+}
+
+message Handoff {
+  string folder = 1;
+  string prompt = 2;
+  bool available = 3;
+  bool offer = 4;
+  optional string resume = 5;
+}
+
+message Input {
+  string id = 1;
+  string label = 2;
+}
+
+message InputDescriptor {
+  string id = 1;
+  string label = 2;
+}
+
+message LineChange {
+  int32 oldFrom = 1;
+  int32 oldTo = 2;
+  int32 newFrom = 3;
+  int32 newTo = 4;
+}
+
+message Manifest {
+  int32 apiVersion = 1;
+  string id = 2;
+  string name = 3;
+  string program = 4;
+  ModelSpec models = 5;
+  repeated Permission permissions = 6;
+  repeated Input inputs = 7;
+  TerminalSpec terminal = 8;
+  ChatSpec chat = 9;
+  TitleSpec title = 10;
+  UsageSpec usage = 11;
+}
+
+message MessageArgSpec {
+  string style = 1;
+  optional string flag = 2;
+}
+
+message Model {
+  string id = 1;
+  string name = 2;
+  repeated string efforts = 3;
+  optional string default = 4;
+}
+
+message ModelDescriptor {
+  string source = 1;
+  EffortDescriptor effort = 2;
+}
+
+message ModelItem {
+  string id = 1;
+  string name = 2;
+  repeated string efforts = 3;
+  optional string default = 4;
+}
+
+message ModelSpec {
+  string source = 1;
+  repeated ModelItem items = 2;
+  optional string command = 3;
+  optional string format = 4;
+  repeated string efforts = 5;
+}
+
+message Permission {
+  string id = 1;
+  string label = 2;
+}
+
+message PermissionDescriptor {
+  string value = 1;
+  string label = 2;
+}
+
+message PluginAddResult {
+  Settings settings = 1;
+  bool added = 2;
+  int64 pluginsRevision = 3;
+}
+
+message PluginCheck {
+  PluginDescriptor plugin = 1;
+  optional bool update = 2;
+  optional string session = 3;
+  optional string title = 4;
+  optional string models = 5;
+  optional string usage = 6;
+  optional string reset = 7;
+}
+
+message PluginDescriptor {
+  string id = 1;
+  string name = 2;
+  string origin = 3;
+  string program = 4;
+  optional bool hasSession = 5;
+  optional bool hasTitle = 6;
+  optional bool titleUsesPath = 7;
+  optional bool titleInArguments = 8;
+  ModelDescriptor models = 9;
+  repeated PermissionDescriptor permissions = 10;
+  repeated InputDescriptor inputs = 11;
+  optional bool firstMessage = 12;
+  optional bool startupSteps = 13;
+  optional bool messageStep = 14;
+  optional bool chat = 15;
+  optional bool hasUsage = 16;
+}
+
+message PluginList {
+  int64 revision = 1;
+  repeated PluginDescriptor plugins = 2;
+}
+
+message PluginRemoveResult {
+  Settings settings = 1;
+  string name = 2;
+  optional bool titleReset = 3;
+  int64 pluginsRevision = 4;
+}
+
+message Preparation {
+  int64 revision = 1;
+  string state = 2;
+  string toolId = 3;
+  string toolName = 4;
+  string toolType = 5;
+  string command = 6;
+  string model = 7;
+  string effort = 8;
+  string permission = 9;
+  map<string, string> inputs = 10;
+  optional bool chat = 11;
+  bool worktree = 12;
+  string base = 13;
+  string branch = 14;
+}
+
+message PreparationConfig {
+  int64 revision = 1;
+  string toolId = 2;
+  string model = 3;
+  string effort = 4;
+  string permission = 5;
+  map<string, string> inputs = 6;
+  optional bool chat = 7;
+  bool worktree = 8;
+  string base = 9;
+  string branch = 10;
+}
+
+message Profile {
+  string id = 1;
+  string name = 2;
+  string model = 3;
+  string effort = 4;
+  string permission = 5;
+}
+
+message Project {
+  string id = 1;
+  string name = 2;
+  string workspace = 3;
+  string created = 4;
+}
+
+message Prompt {
+  string id = 1;
+  string name = 2;
+  string text = 3;
+  string group = 4;
+}
+
+message PromptGroup {
+  string id = 1;
+  string name = 2;
+}
+
+message Release {
+  string version = 1;
+  optional bool canUpdate = 2;
+  optional bool checking = 3;
+  optional int64 checks = 4;
+  optional string checked = 5;
+  optional string error = 6;
+  Update offer = 7;
+  UpdateFailure failed = 8;
+}
+
+message RepositoryInfo {
+  bool available = 1;
+  string root = 2;
+  string head = 3;
+  string branch = 4;
+  string reason = 5;
+}
+
+message RowContext {
+  SearchAnchor anchor = 1;
+  int32 before = 2;
+  int32 after = 3;
+}
+
+message Run {
+  string id = 1;
+  string sessionId = 2;
+  string status = 3;
+  string started = 4;
+  string ended = 5;
+  int32 pid = 6;
+  string detail = 7;
+}
+
+message SearchAnchor {
+  string session = 1;
+  string run = 2;
+  int64 row = 3;
+  int32 offset = 4;
+  int32 length = 5;
+  string text = 6;
+}
+
+message SearchContext {
+  string before = 1;
+  string match = 2;
+  string after = 3;
+  bool moreBefore = 4;
+  bool moreAfter = 5;
+}
+
+message SearchCursor {
+  int64 run = 1;
+  int64 row = 2;
+  optional bool matched = 3;
+}
+
+message SearchFilter {
+  string query = 1;
+  string scope = 2;
+  optional string session = 3;
+  optional string project = 4;
+  bool matchCase = 5;
+  optional int32 limit = 6;
+  SearchCursor cursor = 7;
+}
+
+message SearchHit {
+  SearchAnchor anchor = 1;
+  string title = 2;
+  string workspace = 3;
+  int32 terminal = 4;
+  string tool = 5;
+  string created = 6;
+  SearchContext context = 7;
+  optional bool chat = 8;
+}
+
+message SearchPage {
+  repeated SearchHit matches = 1;
+  bool more = 2;
+  SearchCursor cursor = 3;
+  bool incomplete = 4;
+  bool preparing = 5;
+}
+
+message SentMessage {
+  int64 revision = 1;
+  string created = 2;
+  string text = 3;
+  repeated Attachment attachments = 4;
+  bool confirmed = 5;
+}
+
+message SentPage {
+  repeated SentMessage messages = 1;
+  bool more = 2;
+}
+
+message ServerInfo {
+  string protocol = 1;
+  string instance = 2;
+  int32 pid = 3;
+  string dataDir = 4;
+  int32 port = 5;
+  string executable = 6;
+}
+
+message SessionDetail {
+  bool archived = 1;
+  bool pinned = 2;
+  string projectId = 3;
+  string parentId = 4;
+  string forkSource = 5;
+  int64 forkCutoff = 6;
+  string id = 7;
+  string title = 8;
+  string autoTitle = 9;
+  string workspace = 10;
+  string created = 11;
+  Run run = 12;
+  Preparation preparation = 13;
+  Worktree worktree = 14;
+  string status = 15;
+  optional string notice = 16;
+}
+
+message SessionInfo {
+  bool archived = 1;
+  bool pinned = 2;
+  string parentId = 3;
+  optional bool context = 4;
+  Preparation preparation = 5;
+  Worktree worktree = 6;
+  string projectId = 7;
+  string id = 8;
+  string title = 9;
+  string autoTitle = 10;
+  string workspace = 11;
+  string updated = 12;
+  string status = 13;
+  optional string runStatus = 14;
+  int32 viewers = 15;
+}
+
+message SessionPage {
+  repeated SessionInfo sessions = 1;
+  repeated string more = 2;
+}
+
+message Settings {
+  int64 revision = 1;
+  string appearance = 2;
+  string defaultTool = 3;
+  bool shellOff = 4;
+  bool worktree = 5;
+  string base = 6;
+  repeated Tool tools = 7;
+  repeated Manifest plugins = 8;
+  string titleTool = 9;
+  string titleModel = 10;
+  string titleEffort = 11;
+  bool checkTools = 12;
+  bool updateCheck = 13;
+  int32 port = 14;
+  bool remoteOn = 15;
+  string remoteHost = 16;
+  string remoteLogin = 17;
+  optional bool chat = 18;
+  repeated Prompt prompts = 19;
+  repeated PromptGroup promptGroups = 20;
+}
+
+message Size {
+  uint32 rows = 1;
+  uint32 cols = 2;
+}
+
+message Step {
+  string expect = 1;
+  string send = 2;
+  optional string confirm = 3;
+}
+
+message StorageColumns {
+  int64 sessionId = 1;
+  int64 runId = 2;
+  int64 kind = 3;
+  int64 created = 4;
+  int64 data = 5;
+  int64 text = 6;
+  int64 blocks = 7;
+}
+
+message StorageCompacted {
+  int64 events = 1;
+  int64 data = 2;
+  int64 stored = 3;
+}
+
+message StorageDay {
+  string day = 1;
+  int32 sessions = 2;
+  int64 events = 3;
+  int64 data = 4;
+  int64 text = 5;
+  int64 disk = 6;
+  StorageCompacted compacted = 7;
+}
+
+message StorageKind {
+  string kind = 1;
+  int64 events = 2;
+  int64 data = 3;
+  int64 text = 4;
+  int64 disk = 5;
+  StorageCompacted compacted = 6;
+}
+
+message StorageProject {
+  string id = 1;
+  string name = 2;
+  int32 sessions = 3;
+  int32 terminals = 4;
+  int64 events = 5;
+  int64 data = 6;
+  int64 text = 7;
+  int64 disk = 8;
+  StorageCompacted compacted = 9;
+}
+
+message StorageReport {
+  int32 format = 1;
+  string sqlite = 2;
+  int64 pageSize = 3;
+  int64 pages = 4;
+  int64 freePages = 5;
+  int64 wal = 6;
+  double overhead = 7;
+  StorageUsage total = 8;
+  StorageColumns columns = 9;
+  int32 sessionCount = 10;
+  int32 archivedSessions = 11;
+  int32 emptySessions = 12;
+  int32 terminals = 13;
+  repeated StorageKind kinds = 14;
+  repeated StorageDay days = 15;
+  repeated StorageProject projects = 16;
+  repeated StorageSession sessions = 17;
+}
+
+message StorageSession {
+  string id = 1;
+  string title = 2;
+  string projectId = 3;
+  string project = 4;
+  string created = 5;
+  bool archived = 6;
+  int32 terminals = 7;
+  repeated string tools = 8;
+  int64 events = 9;
+  int64 data = 10;
+  int64 text = 11;
+  int64 disk = 12;
+  StorageCompacted compacted = 13;
+  repeated StorageKind kinds = 14;
+}
+
+message StorageUsage {
+  int64 events = 1;
+  int64 data = 2;
+  int64 text = 3;
+  int64 disk = 4;
+  StorageCompacted compacted = 5;
+}
+
+message Terminal {
+  int32 number = 1;
+  string run = 2;
+  string tool = 3;
+  optional string toolId = 4;
+  Choices choices = 5;
+  map<string, string> inputs = 6;
+  string status = 7;
+  string started = 8;
+  string ended = 9;
+}
+
+message TerminalSpec {
+  map<string, string> env = 1;
+  repeated string args = 2;
+  Binding model = 3;
+  EffortBinding effort = 4;
+  map<string, Binding> permissions = 5;
+  map<string, Binding> inputs = 6;
+  repeated string argsSuffix = 7;
+  MessageArgSpec message = 8;
+  repeated Step startup = 9;
+}
+
+message TitleSpec {
+  optional string name = 1;
+  map<string, string> env = 2;
+  repeated string args = 3;
+  Binding model = 4;
+  EffortBinding effort = 5;
+  repeated string argsSuffix = 6;
+  MessageArgSpec message = 7;
+  optional string defaultModel = 8;
+  optional string defaultEffort = 9;
+}
+
+message TitleTest {
+  string title = 1;
+}
+
+message TitleTool {
+  string id = 1;
+  string name = 2;
+  optional string origin = 3;
+  string command = 4;
+  optional string type = 5;
+  optional string model = 6;
+  optional string effort = 7;
+}
+
+message TitleToolSet {
+  Settings settings = 1;
+  string title = 2;
+}
+
+message TitleTools {
+  repeated TitleTool tools = 1;
+  string sample = 2;
+}
+
+message Tool {
+  string id = 1;
+  string name = 2;
+  string command = 3;
+  string type = 4;
+  string origin = 5;
+  repeated Profile profiles = 6;
+  string defaultProfile = 7;
+  bool enabled = 8;
+  string path = 9;
+  string firstMessage = 10;
+}
+
+message ToolModels {
+  string type = 1;
+  string source = 2;
+  repeated Model models = 3;
+  repeated string efforts = 4;
+  string loaded = 5;
+}
+
+message ToolPreview {
+  string command = 1;
+  optional string error = 2;
+}
+
+message ToolUsage {
+  string type = 1;
+  optional string plan = 2;
+  repeated UsageGroup groups = 3;
+  optional string checked = 4;
+  optional string error = 5;
+}
+
+message Update {
+  int64 revision = 1;
+  string version = 2;
+  string available = 3;
+  optional bool installed = 4;
+  string state = 5;
+}
+
+message UpdateFailure {
+  string available = 1;
+  string error = 2;
+}
+
+message UsageGroup {
+  optional string name = 1;
+  repeated UsageWindow windows = 2;
+}
+
+message UsageSpec {
+  string command = 1;
+  optional string format = 2;
+}
+
+message UsageWindow {
+  string label = 1;
+  optional string model = 2;
+  // A zero reading is valid. The plugin rejects a missing reading.
+  optional double used = 3;
+  optional string resets = 4;
+}
+
+message WorkspaceChanges {
+  bool repository = 1;
+  optional string reason = 2;
+  Base base = 3;
+  Baseline baseline = 4;
+  repeated Commit commits = 5;
+  optional bool moreCommits = 6;
+  repeated ChangedFile files = 7;
+  bool truncated = 8;
+}
+
+message WorkspaceFile {
+  string path = 1;
+  Baseline baseline = 2;
+  FileSide old = 3;
+  FileSide new = 4;
+  repeated LineChange changes = 5;
+  bool hasChanges = 6;
+}
+
+message WorkspaceFiles {
+  bool repository = 1;
+  optional string reason = 2;
+  repeated string paths = 3;
+  bool truncated = 4;
+}
+
+message WorkspaceFolder {
+  string path = 1;
+  optional bool missing = 2;
+  repeated FolderEntry entries = 3;
+  optional bool truncated = 4;
+}
+
+message WorkspaceFolders {
+  repeated WorkspaceFolder folders = 1;
+  optional string ignoreError = 2;
+}
+
+message Worktree {
+  string path = 1;
+  string repository = 2;
+  string base = 3;
+  string commit = 4;
+  string branch = 5;
+  string state = 6;
+}

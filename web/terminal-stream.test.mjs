@@ -41,7 +41,7 @@ test('server frames match raw PTY rendering in real xterm.js', async () => {
       if (step.size) reference.resize(step.size.cols, step.size.rows);
       else await write(reference, step.input);
       const done = new Promise(resolve => { resolveFrame = resolve; });
-      stream.push(step.frame);
+      stream.push({ ...step.frame, data: Buffer.from(step.frame.data ?? '', 'base64') });
       await done;
       assert.deepEqual(cells(rendered), cells(reference), `step ${index}: ${step.input}`);
       assert.deepEqual([rendered.buffer.active.cursorX, rendered.buffer.active.cursorY],
@@ -88,11 +88,11 @@ test('ack waits for parsing and a stale session view cannot acknowledge', () => 
   const acks = [];
   const { view, parse } = fakeView();
   const stream = new TerminalStream(view, { current: () => current, acknowledge: n => acks.push(n), ready() {}, fail: e => assert.fail(e) });
-  stream.push({ type: 'frame', revision: 1, full: true, size: { cols: 80, rows: 24 } });
+  stream.push({ type: 'frame', data: new Uint8Array(), revision: 1, full: true, size: { cols: 80, rows: 24 } });
   assert.deepEqual(acks, []);
   parse();
   assert.deepEqual(acks, [1]);
-  stream.push({ type: 'frame', revision: 2, size: { cols: 80, rows: 24 } });
+  stream.push({ type: 'frame', data: new Uint8Array(), revision: 2, size: { cols: 80, rows: 24 } });
   current = false;
   parse();
   assert.deepEqual(acks, [1]);
@@ -102,19 +102,19 @@ test('a full frame is one write, and the handler of its reset sets its size', ()
   const calls = [];
   const { view, parse } = fakeView(calls);
   const stream = new TerminalStream(view, { current: () => true, acknowledge: () => calls.push('ack'), ready() {}, fail: e => assert.fail(e) });
-  stream.push({ type: 'frame', revision: 1, full: true, size: { cols: 40, rows: 10 }, data: btoa('hi') });
+  stream.push({ type: 'frame', revision: 1, full: true, size: { cols: 40, rows: 10 }, data: new TextEncoder().encode('hi') });
   // The task that receives the frame only queues the write.
   assert.deepEqual(calls, ['write "\\u001b[3J\\u001bchi"']);
   parse();
   assert.deepEqual(calls, ['write "\\u001b[3J\\u001bchi"', 'resize 40x10', 'ack']);
   // A delta frame has the size of the frame before it.
   calls.length = 0;
-  stream.push({ type: 'frame', revision: 2, size: { cols: 40, rows: 10 }, data: btoa('hi') });
+  stream.push({ type: 'frame', revision: 2, size: { cols: 40, rows: 10 }, data: new TextEncoder().encode('hi') });
   parse();
   assert.deepEqual(calls, ['write "hi"', 'ack']);
   // A frame that the stream received reaches the view after a stop, with no ack.
   calls.length = 0;
-  stream.push({ type: 'frame', revision: 3, full: true, size: { cols: 50, rows: 10 }, data: btoa('hi') });
+  stream.push({ type: 'frame', revision: 3, full: true, size: { cols: 50, rows: 10 }, data: new TextEncoder().encode('hi') });
   stream.stop();
   parse();
   assert.deepEqual(calls, ['write "\\u001b[3J\\u001bchi"', 'resize 50x10']);
@@ -125,10 +125,10 @@ test('the streams of one view share the sizes of the waiting full frames', () =>
   const { view, parse } = fakeView(calls);
   const host = { current: () => true, acknowledge() {}, ready() {}, fail: e => assert.fail(e) };
   const earlier = new TerminalStream(view, host);
-  earlier.push({ type: 'frame', revision: 1, full: true, size: { cols: 40, rows: 10 } });
+  earlier.push({ type: 'frame', data: new Uint8Array(), revision: 1, full: true, size: { cols: 40, rows: 10 } });
   // A reconnect starts a new stream before the view parses the earlier frame.
   earlier.stop();
-  new TerminalStream(view, host).push({ type: 'frame', revision: 1, full: true, size: { cols: 60, rows: 20 } });
+  new TerminalStream(view, host).push({ type: 'frame', data: new Uint8Array(), revision: 1, full: true, size: { cols: 60, rows: 20 } });
   parse();
   assert.deepEqual(calls.filter(call => call.startsWith('resize')), ['resize 40x10', 'resize 60x20']);
 });
@@ -138,7 +138,7 @@ function realView() {
   const view = new xterm.Terminal({ cols: 20, rows: 4, allowProposedApi: true });
   const screen = () => Array.from({ length: view.rows }, (_, y) => view.buffer.active.getLine(view.buffer.active.baseY + y).translateToString(true));
   const history = () => Array.from({ length: view.buffer.active.baseY }, (_, y) => view.buffer.active.getLine(y).translateToString(true));
-  const frame = (revision, cols, rows, text) => ({ type: 'frame', revision, full: true, size: { cols, rows }, data: btoa(text) });
+  const frame = (revision, cols, rows, text) => ({ type: 'frame', revision, full: true, size: { cols, rows }, data: new TextEncoder().encode(text) });
   // Ten rows go to the history. Then the screen has text only on one row, and the cursor
   // is at the top.
   const earlier = (row, text) => frame(1, 20, 4, `${Array.from({ length: 10 }, (_, i) => `h${i}\r\n`).join('')}\x1b[2J\x1b[${row};1H${text}\x1b[H`);
@@ -205,15 +205,15 @@ test('a full frame sets the history row limit of its width', () => {
   const { view, parse } = fakeView();
   view.options.scrollback = 1;
   const stream = new TerminalStream(view, { current: () => true, acknowledge() {}, ready() {}, fail: e => assert.fail(e) });
-  stream.push({ type: 'frame', revision: 1, full: true, size: { cols: 40, rows: 24 } });
+  stream.push({ type: 'frame', data: new Uint8Array(), revision: 1, full: true, size: { cols: 40, rows: 24 } });
   parse();
   assert.equal(view.options.scrollback, 25000);
   // A delta frame has the same width, so it keeps the limit.
   view.options.scrollback = 1;
-  stream.push({ type: 'frame', revision: 2, size: { cols: 40, rows: 24 } });
+  stream.push({ type: 'frame', data: new Uint8Array(), revision: 2, size: { cols: 40, rows: 24 } });
   parse();
   assert.equal(view.options.scrollback, 1);
-  stream.push({ type: 'frame', revision: 3, full: true, size: { cols: 120, rows: 24 } });
+  stream.push({ type: 'frame', data: new Uint8Array(), revision: 3, full: true, size: { cols: 120, rows: 24 } });
   parse();
   assert.equal(view.options.scrollback, 10000);
 });
@@ -224,8 +224,8 @@ test('reject a delta without a baseline or a second unacknowledged frame', () =>
     const stream = new TerminalStream(fakeView().view, {
       current: () => true, acknowledge() {}, ready() {}, fail: e => errors.push(e),
     });
-    stream.push({ type: 'frame', revision: 1, full, size: { cols: 80, rows: 24 } });
-    if (full) stream.push({ type: 'frame', revision: 2, size: { cols: 80, rows: 24 } });
+    stream.push({ type: 'frame', data: new Uint8Array(), revision: 1, full, size: { cols: 80, rows: 24 } });
+    if (full) stream.push({ type: 'frame', data: new Uint8Array(), revision: 2, size: { cols: 80, rows: 24 } });
     assert.equal(errors.length, 1);
   }
 });

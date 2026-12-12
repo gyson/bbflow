@@ -20,7 +20,7 @@ import (
 	"bbflow/internal/protocol"
 )
 
-// The seed uses the WebSocket protocol of docs/PROTOCOL.md, as the web UI does. When a
+// The seed uses the Connect protocol of docs/PROTOCOL.md, as the web UI does. When a
 // change breaks the seed, update it in the same change. TestDemo runs it against a real
 // server.
 

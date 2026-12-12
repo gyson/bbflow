@@ -1,5 +1,4 @@
 import type { Terminal } from '@xterm/xterm';
-import { encodeBytes } from './protocol.js';
 import type { Control } from './protocol.js';
 
 type View = Pick<Terminal, 'parser' | 'onData' | 'onBinary' | 'modes'>;
@@ -82,14 +81,14 @@ export function onTerminalInput(view: View, send: (input: Input) => boolean, typ
     const report = inReportEvent() && isReport(data, view.modes);
     const bytes = new TextEncoder().encode(report ? data : typed(data));
     for (let start = 0; start < bytes.length; start += 16384) {
-      const input: Input = { type: 'input', data: encodeBytes(bytes.subarray(start, start + 16384)) };
+      const input: Input = { type: 'input', data: bytes.subarray(start, start + 16384) };
       if (report) input.report = true;
       if (!send(input)) break;
     }
   });
   // xterm.js uses binary data only for a mouse report in the default encoding.
   view.onBinary(data => {
-    const input: Input = { type: 'input', data: btoa(data) };
+    const input: Input = { type: 'input', data: Uint8Array.from(data, char => char.charCodeAt(0)) };
     if (inReportEvent()) input.report = true;
     send(input);
   });

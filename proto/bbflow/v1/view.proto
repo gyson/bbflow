@@ -1,0 +1,118 @@
+syntax = "proto3";
+
+package bbflow.v1;
+
+import "bbflow/v1/model.proto";
+
+option go_package = "bbflow/internal/gen/bbflow/v1;bbflowv1";
+
+message Control {
+  // The opening control must match the server greeting.
+  string protocol = 13;
+  string instance = 14;
+  oneof body {
+    Start sessionStart = 1;
+    Resume sessionResume = 2;
+    Continue sessionContinue = 3;
+    Side sideTerminalOpen = 4;
+    Side sideTerminalResume = 5;
+    Empty statusWatch = 6;
+    WatchDraft composerWatch = 7;
+    Keystrokes input = 8;
+    Size resize = 9;
+    int32 signal = 10;
+    int64 frameAck = 11;
+    Empty ping = 12;
+  }
+}
+
+message Start {
+  string session = 1;
+  Size size = 2;
+  int64 revision = 3;
+  int64 message = 4;
+}
+message Resume {
+  string session = 1;
+  Size size = 2;
+  string run = 3;
+}
+message Continue {
+  string session = 1;
+  Size size = 2;
+  string latestRun = 3;
+  string tool = 4;
+  string model = 5;
+  string effort = 6;
+  string permission = 7;
+  map<string, string> inputs = 8;
+  int64 message = 9;
+}
+message Side {
+  string session = 1;
+  Size size = 2;
+  string shell = 3;
+}
+message Empty {}
+message WatchDraft {
+  string session = 1;
+}
+message Keystrokes {
+  bytes data = 1;
+  string id = 2;
+  bool report = 3;
+}
+
+message Event {
+  oneof body {
+    ServerInfo server = 1;
+    OpenedSession session = 2;
+    string status = 3;
+    Startup startup = 4;
+    Frame frame = 5;
+    Receipt inputAck = 6;
+    Exit exit = 7;
+    Empty historyEnd = 8;
+    DraftUpdate draft = 9;
+    Statuses statuses = 10;
+    Empty pong = 11;
+    string error = 12;
+  }
+}
+message OpenedSession {
+  string session = 1;
+  bool active = 2;
+  string shell = 3;
+  string notice = 4;
+  string status = 5;
+}
+message Startup {
+  string status = 1;
+  string notice = 2;
+}
+message Frame {
+  int64 revision = 1;
+  bool full = 2;
+  Size size = 3;
+  bytes data = 4;
+}
+message Receipt {
+  string id = 1;
+  string error = 2;
+}
+message Exit {
+  int32 code = 1;
+  string status = 2;
+  string run = 3;
+  string error = 4;
+}
+message DraftUpdate {
+  string session = 1;
+  Composer composer = 2;
+}
+message Statuses {
+  map<string, string> statuses = 1;
+  int64 revision = 2;
+  int64 pluginsRevision = 3;
+  Release release = 4;
+}

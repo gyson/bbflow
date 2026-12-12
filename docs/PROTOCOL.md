@@ -1,137 +1,85 @@
 # Client/server protocol
 
-The bbflow server and its clients exchange JSON messages over WebSocket. The browser UI
-and the CLI use the same protocol. This document gives the rules of the connection, of
-each operation, and of each stream. The [source files](#source-files) define the fields
-of the messages. See [COMMANDS.md](COMMANDS.md) for user commands and [SPEC.md](SPEC.md)
-for storage and runtime behavior.
+The browser and the CLI use the Connect service `bbflow.v1.WorkspaceService`.
+The [Protobuf definitions](#source-files) give the fields and types of each RPC.
+See [COMMANDS.md](COMMANDS.md) for user commands and [SPEC.md](SPEC.md) for storage
+and runtime behavior.
 
 ## Transport
 
-The CLI reads the port of the selected instance from `<instance>/server.json` and
-connects to `ws://127.0.0.1:PORT/ws`. The server holds its loopback port at `127.0.0.1`
-and `::1`, because browsers open the UI at `localhost`. See
-[port selection](SPEC.md#port-selection). HTTP also serves the embedded web UI and its
-connection information.
+The CLI reads the port from `<instance>/server.json` and connects to
+`http://127.0.0.1:PORT`. The browser uses the page origin. See
+[port selection](SPEC.md#port-selection) and [browser access](#browser-access).
 
-Each WebSocket text message holds one JSON object, without a length prefix or a binary
-envelope. A message is at most 16 MiB, including all fragments. The server rejects
-binary messages, malformed JSON, and several JSON values in one message. Terminal bytes
-use base64 in `data`, which keeps arbitrary bytes and control codes. The Go client of
-the CLI sends `&`, `<`, and `>` without escapes such as `\u0026`.
-
-The greeting and the first request verify the protocol version `bbflow/68`, without a
-WebSocket subprotocol header. Session operations, queries, and health checks reject
-another version. Shutdown uses the version that the verified server advertises, so
-`server restart` can replace a server after a protocol change with the same greeting and
-shutdown envelope. There is no fallback for earlier transports. The server upgrades a
-supported older database format before it accepts requests, but without the earlier
-protocol of that format. See [database upgrades](SPEC.md#database-upgrades).
+- A unary RPC uses HTTP POST at `/bbflow.v1.WorkspaceService/METHOD`.
+  The clients use binary Protobuf. Connect also accepts ProtoJSON.
+- Each terminal or subscription uses a bidirectional `View` RPC at
+  `/bbflow.v1.WorkspaceService/View`. Connect carries it over a WebSocket.
+- A message has a limit of 16 MiB. Protobuf carries input and frame data as bytes.
+  ProtoJSON uses base64 for bytes and decimal strings for 64-bit integers.
+- HTTP also serves the embedded web UI, `GET /client-config`, and [uploads](#uploads).
 
 ## Connections and requests
 
-Open one connection for each operation, or one [shared connection](#shared-connection)
-for many calls. The server sends a greeting first. The client verifies the greeting and
-then sends one request. Most operations send one reply and close the connection. Some
-operations keep a stream open.
-
 ### Greeting
 
-The greeting is a `server` message with the `ServerInfo` of the server. A CLI client
-verifies it on the connection that will carry the operation. `dataDir` must equal the
-canonical selected directory. `protocol`, `instance`, `pid`, and `port` must match
-`server.json`. For a query and a health check, `protocol` must also be the version of
-the client.
+The CLI reads `GET /client-config` on the TCP connection that will carry the RPC.
+The reported `dataDir` must match the canonical selected directory. The `protocol`,
+`instance`, `pid`, and `port` must match `server.json`. The CLI rejects redirects.
+
+Each unary request carries `Bbflow-Protocol: bbflow/69` and `Bbflow-Instance` with
+the verified instance ID. A missing or mismatched header returns HTTP 409 with
+Connect code `aborted` before dispatch. A browser uses the instance ID from [client configuration](#client-configuration).
+
+A `View` sends a `server` event first. The client verifies its `ServerInfo` before it
+sends the opening `Control`. That control selects one operation and supplies `protocol`
+and `instance` within five seconds. The server checks both before it opens the view.
 
 ### Health check and shutdown
 
-A separate health check cannot prevent a race with a server replacement. An invalid or
-stale `server.json` must never direct a command to another server. To check health,
-verify the greeting, and then close the connection.
+A health check verifies the identity and closes the connection. A stop verifies it
+again and calls `Stop` with the expected `instance`. Require `stopping` to be true.
+Wait for the archive lock before starting a replacement. Never kill a stored PID.
+The menu companion verifies the original identity even if `server.json` changes.
 
-To stop a server, send `stop` with the protocol and the instance ID of the verified
-greeting. Require the `result` `{"stopping":true}`. Wait for the release of the archive
-lock before you start a replacement. Do not retry with another protocol, and do not kill
-a stored PID. The Quit item of the menu companion connects to the endpoint that the
-companion verified at its start. It checks the greeting against that identity, not
-against a later `server.json`, so it cannot stop a replacement server.
+For an older running server, the CLI can verify its original WebSocket greeting and
+send a stop with its advertised protocol. Only these lifecycle operations use the
+older transport. The current server does not expose the old endpoint.
 
 ### Request
 
-After the greeting, send `{"type":"request","request":{...}}` within five seconds. The
-`request` object has `protocol`, `operation`, and the fields of the operation. HTTP
-headers, the WebSocket upgrade, and server writes also time out after five seconds. A
-request has no archive path, because the connection reaches one server and its archive.
-The browser is the session client. The management CLI uses the health check, `stop`,
-`query`, and `storage-report`.
+For example, read projects with the instance ID from a verified server. This example
+uses the Connect JSON encoding.
+
+```sh
+curl --fail-with-body "http://127.0.0.1:$PORT/bbflow.v1.WorkspaceService/ProjectList" \
+  -H 'Content-Type: application/json' -H 'Connect-Protocol-Version: 1' \
+  -H 'Bbflow-Protocol: bbflow/69' -H "Bbflow-Instance: $INSTANCE" --data '{}'
+```
 
 ### Replies and retries
 
-A reply is `{"type":"result","result":...}` or `{"type":"error","error":"..."}`. A
-request on a connection of its own has no ID, and a call on a shared connection has one.
-No request has automatic retries. Each `project-draft` request creates a new draft, so
-read `session-list` after a lost reply, before you create another. Reopen a draft by its
-ID with `session-config`. After an uncertain result, read `session-config` and reattach,
-and never repeat `session-start`.
-
-### Shared connection
-
-A browser delays each new WebSocket connection while other connections to the same
-server open. Thus the web UI sends its calls on one shared connection. To open one,
-verify the greeting and send the `calls` request, with only `protocol` and `operation`.
-Then send each call as a `request` message with an `id`, such as:
-
-```json
-{"type": "request", "id": "7", "request": {"operation": "session-list", "groups": [""], "limit": 10}}
-```
-
-Each `result` or `error` has the `id` of its call. The connection follows these rules:
-
-- An `id` is a decimal number from 1 to 18446744073709551615, without leading zeros.
-  Give each call a larger `id` than the call before it on the connection. Thus an `id`
-  never returns, also after its reply.
-- A call needs no `protocol` field. The `calls` request gives the version.
-- The server runs the calls at the same time. The replies can come in any order.
-- An `error` without an `id` rejects the `calls` request, for example for another
-  protocol version. The server then closes the connection.
-- To cancel a call, send `{"type": "cancel", "id": "7"}`. A cancel stops each operation
-  that a disconnect stops. A canceled read sends no reply. Another operation continues
-  and can still reply.
-- To check the connection, send `{"type": "ping"}`. The server answers
-  `{"type": "pong"}`.
-- A stream needs a connection of its own. A call of `session-start`, `session-resume`,
-  `session-continue`, `side-terminal-open`, `side-terminal-resume`, `status-watch`,
-  `composer-watch`, or `calls` gets an `error`.
-- The server closes the connection after a message of another type, a `request` message
-  without `request`, and an `id` that is not larger than the `id` before it.
-- A result above 16 MiB gets the error `the result exceeds 16 MiB`, and the connection
-  stays open. An internal error, such as a panic of the server, also gets an `error`
-  with the `id`, and the server log has the details. After a failed write of a reply,
-  the server closes the connection.
-- A closed connection cancels each running call. A call without a reply has an uncertain
-  result. Do not send it again automatically.
-- At server stop, a new call gets the error `server is stopping`. The server closes the
-  connection after the running calls end.
-- A change of remote access closes a remote shared connection. See
-  [Remote host](#remote-host).
-
-Send an operation with a large message on a connection of its own, because it delays the
-replies of the other calls on a shared connection. The web UI sends `workspace-file` and
-`chat-turns` on connections of their own. An upload is an HTTP request. See
-[Uploads](#uploads).
+Each unary call has its own response, deadline, and cancellation. A failed RPC
+returns a Connect error. A terminal can also report an error in a view event.
+Canceling a read stops its work. A command that has started can finish after a
+disconnect. The client never resends a command or input after a lost reply.
+Read `session-list` before creating another draft. Check `session-config` and
+reattach after an uncertain start.
 
 ## Operations
 
-Each table lists the operations of one area. Each request has the `protocol` and
-`operation` fields. The request types of `web/src/protocol.ts` give the other fields of
-the browser operations. An operation replies with one `result`, unless its row names a
-stream.
+The tables use the operation names of the application. A unary RPC capitalizes each
+word and drops the hyphens. For example, `project-list` calls `ProjectList`.
+A stream selects the lower camel case field of `Control.body`, such as
+`sessionStart` or `statusWatch`. Event names follow the same rule in `Event.body`.
+The lists of `project-list` and `session-terminals` use the fields `projects` and
+`terminals`. Each row of `query` holds a JSON array in bytes to preserve SQL types,
+nulls, and 64-bit integers.
 
 ### Server operations
 
 | Operation | Purpose |
 | --- | --- |
-| `calls` | Make the connection a [shared connection](#shared-connection). There is no reply. |
 | `stop` | Stop the server. Send the `instance` of the verified greeting. The reply has `stopping`, and then the server shuts down. |
 | `update-check` | Start a [release check](SPEC.md#release-check) at once, also while the daily check setting is off. The reply has `checking`. A running check answers the request. The status watch sends the result. A build that cannot update rejects the request. |
 | `update-start` | Install the [release offer](#release-check-state) that the user confirmed. Send its `available` version as `version`, and its `revision`. The reply has `updating`. The server installs the release in the background and then restarts, which ends all live sessions. It rejects another version, an earlier revision, and a second update. |
@@ -343,6 +291,7 @@ archived data.
 
 ### Session stop
 
+The `members.ids` list selects a family. An empty list selects no terminals.
 Without `members`, `session-stop` ends the live terminal of `session`. With `members`,
 `session` must be a top-level session, and each member must be `session` or one of its
 sub-sessions. Otherwise the request fails, and nothing stops. The server ends the live
@@ -424,7 +373,7 @@ line break separates two rows, but not the wrapped rows of one line.
 
 The request fails when the anchor no longer has its `text`, for example after an erase
 of the history, a resize, or a change of a live row. A context failure must keep the
-search results and their snippets. Closing the request WebSocket cancels the server
+search results and their snippets. Canceling the RPC cancels the server
 read. Invalid requests and storage errors stay errors.
 
 ## Workspace changes
@@ -470,7 +419,8 @@ when the base left the list. Read the changes again before you show such a file.
   `image/png`, `image/jpeg`, `image/gif`, or `image/webp`. The server reads the format
   from the first bytes, not from the file extension. A symlink is never an image, and
   SVG is text.
-- `changes` comes from `git diff` with the commits and paths of the line counts, except
+- `hasChanges` distinguishes an empty list of changes from a missing comparison.
+  `changes` comes from `git diff` with the commits and paths of the line counts, except
   in the cases of [Server rules](SPEC.md#server-rules). Git ends a line only at `\n`.
   Equal text has an empty list. When Git cannot compare the sides, the operation fails.
   A reply has at most 10,000 blocks. Above that, the server joins the blocks with the
@@ -504,7 +454,7 @@ opening it. Each works only on macOS, and it waits up to 10 seconds. See
 `workspace-open`, it must name a regular file with the extension `.html` or `.htm`, in
 any case. A bad path, a missing file, or a failed opener gives an error. The error of a
 failed opener gives only the cause, so that a client can name the action. The browser
-loads the file as a `file:` page, and the server rejects the WebSocket connections of
+loads the file as a `file:` page, and the server rejects RPCs from
 its opaque origin.
 
 ## Settings and prepared launches
@@ -560,7 +510,7 @@ These descriptor fields need a note:
 | `chat` | The plugin has [chat sessions](PLUGIN.md#chat-sessions). |
 | `hasUsage` | The plugin supports `tool-usage`. |
 
-The `plugin` field of `plugin-check` and `plugin-add` is a JSON object. The server
+The `plugin` field of `plugin-check` and `plugin-add` holds the JSON bytes of a manifest. The server
 parses it with the rules of a manifest file of `bbflow plugin add`. An unknown field,
 trailing data, and a manifest above 128 KiB are errors. See
 [Manifest reference](PLUGIN.md#manifest-reference). The manifest has `apiVersion` 2, or
@@ -949,13 +899,13 @@ is not a report, is written and recorded without change. See
 
 | Direction | Type | Contents and effect |
 | --- | --- | --- |
-| Client → server | `input` | Base64 `data`, recorded before PTY delivery. An optional `id` requests a receipt. An optional `report: true` marks a focus report or a mouse report of the view. |
+| Client → server | `input` | Input bytes in `data`, recorded before PTY delivery. An optional `id` requests a receipt. An optional `report: true` marks a focus report or a mouse report of the view. |
 | Client → server | `resize` | A new PTY `size`. The server resizes the PTY. |
 | Client → server | `signal` | Numeric `signal`. The server accepts only SIGINT. |
 | Client → server | `frame-ack` | `revision` of the frame that finished rendering |
 | Client → server | `ping` | Keep the attachment alive |
 | Server → client | `pong` | Reply to `ping` |
-| Server → client | `frame` | Base64 rendered ANSI in `data`, `size`, `revision`, and optional `full` |
+| Server → client | `frame` | Rendered ANSI bytes in `data`, `size`, `revision`, and optional `full` |
 | Server → client | `status` | The session `status` of a live process: `running` or `idle` |
 | Server → client | `startup` | The state of the [startup steps](#startup-steps) of the terminal in `status`, and an optional `notice` |
 | Server → client | `input-ack` | Matching `id`. An optional `error` indicates uncertain delivery. A message editor send uses the `id` `draft-REVISION`, with its pending draft revision. A receipt without `error` for such an `id` can start the [automatic title](SPEC.md#session-titles), when the accepted bytes are exactly the editor input for that revision. |
@@ -1004,7 +954,7 @@ depends on its width. See [terminal scrollback](SPEC.md#terminal-scrollback). La
 frames have only the changed rows, the scrollback additions, the changed input modes,
 and the cursor position.
 
-A client decodes the frame data from base64. Before it parses a full frame, it resets
+Before it parses a full frame, it resets
 its view, sets the row limit of the frame width, and applies the frame dimensions. A
 resize, a history clear, an incompatible baseline, or an update above the frame limit
 produces another full frame. The display uses positioned rows. It does not reproduce
@@ -1113,12 +1063,12 @@ automatically, and unused uploads stay in the archive.
 
 ### Uploads
 
-An upload is an HTTP request outside the WebSocket protocol, so that a client can stop
+An upload is an HTTP request outside Connect, so that a client can stop
 the transfer. Send the file bytes as the body of this request:
 
 ```text
 POST /upload?session=SESSION&name=NAME
-Bbflow-Protocol: bbflow/68
+Bbflow-Protocol: bbflow/69
 Bbflow-Instance: INSTANCE
 Content-Type: MEDIA-TYPE
 ```
@@ -1165,10 +1115,8 @@ is empty and not pending, which the browser saves only after an input receipt.
 ## Browser access
 
 Each HTTP request, including a WebSocket upgrade, must be local, or it must pass the
-checks of the [remote host](#remote-host) while remote access is on. A local WebSocket
-upgrade or [upload](#uploads) with an Origin header must have the same host and port in
-that header. An upload also needs the `http` scheme there. A local request without an
-Origin header passes. The other HTTP routes have no origin check.
+checks of the [remote host](#remote-host) while remote access is on.
+RPCs and uploads also check the Origin header.
 These checks stop other web sites. They do not authenticate local programs.
 
 ### Host and Origin
@@ -1185,12 +1133,10 @@ checks of the [remote host](#remote-host). A reverse proxy keeps the Host that i
 client sent, and a client can send a loopback Host. Thus the Host alone does not make a
 request local.
 
-The WebSocket upgrade and `POST /upload` check the Origin header. For a local upgrade,
-an Origin header, if present, must have the same host and port as the Host. For a local
-upload, it must be exactly `http://` and the Host. CLI clients
-omit Origin, and browsers send it automatically. Thus the server rejects WebSocket
-connections and uploads from other sites, other ports, and opaque origins such as
-`file:` pages.
+A local RPC or upload can omit Origin. When present, the only allowed value is
+`http://` followed by the exact Host. The CLI omits Origin. Browsers send it
+automatically. A different port, a foreign site, and an opaque origin such as a
+`file:` page fail this check.
 
 The embedded UI is served from the same local origin at `/`. A separate UI development
 server would need an explicit change of the origin policy, or a same-origin proxy. There
@@ -1210,7 +1156,7 @@ of these conditions are true:
 
 Each other request gets status 403. The body is `invalid host`, `remote access is off`,
 or `remote access needs the Tailscale login of Settings`, for the first check that
-failed. A remote WebSocket upgrade or upload also needs exactly one Origin header, with
+failed. A remote RPC or upload also needs exactly one Origin header, with
 `https://` and the Host of the same request. An HTTP origin of the same host, another
 port, and a missing Origin get status 403.
 
@@ -1220,16 +1166,15 @@ port, and a missing Origin get status 403.
   `Tailscale-User-Login`, on each request. Tailscale Serve does all of this. A TCP
   forwarder, such as `tailscale serve --tcp`, does not, so it must never forward to the
   port of the server. See [REMOTE.md](REMOTE.md).
-- A browser client on an HTTPS page connects to `wss://HOST/ws`, and on an HTTP page to
-  `ws://HOST/ws`. A remote page must be an HTTPS page.
+- A browser client on an HTTPS page connects to `wss://HOST/bbflow.v1.WorkspaceService/View`, and on an HTTP page to
+  `ws://HOST/bbflow.v1.WorkspaceService/View`. A remote page must be an HTTPS page.
 - The `connect-src` of the content security policy names only `wss://HOST` for a remote
   page, and the two loopback addresses for a local page.
 - The greeting and `GET /client-config` are the same as for a local request. They name
   the loopback port of the server, not the remote host.
 - A change of `remoteOn`, `remoteHost`, or `remoteLogin` is in effect before the reply
   of its `settings-save`. Before that reply, it closes each other open connection of a
-  remote request. A remote connection of the save, also a shared connection, closes
-  after the reply.
+  remote request. The save itself can still send its reply.
 - The server applies the saved values in the order of the settings revisions. A save
   with an earlier revision does not replace the values of a later one.
 
@@ -1237,10 +1182,9 @@ port, and a missing Origin get status 403.
 
 The embedded UI reads `GET /client-config` for the current `ServerInfo`. Before it sends
 a request, it checks the protocol, directory, instance ID, and port of each WebSocket
-greeting against that information. An upload sends the instance ID in its request
-instead. See [Uploads](#uploads). The UI requires a reload when the identity changes.
-This route only supplies the browser connection information. Every session and history
-operation uses WebSocket, except an upload. Static assets are under `/assets/`.
+greeting against that information. Unary calls and uploads send the instance ID
+and protocol in headers. The UI requires a reload when the identity changes.
+Static assets are under `/assets/`.
 
 A UI that the instance serves uses its own local origin. A client that connects to an
 endpoint that it found elsewhere must also verify the expected instance identity.
@@ -1251,7 +1195,7 @@ and notices.
 
 ## Protocol versions
 
-Database compatibility is separate from the WebSocket protocol version. After a protocol
+Database compatibility is separate from the client protocol version. After a protocol
 change, rebuild the executable, start the new server, and reload the browser. The list
 starts at protocol 15.
 
@@ -1327,9 +1271,15 @@ starts at protocol 15.
   `startupSteps` and `messageStep` to plugin descriptors. Adds `chat-start` and
   `chat-send`. A chat turn runs without a terminal, and `session-start`,
   `session-continue`, and `session-resume` reject a chat. SQLite format 37.
+- 69: Uses Connect RPC and Protobuf for unary calls and bidirectional views.
+  SQLite format 37 stays the same.
 
 ## Source files
 
-The Go message definitions are in `internal/protocol/protocol.go`. Their browser types
-and transport are in `web/src/protocol.ts`. Server routing is in
-`internal/server/server.go`.
+- [service.proto](../proto/bbflow/v1/service.proto) defines RPCs and requests.
+  [model.proto](../proto/bbflow/v1/model.proto) defines the shared data.
+  [view.proto](../proto/bbflow/v1/view.proto) defines controls and events.
+- `internal/server/rpc.go` mounts the service. `internal/server/api.go` implements
+  unary calls. `internal/protocol/view.go` maps view messages to the server models.
+- `internal/client` and `web/src/protocol.ts` use the generated clients.
+  See [code generation](DEVELOPMENT.md#connect-rpc).

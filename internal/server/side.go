@@ -25,7 +25,7 @@ import (
 // selects only that shell. A view of an ended shell must not join a later shell.
 func (s *Server) openSide(ctx context.Context, conn *protocol.Conn, id history.SessionID, shell string, size protocol.Size, start bool) {
 	if !terminal.ValidSize(size) {
-		s.reply(conn, nil, errors.New("terminal size must be 2–512 columns and 1–256 rows"))
+		viewError(conn, errors.New("terminal size must be 2–512 columns and 1–256 rows"))
 		return
 	}
 	// Serialize with archive and worktree removal. Two views cannot start two shells.
@@ -45,7 +45,7 @@ func (s *Server) openSide(ctx context.Context, conn *protocol.Conn, id history.S
 		return r, err
 	}()
 	if err != nil {
-		s.reply(conn, nil, err)
+		viewError(conn, err)
 		return
 	}
 	if r == nil {

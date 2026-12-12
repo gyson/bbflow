@@ -1,6 +1,7 @@
 package server
 
 import (
+	pb "bbflow/internal/gen/bbflow/v1"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -1017,30 +1018,40 @@ const requestLimit = 30 * time.Second
 // requestResult sends one request through the server and returns its result.
 func requestResult(t *testing.T, s *Server, request protocol.Request, result any) {
 	t.Helper()
-	conn, peer := attachmentPair(t)
-	done := make(chan struct{})
-	go func() { defer close(done); s.handle(context.Background(), conn) }()
-	peer.SetReadDeadline(time.Now().Add(requestLimit))
-	var greeting protocol.Message
-	if err := peer.ReadJSON(&greeting); err != nil || greeting.Type != "server" {
-		t.Fatal(greeting, err)
-	}
-	request.Protocol = protocol.Version
-	if err := peer.WriteJSON(protocol.Message{Type: "request", Request: &request}); err != nil {
+	client, open := testRPC(t, s, false)
+	ctx, cancel := open()
+	defer cancel()
+	diff, err := protocol.Convert[pb.DiffRequest](request.Diff)
+	if err != nil {
 		t.Fatal(err)
 	}
-	var reply protocol.Message
-	if err := peer.ReadJSON(&reply); err != nil || reply.Type != "result" {
-		t.Fatal(reply, err)
+	var reply any
+	session := string(request.Session)
+	switch request.Operation {
+	case "workspace-open":
+		reply, err = client.WorkspaceOpen(ctx, &pb.WorkspaceOpenRequest{Session: session, Diff: diff})
+	case "workspace-reveal":
+		reply, err = client.WorkspaceReveal(ctx, &pb.WorkspaceRevealRequest{Session: session, Diff: diff})
+	case "workspace-file":
+		reply, err = client.WorkspaceFile(ctx, &pb.WorkspaceFileRequest{Session: session, Diff: diff})
+	case "workspace-folders":
+		reply, err = client.WorkspaceFolders(ctx, &pb.WorkspaceFoldersRequest{Session: session, Diff: diff})
+	default:
+		t.Fatal(request.Operation)
 	}
-	if err := json.Unmarshal(reply.Result, result); err != nil {
+	if err != nil {
 		t.Fatal(err)
 	}
-	peer.Close()
-	<-done
+	data, err := json.Marshal(reply)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = json.Unmarshal(data, result); err != nil {
+		t.Fatal(err)
+	}
 }
 
-func TestWorkspaceRequestsOverWebSocket(t *testing.T) {
+func TestWorkspaceRequestsOverConnect(t *testing.T) {
 	s := diffServer(t)
 	repo := diffRepository(t, map[string]string{"a b.txt": "old\n"})
 	writeFiles(t, repo, map[string]string{"a b.txt": "new\n"})
@@ -1052,7 +1063,7 @@ func TestWorkspaceRequestsOverWebSocket(t *testing.T) {
 	}
 	var folders protocol.WorkspaceFolders
 	requestResult(t, s, protocol.Request{Operation: "workspace-folders", Session: id, Diff: &protocol.DiffRequest{Folders: []string{""}}}, &folders)
-	// Two image sides at the limit fit in one message, with their bytes in base64.
+	// Two image sides at the limit fit in one message, with their original bytes.
 	old, now := pngData+strings.Repeat("\xff", maxImageSide-len(pngData)), pngData+strings.Repeat("\xfe", maxImageSide-len(pngData))
 	writeFiles(t, repo, map[string]string{"image.png": old})
 	fixtureGit(t, repo, "add", "image.png")

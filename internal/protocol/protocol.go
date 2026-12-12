@@ -2,28 +2,20 @@
 package protocol
 
 import (
+	"encoding/json"
+
 	"bbflow/internal/history"
 	"bbflow/internal/plugin"
-	"bytes"
-	"encoding/json"
-	"errors"
-	"sync"
-	"time"
-
-	"github.com/gorilla/websocket"
 )
 
-const Version = "bbflow/68"
-const Path = "/ws"
-const maxMessage = 16 << 20
+const Version = "bbflow/69"
+const MaxMessage = 16 << 20
 
 // UploadPath is the HTTP path of an upload. In an upload, ProtocolHeader carries Version,
 // and InstanceHeader carries the instance ID of the server that the client expects.
 const UploadPath = "/upload"
 const ProtocolHeader = "Bbflow-Protocol"
 const InstanceHeader = "Bbflow-Instance"
-
-var ErrMessageTooLarge = errors.New("protocol message exceeds 16 MiB")
 
 // SessionStatus is the one status that the UI shows for a session. The server derives
 // it. See SessionInfo.
@@ -613,12 +605,12 @@ type ServerInfo struct {
 	Executable string `json:"executable"`
 }
 
-// Message carries one request, reply, or terminal event. Set only the fields that its
-// Type needs. Input bytes and rendered frames use base64 in JSON. Statuses holds running
+// Message is the internal representation of a view control or event. The legacy
+// shutdown client also reads Result. Statuses holds running
 // or idle for each session that has a live terminal. In a statuses message, Revision
 // counts session title changes, PluginsRevision counts plugin changes, and Release has
 // the release check state. Run identifies the run that an exit message is about. ID
-// identifies the input of an input-ack, or a call on a shared connection. Status is a
+// identifies the input of an input-ack. Status is a
 // SessionStatus in a status message and a history.RunStatus in an exit message. In a
 // session message of an ended terminal it is the status of the run, or ended without a
 // run.
@@ -646,75 +638,4 @@ type Message struct {
 	Composer        *Composer                           `json:"composer,omitempty"`
 	Release         *Release                            `json:"release,omitempty"`
 	Result          json.RawMessage                     `json:"result,omitempty"`
-}
-
-type Conn struct {
-	socket *websocket.Conn
-	mu     sync.Mutex
-}
-
-func Wrap(socket *websocket.Conn) *Conn {
-	socket.SetReadLimit(maxMessage)
-	return &Conn{socket: socket}
-}
-
-func (c *Conn) Close() error {
-	// Try to send a close frame so browser peers see a normal close. Keep the timeout
-	// short. Slow peers must not delay recording or process cleanup.
-	c.socket.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""), time.Now().Add(100*time.Millisecond))
-	return c.socket.Close()
-}
-
-// Set deadlines on the underlying socket. Then connection shutdown can interrupt
-// Receive without concurrent calls to the WebSocket reader's methods.
-func (c *Conn) SetReadDeadline(deadline time.Time) error {
-	return c.socket.NetConn().SetReadDeadline(deadline)
-}
-
-// Send permits output and terminal control to share a connection. A stalled
-// peer cannot block process cleanup indefinitely.
-func (c *Conn) Send(message Message) error {
-	data, err := encode(message)
-	if err != nil {
-		return err
-	}
-	if len(data) > maxMessage {
-		return ErrMessageTooLarge
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.socket.SetWriteDeadline(time.Now().Add(5 * time.Second))
-	return c.socket.WriteMessage(websocket.TextMessage, data)
-}
-
-// encode is json.Marshal without HTML escapes. No client puts a message in HTML, and an
-// escape such as \u0026 for & makes a field larger than its text, for example a plugin
-// manifest near its size limit.
-func encode(message Message) ([]byte, error) {
-	var buffer bytes.Buffer
-	encoder := json.NewEncoder(&buffer)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(message); err != nil {
-		return nil, err
-	}
-	return bytes.TrimSuffix(buffer.Bytes(), []byte("\n")), nil
-}
-
-func (c *Conn) Receive() (Message, error) {
-	kind, data, err := c.socket.ReadMessage()
-	if err != nil {
-		return Message{}, err
-	}
-	if kind != websocket.TextMessage {
-		return Message{}, errors.New("protocol requires JSON text messages")
-	}
-	var message *Message
-	err = json.Unmarshal(data, &message)
-	if err != nil {
-		return Message{}, err
-	}
-	if message == nil {
-		return Message{}, errors.New("protocol requires a JSON object")
-	}
-	return *message, nil
 }

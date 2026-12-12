@@ -1,3 +1,4 @@
+import { transport } from './dist/protocol.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { SessionConnection } from './dist/session-connection.js';
@@ -15,11 +16,14 @@ function fixture(t, request = resume) {
     bufferedAmount = 0;
     sent = [];
     constructor() { sockets.push(this); }
-    send(text) { this.sent.push(JSON.parse(text)); }
-    receive(message) { this.onmessage({ data: JSON.stringify(message) }); }
+    send(text) { this.sent.push(text); }
+    receive(message) { this.onmessage(message); }
     close() { this.readyState = 3; this.onclose?.(); }
   }
-  for (const [name, value] of Object.entries({ WebSocket: Socket, location: { host: 'localhost:1234' } })) {
+  const originalView = transport.View;
+  transport.View = Socket;
+  t.after(() => { transport.View = originalView; });
+  for (const [name, value] of Object.entries({ location: { host: 'localhost:1234' } })) {
     const original = Object.getOwnPropertyDescriptor(globalThis, name);
     Object.defineProperty(globalThis, name, { value, configurable: true });
     t.after(() => {
@@ -39,7 +43,7 @@ function fixture(t, request = resume) {
   const attach = (socket, extra = {}) => {
     greet(socket);
     socket.receive({ type: 'session', session: 'one', active: true, ...extra });
-    socket.receive({ type: 'frame', revision: 1, full: true, size });
+    socket.receive({ type: 'frame', data: new Uint8Array(), revision: 1, full: true, size });
   };
   // xterm.js parses the queued writes of the outstanding frame and calls their callbacks
   // in order. A callback can queue another write.
@@ -65,7 +69,7 @@ test('reconnect joins the known session, waits for a fresh frame, and never repe
   t.mock.timers.tick(500);
   assert.equal(sockets.length, 2);
   attach(sockets[1]);
-  assert.deepEqual(sockets[1].sent, [{ type: 'request', request: { ...resume, protocol: VERSION } }]);
+  assert.deepEqual(sockets[1].sent, [{ type: 'request', instance: server.instance, request: { ...resume } }]);
   assert.equal(connection.ready, false);
   parse();
   assert.equal(connection.ready, true);
@@ -242,7 +246,7 @@ test('an uncertain prepared session start is never submitted twice', async t => 
   t.mock.timers.tick(30000);
   assert.equal(sockets.length, 1);
   assert.equal(errors[0].retrying, false);
-  assert.deepEqual(sockets[0].sent[0].request, { ...request, protocol: VERSION });
+  assert.deepEqual(sockets[0].sent[0].request, request);
 });
 
 test('a lost view of an earlier terminal reconnects to the same terminal', async t => {
@@ -256,7 +260,7 @@ test('a lost view of an earlier terminal reconnects to the same terminal', async
   t.mock.timers.tick(500);
   assert.equal(sockets.length, 2);
   greet(sockets[1]);
-  assert.deepEqual(sockets[1].sent, [{ type: 'request', request: { ...earlier, protocol: VERSION } }]);
+  assert.deepEqual(sockets[1].sent, [{ type: 'request', instance: server.instance, request: { ...earlier } }]);
   assert.equal(frames.length, 0);
 });
 
@@ -271,7 +275,7 @@ test('a lost side terminal rejoins its shell and never starts another shell', as
   t.mock.timers.tick(500);
   assert.equal(sockets.length, 2);
   greet(sockets[1]);
-  const rejoin = { type: 'request', request: { operation: 'side-terminal-resume', session: 'one', size, shell: 'first', protocol: VERSION } };
+  const rejoin = { type: 'request', instance: server.instance, request: { operation: 'side-terminal-resume', session: 'one', size, shell: 'first' } };
   assert.deepEqual(sockets[1].sent, [rejoin]);
   // A later retry still names the first shell. It cannot join a shell of another view.
   sockets[1].close();

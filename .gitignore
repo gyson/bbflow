@@ -8,3 +8,5 @@ bin/
 node_modules/
 /web/dist/
 /internal/webui/dist/
+/internal/gen/
+/web/src/gen/

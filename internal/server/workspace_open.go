@@ -26,7 +26,7 @@ func htmlFile(path string) bool {
 
 // workspaceOpen opens a current HTML file of the session workspace in the default
 // browser of the user. The browser loads it as a file: page. Such a page has an opaque
-// origin, and the server rejects WebSocket connections from it. Thus a report that an
+// origin, and the server rejects RPCs from it. Thus a report that an
 // agent wrote cannot control bbflow.
 func (s *Server) workspaceOpen(ctx context.Context, id history.SessionID, request *protocol.DiffRequest) error {
 	if request == nil {

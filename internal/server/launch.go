@@ -463,7 +463,7 @@ func keepStarting(conn *protocol.Conn) func() {
 func (s *Server) startPrepared(ctx context.Context, conn *protocol.Conn, request *protocol.Request) {
 	attach, err := s.prepareStart(ctx, conn, request)
 	if err != nil {
-		s.reply(conn, nil, err)
+		viewError(conn, err)
 		return
 	}
 	attach()

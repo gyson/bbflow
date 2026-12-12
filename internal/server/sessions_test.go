@@ -85,7 +85,11 @@ func TestPrepareRunWorkspaceHome(t *testing.T) {
 func attachmentPair(t *testing.T) (*protocol.Conn, *websocket.Conn) {
 	t.Helper()
 	conn, peer := socketPair(t)
-	return protocol.Wrap(conn), peer
+	return &protocol.Conn{Read: func() (protocol.Message, error) {
+		var m protocol.Message
+		err := conn.ReadJSON(&m)
+		return m, err
+	}, Write: func(m protocol.Message) error { return conn.WriteJSON(m) }, Cancel: func() { conn.Close() }}, peer
 }
 
 // socketPair returns the server side and the client side of a WebSocket.
