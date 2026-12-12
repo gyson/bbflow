@@ -124,7 +124,9 @@ func TestStopEndsTheChatTurn(t *testing.T) {
 			}
 		}
 	}()
-	command := "sleep 30 & echo $! > " + child + "; echo started; wait"
+	// The stop comes when the file of the child exists. The line and the complete file
+	// come before that, so the stop cannot be earlier than the line.
+	command := "sleep 30 & echo started; echo $! > " + child + ".new; mv " + child + ".new " + child + "; wait"
 	run, events := runChat(t, ctx, store, session, Launch{Chat: &Chat{}, Command: command})
 	if run.Status != history.RunStopped || events[history.EventStdout] != "started\n" {
 		t.Fatalf("run = %+v, events %q", run, events)
