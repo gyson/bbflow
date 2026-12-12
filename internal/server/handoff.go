@@ -138,7 +138,7 @@ func shellQuote(text string) string {
 // continueSession starts a new terminal in an ended session. The session keeps its ID,
 // workspace, message draft, and history. Only one terminal can be live. The request
 // names the latest run that the view saw, so two views cannot start two terminals.
-func (s *Server) continueSession(ctx context.Context, conn *protocol.Conn, request *protocol.Request) {
+func (s *Server) continueSession(ctx context.Context, conn *protocol.Conn, request *protocol.Continue) {
 	attach, err := func() (func(), error) {
 		s.launchMu.Lock()
 		defer s.launchMu.Unlock()
@@ -149,7 +149,7 @@ func (s *Server) continueSession(ctx context.Context, conn *protocol.Conn, reque
 		return s.sessionAttachment(ctx, conn, session, run, ""), nil
 	}()
 	if err != nil {
-		s.reply(conn, nil, err)
+		viewError(conn, err)
 		return
 	}
 	attach()
@@ -158,7 +158,7 @@ func (s *Server) continueSession(ctx context.Context, conn *protocol.Conn, reque
 // sendChat starts the next turn of an ended chat with the message of the request. The
 // reply comes after the process start, with the new run, and the turn then runs without
 // a view.
-func (s *Server) sendChat(request *protocol.Request) (protocol.SessionDetail, error) {
+func (s *Server) sendChat(request *protocol.Continue) (protocol.SessionDetail, error) {
 	s.launchMu.Lock()
 	defer s.launchMu.Unlock()
 	session, run, err := s.prepareContinue(request, true)
@@ -179,7 +179,7 @@ func (s *Server) sendChat(request *protocol.Request) (protocol.SessionDetail, er
 // revision to the agent, as a start of a draft does. See sendAtStart and sendAtPrompt.
 // turn tells that the request is the next turn of a chat, which must match the mode of
 // the session.
-func (s *Server) prepareContinue(request *protocol.Request, turn bool) (history.Session, *agent.Launch, error) {
+func (s *Server) prepareContinue(request *protocol.Continue, turn bool) (history.Session, *agent.Launch, error) {
 	if s.running(request.Session) != nil {
 		return history.Session{}, nil, errors.New("this session already has a live terminal; reload the session")
 	}

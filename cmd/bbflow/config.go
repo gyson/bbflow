@@ -11,8 +11,10 @@ import (
 	"strings"
 
 	"bbflow/internal/client"
+	pb "bbflow/internal/gen/bbflow/v1"
+	rpc "bbflow/internal/gen/bbflow/v1/bbflowv1connect"
+	"bbflow/internal/gen/bridge"
 	"bbflow/internal/history"
-	"bbflow/internal/protocol"
 )
 
 const toolUsage = `Usage:
@@ -313,12 +315,8 @@ func findTool(tools []history.Tool, name string) int {
 }
 
 func loadSettings(target client.Target) (history.Settings, error) {
-	var settings history.Settings
-	result, err := target.Call(protocol.Request{Operation: "settings-get"})
-	if err == nil {
-		err = json.Unmarshal(result, &settings)
-	}
-	return settings, err
+	result, err := client.Call(target, rpc.WorkspaceServiceClient.SettingsGet, &pb.SettingsGetRequest{})
+	return bridge.FromSettings(result), err
 }
 
 // changeSettings applies change to the latest saved settings. The server rejects a
@@ -334,11 +332,9 @@ func changeSettings(target client.Target, change func(*history.Settings) error) 
 		if err = change(&settings); err != nil {
 			return settings, err
 		}
-		result, err := target.Call(protocol.Request{Operation: "settings-save", Settings: &settings})
+		result, err := client.Call(target, rpc.WorkspaceServiceClient.SettingsSave, &pb.SettingsSaveRequest{Settings: bridge.ToSettings(settings)})
 		if err == nil {
-			var saved history.Settings
-			err = json.Unmarshal(result, &saved)
-			return saved, err
+			return bridge.FromSettings(result), nil
 		}
 		if attempt == 2 {
 			return settings, err

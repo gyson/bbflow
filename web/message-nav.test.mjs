@@ -1,3 +1,4 @@
+import { transport } from './dist/protocol.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import xterm from '@xterm/xterm';
@@ -19,24 +20,14 @@ function fixture(t, pages) {
   class Node { hidden = false; disabled = false; textContent = ''; title = ''; }
   const ids = ['message-bar', 'message-open', 'message-previous', 'message-next', 'message-latest'];
   const nodes = Object.fromEntries(ids.map(id => [id, new Node()]));
-  const requests = [], sockets = [];
-  class Socket {
-    readyState = 1;
-    bufferedAmount = 0;
-    constructor() { sockets.push(this); queueMicrotask(() => this.onmessage({ data: JSON.stringify({ type: 'server', server }) })); }
-    send(text) {
-      const { id, request } = JSON.parse(text);
-      if (!request || request.operation === 'calls') return;
-      requests.push(request);
-      const reply = pages(request);
-      const message = reply instanceof Error ? { type: 'error', id, error: reply.message } : { type: 'result', id, result: reply };
-      queueMicrotask(() => this.onmessage({ data: JSON.stringify(message) }));
-    }
-    close() { this.readyState = 3; }
-  }
-  // The next test gets a new shared connection.
-  t.after(() => { for (const socket of sockets) socket.onclose?.(); });
-  const globals = { WebSocket: Socket, location: { host: 'localhost:1234' }, HTMLElement: Node, HTMLButtonElement: Node,
+  const requests = [];
+  t.mock.method(transport, 'unary', async (_, request) => {
+    requests.push(request);
+    const page = pages(request);
+    if (page instanceof Error) throw page;
+    return page;
+  });
+  const globals = { location: { host: 'localhost:1234' }, HTMLElement: Node, HTMLButtonElement: Node,
     document: { getElementById: id => nodes[id] }, matchMedia: () => ({ matches: false }) };
   for (const [name, value] of Object.entries(globals)) {
     const original = Object.getOwnPropertyDescriptor(globalThis, name);

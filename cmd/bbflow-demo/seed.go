@@ -15,12 +15,16 @@ import (
 	"slices"
 	"strings"
 
+	"bbflow/internal/client"
+	pb "bbflow/internal/gen/bbflow/v1"
+	rpc "bbflow/internal/gen/bbflow/v1/bbflowv1connect"
+	"bbflow/internal/gen/bridge"
 	"bbflow/internal/history"
 	"bbflow/internal/plugin"
 	"bbflow/internal/protocol"
 )
 
-// The seed uses the WebSocket protocol of docs/PROTOCOL.md, as the web UI does. When a
+// The seed uses the Connect protocol of docs/PROTOCOL.md, as the web UI does. When a
 // change breaks the seed, update it in the same change. TestDemo runs it against a real
 // server.
 
@@ -32,8 +36,8 @@ const prompt = "demo> "
 
 // addData adds the simulated projects, tools, and sessions.
 func (d *demo) addData() {
-	orbit := call[history.Project](d.target, protocol.Request{Operation: "project-add", Workspace: d.orbitProject(), Name: "Orbit API"}).ID
-	tide := call[history.Project](d.target, protocol.Request{Operation: "project-add", Workspace: d.tideProject(), Name: "Tide Web"}).ID
+	orbit := bridge.FromProject(must(client.Call(d.target, rpc.WorkspaceServiceClient.ProjectAdd, &pb.ProjectAddRequest{Workspace: d.orbitProject(), Name: "Orbit API"}))).ID
+	tide := bridge.FromProject(must(client.Call(d.target, rpc.WorkspaceServiceClient.ProjectAdd, &pb.ProjectAddRequest{Workspace: d.tideProject(), Name: "Tide Web"}))).ID
 	demoAgent, detailAgent, busyAgent, answerAgent := d.addTools()
 
 	// An ended session with sent messages and a file change from the agent.
@@ -61,15 +65,15 @@ func (d *demo) addData() {
 	d.output(t, prompt, 2)
 	t.input("/edit\r")
 	d.output(t, prompt, 3)
-	call[json.RawMessage](d.target, protocol.Request{Operation: "session-stop", Session: refactor})
+	must(client.Call(d.target, rpc.WorkspaceServiceClient.SessionStop, &pb.SessionStopRequest{Session: string(refactor)}))
 	t.wait()
 	t.close()
-	stopped := call[protocol.SessionDetail](d.target, protocol.Request{Operation: "session-config", Session: refactor})
+	stopped := bridge.FromSessionDetail(must(client.Call(d.target, rpc.WorkspaceServiceClient.SessionConfig, &pb.SessionConfigRequest{Session: string(refactor)})))
 	if stopped.Run == nil || stopped.Worktree == nil {
 		fail("session %s has no run or worktree after stop", refactor)
 	}
 	refactorCommits(stopped.Worktree.Path)
-	t = open(d.target, protocol.Request{Operation: "session-continue", Session: refactor, LatestRun: stopped.Run.ID, Tool: demoAgent})
+	t = open(d.target, &pb.Control{Body: &pb.Control_SessionContinue{SessionContinue: &pb.Continue{Size: protocol.WireSize(size), Session: string(refactor), LatestRun: string(stopped.Run.ID), Tool: demoAgent}}})
 	d.output(t, prompt, 4)
 	// The Messages view then lists messages of both terminals.
 	d.send(t, "Check kepler.go after the move.")
@@ -97,7 +101,7 @@ func (d *demo) addData() {
 	t = d.launch(d.draft(tide, "Old layout spike", "", nil))
 	spike := t.session
 	d.runShell(t)
-	call[json.RawMessage](d.target, protocol.Request{Operation: "session-archive", Session: spike, Archived: true})
+	must(client.Call(d.target, rpc.WorkspaceServiceClient.SessionArchive, &pb.SessionArchiveRequest{Session: string(spike), Archived: true}))
 
 	// A draft that did not start. The session of docs/images/session.png starts from
 	// it. See scripts/screenshots.mjs.
@@ -110,8 +114,8 @@ func (d *demo) addData() {
 	d.saveDraft(plan.ID, "List the changes since the last release.")
 
 	// Two pinned sessions of different projects. The newest pin comes first in Pinned.
-	call[json.RawMessage](d.target, protocol.Request{Operation: "session-pin", Session: refactor, Pinned: true})
-	call[json.RawMessage](d.target, protocol.Request{Operation: "session-pin", Session: plan.ID, Pinned: true})
+	must(client.Call(d.target, rpc.WorkspaceServiceClient.SessionPin, &pb.SessionPinRequest{Session: string(refactor), Pinned: true}))
+	must(client.Call(d.target, rpc.WorkspaceServiceClient.SessionPin, &pb.SessionPinRequest{Session: string(plan.ID), Pinned: true}))
 
 	// An ended shell session.
 	d.runShell(d.launch(d.draft(tide, "Scratch shell", "", nil)))
@@ -207,14 +211,14 @@ func (d *demo) addTools() (demoAgent, detailAgent, busyAgent, answerAgent string
 			"terminal": map[string]any{"args": append([]string{d.agent}, p.args...)},
 		})
 		check(err)
-		added := call[protocol.PluginAddResult](d.target, protocol.Request{Operation: "plugin-add", Plugin: manifest, Enable: true})
+		added := bridge.FromPluginAddResult(must(client.Call(d.target, rpc.WorkspaceServiceClient.PluginAdd, &pb.PluginAddRequest{Plugin: manifest, Enable: true})))
 		for _, tool := range added.Settings.Tools {
 			if tool.Type == string(p.id) {
 				ids[i] = tool.ID
 			}
 		}
 	}
-	settings := call[history.Settings](d.target, protocol.Request{Operation: "settings-get"})
+	settings := bridge.FromSettings(must(client.Call(d.target, rpc.WorkspaceServiceClient.SettingsGet, &pb.SettingsGetRequest{})))
 	// The built-in Claude Code and Codex tools are on, and Antigravity and Pi are off,
 	// whatever CLIs this computer has. Claude Code and Codex have profiles, and Daily is
 	// the default profile of Claude Code. The simulated tools follow the built-in tools.
@@ -240,14 +244,14 @@ func (d *demo) addTools() (demoAgent, detailAgent, busyAgent, answerAgent string
 		prompt.ID, prompt.Group = history.ID(), groups[prompt.Group]
 		settings.Prompts = append(settings.Prompts, prompt)
 	}
-	call[json.RawMessage](d.target, protocol.Request{Operation: "settings-save", Settings: &settings})
+	must(client.Call(d.target, rpc.WorkspaceServiceClient.SettingsSave, &pb.SettingsSaveRequest{Settings: bridge.ToSettings(settings)}))
 	return ids[0], ids[1], ids[2], ids[3]
 }
 
 // draft creates a draft session and saves its launch choices. tool is a tool ID, or
 // empty for Shell.
 func (d *demo) draft(project history.ProjectID, name, tool string, change func(*protocol.PreparationConfig)) protocol.SessionDetail {
-	session := call[protocol.SessionDetail](d.target, protocol.Request{Operation: "project-draft", Project: project})
+	session := bridge.FromSessionDetail(must(client.Call(d.target, rpc.WorkspaceServiceClient.ProjectDraft, &pb.ProjectDraftRequest{Project: string(project)})))
 	if session.Preparation == nil {
 		fail("draft %s has no preparation", session.ID)
 	}
@@ -255,13 +259,13 @@ func (d *demo) draft(project history.ProjectID, name, tool string, change func(*
 	if change != nil {
 		change(&config)
 	}
-	return call[protocol.SessionDetail](d.target, protocol.Request{Operation: "session-config", Session: session.ID, Name: name, Preparation: &config})
+	return bridge.FromSessionDetail(must(client.Call(d.target, rpc.WorkspaceServiceClient.SessionConfig, &pb.SessionConfigRequest{Session: string(session.ID), Name: name, Preparation: bridge.ToPreparationConfig(config)})))
 }
 
 // subDraft creates a sub-session draft of a session and saves its launch choices. tool
 // is a tool ID, or empty for Shell.
 func (d *demo) subDraft(parent history.SessionID, name, tool string, change func(*protocol.PreparationConfig)) protocol.SessionDetail {
-	session := call[protocol.SessionDetail](d.target, protocol.Request{Operation: "project-draft", Parent: parent})
+	session := bridge.FromSessionDetail(must(client.Call(d.target, rpc.WorkspaceServiceClient.ProjectDraft, &pb.ProjectDraftRequest{Parent: string(parent)})))
 	if session.Preparation == nil || session.ParentID != parent {
 		fail("sub-session draft %s has no preparation or another parent", session.ID)
 	}
@@ -269,11 +273,11 @@ func (d *demo) subDraft(parent history.SessionID, name, tool string, change func
 	if change != nil {
 		change(&config)
 	}
-	return call[protocol.SessionDetail](d.target, protocol.Request{Operation: "session-config", Session: session.ID, Name: name, Preparation: &config})
+	return bridge.FromSessionDetail(must(client.Call(d.target, rpc.WorkspaceServiceClient.SessionConfig, &pb.SessionConfigRequest{Session: string(session.ID), Name: name, Preparation: bridge.ToPreparationConfig(config)})))
 }
 
 func (d *demo) launch(session protocol.SessionDetail) *terminal {
-	return open(d.target, protocol.Request{Operation: "session-start", Session: session.ID, Revision: session.Preparation.Revision})
+	return open(d.target, &pb.Control{Body: &pb.Control_SessionStart{SessionStart: &pb.Start{Size: protocol.WireSize(size), Session: string(session.ID), Revision: session.Preparation.Revision}}})
 }
 
 // send sends a message as the message editor does: save the pending draft, write the
@@ -293,7 +297,7 @@ func (d *demo) saveDraft(session history.SessionID, text string) {
 
 // composer reads the draft of a session, or saves draft when it is not nil.
 func (d *demo) composer(session history.SessionID, draft *protocol.Draft) protocol.Composer {
-	composer := call[protocol.Composer](d.target, protocol.Request{Operation: "composer-draft", Session: session, Draft: draft})
+	composer := bridge.FromComposer(must(client.Call(d.target, rpc.WorkspaceServiceClient.ComposerDraft, &pb.ComposerDraftRequest{Session: string(session), Draft: wireDraft(draft)})))
 	if composer.Rejected {
 		fail("the server rejected the draft of session %s", session)
 	}
@@ -579,4 +583,11 @@ func (d *demo) tideProject() string {
 		"src/app.js": app("['06:12', 'high'], ['12:31', 'low'], ['18:40', 'high']"),
 	})
 	return folder
+}
+
+func wireDraft(v *protocol.Draft) *pb.Draft {
+	if v == nil {
+		return nil
+	}
+	return bridge.ToDraft(*v)
 }

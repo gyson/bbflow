@@ -47,7 +47,7 @@ type remoteAccess struct {
 	host, login string
 	// revision is the settings revision of on, host, and login.
 	revision int64
-	// conns holds the open WebSocket connections of remote requests. A change of the
+	// conns holds active remote RPCs. A change of the
 	// remote access settings closes them.
 	conns map[*protocol.Conn]struct{}
 }
@@ -78,7 +78,7 @@ func (a *remoteAccess) checkLocked(r *http.Request) error {
 }
 
 // add registers the connection of a remote request. It checks the request again, because
-// the settings can change during the WebSocket upgrade. After a false result, the
+// the settings can change before RPC dispatch. After a false result, the
 // caller closes the connection.
 func (a *remoteAccess) add(conn *protocol.Conn, r *http.Request) bool {
 	a.mu.Lock()
@@ -99,7 +99,17 @@ func (a *remoteAccess) remove(conn *protocol.Conn) {
 	delete(a.conns, conn)
 }
 
-// remoteOrigin tells if the Origin of a remote WebSocket upgrade is the HTTPS origin of
+// A local program can omit Origin. A remote browser must send the
+// HTTPS origin of the host that passed the proxy checks.
+func validOrigin(r *http.Request, local bool) bool {
+	if !local {
+		return remoteOrigin(r)
+	}
+	origins := r.Header.Values("Origin")
+	return len(origins) == 0 || len(origins) == 1 && origins[0] == "http://"+r.Host
+}
+
+// remoteOrigin tells if the Origin of a remote RPC is the HTTPS origin of
 // the Host of the same request. A comparison of the host alone also admits an HTTP page
 // of that host. The function reads no settings. check and add admit the Host, so a
 // change of the settings during the upgrade cannot admit an Origin of another host.
@@ -108,29 +118,23 @@ func remoteOrigin(r *http.Request) bool {
 	return len(origins) == 1 && origins[0] == "https://"+r.Host
 }
 
-// saved applies saved settings. Settings with an earlier revision than the applied one
-// do not apply, because two saves can call this function in the other order. A change
-// closes each open remote connection, so that a view that the earlier values admitted
-// does not stay connected. The connection keep stays open. It is the connection of the
-// save request, which still needs its reply. The result is true when keep is a remote
-// connection and the change applies. The caller then closes keep after the reply.
-func (a *remoteAccess) saved(settings history.Settings, keep *protocol.Conn) bool {
+// Apply saves in revision order. A change revokes the other remote RPCs
+// before the save returns its own reply.
+func (a *remoteAccess) saved(settings history.Settings, keep *protocol.Conn) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if settings.Revision < a.revision {
-		return false
+		return
 	}
 	a.revision = settings.Revision
 	if a.on == settings.RemoteOn && a.host == settings.RemoteHost && a.login == settings.RemoteLogin {
-		return false
+		return
 	}
 	a.on, a.host, a.login = settings.RemoteOn, settings.RemoteHost, settings.RemoteLogin
-	_, remote := a.conns[keep]
 	for conn := range a.conns {
 		if conn != keep {
 			conn.Close()
 			delete(a.conns, conn)
 		}
 	}
-	return remote
 }

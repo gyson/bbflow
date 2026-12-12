@@ -1,6 +1,6 @@
 import { element } from './dom.js';
 import { DraftWatch } from './draft-watch.js';
-import { call, encodeBytes, errorMessage, upload as sendFile } from './protocol.js';
+import { call, errorMessage, upload as sendFile } from './protocol.js';
 import type { Attachment, ComposerState, Draft, Peer, ServerInfo } from './protocol.js';
 
 const encoder = new TextEncoder();
@@ -757,7 +757,7 @@ export class Composer {
       recorded = true;
       this.message('Submitting to terminal…');
       // The input ID names the pending revision. Its receipt can start the title job.
-      await peer.writeInput(encodeBytes(encoder.encode(input)), `draft-${this.state.draft.revision}`);
+      await peer.writeInput(encoder.encode(input), `draft-${this.state.draft.revision}`);
       if (generation !== this.generation) {
         this.message('Submitted to terminal. Another view changed the draft, so this view did not clear it.', true);
         return;

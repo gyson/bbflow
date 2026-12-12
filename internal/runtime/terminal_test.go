@@ -75,7 +75,7 @@ func TestPanicInPublishEndsOnlyTheTerminal(t *testing.T) {
 						t.Fatal("the foreground job did not start")
 					}
 				}
-				controls <- Control{Message: protocol.Message{Type: "resize", Size: protocol.Size{Rows: 30, Cols: 100}}}
+				controls <- Control{TerminalControl: protocol.TerminalControl{Type: "resize", Size: protocol.Size{Rows: 30, Cols: 100}}}
 			}
 			select {
 			case err = <-done:

@@ -119,7 +119,7 @@ func TestOnlyChangedResizeStartsEchoWindow(t *testing.T) {
 		view := r.subscribe(nil)
 		before := time.Now().Add(-time.Minute)
 		r.activity = activity{output: before, view: before}
-		r.control(view, protocol.Message{Type: "resize", Size: test.size})
+		r.control(view, protocol.TerminalControl{Type: "resize", Size: test.size})
 		if control := <-r.controls; control.Type != "resize" || control.Size != test.size {
 			t.Fatalf("%s: the runtime got %+v", test.name, control)
 		}
@@ -333,7 +333,7 @@ func TestViewActionEndsABurst(t *testing.T) {
 	}
 	input := func() {
 		t.Helper()
-		r.control(view, protocol.Message{Type: "input", Data: []byte("x")})
+		r.control(view, protocol.TerminalControl{Type: "input", Data: []byte("x")})
 		if control := <-r.controls; control.Type != "input" {
 			t.Fatalf("the runtime got %+v", control)
 		}

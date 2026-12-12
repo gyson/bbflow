@@ -15,16 +15,9 @@ import (
 	"bbflow/internal/history"
 	"bbflow/internal/plugin"
 	"bbflow/internal/plugin/builtin"
+	"bbflow/internal/protocol"
 	agent "bbflow/internal/runtime"
 )
-
-type RepositoryInfo struct {
-	Available bool   `json:"available"`
-	Root      string `json:"root"`
-	Head      string `json:"head"`
-	Branch    string `json:"branch"`
-	Reason    string `json:"reason"`
-}
 
 func git(ctx context.Context, dir string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -43,8 +36,8 @@ func git(ctx context.Context, dir string, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-func inspectRepository(ctx context.Context, workspace string) RepositoryInfo {
-	var result RepositoryInfo
+func inspectRepository(ctx context.Context, workspace string) protocol.RepositoryInfo {
+	var result protocol.RepositoryInfo
 	path, err := expandWorkspace(workspace)
 	if err == nil {
 		path, err = agent.Canonical(path)

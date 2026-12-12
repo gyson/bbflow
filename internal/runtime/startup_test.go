@@ -203,8 +203,8 @@ func TestInputOfAViewStopsTheStartupSteps(t *testing.T) {
 	r := startSteps(t, fakeCommand(t), "ABC-1", "FAKE_DELAY=2")
 	until(t, "the waiting report", func() bool { return len(r.reported()) == 1 })
 	// A size change is not input of the user.
-	r.controls <- Control{Message: protocol.Message{Type: "resize", Size: protocol.Size{Rows: 30, Cols: 100}}}
-	r.controls <- Control{Message: protocol.Message{Type: "input", Data: []byte("x")}}
+	r.controls <- Control{TerminalControl: protocol.TerminalControl{Type: "resize", Size: protocol.Size{Rows: 30, Cols: 100}}}
+	r.controls <- Control{TerminalControl: protocol.TerminalControl{Type: "input", Data: []byte("x")}}
 	until(t, "the stopped report", func() bool { return len(r.reported()) == 2 })
 	if got := r.reported()[1]; got != "stopped: bbflow stopped the startup input for Fake, because a view sent input. bbflow did not send the message." {
 		t.Errorf("report = %q", got)
@@ -243,7 +243,7 @@ func TestStartupStepsWriteNoEnterAfterTheCLIEnded(t *testing.T) {
 	}
 	// An Enter would make the shell print its folder.
 	time.Sleep(300 * time.Millisecond)
-	r.controls <- Control{Message: protocol.Message{Type: "input", Data: []byte("\x15echo marker-$((40+2))\r")}}
+	r.controls <- Control{TerminalControl: protocol.TerminalControl{Type: "input", Data: []byte("\x15echo marker-$((40+2))\r")}}
 	until(t, "the marker", func() bool { return strings.Contains(r.text(), "marker-42") })
 	if text := r.text(); strings.Count(text, "\n/") > 0 {
 		t.Errorf("the shell ran the typed text:\n%s", text)

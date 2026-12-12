@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +14,9 @@ import (
 	"time"
 
 	"bbflow/internal/client"
+	pb "bbflow/internal/gen/bbflow/v1"
+	rpc "bbflow/internal/gen/bbflow/v1/bbflowv1connect"
+	"bbflow/internal/gen/bridge"
 	"bbflow/internal/history"
 	"bbflow/internal/protocol"
 )
@@ -94,7 +96,7 @@ type updateServer struct {
 	t      *testing.T
 	target client.Target
 	info   protocol.ServerInfo
-	watch  *protocol.Conn
+	watch  *protocol.ClientConn
 }
 
 func serveReleases(t *testing.T, releases Releases) *updateServer {
@@ -133,7 +135,7 @@ func serveReleases(t *testing.T, releases Releases) *updateServer {
 			t.Fatal(err)
 		}
 	}
-	if u.watch, err = u.target.Connect(protocol.Request{Operation: "status-watch"}); err != nil {
+	if u.watch, err = u.target.Connect(&pb.Control{Body: &pb.Control_StatusWatch{StatusWatch: &pb.Empty{}}}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { u.watch.Close() })
@@ -149,8 +151,11 @@ func (u *updateServer) state(reason string, match func(protocol.Release) bool) p
 		if err != nil {
 			u.t.Fatalf("%s: %v", reason, err)
 		}
-		if message.Type == "statuses" && message.Release != nil && match(*message.Release) {
-			return *message.Release
+		if r := message.GetStatuses().GetRelease(); r != nil {
+			release := bridge.FromRelease(r)
+			if match(release) {
+				return release
+			}
 		}
 	}
 }
@@ -162,25 +167,22 @@ func (u *updateServer) next(reason string, match func(*protocol.Update) bool) *p
 }
 
 func (u *updateServer) check() error {
-	_, err := u.target.Call(protocol.Request{Operation: "update-check"})
+	_, err := client.Call(u.target, rpc.WorkspaceServiceClient.UpdateCheck, &pb.UpdateCheckRequest{})
 	return err
 }
 
 func (u *updateServer) start(version string, revision int64) error {
-	_, err := u.target.Call(protocol.Request{Operation: "update-start", Version: version, Revision: revision})
+	_, err := client.Call(u.target, rpc.WorkspaceServiceClient.UpdateStart, &pb.UpdateStartRequest{Version: version, Revision: revision})
 	return err
 }
 
 func (u *updateServer) setCheck(enabled bool) {
 	u.t.Helper()
-	result, err := u.target.Call(protocol.Request{Operation: "settings-get"})
-	var settings history.Settings
-	if err == nil {
-		err = json.Unmarshal(result, &settings)
-	}
+	result, err := client.Call(u.target, rpc.WorkspaceServiceClient.SettingsGet, &pb.SettingsGetRequest{})
+	settings := bridge.FromSettings(result)
 	settings.UpdateCheck = enabled
 	if err == nil {
-		_, err = u.target.Call(protocol.Request{Operation: "settings-save", Settings: &settings})
+		_, err = client.Call(u.target, rpc.WorkspaceServiceClient.SettingsSave, &pb.SettingsSaveRequest{Settings: bridge.ToSettings(settings)})
 	}
 	if err != nil {
 		u.t.Fatal(err)

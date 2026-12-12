@@ -1,3 +1,4 @@
+import { transport, ConnectionError } from './dist/protocol.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Composer, extraHeight, handoffRest, withHandoff } from './dist/composer.js';
@@ -43,48 +44,47 @@ async function fixture(t, writeInput, host = {}) {
     const upload = { url, init, resolve: result => resolve({ ok: true, text: async () => JSON.stringify(result) }) };
     uploads.push(upload);
     init.signal.addEventListener('abort', () => reject(new DOMException('The upload was aborted.', 'AbortError')));
-    if (!uploadsHeld) upload.resolve({ id: `file-${name}`, name, path: `/fixture/${name}` });
+    if (!uploadsHeld) upload.resolve({ id: uploads.length, name, mediaType: init.body.type, size: init.body.size, path: `/fixture/${name}` });
   });
   class Socket {
     readyState = 1;
     bufferedAmount = 0;
-    constructor() { sockets.push(this); queueMicrotask(() => this.onmessage({ data: JSON.stringify({ type: 'server', server }) })); }
-    reply(message) { queueMicrotask(() => { if (this.readyState === 1) this.onmessage({ data: JSON.stringify(message) }); }); }
-    send(text) {
-      const { id, request } = JSON.parse(text);
+    constructor() { sockets.push(this); queueMicrotask(() => this.onmessage({ type: 'server', server })); }
+    reply(message) { queueMicrotask(() => { if (this.readyState === 1) this.onmessage(message); }); }
+    send({ request }) {
       if (!request) return;
-      if (request.operation === 'calls') {
-        this.shared = true;
-        return;
-      }
       this.operation = request.operation;
       const empty = { revision, text: '', attachments: [], pending: false };
-      if (request.operation === 'composer-watch') this.reply({ type: 'draft', session: request.session, composer: { draft: empty, attachments: [] } });
-      if (request.operation !== 'composer-draft') return;
+      this.reply({ type: 'draft', session: request.session, composer: { draft: empty, attachments: [] } });
+    }
+    close() { this.readyState = 3; }
+    // The connection ends without a close from this page.
+    drop() { this.readyState = 3; this.onclose(); }
+  }
+  t.mock.method(transport, 'unary', (_, request) => new Promise((resolve, reject) => {
       const save = () => {
         if (failure) {
-          this.reply({ type: 'error', id, error: failure });
+          reject(new ConnectionError(failure, false, true));
           failure = '';
           return;
         }
         if (rejection) {
-          this.reply({ type: 'result', id, result: { ...rejection, rejected: true } });
+          resolve({ ...rejection, rejected: true });
           revision = rejection.draft.revision;
           rejection = null;
           return;
         }
         const draft = { ...request.draft, revision: ++revision };
         saved.push(draft);
-        this.reply({ type: 'result', id, result: { draft, attachments: [] } });
+        resolve({ draft, attachments: [] });
       };
       if (gate) gate.push(save);
       else save();
-    }
-    close() { this.readyState = 3; }
-    // The connection ends without a close from this page.
-    drop() { this.readyState = 3; this.onclose(); }
-  }
-  const globals = { WebSocket: Socket, fetch, location: { host: 'localhost:1234' }, HTMLElement: Node, HTMLButtonElement: Node,
+  }));
+  const originalView = transport.View;
+  transport.View = Socket;
+  t.after(() => { transport.View = originalView; });
+  const globals = { fetch, location: { host: 'localhost:1234' }, HTMLElement: Node, HTMLButtonElement: Node,
     HTMLTextAreaElement: Node, HTMLInputElement: Node, ResizeObserver: class { observe() {} }, window: { addEventListener() {} },
     document: { getElementById: id => nodes[id], activeElement: null, createElement: tag => Object.assign(new Node(), { tag }) } };
   for (const [name, value] of Object.entries(globals)) {
@@ -100,10 +100,7 @@ async function fixture(t, writeInput, host = {}) {
   const peer = { active: true, writeInput: (data, id) => { writes.push(id); return writeInput(); } };
   const composer = new Composer({ server: () => server, peer: () => peer, bracketed: () => true, action: work => work(), sent: () => { reports++; }, ...host });
   await composer.select('one');
-  // Close the draft watch, so that the test process can end. The next test gets a new
-  // shared connection.
   t.after(() => composer.select(''));
-  t.after(() => { for (const socket of sockets) if (socket.shared) socket.onclose(); });
   composer.controls(false, true);
   const send = async text => {
     nodes['composer-text'].value = text;
@@ -406,7 +403,7 @@ test('the remove button of a new file is off until its upload ends', async t => 
   assert.equal(remove()[0].disabled, true);
   release();
   for (let turn = 0; turn < 5; turn++) await settle();
-  assert.deepEqual(saved.at(-1).attachments, ['file-screen.png']);
+  assert.deepEqual(saved.at(-1).attachments, [1]);
   assert.equal(nodes['composer-attach'].disabled, false);
   assert.equal(remove()[0].disabled, false);
 });
@@ -438,7 +435,7 @@ test('an upload is not an action of the page, and the open of another session st
   text.oninput();
   await composer.flush();
   assert.equal(nodes['composer-status'].textContent, 'Copying photo.jpg…');
-  uploads[0].resolve({ id: 'file-photo.jpg', name: 'photo.jpg', path: '/fixture/photo.jpg' });
+  uploads[0].resolve({ id: 1, name: 'photo.jpg', mediaType: file.type, size: file.size, path: '/fixture/photo.jpg' });
   for (let turn = 0; turn < 5; turn++) await settle();
   await composer.flush();
   assert.equal(nodes['composer-status'].textContent, 'Draft saved');

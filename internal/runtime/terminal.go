@@ -26,7 +26,7 @@ import (
 // Control associates an input receipt with the view that sent the input. Submit tells
 // that the input is a send of the message editor, which ends with its Enter.
 type Control struct {
-	protocol.Message
+	protocol.TerminalControl
 	Ack    func(error)
 	Submit bool
 }

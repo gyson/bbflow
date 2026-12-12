@@ -9,6 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	pb "bbflow/internal/gen/bbflow/v1"
+	rpc "bbflow/internal/gen/bbflow/v1/bbflowv1connect"
+	"bbflow/internal/gen/bridge"
 	"bbflow/internal/protocol"
 )
 
@@ -96,16 +99,15 @@ func TestWorkspaceOpenOpensOnlyRegularHTMLFiles(t *testing.T) {
 	}
 }
 
-func TestWorkspaceOpenOverWebSocket(t *testing.T) {
+func TestWorkspaceOpenOverConnect(t *testing.T) {
 	s := diffServer(t)
 	var opened []string
 	s.open = func(_ context.Context, path string) error { opened = append(opened, path); return nil }
 	workspace := t.TempDir()
 	writeFiles(t, workspace, map[string]string{"report.html": "<p>report</p>\n"})
 	id := diffSession(t, s, workspace)
-	var result map[string]bool
-	requestResult(t, s, protocol.Request{Operation: "workspace-open", Session: id, Diff: &protocol.DiffRequest{Path: "report.html"}}, &result)
-	if !result["opened"] || len(opened) != 1 || filepath.Base(opened[0]) != "report.html" {
+	result := requestResult(t, s, rpc.WorkspaceServiceClient.WorkspaceOpen, &pb.WorkspaceOpenRequest{Session: string(id), Diff: bridge.ToDiffRequest(protocol.DiffRequest{Path: "report.html"})})
+	if !result.Opened || len(opened) != 1 || filepath.Base(opened[0]) != "report.html" {
 		t.Fatalf("result %v, opened %q", result, opened)
 	}
 }
@@ -181,16 +183,15 @@ func TestWorkspaceRevealShowsEntriesOfTheWorkspace(t *testing.T) {
 	}
 }
 
-func TestWorkspaceRevealOverWebSocket(t *testing.T) {
+func TestWorkspaceRevealOverConnect(t *testing.T) {
 	s := diffServer(t)
 	var revealed []string
 	s.reveal = func(_ context.Context, path string) error { revealed = append(revealed, path); return nil }
 	workspace := t.TempDir()
 	writeFiles(t, workspace, map[string]string{"notes.md": "# Notes\n"})
 	id := diffSession(t, s, workspace)
-	var result map[string]bool
-	requestResult(t, s, protocol.Request{Operation: "workspace-reveal", Session: id, Diff: &protocol.DiffRequest{Path: "notes.md"}}, &result)
-	if !result["revealed"] || len(revealed) != 1 || filepath.Base(revealed[0]) != "notes.md" {
+	result := requestResult(t, s, rpc.WorkspaceServiceClient.WorkspaceReveal, &pb.WorkspaceRevealRequest{Session: string(id), Diff: bridge.ToDiffRequest(protocol.DiffRequest{Path: "notes.md"})})
+	if !result.Revealed || len(revealed) != 1 || filepath.Base(revealed[0]) != "notes.md" {
 		t.Fatalf("result %v, revealed %q", result, revealed)
 	}
 }

@@ -159,7 +159,7 @@ export class SettingsView {
   private pluginText = '';
   // The reply of the last check of the manifest, and the parsed JSON that it checked.
   private pluginCheck: PluginCheck | null = null;
-  private pluginManifest: unknown;
+  private checkedManifest = '';
   private checkToken = 0;
   private checkTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly toolPath = element('tool-path', HTMLInputElement);
@@ -928,12 +928,12 @@ export class SettingsView {
     this.pluginError.hidden = true;
     this.showPluginCheck();
     this.showStatus();
-    const text = this.pluginJSON.value.trim();
-    if (!text) return;
+    const text = this.pluginJSON.value;
+    if (!text.trim()) return;
     const run = () => {
-      let manifest: unknown;
       try {
-        manifest = JSON.parse(text);
+        // Show syntax errors locally. The server checks the exact editor text.
+        JSON.parse(text);
       } catch (error) {
         this.pluginError.textContent = `The manifest is not valid JSON: ${errorMessage(error)}`;
         this.pluginError.hidden = false;
@@ -941,10 +941,10 @@ export class SettingsView {
       }
       const server = this.server();
       if (!server) return;
-      this.send(server, { operation: 'plugin-check', plugin: manifest }).then(check => {
+      this.send(server, { operation: 'plugin-check', plugin: text }).then(check => {
         if (token !== this.checkToken) return;
         this.pluginCheck = check;
-        this.pluginManifest = manifest;
+        this.checkedManifest = text;
         this.showPluginCheck();
       }, (error: unknown) => {
         if (token !== this.checkToken) return;
@@ -1002,7 +1002,7 @@ export class SettingsView {
     const plugin = check.plugin;
     const saved = await this.savePlugin(server, () => this.send(server, {
       operation: 'plugin-add',
-      plugin: this.pluginManifest,
+      plugin: this.checkedManifest,
       enable: !check.update && !!plugin.hasSession && this.pluginEnable.checked,
       resetInvalidDefaults: !!check.reset && this.pluginReset.checked,
     }), `The plugin “${plugin.name}” did not save.`, this.pluginError);

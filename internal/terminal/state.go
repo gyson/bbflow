@@ -36,7 +36,7 @@ const (
 	// historyBudget limits the rendered history rows that a view keeps. Rows with many
 	// styles can be large. The budget bounds memory, saved screens, and frames.
 	historyBudget = 8 << 20
-	// frameLimit keeps a base64 frame below the 16 MiB protocol message limit.
+	// frameLimit keeps a frame below 16 MiB even with base64 encoding in ProtoJSON.
 	frameLimit = 11 << 20
 	// cacheCompactRows and cacheCompactBytes bound the dropped prefix that a historyCache
 	// backing array retains before dropTo copies the remaining rows into a new slice.

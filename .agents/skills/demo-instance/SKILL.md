@@ -247,9 +247,9 @@ A removal of the checkout worktree also discards these files, with no warning. T
 ## Change the demo data
 
 The seed is the `addData` function in
-[cmd/bbflow-demo/seed.go](../../../cmd/bbflow-demo/seed.go). It uses the WebSocket
-protocol of `docs/PROTOCOL.md` through the Go types of `internal/protocol` and the
-client of `internal/client`, as the `bbflow` CLI does. The simulated tool is
+[cmd/bbflow-demo/seed.go](../../../cmd/bbflow-demo/seed.go). It uses the generated
+Connect client and Protobuf messages through `internal/client`, as the `bbflow`
+CLI does. See [the protocol](../../../docs/PROTOCOL.md). The simulated tool is
 [cmd/bbflow-demo/demo-agent.sh](../../../cmd/bbflow-demo/demo-agent.sh). The tool
 embeds it.
 

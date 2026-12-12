@@ -1,0 +1,348 @@
+syntax = "proto3";
+
+package bbflow.v1;
+
+import "bbflow/v1/model.proto";
+import "bbflow/v1/view.proto";
+
+option go_package = "bbflow/internal/gen/bbflow/v1;bbflowv1";
+
+service WorkspaceService {
+  rpc Stop(StopRequest) returns (.bbflow.v1.StopResult);
+  rpc UpdateCheck(UpdateCheckRequest) returns (.bbflow.v1.Checking);
+  rpc UpdateStart(UpdateStartRequest) returns (.bbflow.v1.Updating);
+  rpc Query(QueryRequest) returns (.bbflow.v1.QueryResult);
+  rpc StorageReport(StorageReportRequest) returns (.bbflow.v1.StorageReport);
+  rpc ProjectList(ProjectListRequest) returns (.bbflow.v1.Projects);
+  rpc ProjectAdd(ProjectAddRequest) returns (.bbflow.v1.Project);
+  rpc ProjectRename(ProjectRenameRequest) returns (.bbflow.v1.Renamed);
+  rpc ProjectRemove(ProjectRemoveRequest) returns (.bbflow.v1.Removed);
+  rpc WorkspaceInspect(WorkspaceInspectRequest) returns (.bbflow.v1.RepositoryInfo);
+  rpc ProjectDraft(ProjectDraftRequest) returns (.bbflow.v1.SessionDetail);
+  rpc SessionFork(SessionForkRequest) returns (.bbflow.v1.SessionDetail);
+  rpc SessionConfig(SessionConfigRequest) returns (.bbflow.v1.SessionDetail);
+  rpc SessionList(SessionListRequest) returns (.bbflow.v1.SessionPage);
+  rpc SessionRename(SessionRenameRequest) returns (.bbflow.v1.Renamed);
+  rpc SessionArchive(SessionArchiveRequest) returns (.bbflow.v1.Archived);
+  rpc SessionPin(SessionPinRequest) returns (.bbflow.v1.Pinned);
+  rpc SessionStop(SessionStopRequest) returns (.bbflow.v1.Stopped);
+  rpc SideTerminalStop(SideTerminalStopRequest) returns (.bbflow.v1.Stopped);
+  rpc SessionTerminals(SessionTerminalsRequest) returns (.bbflow.v1.Terminals);
+  rpc SessionHandoff(SessionHandoffRequest) returns (.bbflow.v1.Handoff);
+  rpc WorktreeRemove(WorktreeRemoveRequest) returns (.bbflow.v1.Removed);
+  rpc ChatStart(ChatStartRequest) returns (.bbflow.v1.SessionDetail);
+  rpc ChatSend(ChatSendRequest) returns (.bbflow.v1.SessionDetail);
+  rpc ChatTurns(ChatTurnsRequest) returns (.bbflow.v1.ChatTurns);
+  rpc HistorySearch(HistorySearchRequest) returns (.bbflow.v1.SearchPage);
+  rpc HistoryContext(HistoryContextRequest) returns (.bbflow.v1.SearchContext);
+  rpc WorkspaceChanges(WorkspaceChangesRequest) returns (.bbflow.v1.WorkspaceChanges);
+  rpc WorkspaceFiles(WorkspaceFilesRequest) returns (.bbflow.v1.WorkspaceFiles);
+  rpc WorkspaceFolders(WorkspaceFoldersRequest) returns (.bbflow.v1.WorkspaceFolders);
+  rpc WorkspaceFile(WorkspaceFileRequest) returns (.bbflow.v1.WorkspaceFile);
+  rpc WorkspaceOpen(WorkspaceOpenRequest) returns (.bbflow.v1.Opened);
+  rpc WorkspaceReveal(WorkspaceRevealRequest) returns (.bbflow.v1.Revealed);
+  rpc ComposerDraft(ComposerDraftRequest) returns (.bbflow.v1.Composer);
+  rpc ComposerHandoff(ComposerHandoffRequest) returns (.bbflow.v1.Composer);
+  rpc ComposerSent(ComposerSentRequest) returns (.bbflow.v1.SentPage);
+  rpc SettingsGet(SettingsGetRequest) returns (.bbflow.v1.Settings);
+  rpc SettingsSave(SettingsSaveRequest) returns (.bbflow.v1.Settings);
+  rpc PluginList(PluginListRequest) returns (.bbflow.v1.PluginList);
+  rpc PluginCheck(PluginCheckRequest) returns (.bbflow.v1.PluginCheck);
+  rpc PluginAdd(PluginAddRequest) returns (.bbflow.v1.PluginAddResult);
+  rpc PluginRemove(PluginRemoveRequest) returns (.bbflow.v1.PluginRemoveResult);
+  rpc ToolPreview(ToolPreviewRequest) returns (.bbflow.v1.ToolPreview);
+  rpc ToolCheck(ToolCheckRequest) returns (.bbflow.v1.Installed);
+  rpc ToolModels(ToolModelsRequest) returns (.bbflow.v1.ToolModels);
+  rpc ToolUsage(ToolUsageRequest) returns (.bbflow.v1.ToolUsage);
+  rpc TitleTools(TitleToolsRequest) returns (.bbflow.v1.TitleTools);
+  rpc TitleTest(TitleTestRequest) returns (.bbflow.v1.TitleTest);
+  rpc TitleToolSet(TitleToolSetRequest) returns (.bbflow.v1.TitleToolSet);
+  // A terminal or a subscription. The opening control selects the view once.
+  rpc View(stream Control) returns (stream Event);
+}
+
+message StopRequest {
+  string instance = 1;
+}
+
+message UpdateCheckRequest {}
+
+message UpdateStartRequest {
+  string version = 1;
+  int64 revision = 2;
+}
+
+message QueryRequest {
+  string sql = 1;
+}
+
+message StorageReportRequest {}
+
+message ProjectListRequest {}
+
+message ProjectAddRequest {
+  string name = 1;
+  string workspace = 2;
+}
+
+message ProjectRenameRequest {
+  string project = 1;
+  string name = 2;
+}
+
+message ProjectRemoveRequest {
+  string project = 1;
+}
+
+message WorkspaceInspectRequest {
+  string workspace = 1;
+}
+
+message ProjectDraftRequest {
+  string project = 1;
+  string parent = 2;
+}
+
+message SessionForkRequest {
+  string session = 1;
+}
+
+message SessionConfigRequest {
+  string session = 1;
+  PreparationConfig preparation = 2;
+  string name = 3;
+}
+
+message SessionListRequest {
+  repeated string groups = 1;
+  int32 limit = 2;
+  int32 offset = 3;
+  string session = 4;
+  bool archived = 5;
+  string query = 6;
+}
+
+message SessionRenameRequest {
+  string session = 1;
+  string name = 2;
+}
+
+message SessionArchiveRequest {
+  string session = 1;
+  bool archived = 2;
+  repeated string members = 3;
+}
+
+message SessionPinRequest {
+  string session = 1;
+  bool pinned = 2;
+}
+
+message SessionStopRequest {
+  string session = 1;
+  Family members = 2;
+}
+
+message SideTerminalStopRequest {
+  string session = 1;
+  string shell = 2;
+}
+
+message SessionTerminalsRequest {
+  string session = 1;
+}
+
+message SessionHandoffRequest {
+  string session = 1;
+}
+
+message WorktreeRemoveRequest {
+  string session = 1;
+}
+
+message ChatStartRequest {
+  string session = 1;
+  int64 revision = 2;
+  int64 message = 3;
+}
+
+message ChatSendRequest {
+  string session = 1;
+  string latestRun = 2;
+  string tool = 3;
+  string model = 4;
+  string effort = 5;
+  string permission = 6;
+  map<string, string> inputs = 7;
+  int64 message = 8;
+}
+
+message ChatTurnsRequest {
+  string session = 1;
+  string run = 2;
+}
+
+message HistorySearchRequest {
+  SearchFilter search = 1;
+}
+
+message HistoryContextRequest {
+  RowContext context = 1;
+}
+
+message WorkspaceChangesRequest {
+  string session = 1;
+  DiffRequest diff = 2;
+}
+
+message WorkspaceFilesRequest {
+  string session = 1;
+}
+
+message WorkspaceFoldersRequest {
+  string session = 1;
+  DiffRequest diff = 2;
+}
+
+message WorkspaceFileRequest {
+  string session = 1;
+  DiffRequest diff = 2;
+}
+
+message WorkspaceOpenRequest {
+  string session = 1;
+  DiffRequest diff = 2;
+}
+
+message WorkspaceRevealRequest {
+  string session = 1;
+  DiffRequest diff = 2;
+}
+
+message ComposerDraftRequest {
+  string session = 1;
+  Draft draft = 2;
+}
+
+message ComposerHandoffRequest {
+  string session = 1;
+  int64 revision = 2;
+}
+
+message ComposerSentRequest {
+  string session = 1;
+  int64 revision = 2;
+}
+
+message SettingsGetRequest {}
+
+message SettingsSaveRequest {
+  Settings settings = 1;
+}
+
+message PluginListRequest {}
+
+message PluginCheckRequest {
+  // Keep the original JSON for strict validation by the plugin parser.
+  bytes plugin = 1;
+}
+
+message PluginAddRequest {
+  // Keep the original JSON for strict validation by the plugin parser.
+  bytes plugin = 1;
+  bool enable = 2;
+  bool resetInvalidDefaults = 3;
+}
+
+message PluginRemoveRequest {
+  string pluginId = 1;
+}
+
+message ToolPreviewRequest {
+  string toolType = 1;
+  string base = 2;
+  string path = 3;
+  string titleTool = 4;
+  bool chat = 5;
+  string model = 6;
+  string effort = 7;
+  string permission = 8;
+  map<string, string> inputs = 9;
+}
+
+message ToolCheckRequest {}
+
+message ToolModelsRequest {
+  string toolType = 1;
+  bool refresh = 2;
+}
+
+message ToolUsageRequest {
+  string toolType = 1;
+  bool refresh = 2;
+}
+
+message TitleToolsRequest {}
+
+message TitleTestRequest {
+  TitleChoice settings = 1;
+}
+
+message TitleToolSetRequest {
+  TitleChoice settings = 1;
+}
+
+// Missing members stops one session. An empty selection stops none.
+message Family {
+  repeated string ids = 1;
+}
+message TitleChoice {
+  string titleTool = 1;
+  string titleModel = 2;
+  string titleEffort = 3;
+}
+message StopResult {
+  bool stopping = 1;
+}
+message Projects {
+  repeated Project projects = 1;
+}
+message Terminals {
+  repeated Terminal terminals = 1;
+}
+message Installed {
+  map<string, bool> installed = 1;
+}
+message QueryResult {
+  repeated string columns = 1;
+  // Each JSON array keeps SQL nulls, blobs and exact 64-bit integers.
+  repeated bytes rows = 2;
+  bool truncated = 3;
+}
+message Checking {
+  bool checking = 1;
+}
+message Updating {
+  bool updating = 1;
+}
+message Renamed {
+  bool renamed = 1;
+}
+message Removed {
+  bool removed = 1;
+}
+message Archived {
+  bool archived = 1;
+}
+message Pinned {
+  bool pinned = 1;
+}
+message Stopped {
+  bool stopped = 1;
+}
+message Opened {
+  bool opened = 1;
+}
+message Revealed {
+  bool revealed = 1;
+}

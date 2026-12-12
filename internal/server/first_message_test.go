@@ -424,7 +424,7 @@ func TestContinuePassesTheMessageAndRecordsTheChoices(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := &protocol.Request{Session: draft.ID, LatestRun: stored.Run.ID, Tool: settings.DefaultTool, Model: "opus", Message: state.Draft.Revision, Size: size}
+	request := &protocol.Continue{Session: draft.ID, LatestRun: stored.Run.ID, Tool: settings.DefaultTool, Model: "opus", Message: state.Draft.Revision, Size: size}
 	stale := *request
 	stale.Message++
 	if _, _, err = s.prepareContinue(&stale, false); err == nil || !strings.Contains(err.Error(), "message changed") {

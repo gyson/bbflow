@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -9,6 +8,9 @@ import (
 	"time"
 
 	"bbflow/internal/client"
+	pb "bbflow/internal/gen/bbflow/v1"
+	rpc "bbflow/internal/gen/bbflow/v1/bbflowv1connect"
+	"bbflow/internal/gen/bridge"
 	"bbflow/internal/history"
 	"bbflow/internal/plugin"
 	"bbflow/internal/protocol"
@@ -84,12 +86,8 @@ func titleToolCommand(target client.Target, args []string) error {
 }
 
 func loadTitleTools(target client.Target) (protocol.TitleTools, error) {
-	var tools protocol.TitleTools
-	result, err := target.Call(protocol.Request{Operation: "title-tools"})
-	if err == nil {
-		err = json.Unmarshal(result, &tools)
-	}
-	return tools, err
+	result, err := client.Call(target, rpc.WorkspaceServiceClient.TitleTools, &pb.TitleToolsRequest{})
+	return bridge.FromTitleTools(result), err
 }
 
 // describeTitleTool returns the name of a title tool and the command that the server
@@ -104,14 +102,12 @@ func describeTitleTool(target client.Target, tools protocol.TitleTools, choice h
 			if tool.Type == "" {
 				return tool.Name, tool.Command
 			}
-			result, err := target.Call(protocol.Request{
-				Operation: "tool-preview",
-				TitleTool: choice.Tool,
-				Model:     choice.Model,
-				Effort:    choice.Effort,
+			result, err := client.Call(target, rpc.WorkspaceServiceClient.ToolPreview, &pb.ToolPreviewRequest{TitleTool: choice.Tool,
+				Model:  choice.Model,
+				Effort: choice.Effort,
 			})
-			var preview protocol.ToolPreview
-			if err == nil && json.Unmarshal(result, &preview) == nil {
+			if err == nil {
+				preview := bridge.FromToolPreview(result)
 				// The server rejects the model or the effort, so no test runs.
 				if preview.Error != "" {
 					return tool.Name, ""
@@ -194,15 +190,12 @@ func setTitleTool(target client.Target, choice history.TitleChoice, given map[st
 		name, run = describeTitleTool(target, tools, choice)
 		noteTitleTest(name, run)
 	}
-	request := &history.Settings{TitleTool: tool, TitleModel: choice.Model, TitleEffort: choice.Effort}
-	result, err := target.CallWithin(protocol.Request{Operation: "title-tool-set", Settings: request}, titleTestWait)
+	request := &pb.TitleChoice{TitleTool: tool, TitleModel: choice.Model, TitleEffort: choice.Effort}
+	result, err := client.CallWithin(target, rpc.WorkspaceServiceClient.TitleToolSet, &pb.TitleToolSetRequest{Settings: request}, titleTestWait)
 	if err != nil {
 		return err
 	}
-	var set protocol.TitleToolSet
-	if err = json.Unmarshal(result, &set); err != nil {
-		return err
-	}
+	set := bridge.FromTitleToolSet(result)
 	if set.Title == "" {
 		fmt.Println("Automatic titles are off.")
 		return nil
@@ -229,15 +222,12 @@ func testTitleTool(target client.Target) error {
 	noteTitleTest(name, command)
 	// Send the model and the effort that the note shows, so that the test runs this
 	// command.
-	choice := &history.Settings{TitleTool: settings.TitleTool, TitleModel: settings.TitleModel, TitleEffort: settings.TitleEffort}
-	result, err := target.CallWithin(protocol.Request{Operation: "title-test", Settings: choice}, titleTestWait)
+	choice := &pb.TitleChoice{TitleTool: settings.TitleTool, TitleModel: settings.TitleModel, TitleEffort: settings.TitleEffort}
+	result, err := client.CallWithin(target, rpc.WorkspaceServiceClient.TitleTest, &pb.TitleTestRequest{Settings: choice}, titleTestWait)
 	if err != nil {
 		return fmt.Errorf("the test of %s failed: %w", name, err)
 	}
-	var test protocol.TitleTest
-	if err = json.Unmarshal(result, &test); err != nil {
-		return err
-	}
+	test := bridge.FromTitleTest(result)
 	fmt.Printf("Test passed. %s made the title %q from a sample message.\n", name, test.Title)
 	return nil
 }

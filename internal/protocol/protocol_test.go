@@ -1,146 +1,117 @@
-package protocol
+package protocol_test
 
 import (
 	"bytes"
-	"errors"
-	"net/http"
-	"net/http/httptest"
-	"strings"
+	"math"
+	"slices"
 	"sync"
 	"testing"
-	"time"
 
-	"github.com/gorilla/websocket"
+	pb "bbflow/internal/gen/bbflow/v1"
+	"bbflow/internal/gen/bridge"
+	"bbflow/internal/plugin"
+	"bbflow/internal/protocol"
+	"google.golang.org/protobuf/proto"
 )
 
-func socketPair(t *testing.T) (*Conn, *websocket.Conn) {
-	t.Helper()
-	accepted := make(chan *websocket.Conn, 1)
-	upgrader := websocket.Upgrader{}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, err := upgrader.Upgrade(w, r, nil)
-		if err != nil {
-			t.Error(err)
-			return
-		}
-		accepted <- conn
-	}))
-	t.Cleanup(server.Close)
-	peer, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), nil)
+func TestZeroUsageSurvivesProtobuf(t *testing.T) {
+	window := plugin.UsageWindow{Label: "Daily", Used: 0}
+	encoded := bridge.ToUsageWindow(window)
+	if encoded.Used == nil {
+		t.Fatal("missing zero reading")
+	}
+	data, err := proto.Marshal(encoded)
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn := <-accepted
-	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-	peer.SetReadDeadline(time.Now().Add(5 * time.Second))
-	t.Cleanup(func() { conn.Close(); peer.Close() })
-	return Wrap(conn), peer
-}
-
-func TestWebSocketJSONPreservesBytes(t *testing.T) {
-	conn, peer := socketPair(t)
-	want := []byte{0, 3, 27, 255, '\n', '\r'}
-	// This is ordinary JSON a browser can send, with no bbflow framing header.
-	if err := peer.WriteMessage(websocket.TextMessage, []byte(`{"type":"input","data":"AAMb/woN"}`)); err != nil {
+	var decoded pb.UsageWindow
+	if err = proto.Unmarshal(data, &decoded); err != nil {
 		t.Fatal(err)
 	}
-	message, err := conn.Receive()
-	if err != nil || message.Type != "input" || !bytes.Equal(message.Data, want) {
-		t.Fatalf("lost bytes: %+v %v", message, err)
+	got := bridge.FromUsageWindow(&decoded)
+	if got != window {
+		t.Fatalf("usage: %+v, %v", got, err)
 	}
-	if err = conn.Send(Message{Type: "output", Data: want}); err != nil {
+}
+
+func TestViewRoundTrip(t *testing.T) {
+	data := []byte{0, 1, 0xff, '<', '&'}
+	event := &pb.Event{Body: &pb.Event_Frame{Frame: &pb.Frame{Data: data, Size: protocol.WireSize(protocol.Size{Rows: 24, Cols: 80}), Revision: math.MaxInt64, Full: true}}}
+	b, err := proto.Marshal(event)
+	if err != nil || !bytes.Contains(b, data) {
 		t.Fatal(err)
 	}
-	kind, data, err := peer.ReadMessage()
-	if err != nil || kind != websocket.TextMessage || !bytes.Contains(data, []byte(`"data":"AAMb/woN"`)) {
-		t.Fatalf("not a JSON text message: %d %q %v", kind, data, err)
+	var wire pb.Event
+	if err = proto.Unmarshal(b, &wire); err != nil || !proto.Equal(event, &wire) {
+		t.Fatal("frame changed", err)
 	}
 }
 
-func TestWebSocketRejectsInvalidMessages(t *testing.T) {
-	for _, test := range []struct {
-		name string
-		kind int
-		data string
-	}{
-		{"binary", websocket.BinaryMessage, `{"type":"input"}`},
-		{"malformed JSON", websocket.TextMessage, `{`},
-		{"multiple JSON values", websocket.TextMessage, `{} {}`},
-		{"empty message", websocket.TextMessage, ""},
-		{"null", websocket.TextMessage, "null"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			conn, peer := socketPair(t)
-			if err := peer.WriteMessage(test.kind, []byte(test.data)); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := conn.Receive(); err == nil {
-				t.Fatal("accepted invalid message")
-			}
-		})
+func TestInvalidSize(t *testing.T) {
+	for _, size := range []*pb.Size{nil, {Rows: 65537}, {Cols: 65536}} {
+		if _, err := protocol.ReadSize(size); err == nil {
+			t.Fatal("accepted invalid size")
+		}
 	}
 }
 
-func TestWebSocketBoundsMessages(t *testing.T) {
-	conn, peer := socketPair(t)
-	if err := conn.Send(Message{Type: "error", Error: strings.Repeat("x", maxMessage)}); !errors.Is(err, ErrMessageTooLarge) {
-		t.Fatal("sent oversized JSON message")
+func TestConcurrentSendsRemainSeparate(t *testing.T) {
+	var messages []*pb.Event
+	c := &protocol.Conn{Cancel: func() {}, Write: func(m *pb.Event) error { messages = append(messages, m); return nil }}
+	t.Cleanup(func() { c.Close() })
+	var wg sync.WaitGroup
+	for i := range 50 {
+		wg.Go(func() { c.Send(&pb.Event{Body: &pb.Event_Frame{Frame: &pb.Frame{Revision: int64(i)}}}) })
 	}
-	// The message limit must include all WebSocket fragments.
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		peer.SetWriteDeadline(time.Now().Add(5 * time.Second))
-		writer, err := peer.NextWriter(websocket.TextMessage)
+	wg.Wait()
+	if len(messages) != 50 {
+		t.Fatal(len(messages))
+	}
+}
+
+func TestModelRoundTrip(t *testing.T) {
+	config := protocol.Configure{Session: "id", Preparation: &protocol.PreparationConfig{
+		Revision: math.MaxInt64, ToolID: "tool", Inputs: map[plugin.InputID]string{"ticket": "ABC-1"},
+	}}
+	wire := bridge.ToSessionConfigRequest(config)
+	config.Preparation.Inputs["ticket"] = "changed"
+	var decoded pb.SessionConfigRequest
+	data, err := proto.Marshal(wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = proto.Unmarshal(data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	got := bridge.FromSessionConfigRequest(&decoded)
+	if got.Session != config.Session || got.Preparation == nil || got.Preparation.Revision != math.MaxInt64 || got.Preparation.Inputs["ticket"] != "ABC-1" {
+		t.Fatalf("configuration changed: %+v", got)
+	}
+	for _, changes := range [][]protocol.LineChange{nil, {}, {{OldFrom: 1, NewTo: 2}}} {
+		input := protocol.WorkspaceFile{Changes: changes}
+		data, err := proto.Marshal(bridge.ToWorkspaceFile(input))
 		if err != nil {
-			return
-		}
-		defer writer.Close()
-		chunk := bytes.Repeat([]byte("x"), 4096)
-		for n := 0; n <= maxMessage; n += len(chunk) {
-			if _, err = writer.Write(chunk); err != nil {
-				return
-			}
-		}
-	}()
-	_, err := conn.Receive()
-	conn.Close()
-	<-done
-	if !errors.Is(err, websocket.ErrReadLimit) {
-		t.Fatalf("expected message limit: %v", err)
-	}
-}
-
-func TestConcurrentSendsRemainSeparateMessages(t *testing.T) {
-	conn, peer := socketPair(t)
-	var senders sync.WaitGroup
-	for i := 0; i < 20; i++ {
-		senders.Add(1)
-		go func() {
-			defer senders.Done()
-			if err := conn.Send(Message{Type: "output", Code: i}); err != nil {
-				t.Error(err)
-			}
-		}()
-	}
-	seen := make(map[int]bool)
-	for i := 0; i < 20; i++ {
-		var message Message
-		if err := peer.ReadJSON(&message); err != nil {
 			t.Fatal(err)
 		}
-		seen[message.Code] = true
-	}
-	senders.Wait()
-	if len(seen) != 20 {
-		t.Fatal("lost concurrent messages", seen)
+		var reply pb.WorkspaceFile
+		if err = proto.Unmarshal(data, &reply); err != nil {
+			t.Fatal(err)
+		}
+		file := bridge.FromWorkspaceFile(&reply)
+		if (file.Changes == nil) != (changes == nil) || !slices.Equal(file.Changes, changes) {
+			t.Fatalf("changes: %#v, want %#v", file.Changes, changes)
+		}
 	}
 }
 
-// A message keeps &, <, and >, so a plugin manifest is as large as its text.
-func TestSendKeepsHTMLCharacters(t *testing.T) {
-	data, err := encode(Message{Type: "call", Request: &Request{Operation: "plugin-add", Plugin: []byte(`{"name": "R&D <x>"}`)}})
-	if err != nil || !bytes.Contains(data, []byte(`{"name":"R&D <x>"}`)) || bytes.HasSuffix(data, []byte("\n")) {
-		t.Fatalf("got %s %v", data, err)
+func TestDisplayTextPreservesSourceAndBinaryData(t *testing.T) {
+	source := protocol.WorkspaceFiles{Paths: []string{"path-\xff"}}
+	files := bridge.ToWorkspaceFiles(source)
+	if files.Paths[0] != "path-\uFFFD" || source.Paths[0] != "path-\xff" {
+		t.Fatal("invalid display text or changed source")
+	}
+	side := protocol.FileSide{Data: []byte{0xff, 0, 0xfe}}
+	if !bytes.Equal(bridge.ToFileSide(side).Data, side.Data) {
+		t.Fatal("changed binary data")
 	}
 }

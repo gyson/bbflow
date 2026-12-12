@@ -1,42 +1,22 @@
 package main
 
 import (
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
+	pb "bbflow/internal/gen/bbflow/v1"
 	"bbflow/internal/protocol"
-	"github.com/gorilla/websocket"
 )
 
 // A slow session start sends running statuses before its session message.
 func TestAwaitSessionSkipsRunningStatuses(t *testing.T) {
-	upgrader := websocket.Upgrader{}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		socket, err := upgrader.Upgrade(w, r, nil)
-		if err != nil {
-			t.Error(err)
-			return
-		}
-		conn := protocol.Wrap(socket)
-		defer conn.Close()
-		for _, message := range []protocol.Message{
-			{Type: "status", Status: "running"},
-			{Type: "status", Status: "running"},
-			{Type: "session", Session: "one", Active: true},
-			{Type: "error", Error: "fixture error"},
-		} {
-			conn.Send(message)
-		}
-		conn.Receive()
-	}))
-	t.Cleanup(server.Close)
-	socket, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), nil)
-	if err != nil {
-		t.Fatal(err)
+	messages := []*pb.Event{
+		{Body: &pb.Event_Status{Status: "running"}},
+		{Body: &pb.Event_Status{Status: "running"}},
+		{Body: &pb.Event_Session{Session: &pb.OpenedSession{Session: "one", Active: true}}},
+		{Body: &pb.Event_Error{Error: "fixture error"}},
 	}
-	conn := protocol.Wrap(socket)
+	conn := &protocol.ClientConn{Cancel: func() {}, Read: func() (*pb.Event, error) { m := messages[0]; messages = messages[1:]; return m, nil }}
 	t.Cleanup(func() { conn.Close() })
 	if message, err := awaitSession(conn); err != nil || message.Session != "one" {
 		t.Fatal(message, err)

@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode"
 
+	pb "bbflow/internal/gen/bbflow/v1"
 	"bbflow/internal/guard"
 	"bbflow/internal/history"
 	"bbflow/internal/plugin"
@@ -183,7 +184,7 @@ func parentBase(ctx context.Context, w *history.Worktree) string {
 	return w.Branch
 }
 
-func (s *Server) savePreparation(request *protocol.Request) (history.Session, error) {
+func (s *Server) savePreparation(request *protocol.Configure) (history.Session, error) {
 	s.launchMu.Lock()
 	defer s.launchMu.Unlock()
 	if request.Preparation == nil {
@@ -453,17 +454,17 @@ func keepStarting(conn *protocol.Conn) func() {
 			case <-done:
 				return
 			case <-ticker.C:
-				conn.Send(protocol.Message{Type: "status", Status: string(protocol.StatusRunning)})
+				conn.Send(&pb.Event{Body: &pb.Event_Status{Status: string(protocol.StatusRunning)}})
 			}
 		}
 	})
 	return func() { close(done); <-finished }
 }
 
-func (s *Server) startPrepared(ctx context.Context, conn *protocol.Conn, request *protocol.Request) {
+func (s *Server) startPrepared(ctx context.Context, conn *protocol.Conn, request *protocol.Start) {
 	attach, err := s.prepareStart(ctx, conn, request)
 	if err != nil {
-		s.reply(conn, nil, err)
+		viewError(conn, err)
 		return
 	}
 	attach()
@@ -472,7 +473,7 @@ func (s *Server) startPrepared(ctx context.Context, conn *protocol.Conn, request
 // prepareStart prepares the launch of a draft and returns the function that attaches
 // the view. The view gets the start statuses until prepareStart returns, also after a
 // panic.
-func (s *Server) prepareStart(ctx context.Context, conn *protocol.Conn, request *protocol.Request) (func(), error) {
+func (s *Server) prepareStart(ctx context.Context, conn *protocol.Conn, request *protocol.Start) (func(), error) {
 	// The deferred calls run in reverse order. Thus the statuses stop outside launchMu,
 	// and a slow view does not delay other launches.
 	defer keepStarting(conn)()
@@ -492,7 +493,7 @@ func (s *Server) prepareStart(ctx context.Context, conn *protocol.Conn, request 
 // startChatDraft starts a chat draft with the first turn. The reply comes after the
 // worktree and the process start, with the new run, and the turn then runs without a
 // view.
-func (s *Server) startChatDraft(ctx context.Context, request *protocol.Request) (protocol.SessionDetail, error) {
+func (s *Server) startChatDraft(ctx context.Context, request *protocol.Start) (protocol.SessionDetail, error) {
 	problem, err := s.refreshPreparedBase(ctx, request.Session, request.Revision)
 	if err != nil {
 		return protocol.SessionDetail{}, err

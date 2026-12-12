@@ -320,9 +320,9 @@ func visibleText(s string) string {
 // sequences and the alternate buffer.
 func TestBrowserFrames(t *testing.T) {
 	type step struct {
-		Input string           `json:"input,omitempty"`
-		Size  *protocol.Size   `json:"size,omitempty"`
-		Frame protocol.Message `json:"frame"`
+		Input string         `json:"input,omitempty"`
+		Size  *protocol.Size `json:"size,omitempty"`
+		Frame fixtureFrame   `json:"frame"`
 	}
 	steps := []step{
 		{Input: "shell> agent\r\n"},
@@ -357,7 +357,7 @@ func TestBrowserFrames(t *testing.T) {
 		}
 		next := state.View()
 		data, full := next.Render(previous)
-		steps[i].Frame = protocol.Message{Type: "frame", Data: data, Size: next.Size, Revision: int64(i + 1), Full: full}
+		steps[i].Frame = fixtureFrame{Type: "frame", Data: data, Size: next.Size, Revision: int64(i + 1), Full: full}
 		previous = next
 	}
 	data, err := json.MarshalIndent(steps, "", "  ")
@@ -492,7 +492,7 @@ func TestFramesKeepTheMouseModesOfTheApplication(t *testing.T) {
 // frameMessage returns the protocol message size of a frame.
 func frameMessage(t *testing.T, view *View, data []byte, full bool) int {
 	t.Helper()
-	message, err := json.Marshal(protocol.Message{Type: "frame", Data: data, Size: view.Size, Revision: 1, Full: full})
+	message, err := json.Marshal(fixtureFrame{Type: "frame", Data: data, Size: view.Size, Revision: 1, Full: full})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -753,4 +753,12 @@ func TestCacheDropReleasesReclaimedRows(t *testing.T) {
 		t.Fatal("partial drop did not release compacted history strings after old View was dropped")
 	}
 	runtime.KeepAlive(latest)
+}
+
+type fixtureFrame struct {
+	Type     string        `json:"type"`
+	Revision int64         `json:"revision,omitempty"`
+	Full     bool          `json:"full,omitempty"`
+	Data     []byte        `json:"data,omitempty"`
+	Size     protocol.Size `json:"size,omitempty"`
 }

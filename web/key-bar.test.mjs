@@ -31,7 +31,7 @@ function open(t, options) {
   const bar = new Node();
   const keys = new KeyBar(bar, () => view);
   const sent = [];
-  onTerminalInput(view, input => { sent.push((input.report ? 'report ' : '') + atob(input.data)); return true; }, data => keys.typed(data));
+  onTerminalInput(view, input => { sent.push((input.report ? 'report ' : '') + String.fromCharCode(...input.data)); return true; }, data => keys.typed(data));
   keys.setEnabled(!view.options.disableStdin);
   t.after(() => {
     view.dispose();

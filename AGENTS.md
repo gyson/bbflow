@@ -66,7 +66,7 @@ code.
 | [docs/PLAN.md](docs/PLAN.md) | Planned work, at a high level. |
 | [docs/SPEC.md](docs/SPEC.md) | What is implemented now: behavior, architecture, rules, limits, and checks. |
 | [docs/PLUGIN.md](docs/PLUGIN.md) | The CLI plugin system: the problem that it solves, the manifest format, the commands that bbflow builds and runs from a manifest, and launch inputs. |
-| [docs/PROTOCOL.md](docs/PROTOCOL.md) | The WebSocket messages between the clients and the server. |
+| [docs/PROTOCOL.md](docs/PROTOCOL.md) | The Connect RPC methods, messages, and streams between the clients and the server. |
 | [docs/COMMANDS.md](docs/COMMANDS.md) | The `bbflow` commands, with their options, defaults, and effects. |
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | The build, check, migration, pull request, and release procedures. |
 | `cmd/bbflow/skill.md` | The guide for agents that `bbflow skill` prints: the archive tables, the event kinds, and `bbflow query`. |

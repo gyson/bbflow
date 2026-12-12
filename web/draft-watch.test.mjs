@@ -1,3 +1,4 @@
+import { transport } from './dist/protocol.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DraftWatch } from './dist/draft-watch.js';
@@ -15,11 +16,14 @@ function fixture(t) {
     bufferedAmount = 0;
     sent = [];
     constructor() { sockets.push(this); }
-    send(text) { this.sent.push(JSON.parse(text)); }
-    receive(message) { this.onmessage({ data: JSON.stringify(message) }); }
+    send(text) { this.sent.push(text); }
+    receive(message) { this.onmessage(message); }
     close() { this.readyState = 3; this.onclose?.(); }
   }
-  for (const [name, value] of Object.entries({ WebSocket: Socket, location: { host: 'localhost:1234' } })) {
+  const originalView = transport.View;
+  transport.View = Socket;
+  t.after(() => { transport.View = originalView; });
+  for (const [name, value] of Object.entries({ location: { host: 'localhost:1234' } })) {
     const original = Object.getOwnPropertyDescriptor(globalThis, name);
     Object.defineProperty(globalThis, name, { value, configurable: true });
     t.after(() => {
@@ -38,7 +42,7 @@ function fixture(t) {
 test('a draft watch requests one session, keeps it alive, and ignores other sessions', t => {
   const { sockets, drafts } = fixture(t);
   sockets[0].receive({ type: 'server', server });
-  assert.deepEqual(sockets[0].sent[0], { type: 'request', request: { operation: 'composer-watch', session: 'one', protocol: VERSION } });
+  assert.deepEqual(sockets[0].sent[0], { type: 'request', instance: server.instance, request: { operation: 'composer-watch', session: 'one' } });
   sockets[0].receive({ type: 'draft', session: 'one', composer: composer(0) });
   sockets[0].receive({ type: 'draft', session: 'two', composer: composer(9, 'other session') });
   sockets[0].receive({ type: 'draft', session: 'one', composer: composer(4, 'typed elsewhere') });

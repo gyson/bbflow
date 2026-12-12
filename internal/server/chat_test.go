@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"bbflow/internal/acp"
+	pb "bbflow/internal/gen/bbflow/v1"
 	"bbflow/internal/history"
 	"bbflow/internal/plugin"
 	"bbflow/internal/plugin/builtin"
@@ -488,7 +489,7 @@ func TestNewDraftsTakeTheLastMode(t *testing.T) {
 	if err != nil || first.Preparation.Chat || first.Preparation.ToolID != "" {
 		t.Fatalf("the first draft is not a Shell terminal session: %+v %v", first.Preparation, err)
 	}
-	if _, err = s.savePreparation(&protocol.Request{Session: first.ID, Preparation: &protocol.PreparationConfig{
+	if _, err = s.savePreparation(&protocol.Configure{Session: first.ID, Preparation: &protocol.PreparationConfig{
 		Revision: first.Preparation.Revision, ToolID: "builtin-pi", Chat: true}}); err != nil {
 		t.Fatal(err)
 	}
@@ -500,7 +501,7 @@ func TestNewDraftsTakeTheLastMode(t *testing.T) {
 	if err != nil || !next.Preparation.Chat || next.Preparation.ToolID != "builtin-codex" {
 		t.Fatalf("the next draft is not a Codex chat: %+v %v", next.Preparation, err)
 	}
-	if _, err = s.savePreparation(&protocol.Request{Session: next.ID, Preparation: &protocol.PreparationConfig{
+	if _, err = s.savePreparation(&protocol.Configure{Session: next.ID, Preparation: &protocol.PreparationConfig{
 		Revision: next.Preparation.Revision, ToolID: "builtin-codex"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -578,7 +579,7 @@ func TestChatTurnsThroughTheServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if draft, err = s.savePreparation(&protocol.Request{Session: draft.ID, Preparation: &protocol.PreparationConfig{Revision: draft.Preparation.Revision, ToolID: claude, Chat: true}}); err != nil {
+	if draft, err = s.savePreparation(&protocol.Configure{Session: draft.ID, Preparation: &protocol.PreparationConfig{Revision: draft.Preparation.Revision, ToolID: claude, Chat: true}}); err != nil {
 		t.Fatal(err)
 	}
 	size := protocol.Size{Rows: 24, Cols: 200}
@@ -604,7 +605,7 @@ func TestChatTurnsThroughTheServer(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		session, run, err := s.prepareContinue(&protocol.Request{Session: draft.ID, LatestRun: current.Run.ID, Tool: tool, Message: message(text), Size: size}, true)
+		session, run, err := s.prepareContinue(&protocol.Continue{Session: draft.ID, LatestRun: current.Run.ID, Tool: tool, Message: message(text), Size: size}, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -725,7 +726,7 @@ func TestChatStartAndSend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if draft, err = s.savePreparation(&protocol.Request{Session: draft.ID, Preparation: &protocol.PreparationConfig{Revision: draft.Preparation.Revision, ToolID: claude, Chat: true}}); err != nil {
+	if draft, err = s.savePreparation(&protocol.Configure{Session: draft.ID, Preparation: &protocol.PreparationConfig{Revision: draft.Preparation.Revision, ToolID: claude, Chat: true}}); err != nil {
 		t.Fatal(err)
 	}
 	message := func(text string) int64 {
@@ -753,7 +754,7 @@ func TestChatStartAndSend(t *testing.T) {
 	if err = os.WriteFile(hold, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	detail, err := s.startChatDraft(ctx, &protocol.Request{Session: draft.ID, Revision: draft.Preparation.Revision, Message: first})
+	detail, err := s.startChatDraft(ctx, &protocol.Start{Session: draft.ID, Revision: draft.Preparation.Revision, Message: first})
 	if err != nil || detail.Status != protocol.StatusRunning || detail.Run == nil || s.liveStatuses(time.Now())[draft.ID] != protocol.StatusRunning {
 		t.Fatalf("chat-start: %+v, %v", detail, err)
 	}
@@ -779,7 +780,7 @@ func TestChatStartAndSend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	next := &protocol.Request{Session: draft.ID, LatestRun: current.Run.ID, Tool: claude, Message: message("second"), Size: protocol.Size{Rows: 24, Cols: 80}}
+	next := &protocol.Continue{Session: draft.ID, LatestRun: current.Run.ID, Tool: claude, Message: message("second"), Size: protocol.Size{Rows: 24, Cols: 80}}
 	if _, _, err = s.prepareContinue(next, false); err == nil || !strings.Contains(err.Error(), "is a chat") {
 		t.Fatalf("a new terminal in a chat: %v", err)
 	}
@@ -792,7 +793,7 @@ func TestChatStartAndSend(t *testing.T) {
 	if _, err = s.sendChat(next); err == nil {
 		t.Fatal("a second chat-send while the turn runs")
 	}
-	if result, err := s.stopSession(draft.ID, nil); err != nil || !result.(map[string]bool)["stopped"] {
+	if result, err := s.stopSession(draft.ID, nil); err != nil || !result {
 		t.Fatalf("stop: %v, %v", result, err)
 	}
 	ended()
@@ -841,7 +842,7 @@ func TestChatStartReportsAFailedProcessStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if draft, err = s.savePreparation(&protocol.Request{Session: draft.ID, Preparation: &protocol.PreparationConfig{Revision: draft.Preparation.Revision, ToolID: claude, Chat: true}}); err != nil {
+	if draft, err = s.savePreparation(&protocol.Configure{Session: draft.ID, Preparation: &protocol.PreparationConfig{Revision: draft.Preparation.Revision, ToolID: claude, Chat: true}}); err != nil {
 		t.Fatal(err)
 	}
 	state, err := s.composer(draft.ID, &protocol.Draft{Text: "Hello", Attachments: []int64{}})
@@ -864,7 +865,7 @@ func TestChatStartReportsAFailedProcessStart(t *testing.T) {
 		}
 		return all[runs-1].ID
 	}
-	_, err = s.startChatDraft(ctx, &protocol.Request{Session: draft.ID, Revision: draft.Preparation.Revision, Message: state.Draft.Revision})
+	_, err = s.startChatDraft(ctx, &protocol.Start{Session: draft.ID, Revision: draft.Preparation.Revision, Message: state.Draft.Revision})
 	latest := failed("chat-start", err, 1)
 	// The message of the failed start stays pending. The user unlocks it to send it.
 	pending := mustDraft(t, s, draft.ID)
@@ -875,7 +876,7 @@ func TestChatStartReportsAFailedProcessStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = s.sendChat(&protocol.Request{Session: draft.ID, LatestRun: latest, Tool: claude, Message: unlocked.Draft.Revision})
+	_, err = s.sendChat(&protocol.Continue{Session: draft.ID, LatestRun: latest, Tool: claude, Message: unlocked.Draft.Revision})
 	failed("chat-send", err, 2)
 }
 
@@ -907,7 +908,7 @@ func failedChatTurn(t *testing.T) protocol.ChatTurn {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if draft, err = s.savePreparation(&protocol.Request{Session: draft.ID, Preparation: &protocol.PreparationConfig{Revision: draft.Preparation.Revision, ToolID: claude, Chat: true}}); err != nil {
+	if draft, err = s.savePreparation(&protocol.Configure{Session: draft.ID, Preparation: &protocol.PreparationConfig{Revision: draft.Preparation.Revision, ToolID: claude, Chat: true}}); err != nil {
 		t.Fatal(err)
 	}
 	state, err := s.composer(draft.ID, &protocol.Draft{Text: "Hello", Attachments: []int64{}})
@@ -942,7 +943,7 @@ func TestChatAndTerminalHaveTheirOwnCommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.addPlugin(&protocol.Request{Enable: true, Plugin: json.RawMessage(`{
+	if _, err = s.addPlugin(&pb.PluginAddRequest{Enable: true, Plugin: json.RawMessage(`{
 		"apiVersion": 2, "id": "acme/modes", "name": "Acme Modes", "program": "modes",
 		"models": {"source": "static", "items": [{"id": "m1", "name": "M1"}]},
 		"permissions": [{"id": "auto", "label": "Auto"}],
@@ -985,7 +986,7 @@ func TestChatAndTerminalHaveTheirOwnCommands(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if draft, err = s.savePreparation(&protocol.Request{Session: draft.ID, Preparation: &protocol.PreparationConfig{
+		if draft, err = s.savePreparation(&protocol.Configure{Session: draft.ID, Preparation: &protocol.PreparationConfig{
 			Revision: draft.Preparation.Revision, ToolID: tool, Model: "m1", Permission: "auto",
 			Inputs: map[plugin.InputID]string{"issue": "QA-1"}, Chat: chat,
 		}}); err != nil {
@@ -1014,7 +1015,7 @@ func TestChatAndTerminalHaveTheirOwnCommands(t *testing.T) {
 		t.Fatalf("chat command = %q, want the start %q", got, want)
 	}
 	// The command preview of a chat draft shows the command of a chat turn.
-	request := protocol.Request{ToolType: "acme/modes", Base: "/opt/modes --tui", Model: "m1", Permission: "auto", Inputs: map[plugin.InputID]string{"issue": "QA-1"}}
+	request := protocol.Preview{ToolType: "acme/modes", Base: "/opt/modes --tui", Model: "m1", Permission: "auto", Inputs: map[plugin.InputID]string{"issue": "QA-1"}}
 	if preview, err := s.previewTool(&request); err != nil || preview.Error != "" || preview.Command != "/opt/modes --tui --model m1 --approval auto --issue QA-1" {
 		t.Fatalf("terminal preview = %+v, %v", preview, err)
 	}
@@ -1041,11 +1042,11 @@ func TestChatDraftChoicesAgreeWithThePreview(t *testing.T) {
 		model string
 		ok    bool
 	}{{"", false}, {"gemini-4-neon", true}} {
-		preview, err := s.previewTool(&protocol.Request{ToolType: string(builtin.AgyID), Chat: true, Model: c.model, Effort: "high"})
+		preview, err := s.previewTool(&protocol.Preview{ToolType: string(builtin.AgyID), Chat: true, Model: c.model, Effort: "high"})
 		if err != nil || (preview.Error == "") != c.ok {
 			t.Fatalf("model %q: preview %+v, %v", c.model, preview, err)
 		}
-		saved, err := s.savePreparation(&protocol.Request{Session: draft.ID, Preparation: &protocol.PreparationConfig{Revision: draft.Preparation.Revision, ToolID: agy, Chat: true, Model: c.model, Effort: "high"}})
+		saved, err := s.savePreparation(&protocol.Configure{Session: draft.ID, Preparation: &protocol.PreparationConfig{Revision: draft.Preparation.Revision, ToolID: agy, Chat: true, Model: c.model, Effort: "high"}})
 		if (err == nil) != c.ok || err != nil && err.Error() != preview.Error {
 			t.Fatalf("model %q: save %v, preview %q", c.model, err, preview.Error)
 		}
@@ -1055,7 +1056,7 @@ func TestChatDraftChoicesAgreeWithThePreview(t *testing.T) {
 	}
 }
 
-// A chat larger than the limit of a WebSocket message comes in pages. Each page fits, and
+// A chat larger than the limit of a Connect message comes in pages. Each page fits, and
 // the pages before each other give each turn once.
 func TestChatTurnPages(t *testing.T) {
 	var turns []protocol.ChatTurn

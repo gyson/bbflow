@@ -165,7 +165,7 @@ instance includes the HTTPS port, unless that port is 443.
 - The server compares the complete Host, with its port. Thus the address of one
   instance does not open another instance.
 - Do not put an instance below a path, such as `--set-path=/dev`. The web UI loads its
-  files and its WebSocket connection from the root of the host.
+  files, HTTP RPCs, and WebSocket streams from the root of the host.
 - Do not put another application at a path of an address of bbflow. See step 2 of
   [Set up remote access](#set-up-remote-access).
 

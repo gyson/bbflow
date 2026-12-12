@@ -2,10 +2,10 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"log"
-	"net"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -14,67 +14,40 @@ import (
 	"testing"
 	"time"
 
-	"bbflow/internal/history"
+	pb "bbflow/internal/gen/bbflow/v1"
+	rpc "bbflow/internal/gen/bbflow/v1/bbflowv1connect"
+	"bbflow/internal/gen/bridge"
 	"bbflow/internal/plugin/builtin"
 	"bbflow/internal/protocol"
-
-	"github.com/gorilla/websocket"
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+	"google.golang.org/protobuf/proto"
 )
 
-// openCalls opens a shared connection to s. done closes when the server ends the
-// connection.
-func openCalls(t *testing.T, ctx context.Context, s *Server, conn *protocol.Conn, peer *websocket.Conn) (done chan struct{}) {
+func testRPC(t *testing.T, s *Server, remote bool) (rpc.WorkspaceServiceClient, func() (context.Context, context.CancelFunc)) {
 	t.Helper()
-	done = make(chan struct{})
-	go func() { defer close(done); s.handle(ctx, conn) }()
-	peer.SetReadDeadline(time.Now().Add(requestLimit))
-	var greeting protocol.Message
-	if err := peer.ReadJSON(&greeting); err != nil || greeting.Type != "server" {
-		t.Fatal(greeting, err)
-	}
-	if err := peer.WriteJSON(protocol.Message{Type: "request", Request: &protocol.Request{Protocol: protocol.Version, Operation: "calls"}}); err != nil {
-		t.Fatal(err)
-	}
-	return done
-}
-
-func sendCall(t *testing.T, peer *websocket.Conn, id string, request protocol.Request) {
-	t.Helper()
-	if err := peer.WriteJSON(protocol.Message{Type: "request", ID: id, Request: &request}); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func readMessage(t *testing.T, peer *websocket.Conn) protocol.Message {
-	t.Helper()
-	var message protocol.Message
-	peer.SetReadDeadline(time.Now().Add(requestLimit))
-	if err := peer.ReadJSON(&message); err != nil {
-		t.Fatal(err)
-	}
-	return message
-}
-
-// waitClosed fails unless the server closes the connection within the limit.
-func waitClosed(t *testing.T, peer *websocket.Conn, done chan struct{}, limit time.Duration) {
-	t.Helper()
-	peer.SetReadDeadline(time.Now().Add(limit))
-	var message protocol.Message
-	var timeout net.Error
-	if err := peer.ReadJSON(&message); err == nil {
-		t.Fatalf("got %+v from a connection that must close", message)
-	} else if errors.As(err, &timeout) && timeout.Timeout() {
-		t.Fatal("the connection stayed open")
-	}
-	select {
-	case <-done:
-	case <-time.After(limit):
-		t.Fatal("the server did not end the connection")
+	s.ctx, s.cancel = context.WithCancel(t.Context())
+	s.info.Instance = fixtureInstance
+	ts := httptest.NewServer(s.rpcHandler(func(*http.Request) bool { return !remote }))
+	t.Cleanup(ts.Close)
+	t.Cleanup(s.cancel)
+	c := rpc.NewWorkspaceServiceClient(connect.NewClient(connecthttp.NewTransport(ts.Client(), ts.URL, connecthttp.WithReadMaxBytes(protocol.MaxMessage))))
+	return c, func() (context.Context, context.CancelFunc) {
+		ctx, cancel := context.WithTimeout(t.Context(), requestLimit)
+		ctx, info := connect.NewClientContext(ctx)
+		info.RequestHeader().Set(protocol.ProtocolHeader, protocol.Version)
+		info.RequestHeader().Set(protocol.InstanceHeader, s.info.Instance)
+		if remote {
+			info.RequestHeader().Set("Origin", "https://"+strings.TrimPrefix(ts.URL, "http://"))
+			info.RequestHeader().Set(loginHeader, "user@example.com")
+			s.remote.mu.Lock()
+			s.remote.host = strings.TrimPrefix(ts.URL, "http://")
+			s.remote.mu.Unlock()
+		}
+		return ctx, cancel
 	}
 }
 
-// slowUsage returns a server whose Antigravity usage check runs until it stops. pid is
-// the file that holds the process ID of the check.
 func slowUsage(t *testing.T) (s *Server, pid string) {
 	t.Helper()
 	pid = filepath.Join(t.TempDir(), "pid")
@@ -98,160 +71,68 @@ func waitProcess(t *testing.T, pid string, running bool) {
 	t.Fatalf("the usage check did not reach running=%v", running)
 }
 
-var slowCall = protocol.Request{Operation: "tool-usage", ToolType: string(builtin.AgyID), Refresh: true}
-
-func TestSharedConnectionAnswersEachCallWithItsID(t *testing.T) {
-	s, sid := composerServer(t)
-	conn, peer := attachmentPair(t)
-	done := openCalls(t, context.Background(), s, conn, peer)
-	sendCall(t, peer, "1", protocol.Request{Operation: "settings-get"})
-	sendCall(t, peer, "2", protocol.Request{Operation: "session-config", Session: sid})
-	sendCall(t, peer, "3", protocol.Request{Operation: "no-such-operation"})
-	sendCall(t, peer, "4", protocol.Request{Operation: "session-resume", Session: sid})
-	sendCall(t, peer, "5", protocol.Request{Operation: "calls"})
-	if err := peer.WriteJSON(protocol.Message{Type: "ping"}); err != nil {
-		t.Fatal(err)
-	}
-	replies := map[string]protocol.Message{}
-	for range 6 {
-		message := readMessage(t, peer)
-		replies[message.ID] = message
-	}
-	if replies["1"].Type != "result" || replies[""].Type != "pong" {
-		t.Fatalf("got %+v", replies)
-	}
-	var session protocol.SessionDetail
-	if err := json.Unmarshal(replies["2"].Result, &session); err != nil || session.ID != sid {
-		t.Fatalf("session reply: %+v %v", replies["2"], err)
-	}
-	for id, want := range map[string]string{"3": "unknown request", "4": "session-resume needs a connection of its own", "5": "calls needs a connection of its own"} {
-		if replies[id].Type != "error" || replies[id].Error != want {
-			t.Fatalf("%s: got %+v, want %q", id, replies[id], want)
+func TestRPCConcurrentCancellation(t *testing.T) {
+	for _, stop := range []bool{false, true} {
+		s, pid := slowUsage(t)
+		client, open := testRPC(t, s, false)
+		ctx, cancel := open()
+		done := make(chan error, 1)
+		go func() {
+			_, err := client.ToolUsage(ctx, &pb.ToolUsageRequest{ToolType: string(builtin.AgyID), Refresh: true})
+			done <- err
+		}()
+		waitProcess(t, pid, true)
+		read, finish := open()
+		if _, err := client.SettingsGet(read, &pb.SettingsGetRequest{}); err != nil {
+			t.Fatal(err)
 		}
-	}
-	// A request without an ID breaks the protocol, so the server closes the connection.
-	sendCall(t, peer, "", protocol.Request{Operation: "settings-get"})
-	waitClosed(t, peer, done, requestLimit)
-}
-
-// Each call needs a larger ID than the call before it. An ID that returns, also at once
-// after its reply, closes the connection, whatever the order of the server work.
-func TestSharedConnectionRejectsAnIDThatIsNotLarger(t *testing.T) {
-	s, _ := composerServer(t)
-	for _, test := range []struct{ name, id string }{{"the same ID after its reply", "7"}, {"a smaller ID", "6"}, {"a leading zero", "08"}, {"zero", "0"}, {"a word", "next"}} {
-		t.Run(test.name, func(t *testing.T) {
-			conn, peer := attachmentPair(t)
-			done := openCalls(t, context.Background(), s, conn, peer)
-			sendCall(t, peer, "7", protocol.Request{Operation: "settings-get"})
-			if reply := readMessage(t, peer); reply.ID != "7" || reply.Type != "result" {
-				t.Fatalf("got %+v", reply)
+		finish()
+		if stop {
+			s.cancel()
+		} else {
+			cancel()
+		}
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Fatal("canceled call succeeded")
 			}
-			sendCall(t, peer, test.id, protocol.Request{Operation: "settings-get"})
-			waitClosed(t, peer, done, requestLimit)
-		})
+		case <-time.After(5 * time.Second):
+			t.Fatal("call did not stop")
+		}
+		cancel()
+		waitProcess(t, pid, false)
 	}
 }
 
-// A failed write leaves the socket without a writer. The server must close the shared
-// connection, so that it accepts no call whose reply cannot arrive.
-func TestSharedConnectionClosesAfterAFailedReply(t *testing.T) {
-	s, _ := composerServer(t)
-	raw, peer := socketPair(t)
-	done := openCalls(t, context.Background(), s, protocol.Wrap(raw), peer)
-	sendCall(t, peer, "1", protocol.Request{Operation: "settings-get"})
-	if reply := readMessage(t, peer); reply.ID != "1" {
-		t.Fatalf("got %+v", reply)
-	}
-	// Writes of the server fail from now on. Its reads still work.
-	if err := raw.NetConn().(*net.TCPConn).CloseWrite(); err != nil {
+func revealServer(t *testing.T, reveal func(context.Context, string) error) (*Server, *pb.WorkspaceRevealRequest) {
+	t.Helper()
+	s := diffServer(t)
+	s.reveal = reveal
+	workspace := t.TempDir()
+	writeFiles(t, workspace, map[string]string{"notes.md": "# Notes\n"})
+	id := diffSession(t, s, workspace)
+	return s, &pb.WorkspaceRevealRequest{Session: string(id), Diff: bridge.ToDiffRequest(protocol.DiffRequest{Path: "notes.md"})}
+}
+
+func TestRPCRecoversPanic(t *testing.T) {
+	s, req := revealServer(t, func(context.Context, string) error { panic("fixture panic") })
+	client, open := testRPC(t, s, false)
+	ctx, cancel := open()
+	defer cancel()
+	_, err := client.WorkspaceReveal(ctx, req)
+	var ce *connect.Error
+	if !errors.As(err, &ce) || ce.Code() != connect.CodeInternal || strings.Contains(err.Error(), "fixture panic") {
 		t.Fatal(err)
 	}
-	sendCall(t, peer, "2", protocol.Request{Operation: "settings-get"})
-	select {
-	case <-done:
-	case <-time.After(requestLimit):
-		t.Fatal("the shared connection stayed open after a failed reply")
-	}
-}
-
-// A result above the message limit gets an error in its place. The connection stays
-// usable, because the size check comes before the write.
-func TestOversizedResultKeepsTheConnection(t *testing.T) {
-	conn, peer := attachmentPair(t)
-	c := call{conn: conn, id: "3"}
-	go c.reply(strings.Repeat("x", 17<<20), nil)
-	if reply := readMessage(t, peer); reply.ID != "3" || reply.Type != "error" || reply.Error != "the result exceeds 16 MiB" {
-		t.Fatalf("got %+v", reply)
-	}
-	go call{conn: conn, id: "4"}.reply(map[string]bool{"ok": true}, nil)
-	if reply := readMessage(t, peer); reply.ID != "4" || reply.Type != "result" {
-		t.Fatalf("got %+v", reply)
-	}
-}
-
-func TestSharedConnectionRunsCallsAtTheSameTimeAndCancelsOne(t *testing.T) {
-	s, pid := slowUsage(t)
-	conn, peer := attachmentPair(t)
-	done := openCalls(t, context.Background(), s, conn, peer)
-	sendCall(t, peer, "1", slowCall)
-	waitProcess(t, pid, true)
-	// The slow call does not delay a later call.
-	sendCall(t, peer, "2", protocol.Request{Operation: "settings-get"})
-	if reply := readMessage(t, peer); reply.ID != "2" || reply.Type != "result" {
-		t.Fatalf("got %+v", reply)
-	}
-	if err := peer.WriteJSON(protocol.Message{Type: "cancel", ID: "1"}); err != nil {
+	ctx, cancel = open()
+	defer cancel()
+	if _, err = client.SettingsGet(ctx, &pb.SettingsGetRequest{}); err != nil {
 		t.Fatal(err)
 	}
-	waitProcess(t, pid, false)
-	// A canceled call gets no reply, and the connection stays open for other calls.
-	if err := peer.WriteJSON(protocol.Message{Type: "ping"}); err != nil {
-		t.Fatal(err)
-	}
-	if reply := readMessage(t, peer); reply.Type != "pong" {
-		t.Fatalf("got %+v", reply)
-	}
-	sendCall(t, peer, "3", protocol.Request{Operation: "settings-get"})
-	if reply := readMessage(t, peer); reply.ID != "3" || reply.Type != "result" {
-		t.Fatalf("got %+v", reply)
-	}
-	peer.Close()
-	<-done
 }
 
-func TestSharedConnectionCloseCancelsItsCalls(t *testing.T) {
-	s, pid := slowUsage(t)
-	conn, peer := attachmentPair(t)
-	done := openCalls(t, context.Background(), s, conn, peer)
-	sendCall(t, peer, "1", slowCall)
-	waitProcess(t, pid, true)
-	peer.Close()
-	waitProcess(t, pid, false)
-	select {
-	case <-done:
-	case <-time.After(requestLimit):
-		t.Fatal("the server did not end the connection")
-	}
-}
-
-// A browser keeps its shared connection open. A server stop must not wait for it.
-func TestSharedConnectionClosesAtServerStop(t *testing.T) {
-	s, _ := composerServer(t)
-	conn, peer := attachmentPair(t)
-	ctx, stop := context.WithCancel(context.Background())
-	done := openCalls(t, ctx, s, conn, peer)
-	sendCall(t, peer, "1", protocol.Request{Operation: "settings-get"})
-	if reply := readMessage(t, peer); reply.ID != "1" {
-		t.Fatalf("got %+v", reply)
-	}
-	stop()
-	// The fallback for a stalled peer closes after five seconds.
-	waitClosed(t, peer, done, 3*time.Second)
-}
-
-// A change of remote access closes the remote connections. The shared connection of the
-// save closes after the reply of the save.
-func TestRemoteSaveClosesItsSharedConnectionAfterTheReply(t *testing.T) {
+func TestRemoteSaveReturnsReplyBeforeRevocation(t *testing.T) {
 	const host, login = "my-mac.example.ts.net", "user@example.com"
 	s, _ := composerServer(t)
 	settings, err := s.store.Settings()
@@ -263,91 +144,179 @@ func TestRemoteSaveClosesItsSharedConnectionAfterTheReply(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.remote.saved(settings, nil)
-	conn, peer := attachmentPair(t)
-	other, otherPeer := attachmentPair(t)
-	if !s.remote.add(conn, remoteRequest(host, login)) || !s.remote.add(other, remoteRequest(host, login)) {
-		t.Fatal("the remote connections were not admitted")
+
+	client, open := testRPC(t, s, true)
+	ctx, cancel := open()
+	defer cancel()
+	settings.RemoteOn = false
+	input := bridge.ToSettings(settings)
+	reply, err := client.SettingsSave(ctx, &pb.SettingsSaveRequest{Settings: input})
+	if err != nil || reply.RemoteOn {
+		t.Fatal(reply, err)
 	}
-	done := openCalls(t, context.Background(), s, conn, peer)
-	// A save without a change of remote access keeps the connection.
-	sendCall(t, peer, "1", protocol.Request{Operation: "settings-save", Settings: &settings})
-	var same history.Settings
-	if reply := readMessage(t, peer); reply.ID != "1" || reply.Type != "result" || json.Unmarshal(reply.Result, &same) != nil {
-		t.Fatalf("got %+v", reply)
-	}
-	same.RemoteLogin = "other@example.com"
-	sendCall(t, peer, "2", protocol.Request{Operation: "settings-save", Settings: &same})
-	if reply := readMessage(t, peer); reply.ID != "2" || reply.Type != "result" {
-		t.Fatalf("got %+v", reply)
-	}
-	waitClosed(t, peer, done, requestLimit)
-	otherPeer.SetReadDeadline(time.Now().Add(requestLimit))
-	var timeout net.Error
-	if _, _, err := otherPeer.ReadMessage(); err == nil || errors.As(err, &timeout) && timeout.Timeout() {
-		t.Fatalf("the other remote connection stayed open: %v", err)
+	ctx, cancel = open()
+	defer cancel()
+	if _, err = client.SettingsGet(ctx, &pb.SettingsGetRequest{}); err == nil {
+		t.Fatal("remote read after revocation")
 	}
 }
 
-// revealServer returns a server with one session whose workspace has notes.md, and the
-// request that shows that file. reveal replaces the Finder call of workspace-reveal.
-func revealServer(t *testing.T, reveal func(context.Context, string) error) (*Server, protocol.Request) {
-	t.Helper()
-	s := diffServer(t)
-	s.reveal = reveal
-	workspace := t.TempDir()
-	writeFiles(t, workspace, map[string]string{"notes.md": "# Notes\n"})
-	id := diffSession(t, s, workspace)
-	return s, protocol.Request{Operation: "workspace-reveal", Session: id, Diff: &protocol.DiffRequest{Path: "notes.md"}}
+// Exercise the public JSON endpoint without the generated client. Only a request
+// for the expected server from the page's own origin can change the title.
+func TestRPCIdentityAndOrigin(t *testing.T) {
+	s, id := composerServer(t)
+	s.ctx = t.Context()
+	handler := s.rpcHandler(func(*http.Request) bool { return true })
+	for _, tc := range []struct {
+		name, origin, version, instance string
+		status                          int
+	}{
+		{"foreign", "http://other.test", protocol.Version, fixtureInstance, 403},
+		{"opaque", "null", protocol.Version, fixtureInstance, 403},
+		{"wrong scheme", "https://localhost:1234", protocol.Version, fixtureInstance, 403},
+		{"wrong version", "http://localhost:1234", "bbflow/old", fixtureInstance, 409},
+		{"replacement", "http://localhost:1234", protocol.Version, "other", 409},
+		{"missing instance", "", protocol.Version, "", 409},
+		{"browser", "http://localhost:1234", protocol.Version, fixtureInstance, 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "http://localhost:1234"+rpc.WorkspaceServiceSessionRenameProcedure,
+				strings.NewReader(`{"session":"`+string(id)+`","name":"Updated"}`))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Connect-Protocol-Version", "1")
+			req.Header.Set(protocol.ProtocolHeader, tc.version)
+			if tc.origin != "" {
+				req.Header.Set("Origin", tc.origin)
+			}
+			if tc.instance != "" {
+				req.Header.Set(protocol.InstanceHeader, tc.instance)
+			}
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+			if w.Code != tc.status {
+				t.Fatalf("HTTP %d: %s", w.Code, w.Body)
+			}
+			session, err := s.store.Session(id)
+			if err != nil || (session.Title == "Updated") != (tc.status == 200) {
+				t.Fatalf("title %q: %v", session.Title, err)
+			}
+		})
+	}
 }
 
-// A call runs in a goroutine of its own, outside the recovery of net/http. A panic of
-// its operation must not end the server. The call gets an error, and the connection
-// stays usable.
-func TestSharedConnectionRecoversAPanicOfACall(t *testing.T) {
-	s, reveal := revealServer(t, func(context.Context, string) error { panic("fixture panic in an operation") })
-	var logged strings.Builder
-	log.SetOutput(&logged)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
-	conn, peer := attachmentPair(t)
-	done := openCalls(t, context.Background(), s, conn, peer)
-	sendCall(t, peer, "1", reveal)
-	if reply := readMessage(t, peer); reply.ID != "1" || reply.Type != "error" || reply.Error != "workspace-reveal failed with an internal error; server.log has the details" {
-		t.Fatalf("got %+v", reply)
+func TestRejectOversizedRPC(t *testing.T) {
+	s, _ := composerServer(t)
+	client, open := testRPC(t, s, false)
+	ctx, cancel := open()
+	defer cancel()
+	_, err := client.PluginCheck(ctx, &pb.PluginCheckRequest{Plugin: make([]byte, protocol.MaxMessage)})
+	var ce *connect.Error
+	if !errors.As(err, &ce) || ce.Code() != connect.CodeResourceExhausted {
+		t.Fatalf("oversized request: %v", err)
 	}
-	sendCall(t, peer, "2", protocol.Request{Operation: "settings-get"})
-	if reply := readMessage(t, peer); reply.ID != "2" || reply.Type != "result" {
-		t.Fatalf("got %+v", reply)
-	}
-	peer.Close()
-	<-done
-	if text := logged.String(); !strings.Contains(text, "workspace-reveal: panic in a call: fixture panic in an operation") || !strings.Contains(text, "goroutine") {
-		t.Fatalf("the log has no panic with a stack: %q", text)
+	ctx, cancel = open()
+	defer cancel()
+	if _, err := client.SettingsGet(ctx, &pb.SettingsGetRequest{}); err != nil {
+		t.Fatal(err)
 	}
 }
 
-// At server stop, a new call gets an error. The running call still sends its reply, and
-// the connection closes after it.
-func TestSharedConnectionStopsAfterItsRunningCall(t *testing.T) {
-	started, release := make(chan struct{}), make(chan struct{})
-	s, reveal := revealServer(t, func(context.Context, string) error {
-		close(started)
-		<-release
+// Revoke access after admission, while Connect still has to read the command.
+type revokingBody struct {
+	io.ReadCloser
+	revoke func()
+}
+
+func (b *revokingBody) Read(p []byte) (int, error) {
+	if b.revoke != nil {
+		b.revoke()
+		b.revoke = nil
+	}
+	return b.ReadCloser.Read(p)
+}
+
+type deadlineRecorder struct {
+	*httptest.ResponseRecorder
+	read, write bool
+}
+
+func (w *deadlineRecorder) SetReadDeadline(t time.Time) error {
+	if !t.IsZero() && !t.After(time.Now()) {
+		w.read = true
+	}
+	return nil
+}
+func (w *deadlineRecorder) SetWriteDeadline(t time.Time) error {
+	if !t.IsZero() && !t.After(time.Now()) {
+		w.write = true
+	}
+	return nil
+}
+
+func TestRemoteRevocationDuringRPCBody(t *testing.T) {
+	const host, login = "my-mac.example.ts.net", "user@example.com"
+	s, id := composerServer(t)
+	s.ctx = t.Context()
+	settings, err := s.store.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.RemoteOn, settings.RemoteHost, settings.RemoteLogin = true, host, login
+	s.remote.saved(settings, nil)
+	req := httptest.NewRequest(http.MethodPost, "https://"+host+rpc.WorkspaceServiceSessionRenameProcedure,
+		strings.NewReader(`{"session":"`+string(id)+`","name":"Revoked"}`))
+	req.Header.Set("Origin", "https://"+host)
+	req.Header.Set(loginHeader, login)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Connect-Protocol-Version", "1")
+	req.Header.Set(protocol.ProtocolHeader, protocol.Version)
+	req.Header.Set(protocol.InstanceHeader, s.info.Instance)
+	req.Body = &revokingBody{ReadCloser: req.Body, revoke: func() {
+		settings.RemoteOn = false
+		settings.Revision++
+		s.remote.saved(settings, nil)
+	}}
+	w := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+	s.rpcHandler(func(*http.Request) bool { return false }).ServeHTTP(w, req)
+	if !w.read || !w.write || w.Code == http.StatusOK {
+		t.Fatalf("read=%t write=%t code=%d", w.read, w.write, w.Code)
+	}
+	session, err := s.store.Session(id)
+	if err != nil || session.Title == "Revoked" {
+		t.Fatalf("rename after revocation: %q, %v", session.Title, err)
+	}
+}
+
+func TestUsageReplyWithInvalidUTF8(t *testing.T) {
+	kind := string(builtin.AgyID)
+	script := usageScript(t, "agy", `printf 'caf\351 \377 bad output\n' >&2
+exit 1
+`)
+	s := usageServer(t, map[string]string{kind: script}, kind)
+	client, open := testRPC(t, s, false)
+	ctx, cancel := open()
+	defer cancel()
+	reply, err := client.ToolUsage(ctx, &pb.ToolUsageRequest{ToolType: kind, Refresh: true})
+	if err != nil || !strings.Contains(reply.GetError(), "caf\uFFFD \uFFFD bad output") {
+		t.Fatalf("usage error %q, RPC error %v", reply.GetError(), err)
+	}
+}
+
+func TestViewErrorWithInvalidUTF8(t *testing.T) {
+	var event pb.Event
+	conn := &protocol.Conn{Cancel: func() {}, Write: func(v *pb.Event) error {
+		data, err := proto.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = proto.Unmarshal(data, &event); err != nil {
+			t.Fatal(err)
+		}
 		return nil
-	})
-	conn, peer := attachmentPair(t)
-	ctx, stop := context.WithCancel(context.Background())
-	done := openCalls(t, ctx, s, conn, peer)
-	sendCall(t, peer, "1", reveal)
-	<-started
-	stop()
-	sendCall(t, peer, "2", protocol.Request{Operation: "settings-get"})
-	if reply := readMessage(t, peer); reply.ID != "2" || reply.Type != "error" || reply.Error != "server is stopping" {
-		t.Fatalf("got %+v", reply)
+	}}
+	defer conn.Close()
+	viewError(conn, errors.New("failure: \xff"))
+	if event.GetError() != "failure: \uFFFD" {
+		t.Fatalf("view error %q", event.GetError())
 	}
-	close(release)
-	var result map[string]bool
-	if reply := readMessage(t, peer); reply.ID != "1" || reply.Type != "result" || json.Unmarshal(reply.Result, &result) != nil || !result["revealed"] {
-		t.Fatalf("got %+v", reply)
-	}
-	waitClosed(t, peer, done, 3*time.Second)
 }

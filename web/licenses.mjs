@@ -42,6 +42,20 @@ export async function licenseNotices(packages) {
     const paths = (await readdir(directory, { withFileTypes: true }))
       .filter(entry => entry.isFile() && /^(licen[cs]e|notice|copying)([.-].*)?$/i.test(entry.name))
       .map(entry => join(directory, entry.name)).sort();
+    // These packages publish SPDX identifiers and omit a top-level license file.
+    if (['@bufbuild/protobuf', '@connectrpc/connect', '@connectrpc/connect-web'].includes(name)) {
+      const manifest = JSON.parse(await readFile(join(directory, 'package.json'), 'utf8'));
+      const protobuf = name === '@bufbuild/protobuf';
+      if (manifest.license !== (protobuf ? '(Apache-2.0 AND BSD-3-Clause)' : 'Apache-2.0')) throw new Error(`Check the license of ${name}`);
+      await add(`${name} — Apache-2.0`, join(root, 'licenses/Apache-2.0.txt'));
+      if (protobuf) {
+        const source = await readFile(join(directory, 'dist/esm/wire/varint.js'), 'utf8');
+        const notice = source.match(/^(?:\/\/.*\n)+/)?.[0];
+        if (!notice?.includes('Redistribution')) throw new Error('Missing protobuf BSD notice');
+        notices.push(`${name} — BSD-3-Clause\n\n${notice}`);
+      }
+      continue;
+    }
     if (paths.length === 0) throw new Error(`Missing license notices for ${name}`);
     for (const path of paths) await add(`${name} — ${relative(directory, path)}`, path);
   }

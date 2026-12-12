@@ -83,7 +83,7 @@ func TestRemoteAccess(t *testing.T) {
 		t.Helper()
 		headers.Set("Host", requestHost)
 		headers.Set("Origin", origin)
-		conn, response, _ := (&websocket.Dialer{HandshakeTimeout: time.Second}).Dial("ws://"+address+"/ws", headers)
+		conn, response, _ := viewDialer().Dial("ws://"+address+viewPath, headers)
 		if response == nil {
 			t.Fatal("no handshake response")
 		}
@@ -213,7 +213,7 @@ func TestRemoteAccess(t *testing.T) {
 	// A browser sends an Origin with each upgrade. A remote upgrade without one fails.
 	headers := proxy(host, login)
 	headers.Set("Host", host)
-	if conn, response, _ := (&websocket.Dialer{HandshakeTimeout: time.Second}).Dial("ws://"+address+"/ws", headers); response == nil || response.StatusCode != http.StatusForbidden {
+	if conn, response, _ := viewDialer().Dial("ws://"+address+viewPath, headers); response == nil || response.StatusCode != http.StatusForbidden {
 		if conn != nil {
 			conn.Close()
 		}
@@ -229,13 +229,13 @@ func TestRemoteAccess(t *testing.T) {
 		}
 		t.Cleanup(func() { conn.Close() })
 		conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-		readGreeting(t, conn)
-		if err := conn.WriteJSON(protocol.Message{Type: "request", Request: &protocol.Request{Protocol: protocol.Version, Operation: "status-watch"}}); err != nil {
+		info := readGreeting(t, conn)
+		if err := conn.WriteMessage(websocket.TextMessage, []byte(`B{"protocol":"`+protocol.Version+`","instance":"`+info.Instance+`","statusWatch":{}}`)); err != nil {
 			t.Fatal(err)
 		}
-		var statuses protocol.Message
-		if err := conn.ReadJSON(&statuses); err != nil || statuses.Type != "statuses" {
-			t.Fatalf("status watch: %+v %v", statuses, err)
+		_, data, err := conn.ReadMessage()
+		if err != nil || !strings.HasPrefix(string(data), "B") || !strings.Contains(string(data), "revision") && !strings.Contains(string(data), "statuses") {
+			t.Fatalf("%s %v", data, err)
 		}
 		return conn
 	}

@@ -5,6 +5,8 @@ import (
 	"maps"
 	"time"
 
+	pb "bbflow/internal/gen/bbflow/v1"
+	"bbflow/internal/gen/bridge"
 	"bbflow/internal/guard"
 	"bbflow/internal/history"
 	"bbflow/internal/protocol"
@@ -146,7 +148,7 @@ func (s *Server) watchStatus(ctx context.Context, conn *protocol.Conn) {
 		for {
 			conn.SetReadDeadline(time.Now().Add(30 * time.Second))
 			message, err := conn.Receive()
-			if err != nil || message.Type != "ping" || conn.Send(protocol.Message{Type: "pong"}) != nil {
+			if err != nil || message.GetPing() == nil || conn.Send(&pb.Event{Body: &pb.Event_Pong{Pong: &pb.Empty{}}}) != nil {
 				return
 			}
 		}
@@ -161,7 +163,7 @@ func (s *Server) watchStatus(ctx context.Context, conn *protocol.Conn) {
 	for {
 		next, revision, pRev, release := s.liveStatuses(time.Now()), s.titles.Load(), s.plugins.Load(), s.release()
 		if sent == nil || !maps.Equal(sent, next) || revision != titles || pRev != pluginsRev || !sameRelease(shown, release) {
-			if conn.Send(protocol.Message{Type: "statuses", Statuses: next, Revision: revision, PluginsRevision: pRev, Release: &release}) != nil {
+			if conn.Send(statusEvent(next, revision, pRev, release)) != nil {
 				return
 			}
 			sent, titles, pluginsRev, shown = next, revision, pRev, release
@@ -174,4 +176,12 @@ func (s *Server) watchStatus(ctx context.Context, conn *protocol.Conn) {
 		case <-ticker.C:
 		}
 	}
+}
+
+func statusEvent(values map[history.SessionID]protocol.SessionStatus, revision, plugins int64, release protocol.Release) *pb.Event {
+	statuses := make(map[string]string, len(values))
+	for id, status := range values {
+		statuses[string(id)] = string(status)
+	}
+	return &pb.Event{Body: &pb.Event_Statuses{Statuses: &pb.Statuses{Statuses: statuses, Revision: revision, PluginsRevision: plugins, Release: bridge.ToRelease(release)}}}
 }

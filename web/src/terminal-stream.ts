@@ -1,5 +1,4 @@
 import type { Terminal } from '@xterm/xterm';
-import { decodeBytes } from './protocol.js';
 import type { ServerMessage, Size } from './protocol.js';
 import { scrollbackRows } from './terminal-size.js';
 
@@ -82,7 +81,7 @@ export class TerminalStream {
     this.pending = true;
     const sizes = message.full ? stateOf(this.view).sizes : undefined;
     try {
-      const data = decodeBytes(message.data);
+      const data = message.data;
       sizes?.push(message.size);
       this.view.write(sizes ? concat(eraseAndReset, data) : data, () => {
         if (this.stopped || !this.host.current()) return;

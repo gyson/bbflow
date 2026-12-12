@@ -11,6 +11,9 @@ import (
 	"strings"
 
 	"bbflow/internal/client"
+	pb "bbflow/internal/gen/bbflow/v1"
+	rpc "bbflow/internal/gen/bbflow/v1/bbflowv1connect"
+	"bbflow/internal/gen/bridge"
 	"bbflow/internal/plugin"
 	"bbflow/internal/protocol"
 	"bbflow/internal/server"
@@ -46,13 +49,11 @@ func pluginCommand(target client.Target, args []string) error {
 			return errors.New("plugin list takes no arguments")
 		}
 		var listed protocol.PluginList
-		result, err := target.Call(protocol.Request{Operation: "plugin-list"})
+		result, err := client.Call(target, rpc.WorkspaceServiceClient.PluginList, &pb.PluginListRequest{})
 		if err != nil {
 			return err
 		}
-		if err = json.Unmarshal(result, &listed); err != nil {
-			return err
-		}
+		listed = bridge.FromPluginList(result)
 		settings, err := loadSettings(target)
 		if err != nil {
 			return err
@@ -107,19 +108,14 @@ func pluginCommand(target client.Target, args []string) error {
 		if err != nil {
 			return err
 		}
-		result, err := target.Call(protocol.Request{
-			Operation:            "plugin-add",
-			Plugin:               data,
+		result, err := client.Call(target, rpc.WorkspaceServiceClient.PluginAdd, &pb.PluginAddRequest{Plugin: data,
 			Enable:               *enable,
 			ResetInvalidDefaults: *reset,
 		})
 		if err != nil {
 			return err
 		}
-		var res protocol.PluginAddResult
-		if err = json.Unmarshal(result, &res); err != nil {
-			return err
-		}
+		res := bridge.FromPluginAddResult(result)
 		if res.Added {
 			switch {
 			case !manifest.HasSession():
@@ -149,14 +145,11 @@ func pluginCommand(target client.Target, args []string) error {
 			return errors.New("provide the ID of one external plugin to remove, for example: bbflow plugin remove namespace/name")
 		}
 		id := plugin.ID(strings.TrimSpace(flags.Arg(0)))
-		result, err := target.Call(protocol.Request{Operation: "plugin-remove", PluginID: id})
+		result, err := client.Call(target, rpc.WorkspaceServiceClient.PluginRemove, &pb.PluginRemoveRequest{PluginId: string(id)})
 		if err != nil {
 			return err
 		}
-		var res protocol.PluginRemoveResult
-		if err = json.Unmarshal(result, &res); err != nil {
-			return err
-		}
+		res := bridge.FromPluginRemoveResult(result)
 		if res.TitleReset {
 			fmt.Printf("Removed plugin %q (%s). Automatic titles were reset to None.\n", res.Name, id)
 		} else {

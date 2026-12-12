@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	pb "bbflow/internal/gen/bbflow/v1"
 	"bbflow/internal/history"
 	"bbflow/internal/plugin"
 	"bbflow/internal/protocol"
@@ -49,7 +50,7 @@ func (s *Server) listPlugins() (protocol.PluginList, error) {
 // previewTool builds a startup or title command preview using the server's single Go
 // command builder. Input validation errors (such as an invalid CLI path or model name)
 // are returned in ToolPreview.Error so forms can show them inline.
-func (s *Server) previewTool(req *protocol.Request) (protocol.ToolPreview, error) {
+func (s *Server) previewTool(req *protocol.Preview) (protocol.ToolPreview, error) {
 	if req.TitleTool != "" {
 		if req.TitleTool == "none" {
 			return protocol.ToolPreview{}, nil
@@ -110,17 +111,17 @@ func (s *Server) previewTool(req *protocol.Request) (protocol.ToolPreview, error
 
 // requestManifest parses the manifest of plugin-check or plugin-add as bbflow plugin
 // add parses a file.
-func requestManifest(req *protocol.Request) (plugin.Manifest, error) {
-	if len(req.Plugin) == 0 {
+func requestManifest(data []byte) (plugin.Manifest, error) {
+	if len(data) == 0 {
 		return plugin.Manifest{}, errors.New("missing plugin manifest")
 	}
-	return plugin.ParseManifest(req.Plugin)
+	return plugin.ParseManifest(data)
 }
 
 // checkPlugin tells what plugin-add would do with a manifest. It saves nothing, and it
 // runs no command of the manifest.
-func (s *Server) checkPlugin(req *protocol.Request) (protocol.PluginCheck, error) {
-	m, err := requestManifest(req)
+func (s *Server) checkPlugin(data []byte) (protocol.PluginCheck, error) {
+	m, err := requestManifest(data)
 	if err != nil {
 		return protocol.PluginCheck{}, err
 	}
@@ -155,8 +156,8 @@ func (s *Server) checkPlugin(req *protocol.Request) (protocol.PluginCheck, error
 
 // addPlugin installs or updates an external CLI plugin in SQLite. The new plugin revision
 // drops all cached model lists and usage reports, and it tells the open views.
-func (s *Server) addPlugin(req *protocol.Request) (protocol.PluginAddResult, error) {
-	m, err := requestManifest(req)
+func (s *Server) addPlugin(req *pb.PluginAddRequest) (protocol.PluginAddResult, error) {
+	m, err := requestManifest(req.Plugin)
 	if err != nil {
 		return protocol.PluginAddResult{}, err
 	}

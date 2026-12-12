@@ -35,7 +35,7 @@ const (
 	maxFolderRequest  = 200      // Folders in one request.
 	maxWorkspaceFiles = 20000    // Paths in the list that the Files filter searches.
 	maxFileSide       = 1 << 20  // Bytes of one side of one file.
-	maxImageSide      = 5 << 20  // Bytes of one image side. Two sides in base64 fit in one message.
+	maxImageSide      = 5 << 20  // Bytes per side. Two sides fit even with base64 in ProtoJSON.
 	sniffLength       = 512      // Bytes that identify the format of a file.
 	maxGitList        = 16 << 20 // Bytes of one Git list output.
 	maxCountBudget    = 32 << 20 // Bytes read to count lines of untracked files.

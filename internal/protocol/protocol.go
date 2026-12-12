@@ -4,26 +4,16 @@ package protocol
 import (
 	"bbflow/internal/history"
 	"bbflow/internal/plugin"
-	"bytes"
-	"encoding/json"
-	"errors"
-	"sync"
-	"time"
-
-	"github.com/gorilla/websocket"
 )
 
-const Version = "bbflow/68"
-const Path = "/ws"
-const maxMessage = 16 << 20
+const Version = "bbflow/69"
+const MaxMessage = 16 << 20
 
 // UploadPath is the HTTP path of an upload. In an upload, ProtocolHeader carries Version,
 // and InstanceHeader carries the instance ID of the server that the client expects.
 const UploadPath = "/upload"
 const ProtocolHeader = "Bbflow-Protocol"
 const InstanceHeader = "Bbflow-Instance"
-
-var ErrMessageTooLarge = errors.New("protocol message exceeds 16 MiB")
 
 // SessionStatus is the one status that the UI shows for a session. The server derives
 // it. See SessionInfo.
@@ -82,68 +72,49 @@ type PreparationConfig struct {
 	Branch     string                    `json:"branch"`
 }
 
-type Request struct {
-	Archived    bool               `json:"archived,omitempty"`
-	Pinned      bool               `json:"pinned,omitempty"` // session-pin pins the session, or else unpins it.
-	Query       string             `json:"query,omitempty"`
-	Settings    *history.Settings  `json:"settings,omitempty"`
+type RepositoryInfo struct {
+	Available bool   `json:"available"`
+	Root      string `json:"root"`
+	Head      string `json:"head"`
+	Branch    string `json:"branch"`
+	Reason    string `json:"reason"`
+}
+
+type Configure struct {
+	Session     history.SessionID  `json:"session,omitempty"`
+	Name        string             `json:"name,omitempty"`
 	Preparation *PreparationConfig `json:"preparation,omitempty"`
-	Revision    int64              `json:"revision,omitempty"`
-	// Message is the draft revision that session-start passes to the agent as its first
-	// message, in the startup command. Zero starts the session without a message.
-	Message int64             `json:"message,omitempty"`
-	Project history.ProjectID `json:"project,omitempty"`
-	Parent  history.SessionID `json:"parent,omitempty"` // The parent session of a new sub-session draft.
-	// Members are sessions of a family that the client listed. For session-archive, they
-	// are the sub-sessions that the user confirmed. Nil confirms none, and the archive
-	// fails if the session has other sub-sessions. For session-stop, they are the sessions
-	// to stop, and they can include Session. Nil stops only Session.
-	Members   []history.SessionID `json:"members,omitempty"`
-	Name      string              `json:"name,omitempty"`
-	Workspace string              `json:"workspace,omitempty"`
-	Protocol  string              `json:"protocol"`
-	Operation string              `json:"operation"`
-	Instance  string              `json:"instance,omitempty"`
-	SQL       string              `json:"sql,omitempty"`
-	Session   history.SessionID   `json:"session,omitempty"`
-	LatestRun history.RunID       `json:"latestRun,omitempty"` // The latest run that the view saw.
-	Run       history.RunID       `json:"run,omitempty"`       // An earlier run to show. Empty shows the latest run.
-	Shell     string              `json:"shell,omitempty"`     // A side terminal shell. Empty selects the live shell.
-	Tool      string              `json:"tool,omitempty"`      // A tool ID from Settings. Empty selects Shell.
-	// Model, Effort, and Permission are the choices of session-continue and tool-preview.
-	// An empty value selects the default of the CLI, as in a draft. Inputs holds the values
-	// of the launch inputs of the plugin.
+}
+
+type Start struct {
+	Session  history.SessionID `json:"session,omitempty"`
+	Revision int64             `json:"revision,omitempty"`
+	Message  int64             `json:"message,omitempty"`
+	Size     Size              `json:"size,omitempty"`
+}
+
+type Continue struct {
+	Session    history.SessionID         `json:"session,omitempty"`
+	LatestRun  history.RunID             `json:"latestRun,omitempty"` // The latest run that the view saw.
+	Message    int64                     `json:"message,omitempty"`
+	Size       Size                      `json:"size,omitempty"`
+	Tool       string                    `json:"tool,omitempty"` // A tool ID from Settings. Empty selects Shell.
 	Model      string                    `json:"model,omitempty"`
 	Effort     string                    `json:"effort,omitempty"`
 	Permission string                    `json:"permission,omitempty"`
 	Inputs     map[plugin.InputID]string `json:"inputs,omitempty"`
-	// Base, Path, TitleTool, and Chat select what tool-preview builds. Base previews a
-	// draft's snapshot command, Path previews a plugin tool with a CLI path override, and
-	// TitleTool previews a built-in title tool command. Chat previews the command of a
-	// chat turn of a tool with a chat mode, with the saved CLI path of the tool.
-	Base      string `json:"base,omitempty"`
-	Path      string `json:"path,omitempty"`
-	TitleTool string `json:"titleTool,omitempty"`
-	Chat      bool   `json:"chat,omitempty"`
-	ToolType  string `json:"toolType,omitempty"` // The plugin ID of tool-models, tool-usage, and tool-preview.
-	Refresh   bool   `json:"refresh,omitempty"`  // tool-models and tool-usage run their command again.
-	// Plugin is the manifest of plugin-check and plugin-add. The server parses it with
-	// plugin.ParseManifest, so an unknown field is an error. PluginID is for
-	// plugin-remove. Enable and ResetInvalidDefaults are for plugin-add.
-	Plugin               json.RawMessage `json:"plugin,omitempty"`
-	PluginID             plugin.ID       `json:"pluginId,omitempty"`
-	Enable               bool            `json:"enable,omitempty"`
-	ResetInvalidDefaults bool            `json:"resetInvalidDefaults,omitempty"`
-	Limit                int             `json:"limit,omitempty"`
-	Groups               []string        `json:"groups,omitempty"` // Session list group keys. "" is Standalone, and "pinned" is Pinned.
-	Offset               int             `json:"offset,omitempty"` // The sessions of the group to skip.
-	Size                 Size            `json:"size,omitempty"`
-	Draft                *Draft          `json:"draft,omitempty"`
-	Version              string          `json:"version,omitempty"` // The release of the offer that update-start confirms.
+}
 
-	Search  *history.SearchFilter   `json:"search,omitempty"`
-	Context *history.ContextRequest `json:"context,omitempty"`
-	Diff    *DiffRequest            `json:"diff,omitempty"`
+type Preview struct {
+	ToolType   string                    `json:"toolType,omitempty"` // The plugin ID of tool-models, tool-usage, and tool-preview.
+	Base       string                    `json:"base,omitempty"`
+	Path       string                    `json:"path,omitempty"`
+	TitleTool  string                    `json:"titleTool,omitempty"`
+	Chat       bool                      `json:"chat,omitempty"`
+	Model      string                    `json:"model,omitempty"`
+	Effort     string                    `json:"effort,omitempty"`
+	Permission string                    `json:"permission,omitempty"`
+	Inputs     map[plugin.InputID]string `json:"inputs,omitempty"`
 }
 
 // DiffRequest selects the changes and a file in the workspace of the request session.
@@ -613,108 +584,12 @@ type ServerInfo struct {
 	Executable string `json:"executable"`
 }
 
-// Message carries one request, reply, or terminal event. Set only the fields that its
-// Type needs. Input bytes and rendered frames use base64 in JSON. Statuses holds running
-// or idle for each session that has a live terminal. In a statuses message, Revision
-// counts session title changes, PluginsRevision counts plugin changes, and Release has
-// the release check state. Run identifies the run that an exit message is about. ID
-// identifies the input of an input-ack, or a call on a shared connection. Status is a
-// SessionStatus in a status message and a history.RunStatus in an exit message. In a
-// session message of an ended terminal it is the status of the run, or ended without a
-// run.
-type Message struct {
-	Type            string                              `json:"type"`
-	Revision        int64                               `json:"revision,omitempty"`
-	PluginsRevision int64                               `json:"pluginsRevision,omitempty"`
-	Full            bool                                `json:"full,omitempty"`
-	ID              string                              `json:"id,omitempty"`
-	Request         *Request                            `json:"request,omitempty"`
-	Server          *ServerInfo                         `json:"server,omitempty"`
-	Session         history.SessionID                   `json:"session,omitempty"`
-	Active          bool                                `json:"active,omitempty"`
-	Status          string                              `json:"status,omitempty"`
-	Statuses        map[history.SessionID]SessionStatus `json:"statuses,omitempty"`
-	Data            []byte                              `json:"data,omitempty"`
-	Report          bool                                `json:"report,omitempty"` // The input is a focus report or a mouse report of the view.
-	Size            Size                                `json:"size,omitempty"`
-	Signal          int                                 `json:"signal,omitempty"`
-	Code            int                                 `json:"code,omitempty"`
-	Run             history.RunID                       `json:"run,omitempty"`
-	Shell           string                              `json:"shell,omitempty"` // Identifies a side terminal shell.
-	Error           string                              `json:"error,omitempty"`
-	Notice          string                              `json:"notice,omitempty"` // A warning for the view that started a session.
-	Composer        *Composer                           `json:"composer,omitempty"`
-	Release         *Release                            `json:"release,omitempty"`
-	Result          json.RawMessage                     `json:"result,omitempty"`
-}
-
-type Conn struct {
-	socket *websocket.Conn
-	mu     sync.Mutex
-}
-
-func Wrap(socket *websocket.Conn) *Conn {
-	socket.SetReadLimit(maxMessage)
-	return &Conn{socket: socket}
-}
-
-func (c *Conn) Close() error {
-	// Try to send a close frame so browser peers see a normal close. Keep the timeout
-	// short. Slow peers must not delay recording or process cleanup.
-	c.socket.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""), time.Now().Add(100*time.Millisecond))
-	return c.socket.Close()
-}
-
-// Set deadlines on the underlying socket. Then connection shutdown can interrupt
-// Receive without concurrent calls to the WebSocket reader's methods.
-func (c *Conn) SetReadDeadline(deadline time.Time) error {
-	return c.socket.NetConn().SetReadDeadline(deadline)
-}
-
-// Send permits output and terminal control to share a connection. A stalled
-// peer cannot block process cleanup indefinitely.
-func (c *Conn) Send(message Message) error {
-	data, err := encode(message)
-	if err != nil {
-		return err
-	}
-	if len(data) > maxMessage {
-		return ErrMessageTooLarge
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.socket.SetWriteDeadline(time.Now().Add(5 * time.Second))
-	return c.socket.WriteMessage(websocket.TextMessage, data)
-}
-
-// encode is json.Marshal without HTML escapes. No client puts a message in HTML, and an
-// escape such as \u0026 for & makes a field larger than its text, for example a plugin
-// manifest near its size limit.
-func encode(message Message) ([]byte, error) {
-	var buffer bytes.Buffer
-	encoder := json.NewEncoder(&buffer)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(message); err != nil {
-		return nil, err
-	}
-	return bytes.TrimSuffix(buffer.Bytes(), []byte("\n")), nil
-}
-
-func (c *Conn) Receive() (Message, error) {
-	kind, data, err := c.socket.ReadMessage()
-	if err != nil {
-		return Message{}, err
-	}
-	if kind != websocket.TextMessage {
-		return Message{}, errors.New("protocol requires JSON text messages")
-	}
-	var message *Message
-	err = json.Unmarshal(data, &message)
-	if err != nil {
-		return Message{}, err
-	}
-	if message == nil {
-		return Message{}, errors.New("protocol requires a JSON object")
-	}
-	return *message, nil
+// TerminalControl carries a validated action to the PTY.
+type TerminalControl struct {
+	Type   string
+	ID     string
+	Data   []byte
+	Report bool
+	Size   Size
+	Signal int
 }
