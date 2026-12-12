@@ -43,8 +43,21 @@ func TestPluginValidateOffline(t *testing.T) {
 	if err := os.WriteFile(bad, []byte(`{"apiVersion":1,"id":"acme/bad","name":"Bad","program":"bad","session":{},"unknownField":true}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := run([]string{"plugin", "validate", bad}); err == nil || !strings.Contains(err.Error(), "unknown") {
+	if err := run([]string{"plugin", "validate", bad}); err == nil || err.Error() != `unknown field "unknownField"` {
 		t.Fatalf("expected unknown-field error, got %v", err)
+	}
+	// A manifest with several errors gives each of them, one on each line.
+	several := filepath.Join(dir, "several.json")
+	if err := os.WriteFile(several, []byte(`{"apiVersion":2,"id":"acme/several","name":"","program":"bad","terminal":{"args":["it's"],"flags":[]},"unknownField":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want := "the manifest has 4 errors:\n" +
+		"  terminal: unknown field \"flags\"\n" +
+		"  unknown field \"unknownField\"\n" +
+		"  plugin name: name must be 1 to 200 characters without control characters\n" +
+		"  terminal.args: argument token \"it's\" cannot contain single quotes or backslashes"
+	if err := run([]string{"plugin", "validate", several}); err == nil || err.Error() != want {
+		t.Fatalf("validate of a manifest with several errors:\n%v\nwant:\n%s", err, want)
 	}
 	// Rejects out-of-range usage in --test-commands.
 	badUsage := filepath.Join(dir, "bad-usage.json")

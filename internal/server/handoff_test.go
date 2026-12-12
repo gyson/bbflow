@@ -210,7 +210,7 @@ func TestPrepareContinueChecksSessionAndUsesStartupCommand(t *testing.T) {
 	}
 	fails := func(reason string, r *protocol.Request, want string) {
 		t.Helper()
-		if _, _, err := s.prepareContinue(r); err == nil || !strings.Contains(err.Error(), want) {
+		if _, _, err := s.prepareContinue(r, false); err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("%s: %v", reason, err)
 		}
 	}
@@ -270,7 +270,7 @@ func TestPrepareContinueChecksSessionAndUsesStartupCommand(t *testing.T) {
 		{"builtin-codex", "gpt-6-sol", "high", "", "Codex", "codex --no-alt-screen --model gpt-6-sol -c model_reasoning_effort=high"},
 		{"builtin-codex", "", "low", "full-access", "Codex", "codex --no-alt-screen -c model_reasoning_effort=low --sandbox danger-full-access --ask-for-approval never"},
 	} {
-		_, run, err := s.prepareContinue(choice(c.tool, c.model, c.effort, c.permission))
+		_, run, err := s.prepareContinue(choice(c.tool, c.model, c.effort, c.permission), false)
 		if err != nil {
 			t.Fatal(c.tool, err)
 		}

@@ -92,7 +92,7 @@ func (s *Server) liveRows(session history.SessionID, run history.RunID) ([]histo
 	defer r.classifyMu.Unlock()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.runID != run || r.rowsDone || r.rowsFailed || r.logRows == nil {
+	if r.chat || r.runID != run || r.rowsDone || r.rowsFailed || r.logRows == nil {
 		return nil, 0, false
 	}
 	return r.terminal.UnloggedRows(), r.rowsNext, true
@@ -108,7 +108,7 @@ func (s *Server) fillRowLogs(ctx context.Context) {
 		return
 	}
 	for _, run := range runs {
-		rows, err := replayRows(ctx, s.store, run)
+		rows, err := s.runRows(ctx, run)
 		if err == nil {
 			err = s.store.ReplaceRows(run.ID, rows)
 		}
@@ -119,6 +119,19 @@ func (s *Server) fillRowLogs(ctx context.Context) {
 			log.Printf("terminal %s: cannot build the row log: %v", run.ID, err)
 		}
 	}
+}
+
+// runRows builds the row log of an ended run: the text of a chat turn, or the rows of a
+// replay of a terminal.
+func (s *Server) runRows(ctx context.Context, run history.Run) ([]history.LoggedRow, error) {
+	events, err := s.store.TerminalPage(run.SessionID, run.ID, 0, math.MaxInt64)
+	if err != nil {
+		return nil, err
+	}
+	if len(events) > 0 && events[0].Kind == history.EventStart && history.RunChat(events[0].Data) != "" {
+		return s.chatRows(ctx, run.SessionID, run.ID)
+	}
+	return replayRows(ctx, s.store, run)
 }
 
 // replayRows returns the row log of an ended run. It applies the recorded events in the

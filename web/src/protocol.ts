@@ -2,7 +2,7 @@ import { replaces, restartedMessage, serverReplaced } from './restart.js';
 
 // The browser and Go CLI use the same protocol. A stream uses a connection of its own.
 // The other calls of a page share one connection. See SharedCalls.
-export const VERSION = 'bbflow/67';
+export const VERSION = 'bbflow/68';
 
 // After a lost connection, a view tries again with increasing delays up to this limit.
 // A short limit lets open tabs find a restarted server soon.
@@ -60,6 +60,11 @@ export interface PluginDescriptor {
   permissions?: PermissionDescriptor[];
   inputs?: InputDescriptor[];
   firstMessage?: boolean;
+  // The plugin has startup steps, which type values in the terminal after the CLI
+  // starts. With messageStep, a step types the first message, so the message is not in
+  // the startup command.
+  startupSteps?: boolean;
+  messageStep?: boolean;
   chat?: boolean;
   hasUsage?: boolean;
 }
@@ -67,7 +72,7 @@ export interface PluginList { revision: number; plugins: PluginDescriptor[] }
 export interface ToolPreview { command: string; error?: string }
 // An installed manifest of Settings.plugins. The manifest editor shows all of its fields.
 // See internal/plugin.Manifest.
-export interface PluginManifest { apiVersion: number; id: string; name: string; program: string; session?: object; title?: object; models?: object; usage?: object }
+export interface PluginManifest { apiVersion: number; id: string; name: string; program: string; models?: object; permissions?: object[]; inputs?: object[]; terminal?: object; chat?: object; title?: object; usage?: object }
 // PluginCheck is the reply of plugin-check. See protocol.PluginCheck.
 export interface PluginCheck { plugin: PluginDescriptor; update?: boolean; session?: string; title?: string; models?: string; usage?: string; reset?: string }
 export interface PluginAddResult { settings: Settings; added: boolean; pluginsRevision: number }
@@ -280,7 +285,7 @@ type PluginListRequest = { operation: 'plugin-list' };
 type PluginCheckRequest = { operation: 'plugin-check'; plugin: unknown };
 type PluginAddRequest = { operation: 'plugin-add'; plugin: unknown; enable?: boolean; resetInvalidDefaults?: boolean };
 type PluginRemoveRequest = { operation: 'plugin-remove'; pluginId: string };
-export type ToolPreviewRequest = { operation: 'tool-preview'; toolType?: string; base?: string; path?: string; titleTool?: string; model?: string; effort?: string; permission?: string; inputs?: InputValues };
+export type ToolPreviewRequest = { operation: 'tool-preview'; toolType?: string; base?: string; path?: string; titleTool?: string; chat?: boolean; model?: string; effort?: string; permission?: string; inputs?: InputValues };
 type TitleToolsRequest = { operation: 'title-tools' };
 type ToolModelsRequest = { operation: 'tool-models'; toolType: string; refresh?: boolean };
 type ToolCheckRequest = { operation: 'tool-check' };
@@ -302,9 +307,15 @@ type RemoveWorktreeRequest = { operation: 'worktree-remove'; session: string };
 type HandoffRequest = { operation: 'session-handoff'; session: string };
 type TerminalsRequest = { operation: 'session-terminals'; session: string };
 type ChatTurnsRequest = { operation: 'chat-turns'; session: string; run?: string };
+// A chat start and a chat send start a turn and reply after its CLI started. The turn has
+// no terminal. message names the draft revision of the message.
+type ChatStartRequest = { operation: 'chat-start'; session: string; revision: number; message: number };
+type ChatSendRequest = { operation: 'chat-send'; session: string; latestRun: string; tool: string; model: string; effort: string; permission: string; inputs?: InputValues; message: number };
+// notice is a warning of the start, such as a base that the server could not fetch.
+export interface StartedChat extends PreparedSession { notice?: string }
 // shell stops only that shell. Without shell, the request stops the live shell.
 type StopSideRequest = { operation: 'side-terminal-stop'; session: string; shell?: string };
-type RPCRequest = PluginListRequest | PluginCheckRequest | PluginAddRequest | PluginRemoveRequest | ToolPreviewRequest | ToolCheckRequest | ToolModelsRequest | ToolUsageRequest | UpdateRequest | UpdateCheckRequest | DiffRPC | TitleTestRequest | TitleToolSetRequest | TitleToolsRequest | StopSideRequest | HistorySearchRequest | HistoryContextRequest | HandoffRequest | TerminalsRequest | ChatTurnsRequest | ArchiveRequest | PinRequest | SettingsRequest | InspectRequest | PrepareRequest | ForkRequest | ConfigRequest | RemoveWorktreeRequest | ListRequest | StopSessionRequest | DraftRequest | HandoffAddRequest | SentRequest | ProjectListRequest | ProjectAddRequest | RenameRequest | ProjectRemoveRequest;
+type RPCRequest = PluginListRequest | PluginCheckRequest | PluginAddRequest | PluginRemoveRequest | ToolPreviewRequest | ToolCheckRequest | ToolModelsRequest | ToolUsageRequest | UpdateRequest | UpdateCheckRequest | DiffRPC | TitleTestRequest | TitleToolSetRequest | TitleToolsRequest | StopSideRequest | HistorySearchRequest | HistoryContextRequest | HandoffRequest | TerminalsRequest | ChatTurnsRequest | ChatStartRequest | ChatSendRequest | ArchiveRequest | PinRequest | SettingsRequest | InspectRequest | PrepareRequest | ForkRequest | ConfigRequest | RemoveWorktreeRequest | ListRequest | StopSessionRequest | DraftRequest | HandoffAddRequest | SentRequest | ProjectListRequest | ProjectAddRequest | RenameRequest | ProjectRemoveRequest;
 export type StreamRequest =
   // message names the draft revision that the startup command passes to the agent.
   | { operation: 'session-start'; session: string; revision: number; message?: number; size: Size }
@@ -330,6 +341,8 @@ export type ServerMessage =
   | { type: 'session'; session: string; active?: boolean; status?: string; shell?: string; notice?: string }
   // A live view gets running or idle after it joins and after each change.
   | { type: 'status'; status: string }
+  // The state of the startup steps of the terminal. notice is a sentence for the user.
+  | { type: 'startup'; status: 'waiting' | 'done' | 'stopped'; notice?: string }
   | { type: 'frame'; data?: string; size: Size; revision: number; full?: boolean }
   | { type: 'pong' }
   | { type: 'input-ack'; id: string; error?: string }
@@ -427,11 +440,14 @@ export const titleTestLimit = 100000;
 export const modelListLimit = 35000;
 // A usage check stops after 20 seconds. See UsageTimeout in internal/plugin/plugin.go.
 export const usageLimit = 25000;
+// A chat start can fetch the base and create the worktree before its reply.
+export const chatStartLimit = 300000;
 // The time that the browser waits for the reply of a request.
 export const responseLimit = (request: Request) => {
   if (request.operation === 'title-test' || request.operation === 'title-tool-set') return titleTestLimit;
   if (request.operation === 'tool-models') return modelListLimit;
   if (request.operation === 'tool-usage') return usageLimit;
+  if (request.operation === 'chat-start') return chatStartLimit;
   return 12000;
 };
 
@@ -604,6 +620,7 @@ export function call(server: ServerInfo, request: RemoveWorktreeRequest): Promis
 export function call(server: ServerInfo, request: HandoffRequest): Promise<Handoff>;
 export function call(server: ServerInfo, request: TerminalsRequest): Promise<TerminalInfo[]>;
 export function call(server: ServerInfo, request: ChatTurnsRequest): Promise<ChatTurns>;
+export function call(server: ServerInfo, request: ChatStartRequest | ChatSendRequest): Promise<StartedChat>;
 export function call(server: ServerInfo, request: ProjectListRequest): Promise<Project[]>;
 export function call(server: ServerInfo, request: ProjectAddRequest): Promise<Project>;
 export function call(server: ServerInfo, request: RenameRequest): Promise<{ renamed: boolean }>;

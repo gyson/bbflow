@@ -41,10 +41,10 @@ func TestStartPassesTheFirstMessageInTheStartupCommand(t *testing.T) {
 	}
 	size := protocol.Size{Rows: 24, Cols: 80}
 	// A start that names another revision keeps the draft.
-	if _, _, err = s.launchPrepared(ctx, draft.ID, draft.Preparation.Revision, state.Draft.Revision+1, size); err == nil || !strings.Contains(err.Error(), "message changed") {
+	if _, _, err = s.launchPrepared(ctx, draft.ID, draft.Preparation.Revision, state.Draft.Revision+1, size, false); err == nil || !strings.Contains(err.Error(), "message changed") {
 		t.Fatalf("a start with a stale message: %v", err)
 	}
-	session, run, err := s.launchPrepared(ctx, draft.ID, draft.Preparation.Revision, state.Draft.Revision, size)
+	session, run, err := s.launchPrepared(ctx, draft.ID, draft.Preparation.Revision, state.Draft.Revision, size, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestStartWithMessageNeedsATypedTool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err = s.launchPrepared(context.Background(), draft.ID, draft.Preparation.Revision, state.Draft.Revision, protocol.Size{Rows: 24, Cols: 80}); err == nil || !strings.Contains(err.Error(), "takes no first message") {
+	if _, _, err = s.launchPrepared(context.Background(), draft.ID, draft.Preparation.Revision, state.Draft.Revision, protocol.Size{Rows: 24, Cols: 80}, false); err == nil || !strings.Contains(err.Error(), "takes no first message") {
 		t.Fatalf("a Shell start with a message: %v", err)
 	}
 	if current, err := s.store.Session(draft.ID); err != nil || current.Preparation.State != "draft" {
@@ -151,7 +151,7 @@ func TestStartWithMessageFollowsTheToolSetting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err = s.launchPrepared(context.Background(), draft.ID, draft.Preparation.Revision, state.Draft.Revision, protocol.Size{Rows: 24, Cols: 80}); err == nil || !strings.Contains(err.Error(), "in the message editor") {
+	if _, _, err = s.launchPrepared(context.Background(), draft.ID, draft.Preparation.Revision, state.Draft.Revision, protocol.Size{Rows: 24, Cols: 80}, false); err == nil || !strings.Contains(err.Error(), "in the message editor") {
 		t.Fatalf("a start with a message for a tool that keeps it in the editor: %v", err)
 	}
 	current, err := s.store.Session(draft.ID)
@@ -159,7 +159,7 @@ func TestStartWithMessageFollowsTheToolSetting(t *testing.T) {
 		t.Fatalf("the draft after a rejected start: %+v, %v", current.Preparation, err)
 	}
 	// A chat turn always passes its message, so the setting does not apply to it.
-	first, err := s.firstMessage(current, builtinManifest(builtin.ClaudeID), settings, draft.Preparation.ToolID, state.Draft.Revision, true)
+	first, err := s.firstMessage(current, builtinManifest(builtin.ClaudeID), plugin.ModeChat, settings, draft.Preparation.ToolID, state.Draft.Revision)
 	if err != nil || first == nil || first.text != "Hello" {
 		t.Fatalf("the message of a chat turn with a tool that keeps it in the editor: %+v, %v", first, err)
 	}
@@ -241,7 +241,7 @@ func TestStartKeepsADraftThatAnotherViewSavedLater(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	session, run, err := s.launchPrepared(ctx, draft.ID, draft.Preparation.Revision, state.Draft.Revision, protocol.Size{Rows: 24, Cols: 80})
+	session, run, err := s.launchPrepared(ctx, draft.ID, draft.Preparation.Revision, state.Draft.Revision, protocol.Size{Rows: 24, Cols: 80}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +285,7 @@ func TestStartRefusesAControlCharacterInTheMessage(t *testing.T) {
 			t.Fatal(err)
 		}
 		base = state.Draft.Revision
-		if _, _, err = s.launchPrepared(context.Background(), draft.ID, draft.Preparation.Revision, base, protocol.Size{Rows: 24, Cols: 80}); err == nil || !strings.Contains(err.Error(), "terminal control character") {
+		if _, _, err = s.launchPrepared(context.Background(), draft.ID, draft.Preparation.Revision, base, protocol.Size{Rows: 24, Cols: 80}, false); err == nil || !strings.Contains(err.Error(), "terminal control character") {
 			t.Fatalf("a start with %q: %v", text, err)
 		}
 	}
@@ -323,7 +323,7 @@ func TestStartKeepsTheNewestDraftOfAView(t *testing.T) {
 			t.Fatal(err)
 		}
 		message := save(draft.ID, protocol.Draft{Text: "Message of the start"})
-		session, run, err := s.launchPrepared(ctx, draft.ID, draft.Preparation.Revision, message.Revision, protocol.Size{Rows: 24, Cols: 80})
+		session, run, err := s.launchPrepared(ctx, draft.ID, draft.Preparation.Revision, message.Revision, protocol.Size{Rows: 24, Cols: 80}, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -393,7 +393,7 @@ func TestContinuePassesTheMessageAndRecordsTheChoices(t *testing.T) {
 		t.Fatal(err)
 	}
 	size := protocol.Size{Rows: 24, Cols: 80}
-	session, run, err := s.launchPrepared(ctx, draft.ID, draft.Preparation.Revision, 0, size)
+	session, run, err := s.launchPrepared(ctx, draft.ID, draft.Preparation.Revision, 0, size, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -427,10 +427,10 @@ func TestContinuePassesTheMessageAndRecordsTheChoices(t *testing.T) {
 	request := &protocol.Request{Session: draft.ID, LatestRun: stored.Run.ID, Tool: settings.DefaultTool, Model: "opus", Message: state.Draft.Revision, Size: size}
 	stale := *request
 	stale.Message++
-	if _, _, err = s.prepareContinue(&stale); err == nil || !strings.Contains(err.Error(), "message changed") {
+	if _, _, err = s.prepareContinue(&stale, false); err == nil || !strings.Contains(err.Error(), "message changed") {
 		t.Fatalf("a new terminal with a stale message: %v", err)
 	}
-	session, run, err = s.prepareContinue(request)
+	session, run, err = s.prepareContinue(request, false)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -20,7 +20,7 @@ binary messages, malformed JSON, and several JSON values in one message. Termina
 use base64 in `data`, which keeps arbitrary bytes and control codes. The Go client of
 the CLI sends `&`, `<`, and `>` without escapes such as `\u0026`.
 
-The greeting and the first request verify the protocol version `bbflow/67`, without a
+The greeting and the first request verify the protocol version `bbflow/68`, without a
 WebSocket subprotocol header. Session operations, queries, and health checks reject
 another version. Shutdown uses the version that the verified server advertises, so
 `server restart` can replace a server after a protocol change with the same greeting and
@@ -156,8 +156,8 @@ stream.
 | `project-draft` | Create a new draft with the saved defaults, in a `project` or in the family of a `parent` session. It starts no process. See [New sessions](#new-sessions). |
 | `session-fork` | Create the draft of a [fork](#forks) of a session, with the saved defaults. It starts no process and writes no files. |
 | `session-config` | Read a session with its derived [`status`](#session-status), or save its `preparation` and `name`. See [Preparation](#preparation). |
-| `session-start` | Start a draft with its preparation `revision`, and then stream its terminal. A launch is claimed once. With `message`, the startup command passes that draft revision as the [first message](#first-message). While the server fetches the base and creates the worktree, a `status` of `running` comes every 5 seconds before `session`. |
-| `session-resume` | Join the live terminal, or read the recorded history. With `run`, read the recorded history of that run. See [Ended sessions](#ended-sessions). |
+| `session-start` | Start a terminal draft with its preparation `revision`, and then stream its terminal. A launch is claimed once. With `message`, the startup command or a startup step passes that draft revision as the [first message](#first-message). While the server fetches the base and creates the worktree, a `status` of `running` comes every 5 seconds before `session`. |
+| `session-resume` | Join the live terminal, or read the recorded history. With `run`, read the recorded history of that run. See [Ended sessions](#ended-sessions). It rejects a chat session, which has no terminal. |
 | `session-stop` | End the live terminal of a session, or of `members` of its family. See [Session stop](#session-stop). |
 | `session-rename` | Set the user title. An empty `name` removes it. |
 | `session-list` | List sessions by group and by family. See [Session list](#session-list). |
@@ -165,9 +165,11 @@ stream.
 | `session-pin` | Pin or unpin a top-level session. See [Session pins](#session-pins). |
 | `worktree-remove` | Remove the managed worktree of a session. It keeps the branch and the history. See [Managed worktrees](#managed-worktrees). |
 | `session-terminals` | List the terminals of a session in start order. See [session-terminals](#session-terminals). |
+| `chat-start` | Start a chat draft with its preparation `revision` and the first turn. See [chat-start and chat-send](#chat-start-and-chat-send). |
+| `chat-send` | Start the next turn of an ended chat. See [chat-start and chat-send](#chat-start-and-chat-send). |
 | `chat-turns` | List the turns of a chat session in start order, with their derived steps and replies. See [chat-turns](#chat-turns). |
 | `session-handoff` | Read the handoff `folder`, `prompt`, `available`, `offer`, and `resume` of a session. It writes no files and starts no process. See [Handoff folder](#handoff-folder). |
-| `session-continue` | Write the handoff folder, start one new terminal in an ended session, and stream it. See [session-continue](#session-continue). |
+| `session-continue` | Write the handoff folder, start one new terminal in an ended terminal session, and stream it. See [session-continue](#session-continue). |
 
 ### History operations
 
@@ -206,7 +208,7 @@ stream.
 | `plugin-check` | Check a manifest as `plugin-add` does. It saves nothing. |
 | `plugin-add` | Install or update an external plugin without a server restart. |
 | `plugin-remove` | Remove an external plugin and its plugin tool. |
-| `tool-preview` | Build the exact startup or title command with the command builder of the server. |
+| `tool-preview` | Build the exact startup, chat, or title command with the command builder of the server. |
 | `tool-check` | Report in `installed` the plugin IDs whose [program](SPEC.md#tool-program) the server finds, such as `{"codex": true}`. It finds only the CLI. |
 | `tool-models` | Read the model list of an active plugin. See [Model lists and usage limits](#model-lists-and-usage-limits). |
 | `tool-usage` | Read the last usage check of an active plugin. |
@@ -550,16 +552,20 @@ These descriptor fields need a note:
 | `hasSession` | The plugin has interactive sessions and a row in `settings.tools`. |
 | `hasTitle` | The plugin makes automatic session titles, and it is in `title-tools`. |
 | `titleUsesPath` | The plugin has sessions and titles, so its CLI path override also applies to its title command. It is false for a title-only plugin, such as `apple`. |
-| `titleInArguments` | The title command passes the request in its arguments, because the manifest has `title.prompt`. |
+| `titleInArguments` | The title command passes the request in its arguments, because the manifest has `title.message`. |
 | `inputs` | The [launch inputs](PLUGIN.md#launch-inputs), in the order of the manifest. |
-| `firstMessage` | The plugin accepts the first draft message in its startup command. |
+| `firstMessage` | The plugin takes the first draft message at a start: in its startup command, or with a startup step. |
+| `startupSteps` | The plugin has [startup steps](PLUGIN.md#startup-steps). |
+| `messageStep` | A startup step types the first message, so the message is not in the startup command. |
 | `chat` | The plugin has [chat sessions](PLUGIN.md#chat-sessions). |
 | `hasUsage` | The plugin supports `tool-usage`. |
 
 The `plugin` field of `plugin-check` and `plugin-add` is a JSON object. The server
 parses it with the rules of a manifest file of `bbflow plugin add`. An unknown field,
 trailing data, and a manifest above 128 KiB are errors. See
-[Manifest reference](PLUGIN.md#manifest-reference).
+[Manifest reference](PLUGIN.md#manifest-reference). The manifest has `apiVersion` 2, or
+1 with the fields of [version 1](PLUGIN.md#version-1-manifests). The `plugins` of the
+settings always have `apiVersion` 2.
 
 - `plugin-check` runs the checks of `plugin-add` without `resetInvalidDefaults`, and it
   saves nothing and runs no command of the manifest. Its `session` and `title` commands
@@ -576,8 +582,11 @@ trailing data, and a manifest above 128 KiB are errors. See
 `titleTool`, it builds the exact title command for `titleTool`, `model`, and `effort`.
 It uses the saved CLI path of a plugin with sessions and titles, and `manifest.program`
 for a title-only plugin. With `toolType`, it builds the startup command for Settings
-(`path`), a draft snapshot (`base`), or a new terminal in an ended session. It adds the
-flags of the inputs that have a value, and a missing value is no error here. A
+(`path`), a draft snapshot (`base`), or a new terminal in an ended session. With `chat`
+and a tool with a chat mode, it builds the command of a chat turn in place of the
+startup command. That command has the saved CLI path of the tool, and it ignores `base`
+and `path`. It has no resume option, no handoff option, and no message. A preview adds
+the arguments of the inputs that have a value, and a missing value is no error here. A
 title-only plugin gives an error.
 
 ### Model lists and usage limits
@@ -651,19 +660,23 @@ After a lost start reply, read `session-config` or `session-list`, and use
 
 ### First message
 
-With `message`, `session-start` passes that draft revision of the message editor in the
-startup command, as the first message of the agent. The revision must be the latest
-draft, with text or a file, not pending, and without a terminal control character. The
-tool must declare `firstMessage`, with the saved `firstMessage` `argument`. A rejected
-`message` keeps the draft, and the session does not start. Without `message`, the start
-sends nothing.
+With `message`, `session-start` gives that draft revision of the message editor to the
+agent as its first message. The revision must be the latest draft, with text or a file,
+not pending, and without a terminal control character. The plugin of the tool must take
+a first message, with the saved `firstMessage` `argument`. A rejected `message` keeps
+the draft, and the session does not start. Without `message`, the start sends nothing.
 
-The start saves the draft as pending, and then the clear draft after the PTY accepts the
+For a plugin with `terminal.message`, the message is in the startup command. The
+start saves the draft as pending, and then the clear draft after the PTY accepts the
 command. `composer-watch` pushes both drafts, and `composer-sent` lists the message as a
 confirmed send of that terminal. See
 [Send](SPEC.md#send) for the characters that fail, and
 [Message at the start](SPEC.md#message-at-the-start) for a draft that another view
 saves during the start.
+
+For a plugin with a `{message}` step, the draft stays as it is after the start. The step
+saves the pending draft and the clear draft when it types the message. See
+[Startup steps](#startup-steps).
 
 ### Managed worktrees
 
@@ -690,8 +703,9 @@ managed worktree that is not `ready`, a missing workspace, and an unknown tool.
   the choices and the input values of the latest terminal when it used the same tool,
   and otherwise the choices of the default profile of the tool. See
   [Continue in a new terminal](SPEC.md#continue-in-a-new-terminal).
-- `message` names a draft revision. The startup command passes it to the agent, with the
-  rules of the `message` of `session-start`. See [First message](#first-message).
+- `message` names a draft revision. The startup command or a startup step passes it to
+  the agent, with the rules of the `message` of `session-start`. See
+  [First message](#first-message).
 - A rejected request writes no files and starts no process. A repeated request with the
   same `latestRun` fails after the first request started a terminal. After a lost reply,
   read `session-config`, and join a new latest run with `session-resume`. Do not send
@@ -700,18 +714,17 @@ managed worktree that is not `ready`, a missing workspace, and an unknown tool.
   (`model`, `effort`, and `permission`), `inputs` (for a tool with inputs), `continues`
   (the previous run ID), and `handoff` (the folder). The start event of the first run of
   a draft records `choices` too.
-- In a [chat session](SPEC.md#chat-sessions), the request starts the next turn. The
-  server takes the mode from the session, so the request has no mode field. It rejects
-  a tool without chat and a request without `message`. A turn that resumes the native
-  session of the same tool writes no handoff folder and records no `handoff`.
+- The server rejects a [chat session](SPEC.md#chat-sessions). `chat-send` starts the
+  next turn of a chat.
 
 ### Handoff folder
 
 Before the process starts, the server rebuilds the
 [handoff folder](SPEC.md#handoff-folder) `<instance>/handoff/<session-id>/` from SQLite,
 with the earlier terminals and messages. The folder of a fork also has the history that
-the fork inherits, up to the cutoff. The server writes it at the start of the draft and
-at each `session-continue` of the fork. `session-handoff` returns the folder and its
+the fork inherits, up to the cutoff. The server writes it at the start of the draft, at
+each `session-continue` of the fork, and at each `chat-send` of the fork that does not
+resume the native session. `session-handoff` returns the folder and its
 prompt without side effects. For the draft of a fork, the prompt names the source and
 the fork.
 
@@ -744,11 +757,40 @@ from the start event of the run.
 - Until its process starts, a new terminal is the last entry, a `starting` terminal with
   an empty `run`.
 
+### chat-start and chat-send
+
+A turn of a [chat session](SPEC.md#chat-sessions) has no terminal and no stream. The
+request starts the turn and replies after its CLI started. Then a view reads the turn
+with `chat-turns`, and the [status watch](#status-watch) shows that the session runs.
+`session-stop` ends the turn.
+
+- `chat-start` has the fields of `session-start` without `size`. It starts a chat draft,
+  and it rejects a terminal draft. `message` is required. While the server fetches the
+  base and creates the worktree, no reply comes, so a client waits longer for this
+  reply. The reply is the session with its `status` and its new `run`, and `notice`
+  when the start used a local commit after a failed fetch.
+- `chat-send` has the fields of `session-continue` without `size`. It starts the next
+  turn of an ended chat, and it rejects a terminal session. `message` is required. The
+  server takes the mode from the session, so the request has no mode field. It rejects
+  a tool without chat. A turn that resumes the native session of the same tool writes no
+  handoff folder and records no `handoff`. The reply is the session with its `status`
+  and its new `run`.
+- The rules of `message` are the rules of the [first message](#first-message). In the
+  print mode, the draft becomes pending before the CLI starts, and it clears after the
+  start. In an ACP turn, it becomes pending before the write of `session/prompt`, and it
+  clears after that write. An ACP turn that fails before its prompt leaves the draft as
+  it was.
+- A rejected request writes no files and starts no process. After a lost reply, read
+  `session-config`. Do not send the request again only because a reply was lost.
+- When the process of the turn cannot start, the reply is the error, and the session
+  has a new turn with the status `failed`. After such a `chat-start`, the session is
+  started, not a draft.
+
 ### chat-turns
 
 `chat-turns` lists turns of a [chat session](SPEC.md#chat-sessions) in start order.
-Each run is one turn. The server derives each turn from the recorded output of its run
-at each request. It starts no process and writes no files. A disconnect cancels the
+Each run is one turn. The server derives each turn from the recorded lines of its run at
+each request. It starts no process and writes no files. A disconnect cancels the
 read.
 
 - The reply has `turns`, a list of `ChatTurn` objects, and `more`, which is true when
@@ -771,7 +813,7 @@ read.
 | `reply`, `result`, `replyError` | The reply of the CLI. `result` is true when the CLI printed its result. `replyError` is true when the result is an error. |
 | `denials` | The actions that the CLI denied without a prompt. |
 | `durationMs` | The duration of the turn, when it is known. |
-| `problem` | The output lines that are not events, for a turn that ended without a result. |
+| `problem` | For a turn that ended without a result: the output lines that are not events, such as the standard error of the CLI, and the run detail, such as an exit status or an error of an ACP turn. A stopped turn has no run detail. |
 | `omitted` | The number of the earliest steps that the reply leaves out, or absent. |
 
 ## Side terminals
@@ -812,7 +854,7 @@ run and the state of a preparation keep their values.
 | `status` | Meaning |
 | --- | --- |
 | `draft` | The session did not start. |
-| `running` | A live terminal had application output in the last 10 seconds. Worktree creation and process start also show as `running`. |
+| `running` | A live terminal had application output in the last 10 seconds, or a chat turn runs. Worktree creation and process start also show as `running`. |
 | `idle` | A live terminal had no application output in the last 10 seconds. |
 | `ended` | No terminal is live. The latest run `exited`, `stopped`, `failed`, or was `interrupted`, or the launch made no process. |
 
@@ -829,7 +871,9 @@ ended `session` message, and of an `exit` message is the stored run status inste
   from memory five times each second. It sends a `statuses` message first, and the
   complete message again after each change.
 - `statuses` maps the ID of each session that has a live terminal to `running` or
-  `idle`. It is absent when no terminal is live. Read `session-list` for the other
+  `idle`, and the ID of each chat with a running turn to `running`. It is absent when
+  no terminal is live and no turn runs. The watch can miss a turn that ends within 200
+  milliseconds. Read `session-list` for the other
   sessions.
 - `revision` counts the session title changes, and `pluginsRevision` counts the plugin
   additions, updates, and removals, since the server started. The server also sends the
@@ -913,10 +957,32 @@ is not a report, is written and recorded without change. See
 | Server → client | `pong` | Reply to `ping` |
 | Server → client | `frame` | Base64 rendered ANSI in `data`, `size`, `revision`, and optional `full` |
 | Server → client | `status` | The session `status` of a live process: `running` or `idle` |
+| Server → client | `startup` | The state of the [startup steps](#startup-steps) of the terminal in `status`, and an optional `notice` |
 | Server → client | `input-ack` | Matching `id`. An optional `error` indicates uncertain delivery. A message editor send uses the `id` `draft-REVISION`, with its pending draft revision. A receipt without `error` for such an `id` can start the [automatic title](SPEC.md#session-titles), when the accepted bytes are exactly the editor input for that revision. |
 | Server → client | `exit` | Exit `code`, the recorded run `status` (`exited`, `stopped`, or `failed`), the `run` ID, and optional `error`. `status` and `run` are absent when the terminal failed before its run started. Each view gets the same message. Follows the final frame acknowledgment. |
 | Server → client | `history-end` | End of a read-only ended-session view |
 | Server → client | `error` | Error description in `error` |
+
+### Startup steps
+
+A terminal of a plugin with [startup steps](PLUGIN.md#startup-steps) sends `startup`
+messages. `status` has the state of the steps:
+
+| `status` | Meaning | `notice` |
+| --- | --- | --- |
+| `waiting` | The steps wait for the CLI. | With a `{message}` step, a sentence that tells that the message waits. |
+| `done` | Each step typed its value. | Empty. |
+| `stopped` | The steps stopped before the last step, and they do not run again. | The cause, and whether the message was sent. |
+
+- A view gets the latest state at its status check, so it can miss a state that ended
+  before the check. A view gets `waiting` when it joins the terminal while the steps
+  wait. It gets `done` or `stopped` only when it joined before that change.
+- Input of a view stops the steps before the input goes to the PTY. A focus report, a
+  mouse report, and a `resize` do not stop them. A `signal` stops them.
+- The steps record each typed line as input before the write, as `input` does.
+- A `{message}` step sends the draft revision that `message` of `session-start` or
+  `session-continue` named. It stops when the latest draft has another revision. See
+  [Message of a startup step](SPEC.md#message-of-a-startup-step).
 
 ### Frames
 
@@ -990,9 +1056,12 @@ the browser.
 
 An input `id` is an opaque correlation value of up to 80 bytes. A receipt without an
 error means that the input was recorded and written to the PTY. It does not mean that
-the application accepted or completed a message. The server does not write each mouse
-[report](#terminal-size) to the PTY. For such a report, a receipt without an error means
-that the server completed the input.
+the application accepted or completed a message. For an input with the `id`
+`draft-REVISION`, the server writes the last carriage return alone after a pause, and
+the receipt comes after both writes. See [Send](SPEC.md#send).
+
+The server does not write each mouse [report](#terminal-size) to the PTY. For such a
+report, a receipt without an error means that the server completed the input.
 
 A failure, a missing receipt, or a closed connection leaves the delivery uncertain. IDs
 do not prevent duplicate input. Never resend input automatically. A reconnection uses
@@ -1049,7 +1118,7 @@ the transfer. Send the file bytes as the body of this request:
 
 ```text
 POST /upload?session=SESSION&name=NAME
-Bbflow-Protocol: bbflow/67
+Bbflow-Protocol: bbflow/68
 Bbflow-Instance: INSTANCE
 Content-Type: MEDIA-TYPE
 ```
@@ -1252,6 +1321,12 @@ starts at protocol 15.
 - 66: Removes `composer-attach`. An upload is the HTTP request `POST /upload`, and it can
   have 32 MiB.
 - 67: Adds `started`, `ended`, and `durationMs` to the tool steps of `chat-turns`.
+- 68: The `plugins` of the settings have manifests of `apiVersion` 2, with `terminal`
+  and `chat` in place of `session`. `plugin-check` and `plugin-add` take a manifest of
+  version 1 or 2. Adds `chat` to `tool-preview`. Adds the `startup` stream message, and
+  `startupSteps` and `messageStep` to plugin descriptors. Adds `chat-start` and
+  `chat-send`. A chat turn runs without a terminal, and `session-start`,
+  `session-continue`, and `session-resume` reject a chat. SQLite format 37.
 
 ## Source files
 

@@ -13,7 +13,7 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-const Version = "bbflow/67"
+const Version = "bbflow/68"
 const Path = "/ws"
 const maxMessage = 16 << 20
 
@@ -34,6 +34,16 @@ const (
 	StatusRunning SessionStatus = "running"
 	StatusIdle    SessionStatus = "idle"
 	StatusEnded   SessionStatus = "ended"
+)
+
+// StartupState is the state of the startup steps of a terminal, in a startup message.
+// See plugin.Step.
+type StartupState string
+
+const (
+	StartupWaiting StartupState = "waiting" // The steps wait for the CLI.
+	StartupDone    StartupState = "done"    // Each step typed its value.
+	StartupStopped StartupState = "stopped" // The steps stopped before the last one.
 )
 
 // UpdateState is the state of an update offer. See Update.
@@ -107,12 +117,14 @@ type Request struct {
 	Effort     string                    `json:"effort,omitempty"`
 	Permission string                    `json:"permission,omitempty"`
 	Inputs     map[plugin.InputID]string `json:"inputs,omitempty"`
-	// Base, Path, and TitleTool select what tool-preview builds. Base previews a draft's
-	// snapshot command, Path previews a plugin tool with a CLI path override, and
-	// TitleTool previews a built-in title tool command.
+	// Base, Path, TitleTool, and Chat select what tool-preview builds. Base previews a
+	// draft's snapshot command, Path previews a plugin tool with a CLI path override, and
+	// TitleTool previews a built-in title tool command. Chat previews the command of a
+	// chat turn of a tool with a chat mode, with the saved CLI path of the tool.
 	Base      string `json:"base,omitempty"`
 	Path      string `json:"path,omitempty"`
 	TitleTool string `json:"titleTool,omitempty"`
+	Chat      bool   `json:"chat,omitempty"`
 	ToolType  string `json:"toolType,omitempty"` // The plugin ID of tool-models, tool-usage, and tool-preview.
 	Refresh   bool   `json:"refresh,omitempty"`  // tool-models and tool-usage run their command again.
 	// Plugin is the manifest of plugin-check and plugin-add. The server parses it with
@@ -427,6 +439,8 @@ type ChatTurn struct {
 type SessionDetail struct {
 	history.Session
 	Status SessionStatus `json:"status"`
+	// Notice is a warning of a chat-start, such as a base that the server could not fetch.
+	Notice string `json:"notice,omitempty"`
 }
 
 // SessionPage lists the most recent sessions of the requested project groups, or one

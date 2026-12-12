@@ -559,6 +559,28 @@ test('a start keeps the message in the editor for a tool that takes none in its 
   assert.equal(nodes['composer-status'].textContent, 'The message stays in the editor. Send it when the terminal is ready.');
 });
 
+test('startup steps that stop leave the message of the start as the saved draft', async t => {
+  const { starts, host } = draftHost('argument');
+  const { composer, nodes, saved } = await fixture(t, () => Promise.resolve(), host);
+  composer.controls(false, false);
+  const text = nodes['composer-text'];
+  text.value = 'Message for a step';
+  text.oninput();
+  await nodes['composer-submit'].onclick();
+  await settle();
+  // The draft stays until a step types the message at the prompt of the CLI.
+  assert.deepEqual(starts, [saved.at(-1).revision]);
+  assert.equal(nodes['composer-status'].textContent, 'Starting the session with this message…');
+  composer.startupStopped();
+  assert.equal(nodes['composer-status'].textContent, 'Draft saved');
+  assert.deepEqual([text.disabled, text.value], [false, 'Message for a step']);
+  // A later status of the editor stays.
+  text.value = 'Edited';
+  text.oninput();
+  composer.startupStopped();
+  assert.equal(nodes['composer-status'].textContent, 'Saving draft…');
+});
+
 test('a start with a message that fails turns the text on again, with its saved draft', async t => {
   const starts = [];
   let failure = null;

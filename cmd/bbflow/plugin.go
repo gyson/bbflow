@@ -27,7 +27,7 @@ add installs or updates an external CLI plugin from a JSON manifest file without
 The tool of a new plugin with sessions starts off unless --enable is set.
 Put --enable and --reset-invalid-defaults before FILE.
 remove uninstalls an external plugin by its ID (namespace/name). Built-in plugins cannot be removed.
-validate checks a JSON manifest file offline without a running server.
+validate checks a JSON manifest file offline without a running server. It prints each error of the manifest.
 --test-commands also runs models.command and usage.command and prints their normalized JSON output.`
 
 func pluginCommand(target client.Target, args []string) error {
@@ -175,9 +175,22 @@ func pluginCommand(target client.Target, args []string) error {
 		if flags.NArg() != 1 {
 			return errors.New("provide the path of one JSON manifest file, for example: bbflow plugin validate manifest.json")
 		}
-		manifest, _, err := readPluginManifest(flags.Arg(0))
+		data, err := readManifestFile(flags.Arg(0))
 		if err != nil {
 			return err
+		}
+		// The check reports each error of the manifest, so that one run shows all of them.
+		manifest, problems := plugin.CheckManifest(data)
+		switch len(problems) {
+		case 0:
+		case 1:
+			return problems[0]
+		default:
+			lines := make([]string, len(problems))
+			for i, problem := range problems {
+				lines[i] = "  " + problem.Error()
+			}
+			return fmt.Errorf("the manifest has %d errors:\n%s", len(problems), strings.Join(lines, "\n"))
 		}
 		fmt.Printf("Valid plugin %q (%s).\n", manifest.Name, manifest.ID)
 		if !*testCommands {
@@ -221,16 +234,21 @@ func pluginCommand(target client.Target, args []string) error {
 	}
 }
 
+// readManifestFile reads the bytes of a manifest file. It reads one byte more than
+// MaxManifestBytes at most, so that the check of the manifest rejects a larger file.
+func readManifestFile(path string) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return io.ReadAll(io.LimitReader(file, plugin.MaxManifestBytes+1))
+}
+
 // readPluginManifest reads and parses a manifest file. It also returns the bytes of the
 // file.
 func readPluginManifest(path string) (plugin.Manifest, []byte, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return plugin.Manifest{}, nil, err
-	}
-	defer file.Close()
-	// ParseManifest rejects a manifest above MaxManifestBytes.
-	data, err := io.ReadAll(io.LimitReader(file, plugin.MaxManifestBytes+1))
+	data, err := readManifestFile(path)
 	if err != nil {
 		return plugin.Manifest{}, nil, err
 	}

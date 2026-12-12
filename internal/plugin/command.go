@@ -1,7 +1,9 @@
 package plugin
 
 import (
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -41,55 +43,79 @@ func ResolveProgram(m Manifest, path string) string {
 	return m.Program
 }
 
-// BaseCommand returns the startup command of a plugin with sessions before model,
-// effort, and permission options: its CLI path (or default program) followed by its fixed
-// preset arguments.
-func BaseCommand(m Manifest, path string) string {
+// formatEnv returns the NAME=value words of env, sorted by name.
+func formatEnv(env map[string]string) []string {
+	names := slices.Sorted(maps.Keys(env))
+	words := make([]string, len(names))
+	for i, name := range names {
+		words[i] = name + "=" + FormatArg(env[name])
+	}
+	return words
+}
+
+// withEnv puts the NAME=value words of env before command. sh, bash, zsh, and fish 3.1
+// set these variables for the one command.
+func withEnv(env map[string]string, command string) string {
+	return strings.Join(append(formatEnv(env), command), " ")
+}
+
+// BaseCommand returns the start of the command of a mode, before the options of the
+// choices: the environment variables of the mode, the CLI path (or the default program),
+// and the fixed arguments of the mode.
+func BaseCommand(m Manifest, mode Mode, path string) string {
 	program := ResolveProgram(m, path)
-	if m.Session == nil || len(m.Session.PresetArgs) == 0 {
+	spec := m.Mode(mode)
+	if spec == nil {
 		return program
 	}
-	return program + " " + FormatArgs(m.Session.PresetArgs)
+	if len(spec.Args) > 0 {
+		program += " " + FormatArgs(spec.Args)
+	}
+	return withEnv(spec.Env, program)
 }
 
-func findPermission(m Manifest, value string) (Permission, bool) {
-	if m.Session == nil {
-		return Permission{}, false
+// modelValue returns the value of {model} for a chosen model and effort in a mode. With
+// the model-suffix style, the effort is a part of the value.
+func modelValue(spec *ModeSpec, model, effort string) string {
+	if model != "" && effort != "" && spec.Effort != nil && spec.Effort.Style == EffortModelSuffix {
+		return model + "-" + effort
 	}
-	for _, perm := range m.Session.Permissions {
-		if perm.Value == value {
-			return perm, true
-		}
-	}
-	return Permission{}, false
+	return model
 }
 
-// BuildOptions returns the formatted option fragment for model, effort, and permission
-// choices, without the base command. An empty choice adds no option.
-func BuildOptions(m Manifest, model, effort, permission string) string {
+// WithChoices appends to base the arguments of a mode for the choices: the model, the
+// effort, the permission mode, and the launch inputs in the order of the manifest. The
+// ArgsSuffix of the mode follows them. An empty choice and an input without a value add
+// nothing. A choice without a binding adds nothing too: a startup step types it, or an
+// ACP chat passes it over ACP.
+func WithChoices(m Manifest, mode Mode, base, model, effort, permission string, inputs map[InputID]string) string {
+	spec := m.Mode(mode)
+	if spec == nil {
+		return base
+	}
 	var parts []string
-	if m.Models != nil {
-		if m.Models.Effort != nil && m.Models.Effort.Style == EffortModelSuffix {
-			if model != "" {
-				value := model
-				if effort != "" {
-					value += "-" + effort
-				}
-				parts = append(parts, formatTemplate(m.Models.Flag, "{model}", value))
-			}
-		} else {
-			if model != "" {
-				parts = append(parts, formatTemplate(m.Models.Flag, "{model}", model))
-			}
-			if effort != "" && m.Models.Effort != nil {
-				parts = append(parts, formatTemplate(m.Models.Effort.Flag, "{effort}", effort))
-			}
+	if spec.Model != nil && model != "" {
+		parts = append(parts, formatTemplate(spec.Model.Args, "{model}", modelValue(spec, model, effort)))
+	}
+	if spec.Effort != nil && spec.Effort.Style == EffortSeparate && effort != "" {
+		parts = append(parts, formatTemplate(spec.Effort.Args, "{effort}", effort))
+	}
+	if binding, ok := spec.Permissions[permission]; ok && len(binding.Args) > 0 {
+		parts = append(parts, FormatArgs(binding.Args))
+	}
+	for _, input := range m.Inputs {
+		if binding, ok := spec.Inputs[input.ID]; ok && inputs[input.ID] != "" {
+			parts = append(parts, formatTemplate(binding.Args, "{value}", inputs[input.ID]))
 		}
 	}
-	if permission != "" {
-		if perm, ok := findPermission(m, permission); ok && len(perm.Args) > 0 {
-			parts = append(parts, FormatArgs(perm.Args))
-		}
+	if len(spec.ArgsSuffix) > 0 {
+		parts = append(parts, FormatArgs(spec.ArgsSuffix))
+	}
+	if len(parts) == 0 {
+		return base
+	}
+	if base = strings.TrimRight(base, " "); base != "" {
+		parts = slices.Insert(parts, 0, base)
 	}
 	return strings.Join(parts, " ")
 }
@@ -102,52 +128,6 @@ func formatTemplate(tokens []string, placeholder, value string) string {
 	return FormatArgs(expanded)
 }
 
-// BuildCommand appends the formatted model, effort, and permission options to base.
-func BuildCommand(m Manifest, base, model, effort, permission string) string {
-	options := BuildOptions(m, model, effort, permission)
-	if options == "" {
-		return base
-	}
-	if base == "" {
-		return options
-	}
-	return strings.TrimRight(base, " ") + " " + options
-}
-
-// WithInputs appends the flags of the launch inputs to command, in the order of the
-// manifest. An input without a value adds nothing.
-func WithInputs(m Manifest, command string, values map[InputID]string) string {
-	if m.Session == nil {
-		return command
-	}
-	var parts []string
-	for _, input := range m.Session.Inputs {
-		if value := values[input.ID]; value != "" {
-			parts = append(parts, formatTemplate(input.Flag, "{value}", value))
-		}
-	}
-	if len(parts) == 0 {
-		return command
-	}
-	base := strings.TrimRight(command, " ")
-	if base == "" {
-		return strings.Join(parts, " ")
-	}
-	return base + " " + strings.Join(parts, " ")
-}
-
-// ChatManifest returns m with the message style of its chat turns, which can differ from
-// the style of its first message.
-func ChatManifest(m Manifest) Manifest {
-	if m.Session == nil || m.Session.Chat == nil || m.Session.Chat.Message == nil {
-		return m
-	}
-	session := *m.Session
-	session.FirstMessage = session.Chat.Message
-	m.Session = &session
-	return m
-}
-
 // nativeID matches a native session ID that a chat turn can pass to the shell. The ID
 // comes from the output of the CLI, so the shell must read it as plain text.
 var nativeID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
@@ -155,13 +135,13 @@ var nativeID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 // ValidNativeID tells if id can be the native session ID of a chat turn.
 func ValidNativeID(id string) bool { return nativeID.MatchString(id) }
 
-// WithChat appends the chat options of the plugin to command. A turn that continues a
-// native session gets the resume options with its ID, which must be a ValidNativeID.
-// Another turn with a handoff folder gets the handoff options. quotedFolder is the
-// shell-quoted path of the folder, or empty.
+// WithChat appends to the command of a chat turn the options of its native session. A
+// turn that continues a native session gets the resume options with its ID, which must
+// be a ValidNativeID. Another turn with a handoff folder gets the handoff options.
+// quotedFolder is the shell-quoted path of the folder, or empty.
 func WithChat(m Manifest, command, id, quotedFolder string) string {
-	chat := m.Session.Chat
-	command = strings.TrimRight(command, " ") + " " + FormatArgs(chat.Args)
+	chat := m.Chat
+	command = strings.TrimRight(command, " ")
 	if ValidNativeID(id) {
 		return command + " " + formatTemplate(chat.Resume, "{id}", id)
 	}
@@ -178,11 +158,15 @@ func WithChat(m Manifest, command, id, quotedFolder string) string {
 	return command + " " + strings.Join(parts, " ")
 }
 
-// WithMessage appends the first draft message to the end of the startup command of a
-// plugin with Session.FirstMessage. quotedFile is the shell-quoted path of a private
-// file holding the message.
-func WithMessage(m Manifest, command, quotedFile string) string {
-	return withMessageArg(*m.Session.FirstMessage, command, "cat "+quotedFile)
+// WithMessage appends the message to the end of the command of a mode with Message.
+// quotedFile is the shell-quoted path of a private file holding the message. The caller
+// checks that the mode takes a message. For another mode, the command stays as it is.
+func WithMessage(m Manifest, mode Mode, command, quotedFile string) string {
+	spec := m.Mode(mode)
+	if spec == nil || spec.Message == nil {
+		return command
+	}
+	return withMessageArg(*spec.Message, command, "cat "+quotedFile)
 }
 
 // withMessageArg appends to command the argument of spec, with the output of reader as
@@ -197,24 +181,17 @@ func withMessageArg(spec MessageArgSpec, command, reader string) string {
 }
 
 // TitleCommand builds the automatic title command of a plugin with Title. With
-// Title.Prompt, its last argument reads the request from standard input. A plugin
-// without Session capability (such as Apple or a title-only external plugin) ignores
-// program and always runs m.Program.
+// Title.Message, its last argument reads the request from standard input. A plugin
+// without sessions (such as Apple or a title-only external plugin) ignores program and
+// always runs m.Program.
 func TitleCommand(m Manifest, program, model, effort string) string {
-	exe := m.Program
+	path := ""
 	if m.HasSession() {
-		exe = ResolveProgram(m, program)
+		path = program
 	}
-	prefix := exe
-	if len(m.Title.ArgsPrefix) > 0 {
-		prefix += " " + FormatArgs(m.Title.ArgsPrefix)
-	}
-	command := BuildCommand(m, prefix, model, effort, "")
-	if len(m.Title.ArgsSuffix) > 0 {
-		command += " " + FormatArgs(m.Title.ArgsSuffix)
-	}
-	if m.Title.Prompt != nil {
-		command = withMessageArg(*m.Title.Prompt, command, "cat")
+	command := WithChoices(m, ModeTitle, BaseCommand(m, ModeTitle, path), model, effort, "", nil)
+	if m.Title.Message != nil {
+		command = withMessageArg(*m.Title.Message, command, "cat")
 	}
 	return command
 }
@@ -222,10 +199,7 @@ func TitleCommand(m Manifest, program, model, effort string) string {
 // StaticCatalog returns the model catalog of a plugin whose Models.Source is
 // SourceStatic. Each model has an efforts list, also when its item has none.
 func StaticCatalog(m Manifest) Catalog {
-	efforts := []string{}
-	if m.Models.Effort != nil {
-		efforts = append(efforts, m.Models.Effort.DefaultChoices...)
-	}
+	efforts := append([]string{}, m.Models.Efforts...)
 	models := make([]Model, len(m.Models.Items))
 	for i, item := range m.Models.Items {
 		models[i] = Model(item)

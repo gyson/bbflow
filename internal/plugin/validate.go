@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -39,6 +41,7 @@ var (
 	permissionPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,49}$`)
 	inputIDPattern    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,49}$`)
 	flagNamePattern   = regexp.MustCompile(`^-[A-Za-z0-9_-]+$`)
+	envNamePattern    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,99}$`)
 )
 
 var (
@@ -59,22 +62,168 @@ func ParseManifest(data []byte) (Manifest, error) {
 	return m, nil
 }
 
-// DecodeManifest decodes a JSON plugin manifest. It rejects unknown fields, trailing
-// content, and oversized inputs. It does not validate the manifest.
+// DecodeManifest decodes a JSON plugin manifest of apiVersion 1 or of the current
+// version. It returns the manifest in the current format. It rejects unknown fields,
+// trailing content, and oversized inputs. It does not validate the manifest.
 func DecodeManifest(data []byte) (Manifest, error) {
 	if len(data) > MaxManifestBytes {
 		return Manifest{}, fmt.Errorf("plugin manifest exceeds %d bytes", MaxManifestBytes)
 	}
-	var m Manifest
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&m); err != nil {
+	return decodeManifest(data, true)
+}
+
+// UnmarshalJSON reads a saved manifest of apiVersion 1 or of the current version. Unlike
+// DecodeManifest, it ignores unknown fields, as the other saved settings do.
+func (m *Manifest) UnmarshalJSON(data []byte) error {
+	decoded, err := decodeManifest(data, false)
+	if err != nil {
+		return err
+	}
+	*m = decoded
+	return nil
+}
+
+// decodeManifest decodes a manifest in the format of its apiVersion. With strict, it
+// rejects unknown fields and trailing content.
+func decodeManifest(data []byte, strict bool) (Manifest, error) {
+	var head struct {
+		APIVersion int `json:"apiVersion"`
+	}
+	if err := json.NewDecoder(bytes.NewReader(data)).Decode(&head); err != nil {
 		return Manifest{}, fmt.Errorf("parse plugin manifest: %w", err)
 	}
-	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		return Manifest{}, errors.New("plugin manifest must contain one JSON object")
+	if head.APIVersion > CurrentAPIVersion {
+		return Manifest{}, unsupportedVersion(head.APIVersion)
 	}
-	return m, nil
+	decode := func(value any) error {
+		dec := json.NewDecoder(bytes.NewReader(data))
+		if strict {
+			dec.DisallowUnknownFields()
+		}
+		if err := dec.Decode(value); err != nil {
+			return fmt.Errorf("parse plugin manifest: %w", err)
+		}
+		if err := dec.Decode(&struct{}{}); strict && !errors.Is(err, io.EOF) {
+			return errors.New("plugin manifest must contain one JSON object")
+		}
+		return nil
+	}
+	if head.APIVersion == 1 {
+		var v1 manifestV1
+		if err := decode(&v1); err != nil {
+			return Manifest{}, err
+		}
+		m := v1.upgrade()
+		m.v1Errors = v1.check()
+		return m, nil
+	}
+	// plain has the fields of Manifest without UnmarshalJSON.
+	type plain Manifest
+	var m plain
+	if err := decode(&m); err != nil {
+		return Manifest{}, err
+	}
+	return Manifest(m), nil
+}
+
+func unsupportedVersion(version int) error {
+	return fmt.Errorf("unsupported plugin apiVersion %d; supported versions are 1 and %d", version, CurrentAPIVersion)
+}
+
+// CheckManifest decodes and validates a JSON external plugin manifest, as ParseManifest
+// does. It returns each error of the manifest, not only the first one: each unknown
+// field, then each error of ManifestErrors. JSON that is not valid, or that has a value
+// of another type than its field, gives that one error, because the other fields can
+// then not be read.
+func CheckManifest(data []byte) (Manifest, []error) {
+	m, strict := DecodeManifest(data)
+	if strict == nil {
+		if errs := ManifestErrors(m, OriginExternal); len(errs) > 0 {
+			return Manifest{}, errs
+		}
+		return m, nil
+	}
+	if len(data) > MaxManifestBytes {
+		return Manifest{}, []error{strict}
+	}
+	loose, err := decodeManifest(data, false)
+	var value any
+	var head struct {
+		APIVersion int `json:"apiVersion"`
+	}
+	if err != nil || json.Unmarshal(data, &value) != nil || json.Unmarshal(data, &head) != nil {
+		return Manifest{}, []error{strict}
+	}
+	// A manifest has the fields of its own apiVersion.
+	typ := reflect.TypeFor[Manifest]()
+	if head.APIVersion == 1 {
+		typ = reflect.TypeFor[manifestV1]()
+	}
+	unknown := unknownFields(value, typ, "")
+	if len(unknown) == 0 {
+		return Manifest{}, []error{strict}
+	}
+	return Manifest{}, append(unknown, ManifestErrors(loose, OriginExternal)...)
+}
+
+// jsonFields returns the type of each field of a struct type by its JSON name in lower
+// case, with the fields of its embedded structs.
+func jsonFields(typ reflect.Type) map[string]reflect.Type {
+	fields := map[string]reflect.Type{}
+	for i := range typ.NumField() {
+		field := typ.Field(i)
+		if field.Anonymous {
+			maps.Copy(fields, jsonFields(field.Type))
+			continue
+		}
+		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+		fields[strings.ToLower(name)] = field.Type
+	}
+	return fields
+}
+
+// unknownFields returns an error for each field of a decoded JSON value that the Go
+// type does not have. path names the value in the manifest, or is empty for the
+// manifest. A field name matches without regard to case, as in encoding/json.
+func unknownFields(value any, typ reflect.Type, path string) []error {
+	for typ.Kind() == reflect.Pointer {
+		typ = typ.Elem()
+	}
+	var errs []error
+	switch typ.Kind() {
+	case reflect.Struct:
+		object, ok := value.(map[string]any)
+		if !ok {
+			return nil
+		}
+		fields := jsonFields(typ)
+		for _, key := range slices.Sorted(maps.Keys(object)) {
+			field, known := fields[strings.ToLower(key)]
+			switch {
+			case known && path == "":
+				errs = append(errs, unknownFields(object[key], field, key)...)
+			case known:
+				errs = append(errs, unknownFields(object[key], field, path+"."+key)...)
+			case path == "":
+				errs = append(errs, fmt.Errorf("unknown field %q", key))
+			default:
+				errs = append(errs, fmt.Errorf("%s: unknown field %q", path, key))
+			}
+		}
+	case reflect.Slice:
+		list, _ := value.([]any)
+		for i, item := range list {
+			errs = append(errs, unknownFields(item, typ.Elem(), fmt.Sprintf("%s[%d]", path, i))...)
+		}
+	case reflect.Map:
+		object, _ := value.(map[string]any)
+		for _, key := range slices.Sorted(maps.Keys(object)) {
+			errs = append(errs, unknownFields(object[key], typ.Elem(), path+"."+key)...)
+		}
+	default:
+		// A value of another kind, such as a text or a number, has no fields.
+	}
+	return errs
 }
 
 // ValidateID checks a plugin ID of OriginBuiltin or OriginExternal. Built-in IDs are
@@ -163,187 +312,337 @@ func validateArgToken(token string) error {
 	return nil
 }
 
-// ValidateManifest checks all fields of a plugin Manifest. The origin selects the form of
-// the ID.
+// problems collects the errors of a manifest, in the order of its checks.
+type problems struct{ errs []error }
+
+func (p *problems) add(err error) {
+	if err != nil {
+		p.errs = append(p.errs, err)
+	}
+}
+
+func (p *problems) addf(format string, args ...any) {
+	p.errs = append(p.errs, fmt.Errorf(format, args...))
+}
+
+// ValidateManifest checks all fields of a plugin Manifest in the current format, and
+// returns its first error. The origin selects the form of the ID.
 func ValidateManifest(m Manifest, origin Origin) error {
+	if errs := ManifestErrors(m, origin); len(errs) > 0 {
+		return errs[0]
+	}
+	return nil
+}
+
+// ManifestErrors checks all fields of a plugin Manifest and returns each error, in the
+// order of the checks. The origin selects the form of the ID. A check that needs the
+// result of a failed check is left out, so that one mistake gives one error.
+func ManifestErrors(m Manifest, origin Origin) []error {
+	p := &problems{}
 	if m.APIVersion != CurrentAPIVersion {
-		return fmt.Errorf("unsupported plugin apiVersion %d; supported version is %d", m.APIVersion, CurrentAPIVersion)
+		p.add(unsupportedVersion(m.APIVersion))
 	}
-	if err := ValidateID(m.ID, origin); err != nil {
-		return err
-	}
+	p.add(ValidateID(m.ID, origin))
 	if err := validManifestName(m.Name); err != nil {
-		return fmt.Errorf("plugin name: %w", err)
+		p.addf("plugin name: %w", err)
 	}
+	p.errs = append(p.errs, m.v1Errors...)
+	// A command with a part that failed its check has no useful length. program and
+	// models tell that these parts have no error.
+	before := len(p.errs)
 	if m.Program == "" {
-		return errors.New("plugin program is required")
+		p.addf("plugin program is required")
+	} else {
+		p.add(ValidPath(m.Program))
 	}
-	if err := ValidPath(m.Program); err != nil {
-		return err
+	program := len(p.errs) == before
+	if m.Terminal == nil && m.Title == nil {
+		p.addf("plugin must declare terminal, title, or both")
 	}
-	if m.Session == nil && m.Title == nil {
-		return errors.New("plugin must declare session, title, or both")
+	if m.Terminal == nil {
+		if m.Chat != nil {
+			p.addf("chat requires terminal")
+		}
+		if len(m.Permissions) > 0 || len(m.Inputs) > 0 {
+			p.addf("permissions and inputs require terminal")
+		}
+		if m.Usage != nil {
+			p.addf("usage requires terminal")
+		}
 	}
+	effort := m.effort() != nil
+	before = len(p.errs)
 	if m.Models != nil {
-		if err := validateModelSpec(m.Models); err != nil {
-			return err
-		}
+		validateModelSpec(p, m.Models, effort)
 	}
-	if m.Session != nil {
-		for _, arg := range m.Session.PresetArgs {
-			if err := validateArgToken(arg); err != nil {
-				return fmt.Errorf("session.presetArgs: %w", err)
-			}
-		}
-		if err := ValidateCommand(BaseCommand(m, "")); err != nil {
-			return fmt.Errorf("base command: %w", err)
-		}
-		if err := validatePermissions(m.Session.Permissions); err != nil {
-			return err
-		}
-		if err := validateInputs(m.Session.Inputs); err != nil {
-			return err
-		}
-		if m.Session.FirstMessage != nil {
-			if err := validateMessageArgSpec("firstMessage", m.Session.FirstMessage); err != nil {
-				return err
-			}
-		}
-		if err := validateChat(m.Session); err != nil {
-			return err
-		}
+	models := len(p.errs) == before
+	validatePermissions(p, m.Permissions)
+	validateInputs(p, m.Inputs)
+	// typed has the launch inputs and the model that a startup step of the terminal types.
+	typed := typedChoices{}
+	if m.Terminal != nil {
+		typed.inputs, typed.model = validateStartup(p, m)
+	}
+	// The protocol of a chat selects the rules of its bindings, so its error comes first.
+	if m.Chat != nil && m.Chat.Protocol != "" && m.Chat.Protocol != ChatACP {
+		p.addf(`chat.protocol must be "acp" or absent`)
+	}
+	for _, mode := range []Mode{ModeTerminal, ModeChat, ModeTitle} {
+		validateMode(p, m, mode, effort, program, typed)
+	}
+	if m.Chat != nil {
+		validateChat(p, m.Chat, len(m.v1Errors) > 0)
 	}
 	if m.Title != nil {
-		if err := validateTitleSpec(m); err != nil {
-			return err
-		}
+		validateTitleSpec(p, m, program && models)
 	}
 	if m.Usage != nil {
-		if m.Session == nil {
-			return errors.New("usage requires session support")
-		}
 		if strings.TrimSpace(m.Usage.Command) == "" {
-			return errors.New("usage.command is required")
-		}
-		if err := ValidateCommand(m.Usage.Command); err != nil {
-			return fmt.Errorf("usage.command: %w", err)
+			p.addf("usage.command is required")
+		} else if err := ValidateCommand(m.Usage.Command); err != nil {
+			p.addf("usage.command: %w", err)
 		}
 		if _, known := usageFormats[m.Usage.Format]; m.Usage.Format != "" && !known {
-			return fmt.Errorf("usage.format must be %q, %q, or %q", FormatCodexUsage, FormatClaudeUsage, FormatAgyUsage)
+			p.addf("usage.format must be %q, %q, or %q", FormatCodexUsage, FormatClaudeUsage, FormatAgyUsage)
 		}
 	}
-	return nil
+	return p.errs
 }
 
-func validateTitleSpec(m Manifest) error {
+// validateTitleSpec checks the title of a manifest. validateMode checks its arguments
+// and its bindings. shared tells that the program and the models of the manifest have no
+// error, so the title command has a useful length.
+func validateTitleSpec(p *problems, m Manifest, shared bool) {
 	spec := m.Title
+	before := len(p.errs)
 	if spec.Name != "" {
 		if err := validManifestName(spec.Name); err != nil {
-			return fmt.Errorf("title.name: %w", err)
+			p.addf("title.name: %w", err)
 		}
 	}
-	for _, arg := range spec.ArgsPrefix {
-		if err := validateArgToken(arg); err != nil {
-			return fmt.Errorf("title.argsPrefix: %w", err)
+	if err := ValidateChoices(m, ModeTitle, spec.DefaultModel, spec.DefaultEffort, ""); err != nil {
+		p.addf("title defaults: %w", err)
+	}
+	if shared && len(p.errs) == before && modeTokensValid(m.Mode(ModeTitle)) {
+		if err := ValidateCommand(TitleCommand(m, "", spec.DefaultModel, spec.DefaultEffort)); err != nil {
+			p.addf("title command: %w", err)
 		}
 	}
-	for _, arg := range spec.ArgsSuffix {
-		if err := validateArgToken(arg); err != nil {
-			return fmt.Errorf("title.argsSuffix: %w", err)
-		}
-	}
-	if spec.Prompt != nil {
-		if err := validateMessageArgSpec("title.prompt", spec.Prompt); err != nil {
-			return err
-		}
-	}
-	if err := ValidateChoices(m, spec.DefaultModel, spec.DefaultEffort, ""); err != nil {
-		return fmt.Errorf("title defaults: %w", err)
-	}
-	if err := ValidateCommand(TitleCommand(m, "", spec.DefaultModel, spec.DefaultEffort)); err != nil {
-		return fmt.Errorf("title command: %w", err)
-	}
-	return nil
 }
 
-func validateModelSpec(spec *ModelSpec) error {
+// validateModelSpec checks the model list of a manifest. effort tells that the modes
+// bind the thinking effort.
+func validateModelSpec(p *problems, spec *ModelSpec, effort bool) {
 	switch spec.Source {
 	case SourceStatic:
 		if len(spec.Items) == 0 {
-			return errors.New("models.items must be non-empty when models.source is static")
+			p.addf("models.items must be non-empty when models.source is static")
 		}
 		if spec.Command != "" || spec.Format != "" {
-			return errors.New("models.command and models.format are allowed only when models.source is command")
+			p.addf("models.command and models.format are allowed only when models.source is command")
 		}
 		seen := map[string]bool{}
 		for _, item := range spec.Items {
-			if !modelPattern.MatchString(item.ID) {
-				return fmt.Errorf("invalid model id %q", item.ID)
-			}
-			if seen[item.ID] {
-				return fmt.Errorf("duplicate model id %q", item.ID)
+			switch {
+			case !modelPattern.MatchString(item.ID):
+				p.addf("invalid model id %q", item.ID)
+			case seen[item.ID]:
+				p.addf("duplicate model id %q", item.ID)
 			}
 			seen[item.ID] = true
 			if err := validManifestName(item.Name); err != nil {
-				return fmt.Errorf("model %q name: %w", item.ID, err)
+				p.addf("model %q name: %w", item.ID, err)
 			}
 			for i, e := range item.Efforts {
-				if !effortPattern.MatchString(e) {
-					return fmt.Errorf("model %q has invalid effort %q", item.ID, e)
-				}
-				if slices.Contains(item.Efforts[:i], e) {
-					return fmt.Errorf("model %q has the effort %q twice", item.ID, e)
+				switch {
+				case !effortPattern.MatchString(e):
+					p.addf("model %q has invalid effort %q", item.ID, e)
+				case slices.Contains(item.Efforts[:i], e):
+					p.addf("model %q has the effort %q twice", item.ID, e)
 				}
 			}
 			if item.Default != "" && !slices.Contains(item.Efforts, item.Default) {
-				return fmt.Errorf("model %q default effort %q is not in its efforts", item.ID, item.Default)
+				p.addf("model %q default effort %q is not in its efforts", item.ID, item.Default)
 			}
 		}
 	case SourceCommand:
 		if len(spec.Items) > 0 {
-			return errors.New("models.items is allowed only when models.source is static")
+			p.addf("models.items is allowed only when models.source is static")
 		}
 		if strings.TrimSpace(spec.Command) == "" {
-			return errors.New("models.command is required when models.source is command")
-		}
-		if err := ValidateCommand(spec.Command); err != nil {
-			return fmt.Errorf("models.command: %w", err)
+			p.addf("models.command is required when models.source is command")
+		} else if err := ValidateCommand(spec.Command); err != nil {
+			p.addf("models.command: %w", err)
 		}
 		if _, known := modelFormats[spec.Format]; spec.Format != "" && !known {
-			return fmt.Errorf("models.format must be %q or %q", FormatCodexModels, FormatAgyModels)
+			p.addf("models.format must be %q or %q", FormatCodexModels, FormatAgyModels)
 		}
 	default:
-		return fmt.Errorf("models.source must be %q or %q", SourceStatic, SourceCommand)
+		p.addf("models.source must be %q or %q", SourceStatic, SourceCommand)
 	}
-	if err := validateTemplateFlag("models.flag", spec.Flag, "{model}"); err != nil {
-		return err
+	if len(spec.Efforts) > 0 && !effort {
+		p.addf("models.efforts requires effort in each mode")
+	}
+	for i, e := range spec.Efforts {
+		switch {
+		case !effortPattern.MatchString(e):
+			p.addf("models.efforts has invalid effort %q", e)
+		case slices.Contains(spec.Efforts[:i], e):
+			p.addf("models.efforts has the effort %q twice", e)
+		}
+	}
+}
+
+// typedChoices are the choices that a startup step of the terminal types, so the
+// terminal needs no binding for them.
+type typedChoices struct {
+	inputs map[InputID]bool
+	model  bool
+}
+
+// modeTokensValid reports that each fixed token of a mode passes validateArgToken, so
+// that the command of the mode has a useful length.
+func modeTokensValid(spec *ModeSpec) bool {
+	if spec == nil {
+		return false
+	}
+	for name, value := range spec.Env {
+		if !envNamePattern.MatchString(name) || validateArgToken(value) != nil {
+			return false
+		}
+	}
+	for _, tokens := range [][]string{spec.Args, spec.ArgsSuffix} {
+		for _, token := range tokens {
+			if validateArgToken(token) != nil {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// validateMode checks the arguments and the bindings of one mode of m. Each mode
+// delivers each choice of the manifest, so that a choice of the user works in each mode.
+// A mode delivers a choice with a binding. Two cases need no binding: a choice that a
+// startup step of the terminal types, and the model and the effort of a chat with the
+// acp protocol, which the turn passes over ACP. effort tells that a mode of the manifest
+// binds the thinking effort. program tells that the program has no error.
+func validateMode(p *problems, m Manifest, mode Mode, effort, program bool, typed typedChoices) {
+	spec := m.Mode(mode)
+	if spec == nil {
+		return
+	}
+	acp := mode == ModeChat && m.Chat.ACP()
+	validateEnv(p, fmt.Sprintf("%s.env", mode), spec.Env)
+	for _, list := range []struct {
+		field  string
+		tokens []string
+	}{{"args", spec.Args}, {"argsSuffix", spec.ArgsSuffix}} {
+		for _, token := range list.tokens {
+			if err := validateArgToken(token); err != nil {
+				p.addf("%s.%s: %w", mode, list.field, err)
+			}
+		}
+	}
+	switch {
+	case m.Models == nil && (spec.Model != nil || spec.Effort != nil):
+		p.addf("%s.model and %s.effort require models", mode, mode)
+	case acp && (spec.Model != nil || spec.Effort != nil):
+		p.addf("chat with the acp protocol takes no model and no effort; an ACP turn passes them over ACP")
+	case acp:
+	case m.Models != nil && spec.Model == nil && mode == ModeTerminal && !typed.model:
+		p.addf("terminal needs model or a startup step with {model}, because the manifest has models")
+	case m.Models != nil && spec.Model == nil && mode != ModeTerminal:
+		p.addf("%s.model is required, because the manifest has models", mode)
+	}
+	if effort && spec.Effort == nil && !acp {
+		p.addf("%s.effort is required, because another mode has effort", mode)
+	}
+	if spec.Model != nil {
+		p.add(validateTemplateArgs(fmt.Sprintf("%s.model.args", mode), spec.Model.Args, "{model}"))
+		if spec.Model.Mode != "" {
+			p.addf("%s.model: mode is only for a permission mode of a chat with the acp protocol", mode)
+		}
 	}
 	if spec.Effort != nil {
 		switch spec.Effort.Style {
 		case EffortSeparate:
-			if err := validateTemplateFlag("models.effort.flag", spec.Effort.Flag, "{effort}"); err != nil {
-				return err
-			}
+			p.add(validateTemplateArgs(fmt.Sprintf("%s.effort.args", mode), spec.Effort.Args, "{effort}"))
 		case EffortModelSuffix:
-			if len(spec.Effort.Flag) > 0 {
-				return errors.New("model-suffix effort cannot define flag")
+			if len(spec.Effort.Args) > 0 {
+				p.addf("%s.effort: model-suffix effort cannot define args", mode)
 			}
 		default:
-			return fmt.Errorf("models.effort.style must be %q or %q", EffortSeparate, EffortModelSuffix)
+			p.addf("%s.effort.style must be %q or %q", mode, EffortSeparate, EffortModelSuffix)
 		}
-		for i, e := range spec.Effort.DefaultChoices {
-			if !effortPattern.MatchString(e) {
-				return fmt.Errorf("models.effort.defaultChoices has invalid effort %q", e)
+		// A view offers one list of efforts for each tool, in each mode.
+		if first := m.effort(); first != nil && spec.Effort.Style != first.Style {
+			p.addf("%s.effort.style must be %q, as in the other modes", mode, first.Style)
+		}
+	}
+	if spec.Message != nil {
+		p.add(validateMessageArgSpec(fmt.Sprintf("%s.message", mode), spec.Message))
+	}
+	if mode == ModeTitle {
+		return
+	}
+	for _, permission := range m.Permissions {
+		binding, ok := spec.Permissions[permission.ID]
+		if !ok {
+			p.addf("%s.permissions has no binding of the permission mode %q", mode, permission.ID)
+			continue
+		}
+		for _, arg := range binding.Args {
+			if err := validateArgToken(arg); err != nil {
+				p.addf("%s.permissions %q args: %w", mode, permission.ID, err)
 			}
-			if slices.Contains(spec.Effort.DefaultChoices[:i], e) {
-				return fmt.Errorf("models.effort.defaultChoices has the effort %q twice", e)
+		}
+		switch {
+		case binding.Mode == "":
+		case !acp:
+			p.addf("%s.permissions %q: mode is only for a chat with the acp protocol", mode, permission.ID)
+		case len(binding.Args) > 0:
+			p.addf("%s.permissions %q has args and mode; declare one of them", mode, permission.ID)
+		default:
+			if _, err := ValidName(binding.Mode); err != nil || strings.TrimSpace(binding.Mode) != binding.Mode {
+				p.addf("%s.permissions %q mode must be 1 to 200 characters without control characters", mode, permission.ID)
 			}
 		}
 	}
-	return nil
+	for _, id := range slices.Sorted(maps.Keys(spec.Permissions)) {
+		if !slices.ContainsFunc(m.Permissions, func(permission Permission) bool { return permission.ID == id }) {
+			p.addf("%s.permissions binds %q, which permissions does not have", mode, id)
+		}
+	}
+	for _, input := range m.Inputs {
+		binding, ok := spec.Inputs[input.ID]
+		switch {
+		case ok:
+			p.add(validateTemplateArgs(fmt.Sprintf("%s.inputs %q args", mode, input.ID), binding.Args, "{value}"))
+			if binding.Mode != "" {
+				p.addf("%s.inputs %q: mode is only for a permission mode of a chat with the acp protocol", mode, input.ID)
+			}
+		case mode == ModeTerminal && !typed.inputs[input.ID]:
+			p.addf("terminal needs a binding in terminal.inputs or a startup step for the input %q", input.ID)
+		case mode != ModeTerminal:
+			p.addf("%s.inputs has no binding of the input %q", mode, input.ID)
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(spec.Inputs)) {
+		if _, ok := findInput(m.Inputs, id); !ok {
+			p.addf("%s.inputs binds %q, which inputs does not have", mode, id)
+		}
+	}
+	if program && modeTokensValid(spec) {
+		if err := ValidateCommand(BaseCommand(m, mode, "")); err != nil {
+			p.addf("%s base command: %w", mode, err)
+		}
+	}
 }
 
-func validateTemplateFlag(field string, tokens []string, placeholder string) error {
+// validateTemplateArgs checks an argument list with one placeholder. It returns the
+// first error of the list.
+func validateTemplateArgs(field string, tokens []string, placeholder string) error {
 	if len(tokens) == 0 {
 		return fmt.Errorf("%s is required", field)
 	}
@@ -360,49 +659,52 @@ func validateTemplateFlag(field string, tokens []string, placeholder string) err
 	return nil
 }
 
-func validatePermissions(perms []Permission) error {
+func validatePermissions(p *problems, perms []Permission) {
 	seen := map[string]bool{}
-	for _, p := range perms {
-		if !permissionPattern.MatchString(p.Value) {
-			return fmt.Errorf("invalid permission value %q", p.Value)
+	for _, perm := range perms {
+		switch {
+		case !permissionPattern.MatchString(perm.ID):
+			p.addf("invalid permission id %q", perm.ID)
+		case seen[perm.ID]:
+			p.addf("duplicate permission id %q", perm.ID)
 		}
-		if seen[p.Value] {
-			return fmt.Errorf("duplicate permission value %q", p.Value)
-		}
-		seen[p.Value] = true
-		if err := validManifestName(p.Label); err != nil {
-			return fmt.Errorf("permission %q label: %w", p.Value, err)
-		}
-		for _, arg := range p.Args {
-			if err := validateArgToken(arg); err != nil {
-				return fmt.Errorf("permission %q args: %w", p.Value, err)
-			}
+		seen[perm.ID] = true
+		if err := validManifestName(perm.Label); err != nil {
+			p.addf("permission %q label: %w", perm.ID, err)
 		}
 	}
-	return nil
 }
 
-func validateInputs(inputs []Input) error {
+func validateInputs(p *problems, inputs []Input) {
 	if len(inputs) > MaxInputs {
-		return fmt.Errorf("session.inputs has at most %d inputs", MaxInputs)
+		p.addf("inputs has at most %d inputs", MaxInputs)
 	}
 	seen := map[InputID]bool{}
 	for _, input := range inputs {
-		if !inputIDPattern.MatchString(string(input.ID)) {
-			return fmt.Errorf("invalid input id %q", input.ID)
-		}
-		if seen[input.ID] {
-			return fmt.Errorf("duplicate input id %q", input.ID)
+		switch {
+		case !inputIDPattern.MatchString(string(input.ID)):
+			p.addf("invalid input id %q", input.ID)
+		case seen[input.ID]:
+			p.addf("duplicate input id %q", input.ID)
 		}
 		seen[input.ID] = true
 		if err := validManifestName(input.Label); err != nil {
-			return fmt.Errorf("input %q label: %w", input.ID, err)
-		}
-		if err := validateTemplateFlag(fmt.Sprintf("input %q flag", input.ID), input.Flag, "{value}"); err != nil {
-			return err
+			p.addf("input %q label: %w", input.ID, err)
 		}
 	}
-	return nil
+}
+
+// validateEnv checks the environment variables of the manifest field with the name
+// field, in the order of their names. A value has the rules of an argument token.
+func validateEnv(p *problems, field string, env map[string]string) {
+	for _, name := range slices.Sorted(maps.Keys(env)) {
+		if !envNamePattern.MatchString(name) {
+			p.addf("%s: invalid variable name %q", field, name)
+		}
+		if err := validateArgToken(env[name]); err != nil {
+			p.addf("%s %s: %w", field, name, err)
+		}
+	}
 }
 
 // validateMessageArgSpec checks the manifest field with the name field.
@@ -422,9 +724,17 @@ func validateMessageArgSpec(field string, spec *MessageArgSpec) error {
 	return fmt.Errorf("%s.style must be %q or %q", field, MessageArgPositionalAfterDash, MessageArgFlagEquals)
 }
 
-// ValidateChoices checks model, effort, and permission selections against a plugin's
-// manifest. Empty values select the CLI default.
-func ValidateChoices(m Manifest, model, effort, permission string) error {
+// ValidateChoices checks model, effort, and permission selections against one mode of a
+// plugin's manifest. Empty values select the CLI default. A terminal with a startup step
+// for the model takes a model without a binding. A chat with the acp protocol takes the
+// model and the effort of the plugin without bindings. An effort with the model-suffix
+// style needs a model in each mode, so that each mode accepts the same choices.
+func ValidateChoices(m Manifest, mode Mode, model, effort, permission string) error {
+	spec := m.Mode(mode)
+	if spec == nil {
+		return fmt.Errorf("%s has no %s mode", m.Name, mode)
+	}
+	acp := mode == ModeChat && m.Chat.ACP()
 	if model != "" {
 		if m.Models == nil {
 			return fmt.Errorf("%s has no model selection", m.Name)
@@ -434,18 +744,18 @@ func ValidateChoices(m Manifest, model, effort, permission string) error {
 		}
 	}
 	if effort != "" {
-		if m.Models == nil || m.Models.Effort == nil {
+		if spec.Effort == nil && !(acp && m.effort() != nil) {
 			return fmt.Errorf("%s has no thinking effort selection", m.Name)
 		}
 		if !effortPattern.MatchString(effort) {
 			return errors.New("an effort is one lowercase word")
 		}
-		if m.Models.Effort.Style == EffortModelSuffix && model == "" {
+		if binding := m.effort(); binding != nil && binding.Style == EffortModelSuffix && model == "" {
 			return fmt.Errorf("choose a %s model before its effort", m.Name)
 		}
 	}
 	if permission != "" {
-		if _, ok := findPermission(m, permission); !ok {
+		if _, ok := spec.Permissions[permission]; !ok {
 			return fmt.Errorf("%s has no permission mode %q", m.Name, permission)
 		}
 	}
@@ -478,10 +788,7 @@ func FilledInputs(values map[InputID]string) map[InputID]string {
 // an input of the manifest, and each value must pass ValidInputValue. An empty value is
 // the same as no value. With complete, each input must have a value, as a start needs.
 func ValidateInputs(m Manifest, values map[InputID]string, complete bool) error {
-	var inputs []Input
-	if m.Session != nil {
-		inputs = m.Session.Inputs
-	}
+	inputs := m.Inputs
 	for id, value := range values {
 		input, ok := findInput(inputs, id)
 		if !ok {
@@ -512,12 +819,12 @@ func findInput(inputs []Input, id InputID) (Input, bool) {
 
 // ValidateFirstMessage normalizes and checks the firstMessage setting of a plugin.
 func ValidateFirstMessage(m Manifest, value string) (string, error) {
-	hasFirst := m.Session != nil && m.Session.FirstMessage != nil
+	hasFirst := TakesFirstMessage(m)
 	switch {
 	case value != "" && value != FirstArgument && value != FirstManual:
 		return "", errors.New("the first message is argument or manual")
 	case !hasFirst && value == FirstArgument:
-		return "", fmt.Errorf("%s does not take the first message in its startup command", m.Name)
+		return "", fmt.Errorf("%s does not take the first message at its start", m.Name)
 	case !hasFirst || value == FirstManual:
 		return FirstManual, nil
 	}
@@ -637,33 +944,43 @@ func ValidateUsageReport(report UsageReport) (UsageReport, error) {
 	return out, nil
 }
 
-func validateChat(session *SessionSpec) error {
-	chat := session.Chat
-	if chat == nil {
-		return nil
+// validateChat checks the fields of a chat that validateMode does not check: the
+// protocol, and the options of the native session.
+//
+// v1 tells that the rules of version 1 failed. A converted chat lacks a message only
+// without session.firstMessage, and it lacks arguments only without session.chat.args.
+// Those rules report each such mistake, so the rules of the message and the arguments
+// are left out.
+func validateChat(p *problems, chat *ChatSpec, v1 bool) {
+	switch chat.Protocol {
+	case "":
+	case ChatACP:
+		if len(chat.Resume) > 0 || len(chat.Handoff) > 0 || chat.Message != nil {
+			p.addf("chat with the acp protocol takes no resume, handoff, or message; an ACP turn passes them over ACP")
+		}
+		return
+	default:
+		// ManifestErrors reports the protocol.
+		return
 	}
-	if session.FirstMessage == nil {
-		return errors.New("session.chat requires session.firstMessage")
+	if chat.Message == nil && !v1 {
+		p.addf("chat.message is required")
 	}
-	if len(chat.Args) == 0 {
-		return errors.New("session.chat.args is required")
+	if len(chat.Args) == 0 && len(chat.ArgsSuffix) == 0 && !v1 {
+		p.addf("chat.args or chat.argsSuffix is required")
 	}
-	for _, list := range [][]string{chat.Args, chat.Resume, chat.Handoff} {
+	for _, list := range [][]string{chat.Resume, chat.Handoff} {
 		for _, token := range list {
 			if err := validateArgToken(token); err != nil {
-				return fmt.Errorf("session.chat: %w", err)
+				p.addf("chat: %w", err)
 			}
 		}
 	}
 	if strings.Count(strings.Join(chat.Resume, " "), "{id}") != 1 {
-		return errors.New("session.chat.resume must contain {id} once")
+		p.addf("chat.resume must contain {id} once")
 	}
 	// The path of the folder is a whole argument, so that bbflow can quote it.
 	if len(chat.Handoff) > 0 && (strings.Count(strings.Join(chat.Handoff, " "), "{folder}") != 1 || !slices.Contains(chat.Handoff, "{folder}")) {
-		return errors.New("session.chat.handoff must contain the token {folder} once")
+		p.addf("chat.handoff must contain the token {folder} once")
 	}
-	if chat.Message != nil {
-		return validateMessageArgSpec("chat.message", chat.Message)
-	}
-	return nil
 }

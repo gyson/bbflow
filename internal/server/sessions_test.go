@@ -23,7 +23,7 @@ func TestPrepareRunEnvironment(t *testing.T) {
 	t.Setenv("BBFLOW_TEST_LAUNCH", "from-server")
 	size := protocol.Size{Rows: 24, Cols: 80}
 	request := &protocol.Run{Workspace: directory, Size: size}
-	run, err := prepareRun(request)
+	run, err := prepareRun(request, nil)
 	if err != nil || run.Shell != executable {
 		t.Fatalf("server launch: %+v %v", run, err)
 	}
@@ -31,7 +31,7 @@ func TestPrepareRunEnvironment(t *testing.T) {
 		t.Fatal("server environment not inherited")
 	}
 	t.Setenv("SHELL", "")
-	run, err = prepareRun(request)
+	run, err = prepareRun(request, nil)
 	if err != nil || run.Shell != "/bin/sh" {
 		t.Fatalf("default shell: %+v %v", run, err)
 	}
@@ -48,7 +48,7 @@ func TestPrepareRunRejectsInvalidLaunch(t *testing.T) {
 	} {
 		run := valid
 		change(&run)
-		if _, err := prepareRun(&run); err == nil {
+		if _, err := prepareRun(&run, nil); err == nil {
 			t.Fatalf("accepted invalid launch: %+v", run)
 		}
 	}
@@ -65,7 +65,7 @@ func TestPrepareRunWorkspaceHome(t *testing.T) {
 		{filepath.Join(home, "literal~", "$NAME"), filepath.Join(home, "literal~", "$NAME")},
 	} {
 		request := &protocol.Run{Workspace: path.input, Size: protocol.Size{Rows: 24, Cols: 80}}
-		run, err := prepareRun(request)
+		run, err := prepareRun(request, nil)
 		if err != nil || run.Workspace != path.want {
 			t.Fatalf("workspace %q: got %+v, %v; want %q", path.input, run, err, path.want)
 		}
@@ -76,7 +76,7 @@ func TestPrepareRunWorkspaceHome(t *testing.T) {
 	for _, home := range []string{"", "relative/home"} {
 		t.Setenv("HOME", home)
 		request := &protocol.Run{Workspace: "~/project", Size: protocol.Size{Rows: 24, Cols: 80}}
-		if _, err := prepareRun(request); err == nil {
+		if _, err := prepareRun(request, nil); err == nil {
 			t.Fatalf("accepted unresolved home %q", home)
 		}
 	}

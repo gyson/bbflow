@@ -87,9 +87,9 @@ remain usable after every upgrade.
 
 - Implement a planned feature only when the current work needs it. Do not keep unused
   code for it.
-- Keep the CLI plugin system scoped to agent CLI launch options, chat sessions, automatic
-  titles, model lists, and usage checks. Do not add a general framework or a broad plugin
-  system for a possible future need.
+- Keep the CLI plugin system scoped to agent CLI launch options, startup steps, chat
+  sessions, automatic titles, model lists, and usage checks. Do not add a general
+  framework or a broad plugin system for a possible future need.
 - When the design changes, remove the obsolete code, fields, tests, dependencies, and
   documentation. Also remove each reference to a removed feature in comments, examples,
   fixtures, and UI text.
@@ -128,18 +128,26 @@ it.
 
 - Run each agent through its ordinary interactive CLI in a pseudo-terminal (PTY). Do not
   depend on an SDK, an app server, a structured output mode, or a native session API.
-  The one exception is a [chat session](docs/SPEC.md#chat-sessions).
+  The one exception is a [chat session](docs/SPEC.md#chat-sessions). Its turns run
+  without a PTY: the server starts the CLI with pipes and records each line. A turn runs
+  the print mode of the CLI with structured output, or the Agent Client Protocol (ACP)
+  server of the CLI, with the bbflow server as the ACP client.
 - Preserve normal CLI arguments, terminal interaction, authentication, and permission
   prompts. Add to a command only what the user chose in bbflow, such as a
   [permission mode](docs/SPEC.md#permission-modes) or the
   [first message](docs/SPEC.md#message-at-the-start) of a draft or of a new terminal.
   A chat turn also adds the chat arguments, the resume option, and the handoff read
-  access option of its plugin. A chat has no permission prompts. The folder trust of
-  Antigravity is another exception. See
+  access option of its plugin. An ACP turn passes the same choices over ACP. A chat has
+  no permission prompts. The folder trust of Antigravity is another exception. See
   [Tool types and models](docs/SPEC.md#tool-types-and-models).
 - Do not inject prompts into a new run. The first message of a draft or of a new
-  terminal is a message of the user, so a start can pass it in the startup command. Do
-  not send a message after a wait for the agent.
+  terminal is a message of the user, so a start can pass it in the startup command. A
+  [startup step](docs/PLUGIN.md#startup-steps) of a plugin can also type it at a prompt
+  that the manifest names. Do not send a message after another wait for the agent.
+- A startup step types only a value that the user chose for this start: a launch input,
+  the model, or the first message. It must not answer a sign-in, trust, or permission
+  question. It stops at input of the user, and it never runs again for the same
+  terminal.
 - A view can put the handoff prompt at the top of the message. The user sees it, can
   remove it, and sends it with a send or a start. bbflow sends it at no other time.
 - Do not treat silence as proof of completion or of readiness for input.

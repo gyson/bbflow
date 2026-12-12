@@ -204,7 +204,7 @@ func (d *demo) addTools() (demoAgent, detailAgent, busyAgent, answerAgent string
 	for i, p := range demoPlugins {
 		manifest, err := json.Marshal(map[string]any{
 			"apiVersion": plugin.CurrentAPIVersion, "id": p.id, "name": p.name, "program": "sh",
-			"session": map[string]any{"presetArgs": append([]string{d.agent}, p.args...)},
+			"terminal": map[string]any{"args": append([]string{d.agent}, p.args...)},
 		})
 		check(err)
 		added := call[protocol.PluginAddResult](d.target, protocol.Request{Operation: "plugin-add", Plugin: manifest, Enable: true})

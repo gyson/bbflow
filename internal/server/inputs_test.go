@@ -64,7 +64,7 @@ func TestStartNeedsEachInputAndPassesItsFlag(t *testing.T) {
 		t.Fatalf("draft of the ticket tool: %+v, %v", draft.Preparation, err)
 	}
 	size := protocol.Size{Rows: 24, Cols: 80}
-	if _, _, err = s.launchPrepared(ctx, draft.ID, draft.Preparation.Revision, 0, size); err == nil || !strings.Contains(err.Error(), "enter Issue before you start Ticket") {
+	if _, _, err = s.launchPrepared(ctx, draft.ID, draft.Preparation.Revision, 0, size, false); err == nil || !strings.Contains(err.Error(), "enter Issue before you start Ticket") {
 		t.Fatalf("a start without the input: %v", err)
 	}
 	if kept, err := s.store.Session(draft.ID); err != nil || kept.Preparation.State != history.PreparationDraft || kept.Run != nil {
@@ -90,7 +90,7 @@ func TestStartNeedsEachInputAndPassesItsFlag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	session, run, err := s.launchPrepared(ctx, draft.ID, saved.Preparation.Revision, 0, size)
+	session, run, err := s.launchPrepared(ctx, draft.ID, saved.Preparation.Revision, 0, size, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,11 +131,11 @@ func TestContinueNeedsEachInput(t *testing.T) {
 		"other input":  {request(toolID, map[plugin.InputID]string{"issue": "XYZABCD-1", "other": "x"}), `Ticket has no input "other"`},
 		"Shell":        {request("", map[plugin.InputID]string{"issue": "XYZABCD-1"}), "Shell has no model, effort, permissions, or inputs"},
 	} {
-		if _, _, err := s.prepareContinue(c.request); err == nil || !strings.Contains(err.Error(), c.want) {
+		if _, _, err := s.prepareContinue(c.request, false); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: error %v, want one with %q", name, err, c.want)
 		}
 	}
-	_, run, err := s.prepareContinue(request(toolID, map[plugin.InputID]string{"issue": "XYZABCD-124"}))
+	_, run, err := s.prepareContinue(request(toolID, map[plugin.InputID]string{"issue": "XYZABCD-124"}), false)
 	if err != nil {
 		t.Fatal(err)
 	}

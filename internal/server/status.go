@@ -74,6 +74,10 @@ func (r *runningSession) status(now time.Time) protocol.SessionStatus {
 	if r.ended {
 		return protocol.StatusEnded
 	}
+	// A chat turn has no screen. It runs until its CLI ends.
+	if r.chat {
+		return protocol.StatusRunning
+	}
 	return r.activity.status(now)
 }
 

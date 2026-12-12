@@ -1,5 +1,5 @@
 import { call, errorMessage, sessionTitle, VERSION } from './protocol.js';
-import type { Handoff, HistoryHit, InputValues, PreparedSession, Project, Preparation, Run, Settings, TerminalInfo, Tool, Worktree, ServerInfo, SessionInfo, Size, StreamRequest } from './protocol.js';
+import type { Handoff, HistoryHit, InputValues, PreparedSession, Project, StartedChat, Preparation, Run, Settings, TerminalInfo, Tool, Worktree, ServerInfo, SessionInfo, Size, StreamRequest } from './protocol.js';
 import { ChatView } from './chat.js';
 import { ComposerMenu } from './composer-menu.js';
 import { HistorySearch } from './history-search.js';
@@ -274,10 +274,14 @@ const composer = new Composer({
     const session = await preparation.starting();
     await openSession({ ...session, status: 'draft' }, { kind: 'start', message });
   },
-  delivered: () => closeEditor(),
+  // A send of this view reached the terminal, so a note about a message that the
+  // startup steps did not send is over.
+  delivered: () => { closeEditor(); startupHint(); },
 });
 const chatView = new ChatView($('chat-view'), {
   server: () => server,
+  // The status watch can miss a short turn, so the turns tell the end of a turn too.
+  running: running => followChat(running),
   change: () => { continueOpen = true; controls(); },
   changeable: () => chatChangeable,
   handoff: () => (handoff && handoff.session === selected?.id ? handoff.info.prompt : ''),
@@ -714,6 +718,17 @@ function showPlaceholder(): void {
   element('composer-text', HTMLTextAreaElement).placeholder = text;
 }
 
+// startupNote is the hint of the startup steps that the terminal shows, or empty.
+let startupNote = '';
+
+// Show the state of the startup steps as the hint of the terminal. Without a text, the
+// hint of the steps goes away. Another hint stays.
+function startupHint(text = '', kind: '' | 'error' | 'info' = '') {
+  if (!text && (!startupNote || $('terminal-hint').textContent !== startupNote)) return;
+  startupNote = text;
+  hint(text, kind);
+}
+
 function controls() {
   preparation.controls(busy, !!selected?.archived);
   showPlaceholder();
@@ -746,7 +761,7 @@ function controls() {
   $('stop-session').disabled = busy;
   // A view of an earlier terminal uses Back to live terminal instead. Only a live terminal
   // gets Reconnect. An ended terminal has no process to connect to.
-  const connected = showingSettings || !selected || selected.status === 'draft' || !!connection?.peer?.active || !!shownRun;
+  const connected = showingSettings || !selected || selected.status === 'draft' || !!connection?.peer?.active || !!shownRun || chatActive();
   $('reconnect').hidden = connected || !terminalLive;
   $('reconnect').disabled = busy;
   renderContinueBar();
@@ -1202,6 +1217,7 @@ function watchStatuses(info: ServerInfo) {
       const id = selected?.id;
       if (id && (id in liveStatuses) !== (id in next)) void loadTerminals(id);
       liveStatuses = next;
+      if (id) followChat(id in next);
       // The update dialog counts the live sessions of the same message as the offer.
       updatePanel.show(message.release, Object.keys(next));
       showPageBar();
@@ -1638,6 +1654,10 @@ async function showSession(session: SessionView, open: number, launch?: Launch, 
   }
   await preparation.close();
   current(open);
+  if (session.preparation?.chat) {
+    await showChatSession(session, open, launch);
+    return;
+  }
   // The row above the terminal holds the message bar of each session terminal. Show it
   // before the first fit, so that the size in the request is already the final size.
   messageNav.select(session.id ?? '');
@@ -1702,6 +1722,17 @@ async function showSession(session: SessionView, open: number, launch?: Launch, 
           if (connection?.ready) showStatus();
           renderSessions();
           break;
+        case 'startup':
+          // The steps wait to type a value, such as the message. A stop sent no message.
+          if (message.status === 'stopped') {
+            startupHint(message.notice ?? '', 'error');
+            composer.startupStopped();
+          } else if (message.status === 'waiting' && message.notice) {
+            startupHint(message.notice, 'info');
+          } else {
+            startupHint();
+          }
+          break;
         case 'exit':
           selected.status = 'ended';
           // The exit message names its run. This view can have an earlier run, or no run,
@@ -1752,6 +1783,68 @@ async function showSession(session: SessionView, open: number, launch?: Launch, 
     // A terminal that did not connect still shows the draft of its session.
     if (open === opens && selected?.id) settleOpen(open);
   }
+}
+
+// A chat session has no terminal. A start or a send starts a turn with a request that
+// replies after the CLI started. The chat view reads the turns, and it and the status
+// watch tell when a turn ends. See followChat.
+async function showChatSession(session: SessionView, open: number, launch?: Launch): Promise<void> {
+  if (!server || !session.id) throw new Error('No session was selected.');
+  const id = session.id;
+  clearTerminal();
+  let started: StartedChat | undefined;
+  try {
+    if (launch?.kind === 'start' && session.preparation) {
+      started = await call(server, { operation: 'chat-start', session: id, revision: session.preparation.revision, message: launch.message });
+    } else if (launch?.kind === 'continue' && session.run) {
+      started = await call(server, { operation: 'chat-send', session: id, latestRun: session.run.id, tool: launch.tool, model: launch.model, effort: launch.effort, permission: launch.permission, inputs: launch.inputs, message: launch.message });
+    }
+  } catch (error) {
+    current(open);
+    if (launch?.kind !== 'start') throw error;
+    // A start that failed leaves the draft, and its form shows the reason.
+    await openSession(session);
+    if (preparation.visible) preparation.showError(error);
+    else toasts.show(failed('start', session), errorMessage(error));
+    return;
+  }
+  current(open);
+  if (started) {
+    session = { ...session, ...started };
+    if (started.notice) startWarnings.set(id, started.notice);
+  }
+  selected = session;
+  historySearch.select(searchPage(session, false));
+  workspacePane.select(id);
+  showWorkspace(session.workspace, session.worktree);
+  terminalsLoad = loadTerminals(id, true);
+  showStatus();
+  renderSessions();
+  if (started) void refreshSessions();
+  void chatView.refresh();
+  controls();
+  settleOpen(open);
+}
+
+// Follow the status of the selected chat. A turn that another view started, and the end
+// of a turn, show at once.
+function followChat(running: boolean): void {
+  if (!chatActive() || !selected?.id || live(selected.status) === running) return;
+  const id = selected.id;
+  selected.status = running ? 'running' : 'ended';
+  showStatus();
+  void chatView.refresh();
+  void loadTerminals(id);
+  void refreshSessions();
+  if (!running) void settleHandoff(id, loadHandoff(id));
+  controls();
+}
+
+// A chat session shows no terminal.
+function clearTerminal(): void {
+  terminal?.dispose();
+  terminal = null;
+  $('terminal').replaceChildren();
 }
 
 // Load the draft of the session into the message editor, unless the editor has it.
@@ -1983,7 +2076,7 @@ function previewContinue(): void {
   }
   continuePreviewReq.request(
     server,
-    { toolType: type, base, ...continueModels.options, inputs: continueInputs.values },
+    { toolType: type, base, ...(chatActive() ? { chat: true } : {}), ...continueModels.options, inputs: continueInputs.values },
     preview => {
       showCommand($('continue-command'), preview.command);
       setContinuePreviewProblem(preview.error ?? '');

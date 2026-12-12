@@ -129,6 +129,8 @@ export class Composer {
   // clear draft.
   private starting = false;
   private launching = false;
+  // The status text of a start with a message, while the status shows it.
+  private progress = '';
   // The handoff prompt of the session, or empty. block tells that the draft text starts
   // with it, so that the editor shows it as a block. reading tells that the block shows
   // the text of the prompt.
@@ -261,7 +263,7 @@ export class Composer {
     // draft is newer than the revision of this start, so the server refuses the start.
     // A send from another view replaces the draft, and the start then stops here.
     const generation = this.generation;
-    const progress = `Starting ${draft.target} with this message…`;
+    const progress = this.progress = `Starting ${draft.target} with this message…`;
     this.starting = true;
     this.controls();
     let started = false;
@@ -282,6 +284,13 @@ export class Composer {
       // The server recorded the send. Read the sent messages again.
       if (started) this.host.sent();
     }
+  }
+
+  // The startup steps of the terminal stopped before they sent the message of the start.
+  // The message is the saved draft again.
+  startupStopped(): void {
+    if (this.progress && this.status.textContent === this.progress) this.message(this.savedMessage());
+    this.progress = '';
   }
 
   // insertBlocked tells why text cannot go into the editor now, or undefined. An insert

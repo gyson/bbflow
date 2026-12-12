@@ -58,8 +58,7 @@ func hasChat(reg *plugin.Registry, tool history.Tool) bool {
 	if err != nil || !tool.Enabled {
 		return false
 	}
-	m := plug.Manifest()
-	return m.Session != nil && m.Session.Chat != nil
+	return plug.Manifest().Chat != nil
 }
 
 // chatTool returns the default tool when it has chat, or else the first enabled tool
@@ -234,8 +233,9 @@ func (s *Server) savePreparation(request *protocol.Request) (history.Session, er
 // reattach. Reconnect and restart must not repeat a possibly delivered command.
 //
 // message names the draft revision that the startup command passes to the agent as its
-// first message, or zero. See firstMessage.
-func (s *Server) launchPrepared(ctx context.Context, id history.SessionID, revision, message int64, size protocol.Size) (history.Session, *agent.Launch, error) {
+// first message, or zero. See firstMessage. chatStart tells that the request starts a
+// chat, which must match the mode of the draft.
+func (s *Server) launchPrepared(ctx context.Context, id history.SessionID, revision, message int64, size protocol.Size, chatStart bool) (history.Session, *agent.Launch, error) {
 	session, err := s.store.Session(id)
 	if err != nil {
 		return session, nil, err
@@ -246,6 +246,9 @@ func (s *Server) launchPrepared(ctx context.Context, id history.SessionID, revis
 	}
 	if p == nil || p.State != history.PreparationDraft || p.Revision != revision {
 		return session, nil, errors.New("session already started or launch settings changed; reload the session")
+	}
+	if p.Chat != chatStart {
+		return session, nil, errors.New("the mode of this draft changed; reload the session")
 	}
 	// A sub-session without a worktree starts in the current workspace of its parent. The
 	// parent has its launch workspace only after its first terminal started. A launch that
@@ -281,9 +284,11 @@ func (s *Server) launchPrepared(ctx context.Context, id history.SessionID, revis
 		}
 	}
 	var command string
+	choices := history.Choices{Model: p.Model, Effort: p.Effort, Permission: p.Permission}
 	var plug *plugin.Plugin
 	var m plugin.Manifest
 	var settings history.Settings
+	mode := plugin.ModeTerminal
 	if p.ToolType == "" {
 		command = p.Command
 	} else {
@@ -296,36 +301,48 @@ func (s *Server) launchPrepared(ctx context.Context, id history.SessionID, revis
 			return session, nil, fmt.Errorf("%w; edit the draft and choose another tool before starting", err)
 		}
 		m = plug.Manifest()
-		if err = plugin.ValidateChoices(m, p.Model, p.Effort, p.Permission); err != nil {
+		// A chat turn has the arguments of its own mode, so its command starts from the
+		// CLI path of the tool, not from the terminal command that the draft saved.
+		base := p.Command
+		if mode = m.SessionMode(p.Chat); mode == plugin.ModeChat {
+			base = plugin.BaseCommand(m, mode, settings.PluginPath(m.ID))
+		}
+		if err = plugin.ValidateChoices(m, mode, p.Model, p.Effort, p.Permission); err != nil {
 			return session, nil, fmt.Errorf("the launch options of this draft are no longer valid for %s: %w; choose them again before starting", m.Name, err)
 		}
 		if err = plugin.ValidateInputs(m, p.Inputs, true); err != nil {
 			return session, nil, err
 		}
-		command = plugin.WithInputs(m, plugin.BuildCommand(m, p.Command, p.Model, p.Effort, p.Permission), p.Inputs)
+		command = plugin.WithChoices(m, mode, base, p.Model, p.Effort, p.Permission, p.Inputs)
 	}
+	var chat *agent.Chat
 	if p.Chat {
 		folder := ""
 		if session.ForkSource != "" {
-			folder = shellQuote(s.handoff(session).Folder)
+			folder = s.handoff(session).Folder
 		}
-		if command, err = chatCommand(m, command, "", folder, message); err != nil {
+		if command, chat, err = s.chatLaunch(m, command, choices, "", folder, message); err != nil {
 			return session, nil, err
 		}
-		m = plugin.ChatManifest(m)
 	}
-	// Check the message and the length of its command before the claim. A failure then
-	// keeps the draft.
+	// Check the message, the length of its command, and the startup steps before the
+	// claim. A failure then keeps the draft.
 	var first *firstMessage
 	if message != 0 {
-		if first, err = s.firstMessage(session, m, settings, p.ToolID, message, p.Chat); err != nil {
+		if first, err = s.firstMessage(session, m, mode, settings, p.ToolID, message); err != nil {
 			return session, nil, err
 		}
-		if err = plugin.ValidateCommand(plugin.WithMessage(m, command, first.file) + commandEnd(p.Chat)); err != nil {
-			return session, nil, err
+		if inCommand(m, mode) {
+			if err = plugin.ValidateCommand(plugin.WithMessage(m, mode, command, first.file)); err != nil {
+				return session, nil, err
+			}
 		}
 	}
-	run, err := prepareRun(&protocol.Run{Workspace: workspace, Title: session.Title, Command: command, Size: size})
+	startup, err := s.startup(id, m, mode, choices, p.Inputs, first)
+	if err != nil {
+		return session, nil, err
+	}
+	run, err := prepareRun(&protocol.Run{Workspace: workspace, Title: session.Title, Command: command, Size: size}, chat)
 	if err != nil {
 		return session, nil, err
 	}
@@ -354,7 +371,9 @@ func (s *Server) launchPrepared(ctx context.Context, id history.SessionID, revis
 	}
 	// The workspace is known only now. A sub-session without its own worktree can start
 	// in the managed worktree of its parent.
-	run.Command = s.trustWorktree(plug, run.Command, run.Workspace)
+	if !chat.UsesACP() {
+		run.Command = s.trustWorktree(plug, run.Command, run.Workspace)
+	}
 	// The handoff folder of a fork names the launch workspace, so write it now. The new
 	// agent reads the inherited history there.
 	if histories != nil {
@@ -370,11 +389,13 @@ func (s *Server) launchPrepared(ctx context.Context, id history.SessionID, revis
 		}
 		run.Handoff = s.handoff(session).Folder
 	}
-	if first != nil {
-		if err = s.sendAtStart(run, m, command, first, commandEnd(p.Chat)); err != nil {
+	// A startup step of the terminal types a message that the command does not pass.
+	if first != nil && (inCommand(m, mode) || chat.UsesACP()) {
+		if err = s.sendAtStart(run, m, mode, command, first); err != nil {
 			return session, nil, errors.Join(err, s.store.SetPreparationState(id, revision, history.PreparationCreating, history.PreparationInterrupted))
 		}
 	}
+	run.Startup = startup
 	// Each launch records the derived title, also under a user title. A session from
 	// before the upgrade has none, so it never gets an automatic title. The title names
 	// the project folder, also for a sub-session in the workspace of its parent.
@@ -386,7 +407,7 @@ func (s *Server) launchPrepared(ctx context.Context, id history.SessionID, revis
 		run.Title = autoTitle
 	}
 	run.Tool, run.ToolID, run.Inputs = p.ToolName, p.ToolID, p.Inputs
-	run.Choices = history.Choices{Model: p.Model, Effort: p.Effort, Permission: p.Permission}
+	run.Choices = choices
 	if err = s.store.SetLaunchWorkspace(id, autoTitle, run.Workspace); err != nil {
 		return session, nil, err
 	}
@@ -461,9 +482,34 @@ func (s *Server) prepareStart(ctx context.Context, conn *protocol.Conn, request 
 	}
 	s.launchMu.Lock()
 	defer s.launchMu.Unlock()
-	session, run, err := s.launchPrepared(ctx, request.Session, request.Revision, request.Message, request.Size)
+	session, run, err := s.launchPrepared(ctx, request.Session, request.Revision, request.Message, request.Size, false)
 	if err != nil {
 		return nil, err
 	}
 	return s.sessionAttachment(ctx, conn, session, run, baseNotice(problem, session.Worktree)), nil
+}
+
+// startChatDraft starts a chat draft with the first turn. The reply comes after the
+// worktree and the process start, with the new run, and the turn then runs without a
+// view.
+func (s *Server) startChatDraft(ctx context.Context, request *protocol.Request) (protocol.SessionDetail, error) {
+	problem, err := s.refreshPreparedBase(ctx, request.Session, request.Revision)
+	if err != nil {
+		return protocol.SessionDetail{}, err
+	}
+	s.launchMu.Lock()
+	defer s.launchMu.Unlock()
+	session, run, err := s.launchPrepared(ctx, request.Session, request.Revision, request.Message, protocol.Size{}, true)
+	if err != nil {
+		return protocol.SessionDetail{}, err
+	}
+	if err = s.startChat(session, run); err != nil {
+		return protocol.SessionDetail{}, err
+	}
+	if session, err = s.store.Session(session.ID); err != nil {
+		return protocol.SessionDetail{}, err
+	}
+	detail := s.sessionDetail(session)
+	detail.Notice = baseNotice(problem, session.Worktree)
+	return detail, nil
 }

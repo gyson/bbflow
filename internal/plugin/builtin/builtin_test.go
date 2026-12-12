@@ -1,6 +1,9 @@
 package builtin
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -96,9 +99,47 @@ func TestBuiltinCommandEquivalence(t *testing.T) {
 		{PiID, "pi --tui-mode regular", "", "off", "read-only", "pi --tui-mode regular --thinking off --tools read,grep,find,ls"},
 	} {
 		m := get(tc.id)
-		if got := plugin.BuildCommand(m, tc.base, tc.model, tc.effort, tc.permission); got != tc.wantCommand {
-			t.Errorf("BuildCommand(%s, %q, %q, %q, %q) = %q, want %q", tc.id, tc.base, tc.model, tc.effort, tc.permission, got, tc.wantCommand)
+		if got := plugin.WithChoices(m, plugin.ModeTerminal, tc.base, tc.model, tc.effort, tc.permission, nil); got != tc.wantCommand {
+			t.Errorf("WithChoices(%s, %q, %q, %q, %q) = %q, want %q", tc.id, tc.base, tc.model, tc.effort, tc.permission, got, tc.wantCommand)
 		}
+	}
+
+	// A chat turn has the options of its choices before the arguments of the print mode.
+	for _, tc := range []struct {
+		id                                           plugin.ID
+		model, effort, permission, native, wantFirst string
+	}{
+		{CodexID, "gpt-6-luna", "low", "read-only", "abc", "codex --no-alt-screen --model gpt-6-luna -c model_reasoning_effort=low --sandbox read-only --ask-for-approval on-request -c approvals_reviewer=user exec --json"},
+		{ClaudeID, "opus", "high", "auto", "abc", "claude --model opus --effort high --permission-mode auto -p --output-format stream-json --verbose"},
+		// Antigravity talks ACP in a chat. Its turn passes the model, the effort, and a
+		// session mode over ACP. Skip permissions is an option of the ACP command.
+		{AgyID, "gemini-4-neon", "high", "plan", "abc", "agy acp"},
+		{AgyID, "", "", "skip-permissions", "abc", "agy acp --dangerously-skip-permissions"},
+		{PiID, "openai/gpt-6-luna", "low", "read-only", "abc", "pi --tui-mode regular --model openai/gpt-6-luna --thinking low --tools read,grep,find,ls -p --mode json"},
+	} {
+		m := get(tc.id)
+		first := plugin.WithChoices(m, plugin.ModeChat, plugin.BaseCommand(m, plugin.ModeChat, ""), tc.model, tc.effort, tc.permission, nil)
+		if first != tc.wantFirst {
+			t.Errorf("chat command of %s = %q, want %q", tc.id, first, tc.wantFirst)
+		}
+	}
+	codexChat := plugin.WithChat(get(CodexID), "codex exec --json", "abc", "")
+	if got := plugin.WithMessage(get(CodexID), plugin.ModeChat, codexChat, "'/tmp/m'"); got != `codex exec --json resume abc -- "$(cat '/tmp/m')"` {
+		t.Errorf("codex chat turn that resumes = %q", got)
+	}
+	if chat := get(AgyID).Chat; !chat.ACP() || chat.Permissions["plan"].Mode != "plan" || chat.Permissions["skip-permissions"].Mode != "" || chat.Message != nil || chat.Resume != nil {
+		t.Errorf("agy chat = %+v", chat)
+	}
+	if err := plugin.ValidateChoices(get(AgyID), plugin.ModeChat, "gemini-4-neon", "high", "plan"); err != nil {
+		t.Errorf("the choices of an agy chat turn: %v", err)
+	}
+	// The effort of Antigravity is a suffix of the model ID in a terminal. A chat turn
+	// accepts the same choices.
+	if err := plugin.ValidateChoices(get(AgyID), plugin.ModeChat, "", "high", ""); err == nil {
+		t.Error("an agy chat turn accepted an effort without a model")
+	}
+	if got := plugin.WithMessage(get(AgyID), plugin.ModeTerminal, "agy", "'/tmp/m'"); got != `agy --prompt-interactive="$(cat '/tmp/m')"` {
+		t.Errorf("agy first message = %q", got)
 	}
 
 	// Title command equivalence for Claude, Codex, and Pi.
@@ -114,6 +155,34 @@ func TestBuiltinCommandEquivalence(t *testing.T) {
 	pi := reg.Get(PiID)
 	if got := plugin.TitleCommand(pi.Manifest(), "", "openai/gpt-6-luna", "low"); got != "pi -p --no-session --no-tools --no-extensions --no-skills --no-prompt-templates --no-context-files --no-mcp --no-approve --offline --model openai/gpt-6-luna --thinking low" {
 		t.Fatalf("pi title = %q", got)
+	}
+}
+
+// Each built-in manifest is the manifest of apiVersion 1 that bbflow 0.0.40 had, in the
+// current format. testdata/v1 holds the files of that release. A conversion that changes
+// a command of a built-in tool fails this test. The chat of Antigravity is the one
+// difference: it was the print mode in that release, and it is ACP now.
+func TestBuiltinManifestsMatchTheirVersion1Files(t *testing.T) {
+	for _, current := range Manifests() {
+		data, err := os.ReadFile(filepath.Join("testdata", "v1", string(current.ID)+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		converted, err := plugin.DecodeManifest(data)
+		if err != nil {
+			t.Fatalf("%s: %v", current.ID, err)
+		}
+		if current.ID == AgyID {
+			if converted.Chat.ACP() || !current.Chat.ACP() {
+				t.Errorf("agy chat: the version 1 file has %+v, the built-in manifest %+v", converted.Chat, current.Chat)
+			}
+			converted.Chat, current.Chat = nil, nil
+		}
+		got, _ := json.Marshal(converted)
+		want, _ := json.Marshal(current)
+		if string(got) != string(want) {
+			t.Errorf("%s: the version 1 file converts to\n%s\nthe built-in manifest is\n%s", current.ID, got, want)
+		}
 	}
 }
 

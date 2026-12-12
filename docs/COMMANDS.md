@@ -375,10 +375,17 @@ external [CLI plugins](PLUGIN.md) while the server runs. Settings can do the sam
   fails and names them.
 - `remove ID` removes the external plugin with the ID `namespace/name`. A built-in
   plugin cannot be removed.
-- `validate FILE` checks a manifest without a server. `--test-commands` also runs its
-  `models.command` and `usage.command`, and prints their normalized results.
+- `validate FILE` checks a manifest without a server. It prints each error of the
+  manifest, not only the first one: each unknown field with its place, then each rule
+  that the manifest breaks. JSON that is not valid, or a value of the wrong type, gives
+  one error, because the check cannot read the other fields then. `--test-commands`
+  also runs its `models.command` and `usage.command`, and prints their normalized
+  results.
+- `add` and Settings report only the first error of a manifest.
 
-See [Plugin install, update, and removal](SPEC.md#plugin-install-update-and-removal)
+`add` and `validate` take a manifest of `apiVersion` 2, or of version 1. See
+[Version 1 manifests](PLUGIN.md#version-1-manifests). See
+[Plugin install, update, and removal](SPEC.md#plugin-install-update-and-removal)
 for the effects on saved settings.
 
 **Impact:** `add` and `remove` change the saved plugins and tools and notify open
