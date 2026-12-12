@@ -98,8 +98,11 @@ export function fitEffort(plugin: PluginDescriptor | undefined, list: ToolModels
 }
 
 // The model lists of this page, keyed by (server instance, plugins revision, plugin ID).
-// The server keeps them too. A refresh or plugin update runs the list command again.
+// The server keeps the lists and decides when to run the list command again. A picker
+// asks the server each time it shows a type. A request on its way serves all pickers.
 const lists = new Map<string, Promise<ToolModels>>();
+// The reply of each list request that has one.
+const replies = new WeakMap<Promise<ToolModels>, ToolModels>();
 
 // forgetModelLists drops the cached model lists of this page (after a CLI path change or
 // a plugin mutation).
@@ -120,12 +123,11 @@ onPluginsChanged(() => {
 
 function loadList(server: ServerInfo, type: string, refresh: boolean, send: typeof call): Promise<ToolModels> {
   const key = listKey(server, type);
-  let list = lists.get(key);
-  if (!list || refresh) {
-    list = send(server, { operation: 'tool-models', toolType: type, refresh });
-    lists.set(key, list);
-    list.catch(() => { if (lists.get(key) === list) lists.delete(key); });
-  }
+  const current = lists.get(key);
+  if (current && !refresh && !replies.has(current)) return current;
+  const list = send(server, { operation: 'tool-models', toolType: type, refresh });
+  lists.set(key, list);
+  list.then(reply => { replies.set(list, reply); }, () => { if (lists.get(key) === list) lists.delete(key); });
   return list;
 }
 
@@ -213,16 +215,21 @@ export class ModelPicker {
   get permission(): string { return this.chosenPermission; }
 
   // set shows the plugin type with a model, an effort, and a permission mode, and loads
-  // the model list only if the plugin declares models.
+  // the model list only if the plugin declares models. The last list of the type stays in
+  // the menu until the reply.
   set(type: string, model: string, effort: string, permission = ''): void {
     const sameType = type === this.type;
     this.type = type; this.chosen = model; this.chosenEffort = effort; this.chosenPermission = permission; this.other = false;
     this.otherInput.value = '';
     const server = this.host.server();
     const shared = server ? lists.get(listKey(server, type)) : undefined;
-    if (!sameType || !shared || shared !== this.from) { this.token++; this.list = null; this.error = ''; this.loading = false; }
+    if (!sameType || !shared) {
+      this.token++; this.error = ''; this.loading = false;
+      this.from = shared;
+      this.list = (shared && replies.get(shared)) ?? null;
+    }
     this.render();
-    if (!this.list) void this.load(false);
+    void this.load(false, !!this.list);
   }
 
   set disabled(disabled: boolean) {
@@ -241,14 +248,17 @@ export class ModelPicker {
     void this.load(false);
   }
 
-  private async load(refresh: boolean): Promise<void> {
+  // load asks the server for the list. A background load shows no loading state.
+  private async load(refresh: boolean, background = false): Promise<void> {
     const server = this.host.server(), type = this.type;
     const plugin = getPlugin(type);
     if (!server || !hasModels(plugin)) return;
     const token = ++this.token;
     const revision = currentPluginsRevision();
-    this.loading = true; this.error = '';
-    this.render();
+    if (!background) {
+      this.loading = true; this.error = '';
+      this.render();
+    }
     try {
       const from = loadList(server, type, refresh, this.host.send ?? call);
       this.from = from;

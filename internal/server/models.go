@@ -11,15 +11,20 @@ import (
 	"bbflow/internal/protocol"
 )
 
+// A CLI can learn new models without an update. A request without refresh reuses a
+// list that is less than modelListFresh old.
+const modelListFresh = 10 * time.Minute
+
 type cachedModelList struct {
 	list    protocol.ToolModels
 	program string
 	gen     int64
+	loaded  time.Time
 }
 
-// modelLists keeps the last model list of each plugin ID until a refresh, a change of
-// its program, or a new plugin revision. Each ID has its own lock, so a slow list does
-// not delay the list of another plugin.
+// modelLists keeps the last model list of each plugin ID until it expires, a refresh, a
+// change of its program, or a new plugin revision. Each ID has its own lock, so a slow
+// list does not delay the list of another plugin.
 type modelLists struct {
 	mu      sync.Mutex
 	locks   map[string]*sync.Mutex
@@ -40,8 +45,9 @@ func (m *modelLists) lock(kind string) *sync.Mutex {
 
 // toolModels returns the model list of a plugin. A static plugin returns its static
 // catalog immediately with an empty Loaded time. A command-backed plugin runs its
-// models.command on the first request, on refresh, after a program change, or after a
-// new plugin revision. A failed command saves no list, so the next request runs it again.
+// models.command on the first request, after the list expires, on refresh, after a
+// program change, or after a new plugin revision. A failed command saves no list, so the
+// next request runs it again.
 func (s *Server) toolModels(ctx context.Context, kind string, refresh bool) (protocol.ToolModels, error) {
 	// The revision comes before the manifests, so a list of an old manifest never gets a
 	// new revision.
@@ -70,7 +76,7 @@ func (s *Server) toolModels(ctx context.Context, kind string, refresh bool) (pro
 	defer lock.Unlock()
 	s.models.mu.Lock()
 	cached, found := s.models.entries[kind]
-	found = found && cached.program == program && cached.gen == gen
+	found = found && cached.program == program && cached.gen == gen && time.Since(cached.loaded) < modelListFresh
 	s.models.mu.Unlock()
 	if found && !refresh {
 		return cached.list, nil
@@ -79,10 +85,11 @@ func (s *Server) toolModels(ctx context.Context, kind string, refresh bool) (pro
 	if err != nil {
 		return protocol.ToolModels{}, err
 	}
-	list := protocol.ToolModels{Catalog: catalog, Loaded: time.Now().UTC().Format(time.RFC3339)}
+	loaded := time.Now()
+	list := protocol.ToolModels{Catalog: catalog, Loaded: loaded.UTC().Format(time.RFC3339)}
 	if s.plugins.Load() == gen {
 		s.models.mu.Lock()
-		s.models.entries[kind] = cachedModelList{list: list, program: program, gen: gen}
+		s.models.entries[kind] = cachedModelList{list: list, program: program, gen: gen, loaded: loaded}
 		s.models.mu.Unlock()
 	}
 	return list, nil

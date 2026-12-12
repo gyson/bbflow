@@ -55,8 +55,8 @@ command one time, start a session with **Shell** and type the command in its ter
 For plugin tools that declare models, thinking effort, or permission modes, bbflow adds
 those options at the end of the command. bbflow gets dynamic model lists from the CLI,
 for example with `agy models`. If the list does not have a model, select **Other…** and
-type its name. After you install a new CLI version, click **Refresh list** in the
-profile editor of Settings.
+type its name. bbflow reads a list again after 10 minutes. To read it sooner, click
+**Refresh list** below **Model** in the profile editor of Settings.
 
 **Permissions** chooses how the agent asks before it acts. The choices are the modes of
 each CLI, for example **Approve for me** of Codex or **Accept edits** of Claude Code.

@@ -1156,9 +1156,11 @@ A chat turn of Antigravity gets no trust option. See [ACP turns](#acp-turns).
 
 The **Model** menus suggest the models of each type. **CLI default** adds no option, and
 **Other…** takes any model name. A saved model that the list does not have stays a
-choice. The server runs a list command once and keeps its list until a request with
-`refresh`, a change of the program, an install, an update, or a removal of any plugin,
-or a server restart. A failed command keeps no list. See
+choice. The server runs a list command and keeps its list for 10 minutes, until a
+request with `refresh`, a change of the program, an install, an update, or a removal of
+any plugin, or a server restart. A CLI can get new models without an update, so a list
+expires. A failed command keeps no list. A picker asks the server for the list each time
+it shows a type. It shows its last list of the type until the reply. See
 [Model lists and usage limits](PROTOCOL.md#model-lists-and-usage-limits) for
 `tool-models`.
 

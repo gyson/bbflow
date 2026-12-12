@@ -1075,9 +1075,11 @@ test('Refresh list in one picker reaches the other pickers of the same type', as
   nodes['title-model'].value = 'model-a';
   nodes['title-model'].onchange();
   // The profile editor refreshes the list of the same type.
+  // The editor shows the shared list at once, and asks the server again.
   document.getElementById('profile-add-builtin-codex').onclick();
   await tick();
-  assert.ok(!pending.some(call => call.request.operation === 'tool-models'), 'the editor reads the shared list');
+  assert.ok(models('profile-model').includes('model-a'));
+  assert.equal((await reply('tool-models', list('model-a'))).refresh, false);
   nodes['profile-model-refresh'].onclick();
   const refresh = await reply('tool-models', list('model-b'));
   assert.equal(refresh.refresh, true);
@@ -1128,6 +1130,7 @@ test('of two refreshes that overlap, the later one reaches every picker', async 
   // The profile editor starts a refresh, and the title picker starts a later one.
   document.getElementById('profile-add-builtin-codex').onclick();
   await tick();
+  await reply('tool-models', list('model-a'));
   nodes['profile-model-refresh'].onclick();
   nodes['profile-cancel'].onclick();
   nodes['title-model-refresh'].onclick();
@@ -1137,10 +1140,11 @@ test('of two refreshes that overlap, the later one reaches every picker', async 
   await reply('tool-models', list('model-c'));
   assert.ok(models('title-model').includes('model-c'));
   assert.ok(!models('title-model').includes('model-b'));
-  // The profile editor reads the current list when it opens again.
+  // The profile editor shows the current list when it opens again.
   document.getElementById('profile-add-builtin-codex').onclick();
   await tick();
   assert.ok(models('profile-model').includes('model-c'));
+  await reply('tool-models', list('model-c'));
 });
 
 // The rows of the Prompts card, as name and text, in the blocks of the top level and of
