@@ -351,7 +351,7 @@ func TestParseAgyTurn(t *testing.T) {
 func TestChatTranscript(t *testing.T) {
 	var turn protocol.ChatTurn
 	parseTerminalTurn([]byte(codexRecording), nil, codexCommand, &turn)
-	text := chatTranscript(turn)
+	text := chatTranscript(turn, false)
 	for _, want := range []string{"- Tool Shell: `ls -a`\n", "- Tool Shell: `touch x.txt` (failed)\n", "## Reply\n\nI could not create x.txt.\n", "- `Shell: touch x.txt`\n"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("transcript has no %q:\n%s", want, text)
@@ -796,7 +796,7 @@ func TestChatTurnEndsWhenTheCLICannotStart(t *testing.T) {
 }
 
 // chat-start and chat-send reply with the error when the process of the turn cannot
-// start. The turn is then a failed run.
+// start. Each turn is then a failed run.
 func TestChatStartReportsAFailedProcessStart(t *testing.T) {
 	shell := filepath.Join(t.TempDir(), "shell")
 	if err := os.WriteFile(shell, []byte("#!/missing/interpreter\n"), 0755); err != nil {
@@ -824,22 +824,35 @@ func TestChatStartReportsAFailedProcessStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.startChatDraft(ctx, &protocol.Request{Session: draft.ID, Revision: draft.Preparation.Revision, Message: state.Draft.Revision}); err == nil {
-		t.Fatal("chat-start replied without an error")
-	}
-	latest, err := s.store.LatestRun(draft.ID)
-	if err != nil || latest == nil || latest.Status != history.RunFailed {
-		t.Fatalf("run: %+v, %v", latest, err)
-	}
-	next := &protocol.Request{Session: draft.ID, LatestRun: latest.ID, Tool: claude, Message: mustDraft(t, s, draft.ID).Revision}
-	for deadline := time.Now().Add(10 * time.Second); s.running(draft.ID) != nil; time.Sleep(20 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("the failed turn did not end")
+	failed := func(request string, err error, runs int) history.RunID {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), shell) {
+			t.Fatalf("%s: %v", request, err)
 		}
+		all, err := s.store.Runs(draft.ID)
+		if err != nil || len(all) != runs || all[runs-1].Status != history.RunFailed {
+			t.Fatalf("%s: runs %+v, %v", request, all, err)
+		}
+		for deadline := time.Now().Add(10 * time.Second); s.running(draft.ID) != nil; time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: the failed turn did not end", request)
+			}
+		}
+		return all[runs-1].ID
 	}
-	if _, err = s.sendChat(next); err == nil {
-		t.Fatal("chat-send replied without an error")
+	_, err = s.startChatDraft(ctx, &protocol.Request{Session: draft.ID, Revision: draft.Preparation.Revision, Message: state.Draft.Revision})
+	latest := failed("chat-start", err, 1)
+	// The message of the failed start stays pending. The user unlocks it to send it.
+	pending := mustDraft(t, s, draft.ID)
+	if !pending.Pending {
+		t.Fatalf("draft after the failed start: %+v", pending)
 	}
+	unlocked, err := s.composer(draft.ID, &protocol.Draft{Revision: pending.Revision, Text: pending.Text, Attachments: []int64{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.sendChat(&protocol.Request{Session: draft.ID, LatestRun: latest, Tool: claude, Message: unlocked.Draft.Revision})
+	failed("chat-send", err, 2)
 }
 
 // failedChatTurn runs a chat turn whose CLI does not exist, and returns the turn.

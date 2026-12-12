@@ -512,7 +512,8 @@ func TestForkHandoffCutsALiveChatTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := readHandoff(t, s, fork.ID, "inherited/"+string(source.ID)+"/terminals/1-"+string(run.ID)+".md")
-	if !strings.Contains(text, "The text before the fork.") || strings.Contains(text, "after the fork") || strings.Contains(text, "exit status 3") {
+	if !strings.Contains(text, "The text before the fork.") || !strings.Contains(text, "## Reply\n\nThis transcript ends at the fork. The turn was live then, and it had no reply yet.\n") ||
+		strings.Contains(text, "after the fork") || strings.Contains(text, "exit status 3") || strings.Contains(text, "ended without a result") {
 		t.Fatalf("transcript:\n%s", text)
 	}
 	if readme := readHandoff(t, s, fork.ID, "README.md"); !strings.Contains(readme, "FROM events WHERE run_id='RUN_ID' AND kind IN ('stdout','stderr')") || !strings.Contains(readme, "also add `AND seq<=N`") {

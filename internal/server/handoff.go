@@ -430,7 +430,7 @@ func (s *Server) sessionHistory(session history.Session, folder string, cutoff i
 			if t.Cut {
 				turn.Problem = ""
 			}
-			t.Text = chatTranscript(turn)
+			t.Text = chatTranscript(turn, t.Cut)
 			t.File = fmt.Sprintf("%sterminals/%d-%s.md", folder, t.Number, run.ID)
 		} else if run.First != 0 {
 			load := s.loadScreen

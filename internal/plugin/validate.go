@@ -113,10 +113,12 @@ func decodeManifest(data []byte, strict bool) (Manifest, error) {
 		if err := decode(&v1); err != nil {
 			return Manifest{}, err
 		}
-		if err := v1.check(); err != nil {
-			return Manifest{}, err
+		m := v1.upgrade()
+		// The rules of the current format would name the fields of the converted chat.
+		if m.v1Errors = v1.check(); len(m.v1Errors) > 0 {
+			m.Chat = nil
 		}
-		return v1.upgrade(), nil
+		return m, nil
 	}
 	// plain has the fields of Manifest without UnmarshalJSON.
 	type plain Manifest
@@ -347,6 +349,7 @@ func ManifestErrors(m Manifest, origin Origin) []error {
 	if err := validManifestName(m.Name); err != nil {
 		p.addf("plugin name: %w", err)
 	}
+	p.errs = append(p.errs, m.v1Errors...)
 	// A command with a part that failed its check has no useful length. program and
 	// models tell that these parts have no error.
 	before := len(p.errs)

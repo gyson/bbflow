@@ -975,8 +975,9 @@ func (s *Server) chatRows(ctx context.Context, sid history.SessionID, id history
 }
 
 // chatTranscript gives the steps and the reply of a chat turn as Markdown, for the handoff
-// folder. The message of the turn is in messages.md.
-func chatTranscript(turn protocol.ChatTurn) string {
+// folder. The message of the turn is in messages.md. cut tells that the turn was live at
+// the fork of the folder, so that its transcript ends at the fork.
+func chatTranscript(turn protocol.ChatTurn, cut bool) string {
 	var b strings.Builder
 	b.WriteString("This chat turn ran the CLI once. bbflow derived this text from its recorded output, and it cut long text.\n\n## Steps\n\n")
 	if len(turn.Steps) == 0 {
@@ -1005,6 +1006,8 @@ func chatTranscript(turn protocol.ChatTurn) string {
 		b.WriteString("The turn failed: " + turn.Reply + "\n")
 	case turn.Result:
 		b.WriteString(turn.Reply + "\n")
+	case cut:
+		b.WriteString("This transcript ends at the fork. The turn was live then, and it had no reply yet.\n")
 	case turn.Problem != "":
 		b.WriteString("The turn ended without a result. The CLI printed:\n\n" + fenced(turn.Problem) + "\n")
 	default:

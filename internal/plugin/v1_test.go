@@ -3,6 +3,7 @@ package plugin
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -178,6 +179,17 @@ func TestVersion1ManifestIsChecked(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: error %v, want one with %q", name, err, c.want)
 		}
+	}
+	// The full check reports the rules of version 1 with the other errors, and not the
+	// rules of the converted chat.
+	_, errs := CheckManifest([]byte(`{"apiVersion":1,"id":"Bad ID","name":"","program":"","session":{"chat":{}}}`))
+	var got []string
+	for _, err := range errs {
+		got = append(got, err.Error())
+	}
+	want := []string{"session.chat requires session.firstMessage", "session.chat.args is required"}
+	if len(got) < 4 || !strings.Contains(got[0], "Bad ID") || !strings.Contains(got[1], "plugin name") || !slices.Equal(got[2:4], want) || slices.ContainsFunc(got, func(text string) bool { return strings.HasPrefix(text, "chat") }) {
+		t.Fatalf("errors:\n%s", strings.Join(got, "\n"))
 	}
 }
 

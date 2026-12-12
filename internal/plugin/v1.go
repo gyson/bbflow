@@ -69,20 +69,21 @@ type effortV1 struct {
 	DefaultChoices []string    `json:"defaultChoices,omitempty"`
 }
 
-// check applies the rules of version 1 that the conversion would hide. A converted chat
-// gets session.presetArgs and session.firstMessage, so it can pass the rules of the
-// current format without session.chat.args, the options of its print mode.
-func (v manifestV1) check() error {
+// check returns the errors of the rules of version 1 that the conversion would hide. A
+// converted chat gets session.presetArgs and session.firstMessage, so it can pass the
+// rules of the current format without session.chat.args, the options of its print mode.
+func (v manifestV1) check() []error {
 	if v.Session == nil || v.Session.Chat == nil {
 		return nil
 	}
+	var errs []error
 	if v.Session.FirstMessage == nil {
-		return errors.New("session.chat requires session.firstMessage")
+		errs = append(errs, errors.New("session.chat requires session.firstMessage"))
 	}
 	if len(v.Session.Chat.Args) == 0 {
-		return errors.New("session.chat.args is required")
+		errs = append(errs, errors.New("session.chat.args is required"))
 	}
-	return nil
+	return errs
 }
 
 // upgrade returns the manifest in the current format. Each command of the result has the

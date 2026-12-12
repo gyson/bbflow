@@ -2501,7 +2501,8 @@ cutoff. The end status and its event are one commit, so a later end never shows.
 screen. Another terminal shows as **live at the fork**, without an end time or an exit
 detail. Its transcript is a reconstruction of its recording up to the cutoff. A chat
 turn that was live at the fork has a transcript of its recorded lines up to the cutoff.
-It shows no problem, as a live turn does.
+It shows no problem, as a live turn does. Without a reply before the cutoff, it says
+that the transcript ends at the fork.
 
 `README.md` says that the session is a fork. It lists each inherited session, from the
 source to the oldest source. Each has its workspace, its cutoff, its terminals, and
