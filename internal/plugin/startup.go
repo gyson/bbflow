@@ -12,7 +12,8 @@ import (
 const (
 	// MaxSteps limits the startup steps of one plugin.
 	MaxSteps = 8
-	// MaxPatternBytes limits the expect and the confirm of a startup step.
+	// MaxPatternBytes limits the expect and the confirm of a startup step, as the
+	// manifest has them. A value in place of a placeholder can make a confirm longer.
 	MaxPatternBytes = 500
 	// MaxSendBytes limits the send of a startup step.
 	MaxSendBytes = 200
@@ -64,12 +65,25 @@ func parseSend(send string) (stepTarget, error) {
 	return target, nil
 }
 
-// compilePattern compiles the expect or the confirm of a startup step. A pattern that
-// matches the empty text would match before the CLI printed anything.
+// compilePattern compiles the expect or the confirm of a startup step.
 func compilePattern(pattern string) (*regexp.Regexp, error) {
-	if pattern == "" || len(pattern) > MaxPatternBytes {
-		return nil, fmt.Errorf("the pattern must have 1 to %d bytes", MaxPatternBytes)
+	if err := patternSize(pattern); err != nil {
+		return nil, err
 	}
+	return compileRegexp(pattern)
+}
+
+// patternSize checks the size of a pattern of the manifest.
+func patternSize(pattern string) error {
+	if pattern == "" || len(pattern) > MaxPatternBytes {
+		return fmt.Errorf("the pattern must have 1 to %d bytes", MaxPatternBytes)
+	}
+	return nil
+}
+
+// compileRegexp compiles a pattern of a step. A pattern that matches the empty text would
+// match before the CLI printed anything.
+func compileRegexp(pattern string) (*regexp.Regexp, error) {
 	compiled, err := regexp.Compile(pattern)
 	if err != nil {
 		return nil, err
@@ -84,12 +98,15 @@ func compilePattern(pattern string) (*regexp.Regexp, error) {
 // of its send. The value is literal text in the pattern. Another placeholder is an
 // error.
 func confirmPattern(confirm string, target stepTarget, value string) (*regexp.Regexp, error) {
+	if err := patternSize(confirm); err != nil {
+		return nil, err
+	}
 	for _, found := range stepPlaceholder.FindAllString(confirm, -1) {
 		if found != target.placeholder {
 			return nil, fmt.Errorf("the pattern can have only the placeholder %s of its send", target.placeholder)
 		}
 	}
-	return compilePattern(strings.ReplaceAll(confirm, target.placeholder, regexp.QuoteMeta(value)))
+	return compileRegexp(strings.ReplaceAll(confirm, target.placeholder, regexp.QuoteMeta(value)))
 }
 
 // stepTargets returns the target of each startup step of m. It reports an error only

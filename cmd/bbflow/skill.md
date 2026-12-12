@@ -157,7 +157,7 @@ the `output` events. A row enters the table when it leaves the screen of its ter
 Thus a status line or a progress bar that an application draws again is not in the
 table many times. The end of a terminal adds the rows that its screen still shows. A
 chat turn has no screen. The end of the turn adds the lines of its steps, its reply,
-and its denials.
+its problem, and its denials.
 
 | Column | Meaning |
 | --- | --- |
@@ -355,8 +355,8 @@ bbflow query "SELECT id,title,created,archived FROM sessions WHERE workspace='PA
 - In a chat session, each run is one turn: one run of the CLI for one message, without a
   terminal. Its `stdout` events hold the JSON event lines of the CLI. In an ACP turn,
   the `stdin` and `stdout` events hold the JSON-RPC messages in both directions. A line
-  longer than 1 MiB takes more than one event. A chat turn of bbflow 0.0.39 or 0.0.40 ran in a
-  terminal, so its `output` events hold these lines.
+  longer than 1 MiB takes more than one event. A chat turn of bbflow 0.0.39 or 0.0.40
+  ran in a terminal, so its `output` events hold these lines.
 - One `output` event holds one chunk of bytes. `LIKE` matches inside one chunk, so it
   can miss a phrase that two chunks share. Search for a short, unusual word.
 - Text that the user typed directly in the terminal is in `input` and `output` events.

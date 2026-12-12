@@ -1028,11 +1028,8 @@ title-only `apple`) use the same format. The bbflow binary includes them in
 [`bbflow plugin`](COMMANDS.md#manage-plugins) and the manifest editor of Settings
 manage them while the server runs.
 
-bbflow saves each manifest with `apiVersion` 2. It reads two versions: the current
-version and the version before it. Thus it also reads a manifest of version 1, from a
-file and from the saved settings, and it converts that manifest when it reads it. A
-saved manifest of version 1 stays as it is until the next save of the settings. See
-[Version 1 manifests](PLUGIN.md#version-1-manifests).
+bbflow saves each manifest with `apiVersion` 2. It also reads a manifest of the
+version before it. See [Version 1 manifests](PLUGIN.md#version-1-manifests).
 
 The manifest editor checks a manifest with `plugin-check` while the user types. See
 [Plugins and command preview](PROTOCOL.md#plugins-and-command-preview). An update that
@@ -1323,8 +1320,9 @@ runs, and the editor stays on.
 - A failed write leaves the draft pending, because the delivery is not known.
 - The server never sends the message a second time, also after a stop of the steps or
   a server restart.
-- Each view of the terminal shows that the message waits, and the cause of a stop. See
-  [Startup steps](PROTOCOL.md#startup-steps).
+- A view that shows the terminal while the steps run shows that the message waits, and
+  the cause of a stop. See [Startup steps](PROTOCOL.md#startup-steps) for the views
+  that join later.
 
 #### Limits of the message at the start
 
@@ -2315,8 +2313,6 @@ lines stay the original record, and a turn is derived content.
   an ACP turn. A stopped turn has no run detail.
 - Claude Code reports the duration of a turn. For the other formats, the duration is
   the time from the start to the end of the run.
-- While a turn runs, the view reads the turns again each second, on a connection of its
-  own.
 - The turns of bbflow 0.0.39 and 0.0.40 ran in a PTY. The server reads them from their
   recorded output, after the echo of the startup command. It also reads the stream-json
   events of the Antigravity turns that ran before Antigravity used ACP. The next turn

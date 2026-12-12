@@ -2,7 +2,7 @@ package plugin
 
 import "errors"
 
-// manifestV1 is a manifest of apiVersion 1, the format of bbflow 0.0.39 and 0.0.40. In
+// manifestV1 is a manifest of apiVersion 1, the format of bbflow 0.0.40 and earlier. In
 // that format, session holds the terminal command and the permission modes, session.chat
 // adds its arguments to the terminal command, and models holds the arguments of the
 // model and of the effort. bbflow reads the format and converts it with upgrade. It

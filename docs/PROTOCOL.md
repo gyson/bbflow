@@ -156,7 +156,7 @@ stream.
 | `project-draft` | Create a new draft with the saved defaults, in a `project` or in the family of a `parent` session. It starts no process. See [New sessions](#new-sessions). |
 | `session-fork` | Create the draft of a [fork](#forks) of a session, with the saved defaults. It starts no process and writes no files. |
 | `session-config` | Read a session with its derived [`status`](#session-status), or save its `preparation` and `name`. See [Preparation](#preparation). |
-| `session-start` | Start a terminal draft with its preparation `revision`, and then stream its terminal. A launch is claimed once. With `message`, the startup command passes that draft revision as the [first message](#first-message). While the server fetches the base and creates the worktree, a `status` of `running` comes every 5 seconds before `session`. |
+| `session-start` | Start a terminal draft with its preparation `revision`, and then stream its terminal. A launch is claimed once. With `message`, the startup command or a startup step passes that draft revision as the [first message](#first-message). While the server fetches the base and creates the worktree, a `status` of `running` comes every 5 seconds before `session`. |
 | `session-resume` | Join the live terminal, or read the recorded history. With `run`, read the recorded history of that run. See [Ended sessions](#ended-sessions). It rejects a chat session, which has no terminal. |
 | `session-stop` | End the live terminal of a session, or of `members` of its family. See [Session stop](#session-stop). |
 | `session-rename` | Set the user title. An empty `name` removes it. |
@@ -703,8 +703,9 @@ managed worktree that is not `ready`, a missing workspace, and an unknown tool.
   the choices and the input values of the latest terminal when it used the same tool,
   and otherwise the choices of the default profile of the tool. See
   [Continue in a new terminal](SPEC.md#continue-in-a-new-terminal).
-- `message` names a draft revision. The startup command passes it to the agent, with the
-  rules of the `message` of `session-start`. See [First message](#first-message).
+- `message` names a draft revision. The startup command or a startup step passes it to
+  the agent, with the rules of the `message` of `session-start`. See
+  [First message](#first-message).
 - A rejected request writes no files and starts no process. A repeated request with the
   same `latestRun` fails after the first request started a terminal. After a lost reply,
   read `session-config`, and join a new latest run with `session-resume`. Do not send
@@ -721,8 +722,9 @@ managed worktree that is not `ready`, a missing workspace, and an unknown tool.
 Before the process starts, the server rebuilds the
 [handoff folder](SPEC.md#handoff-folder) `<instance>/handoff/<session-id>/` from SQLite,
 with the earlier terminals and messages. The folder of a fork also has the history that
-the fork inherits, up to the cutoff. The server writes it at the start of the draft and
-at each `session-continue` of the fork. `session-handoff` returns the folder and its
+the fork inherits, up to the cutoff. The server writes it at the start of the draft, at
+each `session-continue` of the fork, and at each `chat-send` of the fork that does not
+resume the native session. `session-handoff` returns the folder and its
 prompt without side effects. For the draft of a fork, the prompt names the source and
 the fork.
 
@@ -808,7 +810,7 @@ read.
 | `reply`, `result`, `replyError` | The reply of the CLI. `result` is true when the CLI printed its result. `replyError` is true when the result is an error. |
 | `denials` | The actions that the CLI denied without a prompt. |
 | `durationMs` | The duration of the turn, when it is known. |
-| `problem` | The output lines that are not events, for a turn that ended without a result. |
+| `problem` | For a turn that ended without a result: the output lines that are not events, such as the standard error of the CLI, and the run detail, such as an exit status or an error of an ACP turn. A stopped turn has no run detail. |
 | `omitted` | The number of the earliest steps that the reply leaves out, or absent. |
 
 ## Side terminals

@@ -212,11 +212,20 @@ func (s *startup) timeout() {
 	}
 	step := s.request.Steps[s.index]
 	seconds := int(startupWait / time.Second)
+	if s.index == 0 && !s.confirming && !s.running() {
+		s.shellStop()
+		return
+	}
 	if s.confirming {
 		s.end(fmt.Sprintf("%s did not confirm %s in %d seconds.", s.tool, step.Label, seconds))
 		return
 	}
 	s.end(fmt.Sprintf("%s did not show its prompt for %s in %d seconds.", s.tool, step.Label, seconds))
+}
+
+// shellStop stops the steps because the shell is the foreground job of the terminal.
+func (s *startup) shellStop() {
+	s.end(fmt.Sprintf("bbflow stopped the startup input for %s, because the shell has the terminal.", s.tool))
 }
 
 // cancel stops the steps before input of a view goes to the PTY. The user then enters
@@ -244,7 +253,16 @@ func (s *startup) advance() {
 		return
 	}
 	if !s.running() {
-		s.end(fmt.Sprintf("bbflow stopped the startup input for %s, because the shell has the terminal.", s.tool))
+		// Before the first line, the prompt of the shell or the echo of the startup
+		// command can match before the CLI starts. The wait then goes on, in its limit.
+		if s.index == 0 {
+			s.mu.Lock()
+			s.pattern = step.Expect
+			s.match()
+			s.mu.Unlock()
+			return
+		}
+		s.shellStop()
 		return
 	}
 	if message, sent := s.request.Message, s.request.Sent; step.Kind == plugin.StepMessage && message != nil && sent != nil {

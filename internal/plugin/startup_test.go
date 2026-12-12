@@ -55,6 +55,18 @@ func TestStartupStepsOfAManifest(t *testing.T) {
 	if steps[2].Kind != StepMessage || steps[2].Label != "the message" || steps[2].Line != "" || steps[2].Confirm != nil {
 		t.Errorf("message step = %+v", steps[2])
 	}
+	// The size limit applies to the confirm of the manifest. The longest value makes the
+	// pattern longer, and the start still works.
+	long := `{"expect":"Ticket ID:","send":"{input.ticket}","confirm":"` + strings.Repeat("x", MaxPatternBytes-len("{input.ticket}")) + `{input.ticket}"}`
+	value := "a" + strings.Repeat(".", 199)
+	if !ValidInputValue(value) {
+		t.Fatal("the value is not valid")
+	}
+	if lm, err := ParseManifest([]byte(stepsManifest(`"startup":[`+long+`]`, ticketInput))); err != nil {
+		t.Errorf("a confirm of %d bytes: %v", MaxPatternBytes, err)
+	} else if steps, err := StartupSteps(lm, "", "", map[InputID]string{"ticket": value}, false); err != nil || len(steps) != 1 || !steps[0].Confirm.MatchString(strings.Repeat("x", MaxPatternBytes-len("{input.ticket}"))+value) {
+		t.Errorf("StartupSteps with a value of %d bytes = %+v, %v", len(value), steps, err)
+	}
 	// A step without a value is left out.
 	steps, err = StartupSteps(m, "", "", map[InputID]string{"ticket": "ABC-1"}, false)
 	if err != nil || len(steps) != 1 || steps[0].Kind != StepInput {

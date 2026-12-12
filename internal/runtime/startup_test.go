@@ -217,7 +217,9 @@ func TestInputOfAViewStopsTheStartupSteps(t *testing.T) {
 }
 
 func TestStartupStepsDoNotTypeIntoTheShell(t *testing.T) {
-	// printf is a part of the shell, so the shell keeps the terminal.
+	// printf is a part of the shell, so the shell keeps the terminal. A match before the
+	// first line waits for the CLI until the limit of the wait.
+	shortWait(t, 2*time.Second)
 	r := startSteps(t, `printf 'Ticket ID (required): '`, "ABC-1")
 	until(t, "the stopped report", func() bool { return len(r.reported()) == 2 })
 	if got := r.reported()[1]; got != "stopped: bbflow stopped the startup input for Fake, because the shell has the terminal. bbflow did not send the message." {
@@ -226,6 +228,17 @@ func TestStartupStepsDoNotTypeIntoTheShell(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	if text := r.text(); strings.Contains(text, "ABC-1") {
 		t.Errorf("bbflow typed into the shell:\n%s", text)
+	}
+}
+
+// A prompt of the shell that matches the first expect does not stop the steps. They
+// wait for the prompt of the CLI.
+func TestStartupStepsWaitForTheCLIAfterAShellPrompt(t *testing.T) {
+	r := startSteps(t, fakeCommand(t), "ABC-1", "PS1=Ticket ID (required): ", "FAKE_DELAY=1")
+	until(t, "the CLI got the message", func() bool { return strings.Contains(r.text(), "GOT[hello]") })
+	until(t, "the done report", func() bool { return len(r.reported()) == 2 })
+	if got := r.reported(); got[1] != "done: " || !strings.Contains(r.text(), "Tracking ticket: ABC-1") {
+		t.Errorf("reports = %q, output:\n%s", got, r.text())
 	}
 }
 

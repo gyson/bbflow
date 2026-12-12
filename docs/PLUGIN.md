@@ -136,7 +136,8 @@ the ID of the ACP session mode that the turn sets.
   with the `acp` protocol. Thus a profile, a draft, and the next turn accept the same
   choices in a terminal and in a chat.
 - The message of `terminal` is the first message of a draft or of a new terminal.
-  Without `terminal.message`, the tool takes no first message at its start. The message
+  Without `terminal.message` and without a `{message}` step, the tool takes no first
+  message at its start. The message
   of `chat` is the message of the turn, and a chat needs it. The message of `title` is
   the title request. Use `title.message` for a CLI that reads a headless prompt only
   from an argument.
@@ -276,8 +277,9 @@ and the bar of a new terminal show a field for each input of the selected tool. 
 [Manifest reference](#manifest-reference) for the manifest rules.
 
 - Each input is required. **Start session** and **Start new terminal** stay off until
-  each field has a value. The server checks this again at `session-start` and
-  `session-continue`, so a client cannot skip it. A draft saves without a value.
+  each field has a value. The server checks this again at `session-start`,
+  `session-continue`, `chat-start`, and `chat-send`, so a client cannot skip it. A draft
+  saves without a value.
 - A value has the rules of a model name, so the shell reads it without quotes. The view
   removes the spaces at the ends of a value. An empty value is the same as no value.
 - The command of a mode has the `args` of the binding of each input with `{value}`
@@ -331,7 +333,8 @@ The placeholder of `send` selects what the step types:
 | `{message}` | The first message of the user. | `send` is only `{message}`. The step is the last step, and it has no `confirm`. The terminal has no `message`. |
 
 - A pattern is a regular expression of the Go `regexp` package (RE2 syntax) of at most
-  500 bytes. It must not match empty text.
+  500 bytes. It must not match empty text. The limit applies to the pattern of the
+  manifest, before bbflow puts a value in place of its placeholder.
 - Each placeholder is in at most one step.
 - The steps belong to the terminal. A chat turn and a title command have no prompt, so
   `chat` and `title` deliver the same choices with their own bindings.
@@ -361,13 +364,14 @@ The placeholder of `send` selects what the step types:
   again. The table gives the causes of a stop.
 - After a stop, the terminal continues, and the user types the remaining values. A
   message that the step did not send stays in the message editor as a draft.
-- Each view of the terminal shows the cause of a stop.
+- A view that shows the terminal while the steps run shows the cause of a stop. See
+  [Startup steps](PROTOCOL.md#startup-steps) for the views that join later.
 
 | Cause of a stop | Detail |
 | --- | --- |
 | A wait takes too long. | The output does not match `expect` or `confirm` in 60 seconds. For example, the CLI refused the value, or it asks another question first. |
 | A view sends input. | Typed keys, a paste, a send of the message editor, or Ctrl+C. A focus report, a mouse report, and a size change do not stop the steps. |
-| The shell has the terminal. | The CLI ended, or it did not start. |
+| The shell has the terminal. | The CLI ended after a step typed a line, or it did not start before the end of the wait of the first step. |
 | The message cannot go out. | The draft changed after the start, or the message has a line break or a tab and the CLI did not turn on bracketed paste. |
 
 This `terminal` asks for an issue, then selects the model, then sends the first
@@ -393,6 +397,9 @@ message. The manifest also has `inputs` with `issue`, and `models`:
   prints after it accepted the value.
 - bbflow cannot check that matched text is a prompt of the CLI. When the CLI prints the
   text of `expect` in other output, the step types its line then.
+- The first `expect` also reads the prompt of the shell and the echo of the startup
+  command. A match while the shell has the terminal does not count, and the first step
+  waits for later output.
 - The text of a prompt can change with the version of the CLI. The wait then ends after
   60 seconds, and the user types the values.
 - The check of the foreground job and the write are two operations. A CLI that ends
@@ -583,7 +590,7 @@ and it passes the model, the mode `auto`, and the message over ACP.
 
 ## Version 1 manifests
 
-bbflow 0.0.39 and 0.0.40 used `apiVersion` 1. In that version, `session` held the
+bbflow 0.0.40 and earlier used `apiVersion` 1. In that version, `session` held the
 terminal command, `session.chat` added its arguments to that command, and `models` held
 the arguments of the model and of the effort.
 
