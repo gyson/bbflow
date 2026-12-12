@@ -8,7 +8,7 @@ let mounted: Window | undefined;
 
 export function mountPage() {
   if (mounted) void mounted.happyDOM.close();
-  const browser = new Window();
+  const browser = new Window({ url: 'http://localhost:1234' });
   mounted = browser;
   const { document } = browser;
   document.body.innerHTML = page.split('<body>')[1]!.split('</body>')[0]!;
@@ -19,7 +19,7 @@ export function mountPage() {
     option.value = value;
     return option;
   }
-  Object.assign(globalThis, { window: browser, document, Option, getComputedStyle: browser.getComputedStyle.bind(browser) });
+  Object.assign(globalThis, { window: browser, document, Option, ResizeObserver: browser.ResizeObserver, location: browser.location, getComputedStyle: browser.getComputedStyle.bind(browser) });
   for (const name of ['Node', 'Element', 'HTMLElement', 'HTMLOListElement', 'HTMLFormElement', 'HTMLInputElement', 'HTMLSelectElement', 'HTMLOptionElement', 'HTMLButtonElement', 'HTMLDialogElement', 'HTMLTextAreaElement'] as const) {
     Object.assign(globalThis, { [name]: browser[name] });
   }

@@ -1,3 +1,4 @@
+import { render } from 'preact';
 import type { InputDescriptor, InputValues } from './protocol.js';
 
 // InputFields shows a text field for each launch input of a plugin, in a draft or in the
@@ -15,25 +16,15 @@ export class InputFields {
   // value of Object.
   set(inputs: readonly InputDescriptor[] | undefined, values?: InputValues): void {
     this.inputs = [...(inputs ?? [])];
-    this.fields = this.inputs.map(input => {
-      const field = document.createElement('input');
-      field.id = `${this.prefix}-input-${input.id}`;
-      field.type = 'text';
-      field.value = values && Object.hasOwn(values, input.id) ? values[input.id] ?? '' : '';
-      field.maxLength = 200;
-      field.spellcheck = false;
-      field.autocomplete = 'off';
-      field.required = true;
-      field.placeholder = 'Required';
-      field.disabled = this.off;
-      field.oninput = () => this.changed();
-      return field;
-    });
-    this.box.replaceChildren(...this.inputs.map((input, i) => {
-      const label = document.createElement('label');
-      label.replaceChildren(document.createTextNode(input.label), this.fields[i]!);
-      return label;
-    }));
+    render(<>{this.inputs.map(input =>
+      <label key={input.id}>{input.label}
+        <input id={`${this.prefix}-input-${input.id}`} type="text" maxLength={200} spellcheck={false}
+          autoComplete="off" required placeholder="Required" disabled={this.off}
+          value={values && Object.hasOwn(values, input.id) ? values[input.id] ?? '' : ''}
+          onInput={() => this.changed()} />
+      </label>
+    )}</>, this.box);
+    this.fields = [...this.box.querySelectorAll('input')];
     this.box.hidden = this.inputs.length === 0;
   }
 

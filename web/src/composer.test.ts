@@ -1,57 +1,67 @@
-import { transport, ConnectionError } from './dist/protocol.js';
-import { test } from 'node:test';
+import { transport, ConnectionError } from './protocol.js';
+import { mountPage, node } from './test/page.js';
+import type { RequestFor } from './gen/api.js';
+import type { ServerMessage, Draft, ComposerState, Attachment } from './protocol.js';
+import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { Composer, extraHeight, handoffRest, withHandoff } from './dist/composer.js';
-import { VERSION } from './dist/protocol.js';
+import { Composer, extraHeight, handoffRest, withHandoff } from './composer.js';
+import { VERSION } from './protocol.js';
 
-const server = { protocol: VERSION, instance: 'fixture', dataDir: '/fixture', port: 1234 };
+const server = { pid: 1, executable: '', protocol: VERSION, instance: 'fixture', dataDir: '/fixture', port: 1234 };
 const settle = async () => { for (let turn = 0; turn < 4; turn++) await new Promise(resolve => setTimeout(resolve, 2)); };
 
-// A small fake DOM and a fake server. The server saves each draft with the next
-// revision. writeInput is the input write of the terminal connection.
-// host adds callbacks of the app, such as the draft form of a session that did not start.
-async function fixture(t, writeInput, host = {}) {
-  class Node {
-    hidden = false; disabled = false; textContent = ''; value = '';
-    classList = { toggle() {} };
-    selectionStart = 0; selectionEnd = 0;
-    focus() { document.activeElement = this; }
-    setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; }
-    // The text goes in place of start to end, and the cursor goes after it.
-    setRangeText(text, start, end) {
-      this.value = this.value.slice(0, start) + text + this.value.slice(end);
-      this.selectionStart = this.selectionEnd = start + text.length;
-    }
-    children = [];
-    append(...nodes) { this.children.push(...nodes); }
-    replaceChildren(...nodes) { this.children = nodes; }
-    // All elements of the tag below this node.
-    querySelectorAll(tag) { return this.children.flatMap(child => [...(child.tag === tag ? [child] : []), ...child.querySelectorAll(tag)]); }
-    setAttribute() {}
-  }
-  const ids = ['composer', 'composer-text', 'composer-help', 'composer-status', 'composer-files', 'composer-picker', 'composer-attach',
-    'composer-submit', 'composer-submit-label', 'composer-review', 'composer-menu-box'];
-  const nodes = Object.fromEntries(ids.map(id => [id, new Node()]));
+type Host = Partial<ConstructorParameters<typeof Composer>[0]>;
+type Nodes = Awaited<ReturnType<typeof fixture>>['nodes'];
+
+function submit(nodes: Nodes): Promise<void> {
+  return nodes['composer-submit'].onclick!.call(nodes['composer-submit'], new window.PointerEvent('click'));
+}
+
+function paste(nodes: Nodes, files: File[]) {
+  const data = new window.DataTransfer();
+  for (const file of files) data.items.add(file);
+  return !nodes.composer.dispatchEvent(new window.ClipboardEvent('paste', { clipboardData: data, cancelable: true }));
+}
+
+// The fixture saves each draft with the next revision. writeInput simulates the
+// terminal connection. The caller can delay a save, fail it, or push another edit.
+async function fixture(t: TestContext, writeInput: () => Promise<void>, host: Host = {}) {
+  mountPage();
+  const nodes = {
+    composer: node('composer'),
+    'composer-attach': node<HTMLButtonElement>('composer-attach'),
+    'composer-files': node('composer-files'),
+    'composer-help': node('composer-help'),
+    'composer-review': node<HTMLButtonElement>('composer-review'),
+    'composer-status': node('composer-status'),
+    'composer-submit': node<HTMLButtonElement>('composer-submit'),
+    'composer-submit-label': node('composer-submit-label'),
+    'composer-text': node<HTMLTextAreaElement>('composer-text'),
+  };
   let revision = 0;
-  const saved = [], sockets = [];
-  let rejection = null; // The reply to the next save, when the server rejects it.
+  const saved: Draft[] = [], sockets: Socket[] = [];
+  let rejection: ComposerState | null = null; // The reply to the next save, when the server rejects it.
   let failure = ''; // The error of the next save, when it fails.
-  let gate = null; // The saves that wait for release, when the test delays them.
+  let gate: (() => void)[] | null = null; // The saves that wait for release, when the test delays them.
   let uploadsHeld = false; // True when the server does not reply to an upload.
-  const uploads = []; // The requests of the uploads. resolve gives the reply of one.
-  const fetch = (url, init) => new Promise((resolve, reject) => {
-    const name = new URL(url, 'http://localhost:1234').searchParams.get('name');
-    const upload = { url, init, resolve: result => resolve({ ok: true, text: async () => JSON.stringify(result) }) };
+  type Upload = { url: string; init: { signal: AbortSignal; body: File }; resolve(result: Attachment): void };
+  const uploads: Upload[] = []; // The requests of the uploads. resolve gives the reply of one.
+  const fetch = (url: string, init: Upload['init']) => new Promise((resolve, reject) => {
+    const name = new URL(url, 'http://localhost:1234').searchParams.get('name')!;
+    const upload: Upload = { url, init, resolve: result => resolve({ ok: true, text: async () => JSON.stringify(result) }) };
     uploads.push(upload);
     init.signal.addEventListener('abort', () => reject(new DOMException('The upload was aborted.', 'AbortError')));
     if (!uploadsHeld) upload.resolve({ id: uploads.length, name, mediaType: init.body.type, size: init.body.size, path: `/fixture/${name}` });
   });
   class Socket {
+    operation = '';
+    onmessage!: (message: ServerMessage) => void;
+    onclose!: () => void;
     readyState = 1;
     bufferedAmount = 0;
     constructor() { sockets.push(this); queueMicrotask(() => this.onmessage({ type: 'server', server })); }
-    reply(message) { queueMicrotask(() => { if (this.readyState === 1) this.onmessage(message); }); }
-    send({ request }) {
+    reply(message: ServerMessage) { queueMicrotask(() => { if (this.readyState === 1) this.onmessage(message); }); }
+    send({ request }: { request?: { operation: string; session: string } }) {
       if (!request) return;
       this.operation = request.operation;
       const empty = { revision, text: '', attachments: [], pending: false };
@@ -61,7 +71,7 @@ async function fixture(t, writeInput, host = {}) {
     // The connection ends without a close from this page.
     drop() { this.readyState = 3; this.onclose(); }
   }
-  t.mock.method(transport, 'unary', (_, request) => new Promise((resolve, reject) => {
+  t.mock.method(transport, 'unary', (_: unknown, request: RequestFor<'composer-draft'>) => new Promise<unknown>((resolve, reject) => {
       const save = () => {
         if (failure) {
           reject(new ConnectionError(failure, false, true));
@@ -74,7 +84,7 @@ async function fixture(t, writeInput, host = {}) {
           rejection = null;
           return;
         }
-        const draft = { ...request.draft, revision: ++revision };
+        const draft = { ...request.draft!, revision: ++revision };
         saved.push(draft);
         resolve({ draft, attachments: [] });
       };
@@ -82,36 +92,26 @@ async function fixture(t, writeInput, host = {}) {
       else save();
   }));
   const originalView = transport.View;
-  transport.View = Socket;
+  Object.assign(transport, { View: Socket });
   t.after(() => { transport.View = originalView; });
-  const globals = { fetch, location: { host: 'localhost:1234' }, HTMLElement: Node, HTMLButtonElement: Node,
-    HTMLTextAreaElement: Node, HTMLInputElement: Node, ResizeObserver: class { observe() {} }, window: { addEventListener() {} },
-    document: { getElementById: id => nodes[id], activeElement: null, createElement: tag => Object.assign(new Node(), { tag }) } };
-  for (const [name, value] of Object.entries(globals)) {
-    const original = Object.getOwnPropertyDescriptor(globalThis, name);
-    Object.defineProperty(globalThis, name, { value, configurable: true });
-    t.after(() => {
-      if (original) Object.defineProperty(globalThis, name, original);
-      else delete globalThis[name];
-    });
-  }
+  t.mock.method(globalThis, 'fetch', fetch);
   let reports = 0;
-  const writes = [];
-  const peer = { active: true, writeInput: (data, id) => { writes.push(id); return writeInput(); } };
+  const writes: string[] = [];
+  const peer = { active: true, writeInput: (_data: Uint8Array, id = '') => { writes.push(id); return writeInput(); } };
   const composer = new Composer({ server: () => server, peer: () => peer, bracketed: () => true, action: work => work(), sent: () => { reports++; }, ...host });
   await composer.select('one');
   t.after(() => composer.select(''));
   composer.controls(false, true);
-  const send = async text => {
+  const send = async (text: string) => {
     nodes['composer-text'].value = text;
-    nodes['composer-text'].oninput();
-    await nodes['composer-submit'].onclick();
+    nodes['composer-text'].dispatchEvent(new window.Event('input'));
+    await submit(nodes);
     await settle();
   };
-  const watch = () => sockets.findLast(socket => socket.operation === 'composer-watch');
+  const watch = () => [...sockets].reverse().find(socket => socket.operation === 'composer-watch')!;
   // advance adds draft revisions that another view saved.
-  return { composer, nodes, saved, writes, send, watch, reports: () => reports, advance: count => { revision += count; },
-    reject: state => { rejection = state; }, fail: text => { failure = text; },
+  return { composer, nodes, saved, writes, send, watch, reports: () => reports, advance: (count: number) => { revision += count; },
+    reject: (state: ComposerState) => { rejection = state; }, fail: (text: string) => { failure = text; },
     uploads, holdUploads: () => { uploadsHeld = true; },
     // delay holds each save until release. release sends the replies of the held saves.
     delay: () => { gate = []; },
@@ -162,7 +162,7 @@ test('a message that the editor rejects before the pending save reports nothing'
 });
 
 // The draft of a send from another view: a clear draft with a newer revision.
-const pushed = (revision, text = '') => ({ type: 'draft', session: 'one', composer: { draft: { revision, text, attachments: [], pending: false }, attachments: [] } });
+const pushed = (revision: number, text = ''): Extract<ServerMessage, { type: 'draft' }> => ({ type: 'draft', session: 'one', composer: { draft: { revision, text, attachments: [], pending: false }, attachments: [] } });
 
 test('a newer draft from a connected watch reports a possible send from another view', async t => {
   const { nodes, watch, reports } = await fixture(t, () => Promise.resolve());
@@ -177,7 +177,7 @@ test('a newer draft from a connected watch reports a possible send from another 
   assert.equal(reports(), 1);
   // This view has an edit that is not saved yet. It keeps the edit and still reports.
   nodes['composer-text'].value = 'my edit';
-  nodes['composer-text'].oninput();
+  nodes['composer-text'].dispatchEvent(new window.Event('input'));
   watch().reply(pushed(9, 'their next draft'));
   await settle();
   assert.equal(reports(), 2);
@@ -211,7 +211,7 @@ test('a save that the server rejects reports the send from another view', async 
   // the latest draft, which is clear.
   reject({ draft: { revision: 3, text: '', attachments: [], pending: false }, attachments: [] });
   nodes['composer-text'].value = 'my edit';
-  nodes['composer-text'].oninput();
+  nodes['composer-text'].dispatchEvent(new window.Event('input'));
   await new Promise(resolve => setTimeout(resolve, 450));
   await settle();
   assert.equal(nodes['composer-status'].textContent, 'A message was sent from another view. Your last edit here was not saved.');
@@ -224,14 +224,21 @@ test('a save that the server rejects reports the send from another view', async 
 });
 
 // type enters text, as the keyboard does, and puts the cursor or selection at start to end.
-function type(nodes, text, start = text.length, end = start) {
+function type(nodes: Nodes, text: string, start = text.length, end = start) {
   nodes['composer-text'].value = text;
   nodes['composer-text'].setSelectionRange(start, end);
-  nodes['composer-text'].oninput();
+  nodes['composer-text'].dispatchEvent(new window.Event('input'));
 }
 
 test('a prompt goes in at the cursor or in place of the selection, and the draft keeps its other text', async t => {
   const { composer, nodes, saved } = await fixture(t, () => Promise.resolve());
+  // happy-dom computes the end from the full value instead of the inserted text.
+  const field = nodes['composer-text'];
+  const replace = field.setRangeText.bind(field);
+  field.setRangeText = (text: string, start: number = 0, end: number = 0, selection: SelectionMode = 'preserve') => {
+    replace(text, start, end, selection);
+    if (selection === 'end') field.setSelectionRange(start + text.length, start + text.length);
+  };
   type(nodes, 'Review PR  now', 10);
   assert.equal(composer.insert('#108'), undefined);
   assert.equal(nodes['composer-text'].value, 'Review PR #108 now');
@@ -240,50 +247,50 @@ test('a prompt goes in at the cursor or in place of the selection, and the draft
   assert.equal(composer.insert('Check'), undefined);
   assert.equal(nodes['composer-text'].value, 'Check PR #108 now');
   await composer.flush();
-  assert.equal(saved.at(-1).text, 'Check PR #108 now');
-  assert.equal(saved.at(-1).pending, false);
+  assert.equal(saved.at(-1)!.text, 'Check PR #108 now');
+  assert.equal(saved.at(-1)!.pending, false);
 });
 
 test('the browser command inserts the text when it can, so that the edit keeps its undo', async t => {
   const { composer, nodes, saved } = await fixture(t, () => Promise.resolve());
-  const commands = [];
-  document.execCommand = (command, ui, text) => {
+  const commands: string[] = [];
+  document.execCommand = (command, _ui, text = '') => {
     commands.push(command);
     const editor = nodes['composer-text'];
     editor.setRangeText(text, editor.selectionStart, editor.selectionEnd);
-    editor.oninput();
+    editor.dispatchEvent(new window.Event('input'));
     return true;
   };
   type(nodes, 'Handoff:\n', 9);
   assert.equal(composer.insert('Continue the work.'), undefined);
   assert.deepEqual(commands, ['insertText']);
   await composer.flush();
-  assert.equal(saved.at(-1).text, 'Handoff:\nContinue the work.');
+  assert.equal(saved.at(-1)!.text, 'Handoff:\nContinue the work.');
 });
 
 test('the browser command runs only when the editor has the focus', async t => {
   const { composer, nodes, saved } = await fixture(t, () => Promise.resolve());
-  const commands = [];
+  const commands: string[] = [];
   document.execCommand = command => { commands.push(command); return true; };
   // A modal dialog keeps the focus, so the focus of the editor does not move.
-  const dialog = { id: 'dialog' };
-  nodes['composer-text'].focus = () => { document.activeElement = dialog; };
+  const dialog = node('settings-open');
+  nodes['composer-text'].focus = () => { dialog.focus(); };
   type(nodes, 'before AFTER', 7, 12);
   assert.equal(composer.insert('handoff'), undefined);
   assert.deepEqual(commands, [], 'the command would write to the dialog');
   assert.equal(nodes['composer-text'].value, 'before handoff');
   await composer.flush();
-  assert.equal(saved.at(-1).text, 'before handoff');
+  assert.equal(saved.at(-1)!.text, 'before handoff');
 });
 
 test('no prompt goes in while a send may have reached the terminal', async t => {
   const { composer, nodes, send } = await fixture(t, () => Promise.reject(new Error('Input delivery was not confirmed.')));
   await send('Run the tests.');
-  assert.match(composer.insertBlocked(), /unlock the draft/);
-  assert.match(composer.insert('more'), /unlock the draft/);
+  assert.match(composer.insertBlocked() ?? '', /unlock the draft/);
+  assert.match(composer.insert('more') ?? '', /unlock the draft/);
   assert.equal(nodes['composer-text'].value, 'Run the tests.');
   // I checked the terminal unlocks the draft. Then a prompt goes in after the text.
-  nodes['composer-review'].onclick();
+  nodes['composer-review'].click();
   assert.equal(composer.insertBlocked(), undefined);
   nodes['composer-text'].setSelectionRange(14, 14);
   assert.equal(composer.insert(' Then push.'), undefined);
@@ -295,7 +302,7 @@ test('the text stays on while an action of the view runs, and Send and the files
   const { composer, nodes, saved } = await fixture(t, () => Promise.resolve());
   const text = nodes['composer-text'];
   text.value = 'Write during the start.';
-  text.oninput();
+  text.dispatchEvent(new window.Event('input'));
   assert.equal(nodes['composer-submit'].disabled, false);
   // An action starts, such as a session start. The terminal is not attached yet.
   composer.controls(true, false);
@@ -304,15 +311,14 @@ test('the text stays on while an action of the view runs, and Send and the files
   assert.equal(nodes['composer-attach'].disabled, true);
   // A typed edit and a prompt go in, and they save as a draft.
   text.value += ' More.';
-  text.oninput();
+  text.dispatchEvent(new window.Event('input'));
   assert.equal(composer.insertBlocked(), undefined);
   text.setSelectionRange(text.value.length, text.value.length);
   assert.equal(composer.insert(' Then push.'), undefined);
   await composer.flush();
-  assert.equal(saved.at(-1).text, 'Write during the start. More. Then push.');
+  assert.equal(saved.at(-1)!.text, 'Write during the start. More. Then push.');
   // A pasted file does not start a second action. A note tells why.
-  let kept = false;
-  nodes.composer.onpaste({ clipboardData: { files: [{ name: 'screen.png', size: 1 }] }, preventDefault() { kept = true; } });
+  const kept = paste(nodes, [new window.File(['a'], 'screen.png')]);
   assert.equal(kept, true);
   assert.equal(nodes['composer-status'].textContent, 'Wait for the current action to finish.');
   // The action ends with an attached terminal.
@@ -347,19 +353,19 @@ test('the text is off from the start of a send, so a later edit is not part of t
   const { composer, nodes, saved, writes, delay, release } = await fixture(t, () => Promise.resolve());
   const text = nodes['composer-text'];
   text.value = 'First message.';
-  text.oninput();
+  text.dispatchEvent(new window.Event('input'));
   // The first save of the send waits. The user cannot write the next message into it.
   delay();
-  const sent = nodes['composer-submit'].onclick();
+  const sent = submit(nodes);
   await settle();
   assert.equal(text.disabled, true);
-  assert.match(composer.insertBlocked(), /Wait for the current action/);
-  assert.match(composer.insert(' Next draft.'), /Wait for the current action/);
+  assert.match(composer.insertBlocked() ?? '', /Wait for the current action/);
+  assert.match(composer.insert(' Next draft.') ?? '', /Wait for the current action/);
   assert.equal(text.value, 'First message.');
   release();
   await sent;
   await settle();
-  assert.equal(saved.find(draft => draft.pending).text, 'First message.');
+  assert.equal(saved.find(draft => draft.pending)!.text, 'First message.');
   assert.equal(writes.length, 1);
   assert.equal(text.value, '');
   assert.equal(text.disabled, false);
@@ -370,10 +376,10 @@ test('a send whose first save fails turns the text on again, with its draft', as
   const { composer, nodes, saved, writes, delay, release, fail } = await fixture(t, () => Promise.resolve());
   const text = nodes['composer-text'];
   text.value = 'First message.';
-  text.oninput();
+  text.dispatchEvent(new window.Event('input'));
   delay();
   fail('The archive is not available.');
-  const sent = nodes['composer-submit'].onclick();
+  const sent = submit(nodes);
   await settle();
   assert.equal(text.disabled, true);
   release();
@@ -386,26 +392,26 @@ test('a send whose first save fails turns the text on again, with its draft', as
   assert.match(nodes['composer-status'].textContent, /The archive is not available/);
   // The next save has the draft.
   await composer.flush();
-  assert.equal(saved.at(-1).text, 'First message.');
-  assert.equal(saved.at(-1).pending, false);
+  assert.equal(saved.at(-1)!.text, 'First message.');
+  assert.equal(saved.at(-1)!.pending, false);
 });
 
 test('the remove button of a new file is off until its upload ends', async t => {
   const { nodes, saved, delay, release } = await fixture(t, () => Promise.resolve());
   // The save of the attachment reference waits, so the upload still runs.
   delay();
-  const file = { name: 'screen.png', size: 3, type: 'image/png', arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer };
-  nodes.composer.onpaste({ clipboardData: { files: [file] }, preventDefault() {} });
+  const file = new window.File(['abc'], 'screen.png', { type: 'image/png' });
+  paste(nodes, [file]);
   for (let turn = 0; turn < 5; turn++) await settle();
   const remove = () => nodes['composer-files'].querySelectorAll('button');
   assert.equal(remove().length, 1, 'the file shows before its reference is saved');
   assert.equal(nodes['composer-attach'].disabled, true);
-  assert.equal(remove()[0].disabled, true);
+  assert.equal(remove()[0]!.disabled, true);
   release();
   for (let turn = 0; turn < 5; turn++) await settle();
-  assert.deepEqual(saved.at(-1).attachments, [1]);
+  assert.deepEqual(saved.at(-1)!.attachments, [1]);
   assert.equal(nodes['composer-attach'].disabled, false);
-  assert.equal(remove()[0].disabled, false);
+  assert.equal(remove()[0]!.disabled, false);
 });
 
 test('an upload is not an action of the page, and the open of another session stops it', async t => {
@@ -414,10 +420,10 @@ test('an upload is not an action of the page, and the open of another session st
   holdUploads();
   const text = nodes['composer-text'];
   text.value = 'Look at this photo.';
-  text.oninput();
+  text.dispatchEvent(new window.Event('input'));
   assert.equal(nodes['composer-submit'].disabled, false);
-  const file = { name: 'photo.jpg', size: 3, type: 'image/jpeg', arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer };
-  nodes.composer.onpaste({ clipboardData: { files: [file] }, preventDefault() {} });
+  const file = new window.File(['abc'], 'photo.jpg', { type: 'image/jpeg' });
+  paste(nodes, [file]);
   for (let turn = 0; turn < 5; turn++) await settle();
   // Only the editor waits for the upload. The text stays on.
   assert.equal(actions, 0);
@@ -427,34 +433,34 @@ test('an upload is not an action of the page, and the open of another session st
   assert.equal(nodes['composer-attach'].disabled, true);
   assert.equal(text.disabled, false);
   // A second file waits for the end of the upload.
-  nodes.composer.onpaste({ clipboardData: { files: [file] }, preventDefault() {} });
+  paste(nodes, [file]);
   assert.equal(nodes['composer-status'].textContent, 'Wait for the current action to finish.');
   assert.equal(uploads.length, 1);
   // A save during the upload keeps the upload status.
   text.value = 'Look at this photo. It is from today.';
-  text.oninput();
+  text.dispatchEvent(new window.Event('input'));
   await composer.flush();
   assert.equal(nodes['composer-status'].textContent, 'Copying photo.jpg…');
-  uploads[0].resolve({ id: 1, name: 'photo.jpg', mediaType: file.type, size: file.size, path: '/fixture/photo.jpg' });
+  uploads[0]!.resolve({ id: 1, name: 'photo.jpg', mediaType: file.type, size: file.size, path: '/fixture/photo.jpg' });
   for (let turn = 0; turn < 5; turn++) await settle();
   await composer.flush();
   assert.equal(nodes['composer-status'].textContent, 'Draft saved');
   assert.equal(nodes['composer-attach'].disabled, false);
-  nodes.composer.onpaste({ clipboardData: { files: [file] }, preventDefault() {} });
+  paste(nodes, [file]);
   for (let turn = 0; turn < 5; turn++) await settle();
   assert.equal(uploads.length, 2);
   await composer.select('two');
   await settle();
-  assert.equal(uploads[1].init.signal.aborted, true, 'the open of another session stops the upload');
+  assert.equal(uploads[1]!.init.signal.aborted, true, 'the open of another session stops the upload');
   assert.equal(nodes['composer-attach'].disabled, false);
   assert.doesNotMatch(nodes['composer-status'].textContent, /canceled/i);
 });
 
 test('the open of another session during a save between two files stops the upload', async t => {
   const { composer, nodes, uploads, delay, release } = await fixture(t, () => Promise.resolve());
-  const file = name => ({ name, size: 3, type: 'image/jpeg', arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer });
+  const file = (name: string) => new window.File(['abc'], name, { type: 'image/jpeg' });
   delay();
-  nodes.composer.onpaste({ clipboardData: { files: [file('a.jpg'), file('b.jpg')] }, preventDefault() {} });
+  paste(nodes, [file('a.jpg'), file('b.jpg')]);
   for (let turn = 0; turn < 5; turn++) await settle();
   // The save of the first file waits, so the second file has not started.
   assert.equal(uploads.length, 1);
@@ -470,12 +476,12 @@ test('the open of another session during a save between two files stops the uplo
 // draftHost is the draft form of a session that did not start. starts gets the draft
 // revision of each start, or zero for a start without a message. The form closes at the
 // start, as the app does.
-function draftHost(delivery) {
-  const starts = [];
+function draftHost(delivery: 'argument' | 'manual') {
+  const starts: number[] = [];
   const form = { open: true };
   return { starts, form, host: {
     draft: () => form.open ? { ready: true, delivery, label: 'Start session', target: 'the session' } : null,
-    start: async message => { starts.push(message); form.open = false; },
+    start: async (message: number) => { starts.push(message); form.open = false; },
   } };
 }
 
@@ -487,7 +493,7 @@ test('on a draft, the button and the shortcut start the session, also without a 
   assert.equal(nodes['composer-submit'].disabled, false);
   // A screen reader hears what the shortcut does on a draft.
   assert.equal(nodes['composer-help'].textContent, 'Enter adds a line. Command+Enter or Ctrl+Enter starts the session.');
-  await nodes['composer-submit'].onclick();
+  await submit(nodes);
   assert.deepEqual([starts, saved.length], [[0], 0]);
   form.open = false;
   composer.controls(false, true);
@@ -501,13 +507,13 @@ test('a start passes the saved revision of the message, and the text is off from
   composer.controls(false, false);
   const text = nodes['composer-text'];
   text.value = 'Original text';
-  text.oninput();
+  text.dispatchEvent(new window.Event('input'));
   // The save of the start waits. Another view saves its draft in that time.
   delay();
-  const started = nodes['composer-submit'].onclick();
+  const started = submit(nodes);
   await settle();
   assert.equal(text.disabled, true);
-  assert.match(composer.insertBlocked(), /Wait for the current action/);
+  assert.match(composer.insertBlocked() ?? '', /Wait for the current action/);
   advance(9);
   watch().reply(pushed(9, 'Second tab text'));
   await settle();
@@ -516,8 +522,8 @@ test('a start passes the saved revision of the message, and the text is off from
   release();
   await started;
   await settle();
-  assert.equal(saved.at(-1).text, 'Original text');
-  assert.deepEqual(starts, [saved.at(-1).revision]);
+  assert.equal(saved.at(-1)!.text, 'Original text');
+  assert.deepEqual(starts, [saved.at(-1)!.revision]);
   assert.equal(text.disabled, false);
   assert.equal(reports() > 0, true);
 });
@@ -528,11 +534,11 @@ test('a send from another view during the save of a start stops the start', asyn
   composer.controls(false, false);
   const text = nodes['composer-text'];
   text.value = 'Original text';
-  text.oninput();
+  text.dispatchEvent(new window.Event('input'));
   // Another view sent a message. The server rejects the save of this start and returns
   // the pending draft of that send.
   reject({ draft: { revision: 5, text: 'Their message', attachments: [], pending: true }, attachments: [] });
-  await nodes['composer-submit'].onclick();
+  await submit(nodes);
   await settle();
   assert.deepEqual(starts, []);
   assert.equal(text.value, 'Their message');
@@ -545,12 +551,12 @@ test('a start keeps the message in the editor for a tool that takes none in its 
   composer.controls(false, false);
   const text = nodes['composer-text'];
   text.value = 'Later message';
-  text.oninput();
-  await nodes['composer-submit'].onclick();
+  text.dispatchEvent(new window.Event('input'));
+  await submit(nodes);
   await settle();
   // The start names no message, and nothing goes to the terminal.
   assert.deepEqual([starts, writes], [[0], []]);
-  assert.deepEqual([saved.at(-1).text, saved.at(-1).pending], ['Later message', false]);
+  assert.deepEqual([saved.at(-1)!.text, saved.at(-1)!.pending], ['Later message', false]);
   assert.equal(text.value, 'Later message');
   assert.equal(text.disabled, false);
   assert.equal(nodes['composer-status'].textContent, 'The message stays in the editor. Send it when the terminal is ready.');
@@ -562,43 +568,43 @@ test('startup steps that stop leave the message of the start as the saved draft'
   composer.controls(false, false);
   const text = nodes['composer-text'];
   text.value = 'Message for a step';
-  text.oninput();
-  await nodes['composer-submit'].onclick();
+  text.dispatchEvent(new window.Event('input'));
+  await submit(nodes);
   await settle();
   // The draft stays until a step types the message at the prompt of the CLI.
-  assert.deepEqual(starts, [saved.at(-1).revision]);
+  assert.deepEqual(starts, [saved.at(-1)!.revision]);
   assert.equal(nodes['composer-status'].textContent, 'Starting the session with this message…');
   composer.startupStopped();
   assert.equal(nodes['composer-status'].textContent, 'Draft saved');
   assert.deepEqual([text.disabled, text.value], [false, 'Message for a step']);
   // A later status of the editor stays.
   text.value = 'Edited';
-  text.oninput();
+  text.dispatchEvent(new window.Event('input'));
   composer.startupStopped();
   assert.equal(nodes['composer-status'].textContent, 'Saving draft…');
 });
 
 test('a start with a message that fails turns the text on again, with its saved draft', async t => {
-  const starts = [];
-  let failure = null;
+  const starts: number[] = [];
+  let failure: Error | null = null;
   // The draft form stays open, because the start fails. The app shows the error there.
-  const host = {
-    draft: () => ({ ready: true, delivery: 'argument', label: 'Start session', target: 'the session' }),
-    start: async message => { starts.push(message); if (failure) throw failure; },
+  const host: Host = {
+    draft: () => ({ ready: true, delivery: 'argument' as const, label: 'Start session', target: 'the session' }),
+    start: async (message: number) => { starts.push(message); if (failure) throw failure; },
   };
   const { composer, nodes, saved, reports } = await fixture(t, () => Promise.resolve(), host);
   composer.controls(false, false);
   const text = nodes['composer-text'];
   text.value = 'Message with a problem';
-  text.oninput();
-  await nodes['composer-submit'].onclick();
+  text.dispatchEvent(new window.Event('input'));
+  await submit(nodes);
   await settle();
-  assert.deepEqual(starts, [saved.at(-1).revision]);
+  assert.deepEqual(starts, [saved.at(-1)!.revision]);
   assert.equal(nodes['composer-status'].textContent, 'Draft saved');
   assert.deepEqual([text.disabled, text.value, reports()], [false, 'Message with a problem', 0]);
   // The start can also fail before its request, for example when the form cannot save.
   failure = new Error('This draft cannot start now.');
-  await assert.rejects(nodes['composer-submit'].onclick(), /cannot start now/);
+  await assert.rejects(submit(nodes), /cannot start now/);
   await settle();
   assert.equal(nodes['composer-status'].textContent, 'Draft saved');
   assert.deepEqual([text.disabled, text.value, reports()], [false, 'Message with a problem', 0]);
@@ -619,7 +625,7 @@ test('the handoff prompt is the start of the draft text, and a blank line comes 
 test('the handoff block goes at the top of the message, and the editor keeps its text', async t => {
   const { composer, nodes, saved } = await fixture(t, () => Promise.resolve());
   type(nodes, 'Run the tests.');
-  assert.match(composer.addHandoff(), /not available/);
+  assert.match(composer.addHandoff() ?? '', /not available/);
   composer.handoff('one', handoff);
   assert.equal(composer.addHandoff(), undefined);
   assert.equal(nodes['composer-text'].value, 'Run the tests.');
@@ -628,17 +634,17 @@ test('the handoff block goes at the top of the message, and the editor keeps its
   assert.equal(composer.addHandoff(), undefined);
   type(nodes, 'Run the tests first.');
   await composer.flush();
-  assert.equal(saved.at(-1).text, `${handoff}\n\nRun the tests first.`);
+  assert.equal(saved.at(-1)!.text, `${handoff}\n\nRun the tests first.`);
   // The label shows the text of the prompt below the block, and a second click hides it.
-  nodes['composer-files'].children[0].children[0].onclick();
-  assert.equal(nodes['composer-files'].children[1].textContent, handoff);
-  nodes['composer-files'].children[0].children[0].onclick();
+  nodes['composer-files'].querySelector('button')!.click();
+  assert.equal(nodes['composer-files'].children[1]!.textContent, handoff);
+  nodes['composer-files'].querySelector('button')!.click();
   assert.equal(nodes['composer-files'].children.length, 1);
   // The remove button of the block removes only the prompt.
-  nodes['composer-files'].children[0].children[1].onclick();
+  nodes['composer-files'].querySelectorAll('button')[1]!.click();
   assert.equal(nodes['composer-files'].children.length, 0);
   await composer.flush();
-  assert.equal(saved.at(-1).text, 'Run the tests first.');
+  assert.equal(saved.at(-1)!.text, 'Run the tests first.');
 });
 
 test('a draft that starts with the handoff prompt shows the block, also when the prompt loads later', async t => {
@@ -665,7 +671,7 @@ test('a send with the handoff block sends the prompt first, then the block goes 
   assert.deepEqual(saved.filter(draft => draft.pending).map(draft => draft.text), [`${handoff}\n\nRun the tests.`]);
   assert.equal(nodes['composer-files'].children.length, 0);
   assert.equal(nodes['composer-text'].value, '');
-  assert.equal(saved.at(-1).text, '');
+  assert.equal(saved.at(-1)!.text, '');
   // The next message has no prompt.
   await send('Push.');
   assert.deepEqual(saved.filter(draft => draft.pending).map(draft => draft.text), [`${handoff}\n\nRun the tests.`, 'Push.']);
@@ -677,17 +683,17 @@ test('a start passes the handoff block in the message', async t => {
   composer.controls(false, false);
   composer.handoff('one', handoff);
   composer.addHandoff();
-  await nodes['composer-submit'].onclick();
+  await submit(nodes);
   await settle();
-  assert.equal(saved.at(-1).text, handoff);
-  assert.deepEqual(starts, [saved.at(-1).revision]);
+  assert.equal(saved.at(-1)!.text, handoff);
+  assert.deepEqual(starts, [saved.at(-1)!.revision]);
 });
 
 test('in an ended session, the button, its tooltip, and the help name the new terminal', async t => {
-  const starts = [];
-  const host = {
-    draft: () => ({ ready: true, delivery: 'argument', label: 'Start new terminal', target: 'a new terminal' }),
-    start: async message => { starts.push(message); },
+  const starts: number[] = [];
+  const host: Host = {
+    draft: () => ({ ready: true, delivery: 'argument' as const, label: 'Start new terminal', target: 'a new terminal' }),
+    start: async (message: number) => { starts.push(message); },
   };
   const { composer, nodes } = await fixture(t, () => Promise.resolve(), host);
   composer.controls(false, false);
@@ -697,10 +703,10 @@ test('in an ended session, the button, its tooltip, and the help name the new te
 });
 
 test('a chat starts only with a message', async t => {
-  const starts = [];
-  const host = {
-    draft: () => ({ ready: true, delivery: 'argument', label: 'Send', target: 'the next turn', message: true }),
-    start: async message => { starts.push(message); },
+  const starts: number[] = [];
+  const host: Host = {
+    draft: () => ({ ready: true, delivery: 'argument' as const, label: 'Send', target: 'the next turn', message: true }),
+    start: async (message: number) => { starts.push(message); },
   };
   const { composer, nodes } = await fixture(t, () => Promise.resolve(), host);
   composer.controls(false, false);
@@ -716,21 +722,21 @@ test('a chat starts only with a message', async t => {
 
 // A chat whose turn runs until stopTurn. problem is the reason that stopTurn gives when
 // the next turn cannot start. gate holds the end of the stop until the test opens it.
-function turnHost(problem = '', gate = null) {
-  const calls = [];
+function turnHost(problem = '', gate?: ReturnType<typeof gated>) {
+  const calls: string[] = [];
   const state = { running: true };
   return { calls, state, host: {
     turn: () => state.running,
     stopTurn: async () => { calls.push('stop'); await gate?.promise; state.running = false; return problem; },
-    draft: () => (state.running ? { ready: false, delivery: 'argument', label: 'Send', target: 'the next turn', message: true }
-      : { ready: true, delivery: 'argument', label: 'Send', target: 'the next turn', message: true }),
-    start: async message => { calls.push(`start ${message}`); },
+    draft: () => (state.running ? { ready: false, delivery: 'argument' as const, label: 'Send', target: 'the next turn', message: true }
+      : { ready: true, delivery: 'argument' as const, label: 'Send', target: 'the next turn', message: true }),
+    start: async (message: number) => { calls.push(`start ${message}`); },
   } };
 }
 
 function gated() {
-  let open;
-  const promise = new Promise(resolve => { open = resolve; });
+  let open!: () => void;
+  const promise = new Promise<void>(resolve => { open = resolve; });
   return { promise, open };
 }
 
@@ -740,23 +746,23 @@ test('during a chat turn, the button stops the turn, and a message makes it stop
   composer.controls(false, false);
   assert.equal(nodes['composer-submit-label'].textContent, 'Stop');
   assert.equal(nodes['composer-submit'].disabled, false);
-  await nodes['composer-submit'].onclick();
+  await submit(nodes);
   await settle();
   assert.deepEqual(calls, ['stop']);
   state.running = true;
   type(nodes, 'Skip the slow test');
   composer.controls(false, false);
   assert.equal(nodes['composer-submit-label'].textContent, 'Stop and send');
-  await nodes['composer-submit'].onclick();
+  await submit(nodes);
   await settle();
-  assert.deepEqual(calls, ['stop', 'stop', `start ${saved.at(-1).revision}`]);
+  assert.deepEqual(calls, ['stop', 'stop', `start ${saved.at(-1)!.revision}`]);
   assert.equal(nodes['composer-submit-label'].textContent, 'Send');
 });
 
 test('during a chat turn, the shortcut stops and sends a message, and does nothing without one', async t => {
   const { calls, state, host } = turnHost();
   const { composer, nodes, saved } = await fixture(t, () => Promise.resolve(), host);
-  const shortcut = () => nodes['composer-text'].onkeydown({ key: 'Enter', metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, isComposing: false, repeat: false, preventDefault() {} });
+  const shortcut = () => nodes['composer-text'].dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, cancelable: true }));
   composer.controls(false, false);
   shortcut();
   await settle();
@@ -767,7 +773,7 @@ test('during a chat turn, the shortcut stops and sends a message, and does nothi
   assert.equal(nodes['composer-help'].textContent, 'Enter adds a line. Command+Enter or Ctrl+Enter stops the turn and sends the message.');
   shortcut();
   await settle();
-  assert.deepEqual(calls, ['stop', `start ${saved.at(-1).revision}`]);
+  assert.deepEqual(calls, ['stop', `start ${saved.at(-1)!.revision}`]);
 });
 
 test('a stop and send keeps the message and the reason when the next turn cannot start', async t => {
@@ -777,7 +783,7 @@ test('a stop and send keeps the message and the reason when the next turn cannot
   type(nodes, 'Skip the slow test');
   composer.controls(false, false);
   // The click comes before the save of the edit.
-  await nodes['composer-submit'].onclick();
+  await submit(nodes);
   await settle();
   assert.deepEqual(calls, ['stop']);
   assert.equal(nodes['composer-text'].value, 'Skip the slow test');
@@ -794,10 +800,10 @@ test('a stop and send fixes the message at the click, and sends the revision of 
   const { composer, nodes, saved } = await fixture(t, () => Promise.resolve(), host);
   type(nodes, 'Skip the slow test');
   composer.controls(false, false);
-  const click = nodes['composer-submit'].onclick();
+  const click = submit(nodes);
   await settle();
-  const revision = saved.at(-1).revision;
-  assert.equal(saved.at(-1).text, 'Skip the slow test');
+  const revision = saved.at(-1)!.revision;
+  assert.equal(saved.at(-1)!.text, 'Skip the slow test');
   // The stop takes time. The text, the inserts, and the files are off until the start.
   assert.equal(nodes['composer-text'].disabled, true);
   assert.equal(nodes['composer-attach'].disabled, true);
@@ -815,9 +821,9 @@ test('a stop and send sends nothing when another view changed the message during
   const { composer, nodes, saved, watch } = await fixture(t, () => Promise.resolve(), host);
   type(nodes, 'Skip the slow test');
   composer.controls(false, false);
-  const click = nodes['composer-submit'].onclick();
+  const click = submit(nodes);
   await settle();
-  watch().reply(pushed(saved.at(-1).revision + 1, 'their draft'));
+  watch().reply(pushed(saved.at(-1)!.revision + 1, 'their draft'));
   await settle();
   // The draft of the other view waits until the stop ends.
   assert.equal(nodes['composer-text'].value, 'Skip the slow test');
@@ -836,7 +842,7 @@ test('a stop and send stops nothing when the save finds a send from another view
   composer.controls(false, false);
   // Another view sent a message, so the server rejects the save of this edit.
   reject({ draft: { revision: 4, text: '', attachments: [], pending: false }, attachments: [] });
-  await nodes['composer-submit'].onclick();
+  await submit(nodes);
   await settle();
   assert.deepEqual(calls, []);
   assert.equal(nodes['composer-status'].textContent, 'A message was sent from another view. Your last edit here was not saved.');
@@ -844,14 +850,14 @@ test('a stop and send stops nothing when the save finds a send from another view
 
 test('a stop and send keeps the message while the view holds the start for the handoff offer', async t => {
   const { calls, state, host } = turnHost();
-  let composer;
+  let composer: Composer;
   // The view reads the handoff offer, and it holds the start, when the stop ends.
   const { composer: shown, nodes } = await fixture(t, () => Promise.resolve(),
     { ...host, stopTurn: async () => { calls.push('stop'); state.running = false; composer.holdStart(true); return ''; } });
   composer = shown;
   type(nodes, 'Skip the slow test');
   composer.controls(false, false);
-  await nodes['composer-submit'].onclick();
+  await submit(nodes);
   await settle();
   assert.deepEqual(calls, ['stop']);
   assert.equal(nodes['composer-status'].textContent, 'The turn stopped. The message stays in the editor.');
@@ -859,17 +865,17 @@ test('a stop and send keeps the message while the view holds the start for the h
 });
 
 test('a start waits until the view applied the handoff offer, also for two reads', async t => {
-  const starts = [];
-  const host = {
-    draft: () => ({ ready: true, delivery: 'argument', label: 'Start new terminal', target: 'a new terminal' }),
-    start: async message => { starts.push(message); },
+  const starts: number[] = [];
+  const host: Host = {
+    draft: () => ({ ready: true, delivery: 'argument' as const, label: 'Start new terminal', target: 'a new terminal' }),
+    start: async (message: number) => { starts.push(message); },
   };
   const { composer, nodes, watch, advance } = await fixture(t, () => Promise.resolve(), host);
   composer.controls(false, false);
   composer.holdStart(true);
   composer.holdStart(true);
   assert.equal(nodes['composer-submit'].disabled, true);
-  await nodes['composer-submit'].onclick();
+  await submit(nodes);
   assert.deepEqual(starts, [], 'a held start sends nothing');
   composer.holdStart(false);
   assert.equal(nodes['composer-submit'].disabled, true, 'the second read still holds');
@@ -880,7 +886,7 @@ test('a start waits until the view applied the handoff offer, also for two reads
   composer.holdStart(false);
   assert.equal(nodes['composer-submit'].disabled, false);
   assert.equal(nodes['composer-files'].children.length, 1);
-  await nodes['composer-submit'].onclick();
+  await submit(nodes);
   await settle();
   assert.equal(starts.length, 1);
   void watch;
@@ -890,12 +896,12 @@ test('the handoff prompt does not go into a message that it would make too long'
   const { composer, nodes, saved } = await fixture(t, () => Promise.resolve());
   composer.handoff('one', handoff);
   type(nodes, 'x'.repeat(64 * 1024 - handoff.length - 1));
-  assert.match(composer.addHandoff(), /does not fit/);
+  assert.match(composer.addHandoff() ?? '', /does not fit/);
   assert.equal(nodes['composer-files'].children.length, 0);
   await composer.flush();
-  assert.equal(saved.at(-1).text.startsWith(handoff), false);
+  assert.equal(saved.at(-1)!.text.startsWith(handoff), false);
   type(nodes, 'short');
   assert.equal(composer.addHandoff(), undefined);
   await composer.flush();
-  assert.equal(saved.at(-1).text, `${handoff}\n\nshort`);
+  assert.equal(saved.at(-1)!.text, `${handoff}\n\nshort`);
 });

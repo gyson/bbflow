@@ -1,3 +1,4 @@
+import { render } from 'preact';
 import { previewDialogError } from './continue.js';
 import { element, showCommand } from './dom.js';
 import { InputFields } from './launch-inputs.js';
@@ -8,7 +9,7 @@ import { call, errorMessage } from './protocol.js';
 import { defaultProfileChoices } from './settings-model.js';
 import { ToolCards } from './tool-cards.js';
 import type { ToolCardChoice } from './tool-cards.js';
-import { fillToolMenu, modeTools, toolChoices } from './tool-menu.js';
+import { modeTools, toolChoices } from './tool-menu.js';
 import type { InputValues, PreparedSession, ServerInfo, Tool } from './protocol.js';
 
 export class PreparationEditor {
@@ -17,28 +18,17 @@ export class PreparationEditor {
   // The name is a field in the toolbar, in the place of the session title.
   private readonly name = element('launch-name', HTMLInputElement);
   private readonly tool = element('launch-tool', HTMLSelectElement);
-  private readonly worktree = element('launch-worktree', HTMLInputElement);
-  private readonly worktreeOption = element('launch-worktree-option', HTMLElement);
-  // A sub-session draft chooses the workspace of its parent or a new worktree. The draft
-  // of a fork chooses the workspace of its source or a new worktree. Both choices set
-  // the worktree checkbox, which the save reads.
-  private readonly place = element('launch-place', HTMLElement);
-  private readonly placeTitle = element('launch-place-title', HTMLElement);
-  private readonly placeParent = element('launch-place-parent', HTMLInputElement);
-  private readonly placeParentLabel = element('launch-place-parent-label', HTMLElement);
-  private readonly placeHelp = element('launch-place-help', HTMLElement);
-  private readonly placeWorktree = element('launch-place-worktree', HTMLInputElement);
-  private readonly parentPath = element('launch-parent-path', HTMLElement);
-  private readonly base = element('launch-base', HTMLInputElement);
-  private readonly branch = element('launch-branch', HTMLInputElement);
-  private readonly options = element('worktree-options', HTMLElement);
-  private readonly repository = element('launch-repository', HTMLElement);
+  private readonly workspace = element('launch-workspace', HTMLElement);
+  private worktree = false;
+  private base = '';
+  private branch = '';
+  private parentPath = '';
+  private repository = '';
   private readonly error = element('launch-error', HTMLElement);
   private readonly command = element('launch-command', HTMLElement);
   // The mode of the session. A chat runs the CLI once for each message, and only a
   // plugin with chat offers it. A terminal session offers each tool.
-  private readonly modeTerminal = element('launch-mode-terminal', HTMLButtonElement);
-  private readonly modeChat = element('launch-mode-chat', HTMLButtonElement);
+  private readonly mode = element('launch-mode', HTMLElement);
   private readonly chatHelp = element('launch-chat-help', HTMLElement);
   private chat = false;
   private shellOff = false;
@@ -101,16 +91,13 @@ export class PreparationEditor {
     // The input event of the form saves an edit of an input field. A start waits for a
     // value in each field.
     this.inputs = new InputFields(element('launch-inputs', HTMLElement), 'launch', () => this.host.controls());
-    this.form.oninput = this.name.oninput = () => this.changed();
+    this.name.oninput = () => this.changed();
+    this.form.oninput = event => {
+      if (event.target instanceof HTMLInputElement && event.target.type === 'text') this.changed();
+    };
     // Enter in the name completes the edit. It does not start the session.
     this.name.onkeydown = event => { if (event.key === 'Enter' && !event.isComposing) this.name.blur(); };
-    this.worktree.onchange = () => { this.options.hidden = !this.worktree.checked; this.changed(); };
-    this.placeParent.onchange = this.placeWorktree.onchange = () => {
-      this.worktree.checked = this.placeWorktree.checked;
-      this.options.hidden = !this.worktree.checked;
-      this.changed();
-      this.controls();
-    };
+    this.renderWorkspace();
     // Enter in a text field of the form starts the session. The form has no button of
     // its own, because the button of the message editor starts the session.
     this.form.onsubmit = event => event.preventDefault();
@@ -140,8 +127,8 @@ export class PreparationEditor {
   private get startable(): boolean {
     return !this.archived && !this.checking && !this.previewProblem && !!this.session && !this.inputs.missing &&
       !(this.chat && !this.tool.value) &&
-      !(this.worktree.checked && !this.available) &&
-      !(!!this.session.parentId && !this.worktree.checked && !this.parentReady);
+      !(this.worktree && !this.available) &&
+      !(!!this.session.parentId && !this.worktree && !this.parentReady);
   }
 
   // True when the draft can start now. The button of the message editor starts it.
@@ -166,35 +153,36 @@ export class PreparationEditor {
 
   // Chat is off while no tool with chat is on.
   private showChat(): void {
-    this.modeTerminal.setAttribute('aria-pressed', String(!this.chat));
-    this.modeChat.setAttribute('aria-pressed', String(this.chat));
-    this.modeChat.disabled = !this.chat && !modeTools(this.tools, true).length;
-    this.modeChat.title = this.modeChat.disabled ? 'Turn on a tool with a chat mode in Settings.' : '';
+    const unavailable = !this.chat && !modeTools(this.tools, true).length;
+    render(<>
+      <button id="launch-mode-terminal" type="button" class="mode-card" aria-pressed={!this.chat} onClick={() => this.setMode(false)}>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M4.5 6l2 2-2 2M8 10.5h3.5"/></svg>Terminal
+      </button>
+      <button id="launch-mode-chat" type="button" class="mode-card" aria-pressed={this.chat} onClick={() => this.setMode(true)}
+        disabled={unavailable} title={unavailable ? 'Turn on a tool with a chat mode in Settings.' : ''}>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11a1 1 0 011 1v6a1 1 0 01-1 1H7l-3 2.5v-2.5H2.5a1 1 0 01-1-1v-6a1 1 0 011-1z"/></svg>Chat
+      </button>
+    </>, this.mode);
     this.chatHelp.hidden = !this.chat;
   }
 
   // Show the tools of the mode in the menu. A draft keeps a tool that is off as a choice
   // that cannot be selected again.
-  private fillTools(): void {
+  private fillTools(chosen = this.tool.value): void {
     const p = this.session?.preparation;
-    const chosen = this.tool.value;
     const tools = modeTools(this.tools, this.chat), shellOn = !this.shellOff && !this.chat;
-    fillToolMenu(this.tool, tools, shellOn);
     this.cardChoices = toolChoices(tools, shellOn).map(choice => {
       const tool = this.tools.find(item => item.id === choice.id);
       return { ...choice, type: tool?.type ?? '', tool };
     });
     if (p?.toolId && p.toolId === chosen && !this.tools.some(tool => tool.id === p.toolId)) {
-      const saved = new Option(`${p.toolName} (saved command)`, p.toolId);
-      saved.disabled = true;
-      this.tool.add(saved);
       this.cardChoices.push({ id: p.toolId, name: `${p.toolName} (saved command)`, type: p.toolType || p.toolId, disabled: true });
     } else if (p && !p.toolId && chosen === '' && this.shellOff) {
-      const shell = new Option('Shell (off)', '');
-      shell.disabled = true;
-      this.tool.add(shell);
       this.cardChoices.push({ id: '', name: 'Shell (off)', type: '', disabled: true });
     }
+    render(<>{this.cardChoices.map(card =>
+      <option key={card.id} value={card.id} disabled={!!card.disabled}>{card.name}</option>
+    )}</>, this.tool);
     this.tool.value = chosen;
   }
 
@@ -251,7 +239,6 @@ export class PreparationEditor {
     const turn = ++this.turns;
     await this.flush();
     const server = this.host.server(); if (turn !== this.turns || !server || !session.preparation) return;
-    const sub = !!session.parentId;
     // The session whose workspace the draft can use: the parent of a sub-session, or the
     // source of a fork.
     const origin = session.parentId || session.forkSource;
@@ -272,9 +259,7 @@ export class PreparationEditor {
     this.shellOff = settings.shellOff;
     this.defaultTool = settings.defaultTool;
     this.chat = !!p.chat;
-    this.tool.replaceChildren(new Option('', p.toolId));
-    this.tool.value = p.toolId;
-    this.fillTools();
+    this.fillTools(p.toolId);
     this.models.set(p.toolType, p.model, p.effort, p.permission);
     this.inputs.set(getPlugin(p.toolType)?.inputs, p.inputs);
     // A newly selected tool brings the choices of its default profile, and empty input
@@ -286,29 +271,13 @@ export class PreparationEditor {
       this.inputs.set(getPlugin(tool?.type ?? '')?.inputs);
       this.changed();
     };
-    this.modeTerminal.onclick = () => this.setMode(false);
-    this.modeChat.onclick = () => this.setMode(true);
     this.showChat();
-    this.worktree.checked = p.worktree;
-    // A sub-session and a fork have the two workspace choices in place of the worktree
-    // checkbox.
-    this.worktreeOption.hidden = !!origin;
-    this.place.hidden = this.placeTitle.hidden = !origin;
-    const shared = sub ? 'parent' : 'source';
-    this.placeParentLabel.textContent = sub ? 'Parent workspace' : 'Source workspace';
-    this.placeHelp.textContent = `In the ${shared} workspace, both sessions change the same files.`;
-    this.placeParent.checked = !p.worktree;
-    this.placeWorktree.checked = p.worktree;
-    this.parentReady = true;
-    this.parentPath.textContent = '';
-    if (parent) {
-      this.parentReady = !!parent.run;
-      this.parentPath.textContent = !this.parentReady ? 'Start the parent session first. Its workspace is not set yet.'
-        : parent.worktree ? `⑂ ${parent.worktree.branch} · ${parent.workspace}` : parent.workspace;
-    }
-    this.base.value = p.base;
-    this.branch.value = p.branch;
-    this.options.hidden = !p.worktree;
+    this.worktree = p.worktree;
+    this.base = p.base;
+    this.branch = p.branch;
+    this.parentReady = !parent || !!parent.run;
+    this.parentPath = !parent ? '' : !this.parentReady ? 'Start the parent session first. Its workspace is not set yet.'
+      : parent.worktree ? `⑂ ${parent.worktree.branch} · ${parent.workspace}` : parent.workspace;
     this.show(true);
     this.preview();
     this.showProfiles();
@@ -324,12 +293,52 @@ export class PreparationEditor {
   controls(blocked = this.blocked, archived = this.archived): void {
     this.blocked = blocked;
     this.archived = archived;
-    for (const field of this.form.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input,select')) field.disabled = blocked;
+    this.tool.disabled = blocked;
     this.models.disabled = this.name.disabled = this.inputs.disabled = blocked;
     this.showProfiles();
-    this.worktree.disabled = this.placeWorktree.disabled = blocked || !this.available;
-    this.placeParent.disabled = blocked || !this.parentReady;
+    this.renderWorkspace();
     this.host.controls();
+  }
+
+  private renderWorkspace(): void {
+    const shared = !!(this.session?.parentId || this.session?.forkSource);
+    const sub = !!this.session?.parentId;
+    const disabled = this.blocked || !this.available;
+    const choose = (worktree: boolean) => {
+      this.worktree = worktree;
+      this.renderWorkspace();
+      this.changed();
+    };
+    render(<>
+      <label id="launch-worktree-option" class="checkbox" hidden={shared}>
+        <input id="launch-worktree" type="checkbox" checked={this.worktree} disabled={disabled}
+          onChange={event => choose(event.currentTarget.checked)} />Use worktree
+      </label>
+      <span id="launch-place-title" class="launch-box-title" hidden={!shared}>Workspace</span>
+      <div id="launch-place" class="place-group" role="radiogroup" aria-labelledby="launch-place-title" hidden={!shared}>
+        <label class="place">
+          <input id="launch-place-parent" type="radio" name="launch-place" checked={!this.worktree}
+            disabled={this.blocked || !this.parentReady} onChange={() => choose(false)} />
+          <span class="place-text">
+            <strong id="launch-place-parent-label">{sub ? 'Parent workspace' : 'Source workspace'}</strong>
+            <small id="launch-parent-path">{this.parentPath}</small>
+          </span>
+        </label>
+        <label class="place">
+          <input id="launch-place-worktree" type="radio" name="launch-place" checked={this.worktree}
+            disabled={disabled} onChange={() => choose(true)} />
+          <span class="place-text"><strong>New worktree</strong></span>
+        </label>
+        <p id="launch-place-help" class="form-help place-help">In the {sub ? 'parent' : 'source'} workspace, both sessions change the same files.</p>
+      </div>
+      <div id="worktree-options" class="worktree-fields" hidden={!this.worktree}>
+        <label>from<input id="launch-base" placeholder="HEAD" maxLength={250} disabled={this.blocked}
+          value={this.base} onInput={event => { this.base = event.currentTarget.value; }} /></label>
+        <label>branch<input id="launch-branch" placeholder="automatic" maxLength={250} disabled={this.blocked}
+          value={this.branch} onInput={event => { this.branch = event.currentTarget.value; }} /></label>
+      </div>
+      <p id="launch-repository" class="form-help">{this.repository}</p>
+    </>, this.workspace);
   }
 
   private inspect(): Promise<void> {
@@ -339,14 +348,14 @@ export class PreparationEditor {
   private async inspectWorkspace(): Promise<void> {
     const token = ++this.inspecting, server = this.host.server();
     if (!server) return;
-    this.checking = true; this.available = false; this.controls(); this.repository.textContent = 'Checking workspace…';
+    this.checking = true; this.available = false; this.repository = 'Checking workspace…'; this.controls();
     try {
       const info = await call(server, { operation: 'workspace-inspect', workspace: this.session?.workspace ?? '' });
       if (token !== this.inspecting) return;
       this.available = info.available;
-      this.repository.textContent = info.available ?
+      this.repository = info.available ?
         `${info.branch || 'Detached HEAD'} · ${info.head.slice(0, 8)}. A worktree gets only committed files.` : info.reason;
-    } catch (error) { if (token === this.inspecting) this.repository.textContent = errorMessage(error); }
+    } catch (error) { if (token === this.inspecting) this.repository = errorMessage(error); }
     if (token === this.inspecting) { this.checking = false; this.controls(); }
   }
 
@@ -467,7 +476,7 @@ export class PreparationEditor {
         const version = this.edits;
         // The save sends the choices of the preview.
         const preparation = { revision: session.preparation!.revision, toolId: this.tool.value,
-          ...this.models.options, inputs: this.savedInputs(), chat: this.chatOn, worktree: this.worktree.checked, base: this.base.value, branch: this.branch.value };
+          ...this.models.options, inputs: this.savedInputs(), chat: this.chatOn, worktree: this.worktree, base: this.base, branch: this.branch };
         const updated = await call(server, { operation: 'session-config', session: session.id,
           preparation, name: this.name.value });
         if (!updated.preparation) throw new Error("Session preparation is missing.");

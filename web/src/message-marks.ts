@@ -20,7 +20,7 @@ const spaces = /\s+/g;
 const word = /[\p{L}\p{N}]/u;
 
 // sentText returns the text that Send wrote for a message: the text, then each attached
-// file path in single quotes on its own line. It follows composeInput in composer.ts.
+// file path in single quotes on its own line. It follows composeInput in composer.tsx.
 export function sentText(message: Pick<SentMessage, 'text' | 'attachments'>): string {
   const paths = message.attachments.map(file => "'" + file.path.replaceAll("'", "'\\''") + "'");
   return (message.text + (message.text && paths.length ? '\n\n' : '') + paths.join('\n')).replace(/\r\n?/g, '\n');

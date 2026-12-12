@@ -70,7 +70,7 @@
       </div>
       <section id="preparation" aria-label="Session options" hidden>
         <form id="launch-form">
-          <div id="launch-mode" class="mode-cards" role="group" aria-label="Mode"><button id="launch-mode-terminal" type="button" class="mode-card" aria-pressed="true"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M4.5 6l2 2-2 2M8 10.5h3.5"/></svg>Terminal</button><button id="launch-mode-chat" type="button" class="mode-card" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11a1 1 0 011 1v6a1 1 0 01-1 1H7l-3 2.5v-2.5H2.5a1 1 0 01-1-1v-6a1 1 0 011-1z"/></svg>Chat</button></div>
+          <div id="launch-mode" class="mode-cards" role="group" aria-label="Mode"></div>
           <div class="launch-card">
             <select id="launch-tool" aria-label="Tool" hidden></select>
             <div id="launch-tool-cards" class="tool-cards" role="group" aria-label="Tool"></div>
@@ -86,19 +86,7 @@
               <div id="launch-inputs" class="input-fields" hidden></div>
               <p class="form-help launch-command"><code id="launch-command"></code></p>
             </div>
-            <div id="launch-workspace" class="launch-workspace">
-              <label id="launch-worktree-option" class="checkbox"><input id="launch-worktree" type="checkbox">Use worktree</label><span id="launch-place-title" class="launch-box-title" hidden>Workspace</span>
-              <div id="launch-place" class="place-group" role="radiogroup" aria-labelledby="launch-place-title" hidden>
-                <label class="place"><input id="launch-place-parent" type="radio" name="launch-place"><span class="place-text"><strong id="launch-place-parent-label">Parent workspace</strong><small id="launch-parent-path"></small></span></label>
-                <label class="place"><input id="launch-place-worktree" type="radio" name="launch-place"><span class="place-text"><strong>New worktree</strong></span></label>
-                <p id="launch-place-help" class="form-help place-help">In the parent workspace, both sessions change the same files.</p>
-              </div>
-              <div id="worktree-options" class="worktree-fields" hidden>
-                <label>from<input id="launch-base" placeholder="HEAD" maxlength="250"></label>
-                <label>branch<input id="launch-branch" placeholder="automatic" maxlength="250"></label>
-              </div>
-              <p id="launch-repository" class="form-help"></p>
-            </div>
+            <div id="launch-workspace" class="launch-workspace"></div>
           </div>
           <p id="launch-error" class="form-error" role="alert" hidden></p>
         </form>

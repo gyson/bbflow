@@ -1,3 +1,4 @@
+import { render } from 'preact';
 import { profileSummary } from './model-choice.js';
 import { getPlugin } from './plugins.js';
 import { hasProfiles } from './profile-row.js';
@@ -24,14 +25,24 @@ export function badgeColor(type: string): string {
   return badgeColors[hash % badgeColors.length] ?? '#666a70';
 }
 
-// toolBadge makes the badge of a tool: the first letter of its name, or $ for Shell.
+function badgeText(name: string, type: string): string {
+  return type ? (name.trim()[0] ?? '?').toUpperCase() : '$';
+}
+
+// The chat transcript inserts a badge into a DOM node.
 export function toolBadge(name: string, type: string): HTMLElement {
   const badge = document.createElement('span');
   badge.className = 'tool-badge';
   badge.setAttribute('aria-hidden', 'true');
   badge.setAttribute('style', `--badge: ${badgeColor(type)}`);
-  badge.textContent = type ? (name.trim()[0] ?? '?').toUpperCase() : '$';
+  badge.textContent = badgeText(name, type);
   return badge;
+}
+
+function ToolBadge({ name, type }: { name: string; type: string }) {
+  return <span class="tool-badge" aria-hidden="true" style={{ '--badge': badgeColor(type) }}>
+    {badgeText(name, type)}
+  </span>;
 }
 
 // toolDetail is the second line of a card: the choices of the selected tool, or the
@@ -46,9 +57,6 @@ export function toolDetail(tool: Tool | undefined, selected: boolean, choices: P
 // click selects a tool. The view keeps its tool menu as the value, and a click selects
 // the tool in that menu.
 export class ToolCards {
-  // The content of the last render.
-  private content = '';
-
   constructor(private readonly root: HTMLElement, private readonly pick: (id: string) => void) {}
 
   // show renders the cards. selected is the ID of the selected tool, and choices are the
@@ -56,31 +64,18 @@ export class ToolCards {
   // refresh with the same content changes nothing, and a new render keeps the focus on
   // the card of the same tool.
   show(cards: readonly ToolCardChoice[], selected: string, choices: ProfileChoices, disabled = false): void {
-    const items = cards.map(card => ({ ...card, on: card.id === selected, detail: toolDetail(card.tool, card.id === selected, choices) }));
-    const content = JSON.stringify([items.map(item => [item.id, item.name, item.type, item.disabled, item.on, item.detail]), disabled]);
-    if (content === this.content) return;
-    this.content = content;
-    const active = document.activeElement;
-    const focused = active && this.root.contains(active) ? active.getAttribute('data-tool') : null;
-    const buttons = items.map(item => {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'tool-card';
-      button.setAttribute('data-tool', item.id);
-      button.setAttribute('aria-pressed', String(item.on));
-      button.disabled = disabled || !!item.disabled;
-      const name = document.createElement('strong');
-      name.textContent = item.name;
-      const detail = document.createElement('small');
-      detail.textContent = item.detail;
-      const text = document.createElement('span');
-      text.className = 'tool-card-text';
-      text.replaceChildren(name, detail);
-      button.replaceChildren(toolBadge(item.name, item.type), text);
-      button.onclick = () => { if (!item.on) this.pick(item.id); };
-      return button;
-    });
-    this.root.replaceChildren(...buttons);
-    if (focused !== null) buttons.find(button => button.getAttribute('data-tool') === focused)?.focus({ preventScroll: true });
+    render(<>{cards.map(card => {
+      const on = card.id === selected;
+      return (
+        <button key={card.id} type="button" class="tool-card" data-tool={card.id} aria-pressed={on}
+          disabled={disabled || !!card.disabled} onClick={() => { if (!on) this.pick(card.id); }}>
+          <ToolBadge name={card.name} type={card.type} />
+          <span class="tool-card-text">
+            <strong>{card.name}</strong>
+            <small>{toolDetail(card.tool, on, choices)}</small>
+          </span>
+        </button>
+      );
+    })}</>, this.root);
   }
 }

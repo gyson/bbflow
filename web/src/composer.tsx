@@ -1,3 +1,4 @@
+import { render } from 'preact';
 import { element } from './dom.js';
 import { DraftWatch } from './draft-watch.js';
 import { call, errorMessage, upload as sendFile } from './protocol.js';
@@ -73,7 +74,7 @@ export function withHandoff(prompt: string, rest: string): string {
 
 interface Host {
   server(): ServerInfo | null;
-  peer(): Peer | null;
+  peer(): Pick<Peer, 'active' | 'writeInput'> | null;
   bracketed(): boolean;
   action(work: () => Promise<void>): Promise<void>;
   // The sent messages of the session can have changed: this view sent a message, or
@@ -644,49 +645,28 @@ export class Composer {
   }
 
   private renderFiles(): void {
-    this.files.replaceChildren();
-    if (this.block) {
-      const chip = document.createElement('span');
-      chip.className = 'composer-file composer-handoff';
-      const name = document.createElement('button');
-      name.textContent = 'Handoff prompt';
-      name.setAttribute('aria-expanded', String(this.reading));
-      name.onclick = () => { this.reading = !this.reading; this.renderFiles(); };
-      const remove = document.createElement('button');
-      remove.textContent = '×';
-      remove.disabled = this.filesOff;
-      remove.setAttribute('aria-label', 'Remove the handoff prompt');
-      remove.onclick = () => this.removeHandoff();
-      chip.append(name, remove);
-      this.files.append(chip);
-      if (this.reading) {
-        const text = document.createElement('p');
-        text.className = 'composer-handoff-text';
-        text.textContent = this.prompt;
-        this.files.append(text);
-      }
-    }
-    for (const file of this.state.attachments) {
-      const chip = document.createElement('span');
-      chip.className = 'composer-file';
-      chip.title = file.path;
-      const name = document.createElement('span');
-      name.textContent = file.name;
-      const remove = document.createElement('button');
-      remove.textContent = '×';
-      // An upload adds a file while it runs. The new button follows the controls.
-      remove.disabled = this.filesOff;
-      remove.setAttribute('aria-label', `Remove ${file.name}`);
-      remove.onclick = () => {
-        this.state.attachments = this.state.attachments.filter(item => item.id !== file.id);
-        this.state.draft.attachments = this.state.attachments.map(item => item.id);
-        this.changed();
-        this.renderFiles();
-        this.controls();
-      };
-      chip.append(name, remove);
-      this.files.append(chip);
-    }
+    render(<>
+      {this.block && <>
+        <span class="composer-file composer-handoff">
+          <button aria-expanded={this.reading} disabled={this.filesOff}
+            onClick={() => { this.reading = !this.reading; this.renderFiles(); }}>Handoff prompt</button>
+          <button disabled={this.filesOff} aria-label="Remove the handoff prompt" onClick={() => this.removeHandoff()}>×</button>
+        </span>
+        {this.reading && <p class="composer-handoff-text">{this.prompt}</p>}
+      </>}
+      {this.state.attachments.map(file =>
+        <span key={file.id} class="composer-file" title={file.path}>
+          <span>{file.name}</span>
+          <button disabled={this.filesOff} aria-label={`Remove ${file.name}`} onClick={() => {
+            this.state.attachments = this.state.attachments.filter(item => item.id !== file.id);
+            this.state.draft.attachments = this.state.attachments.map(item => item.id);
+            this.changed();
+            this.renderFiles();
+            this.controls();
+          }}>×</button>
+        </span>
+      )}
+    </>, this.files);
   }
 
   private addFiles(files: File[]): void {

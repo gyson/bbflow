@@ -780,6 +780,10 @@ Removal preserves recorded workspace paths, runs, recordings, drafts, and files.
 
 #### Drafts and Start session
 
+Preact renders the [draft mode and workspace controls](../web/src/preparation.tsx).
+Drafts and the bar of a new terminal share the tool cards, profile buttons,
+and plugin input fields.
+
 **＋** beside a project creates a draft and launches no process. A draft shows the
 [preparation](#preparation) above the message editor, whose button is
 **Start session**. **Start session** replaces the preparation with the terminal. It
@@ -1806,6 +1810,10 @@ plugin gets the same first message. Its manifest decides where the message goes.
   guardrails.
 
 ### Message editor
+
+Preact renders the [handoff prompt and attachments](../web/src/composer.tsx) and the
+[saved prompt menu](../web/src/composer-menu.tsx). The editor keeps the native
+text area for selection, undo, and keyboard input.
 
 The message editor below the terminal writes a message to the session terminal as one
 input. On a draft, it starts the session. See

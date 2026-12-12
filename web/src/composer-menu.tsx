@@ -1,3 +1,4 @@
+import { render } from 'preact';
 import { ActionMenu } from './action-menu.js';
 import { element } from './dom.js';
 import { call } from './protocol.js';
@@ -149,24 +150,12 @@ export class ComposerMenu {
     if (!group) this.path = null;
     // An open group replaces the other items. Its back item names it, so the label hides.
     this.label.hidden = this.actions.hidden = !!group;
-    let items: HTMLElement[];
-    if (group) {
-      const back = document.createElement('button');
-      back.type = 'button';
-      back.setAttribute('role', 'menuitem');
-      back.setAttribute('aria-label', `Back from ${group.name}`);
-      back.className = 'prompt-back-item';
-      back.dataset.back = 'true';
-      back.textContent = `‹ ${group.name}`;
-      back.onclick = event => {
-        event?.stopPropagation();
-        this.back();
-      };
-      items = [back, ...groupPrompts(this.prompts, group.id).map(prompt => this.item(prompt))];
-    } else {
-      items = [...groupPrompts(this.prompts, '').map(prompt => this.item(prompt)), ...groups.map(group => this.groupItem(group))];
-    }
-    this.list.replaceChildren(...items);
+    render(<>
+      {group && <button type="button" role="menuitem" aria-label={`Back from ${group.name}`}
+        class="prompt-back-item" data-back="true" onClick={event => { event.stopPropagation(); this.back(); }}>‹ {group.name}</button>}
+      {groupPrompts(this.prompts, group?.id ?? '').map(prompt => this.item(prompt))}
+      {!group && groups.map(item => this.groupItem(item))}
+    </>, this.list);
     if (this.fly !== null) {
       if (!group && groups.some(group => group.id === this.fly)) this.openFlyout(this.fly, false);
       else this.closeFlyout();
@@ -178,50 +167,31 @@ export class ComposerMenu {
     }
   }
 
-  private item(prompt: Prompt): HTMLButtonElement {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.setAttribute('role', 'menuitem');
-    button.className = 'prompt-item';
-    button.dataset.promptId = prompt.id;
-    button.title = summary(prompt.text, tipLength);
-    const name = document.createElement('span');
-    name.className = 'prompt-item-name';
-    name.textContent = prompt.name;
-    const text = document.createElement('span');
-    text.className = 'prompt-item-text';
-    text.textContent = summary(prompt.text, previewLength);
-    button.append(name, text);
-    button.onclick = () => {
-      const problem = this.host.insert(prompt.text);
-      if (problem) this.host.problem(problem);
-    };
-    return button;
+  private item(prompt: Prompt) {
+    return (
+      <button key={`prompt:${prompt.id}`} type="button" role="menuitem" class="prompt-item"
+        data-prompt-id={prompt.id} title={summary(prompt.text, tipLength)} onClick={() => {
+          const problem = this.host.insert(prompt.text);
+          if (problem) this.host.problem(problem);
+        }}>
+        <span class="prompt-item-name">{prompt.name}</span>
+        <span class="prompt-item-text">{summary(prompt.text, previewLength)}</span>
+      </button>
+    );
   }
 
-  private groupItem(group: PromptGroup): HTMLButtonElement {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.setAttribute('role', 'menuitem');
-    button.setAttribute('aria-haspopup', 'menu');
-    button.setAttribute('aria-expanded', String(this.fly === group.id));
-    button.className = this.fly === group.id ? 'prompt-group-item open' : 'prompt-group-item';
-    button.dataset.groupId = group.id;
-    const name = document.createElement('span');
-    name.className = 'prompt-group-item-name';
-    name.textContent = group.name;
-    const arrow = document.createElement('span');
-    arrow.className = 'prompt-group-item-arrow';
-    arrow.setAttribute('aria-hidden', 'true');
-    arrow.textContent = '›';
-    button.append(name, arrow);
-    // A group item opens its prompts and keeps the menu open. A click from the keyboard
-    // has the detail 0, and it moves the focus to the first prompt.
-    button.onclick = event => {
-      event?.stopPropagation();
-      this.openGroup(group.id, event?.detail === 0);
-    };
-    return button;
+  private groupItem(group: PromptGroup) {
+    const open = this.fly === group.id;
+    return (
+      <button key={`group:${group.id}`} type="button" role="menuitem" aria-haspopup="menu" aria-expanded={open}
+        class={open ? 'prompt-group-item open' : 'prompt-group-item'} data-group-id={group.id} onClick={event => {
+          event.stopPropagation();
+          this.openGroup(group.id, event.detail === 0);
+        }}>
+        <span class="prompt-group-item-name">{group.name}</span>
+        <span class="prompt-group-item-arrow" aria-hidden="true">›</span>
+      </button>
+    );
   }
 
   private groupRow(id: string): HTMLElement | undefined {
@@ -265,7 +235,7 @@ export class ComposerMenu {
     if (!row || !group) return;
     this.fly = id;
     this.flyout.setAttribute('aria-label', group.name);
-    this.flyout.replaceChildren(...groupPrompts(this.prompts, id).map(prompt => this.item(prompt)));
+    render(<>{groupPrompts(this.prompts, id).map(prompt => this.item(prompt))}</>, this.flyout);
     this.flyout.hidden = false;
     for (const item of this.list.children) {
       if (!(item instanceof HTMLElement) || item.dataset.groupId === undefined) continue;
@@ -292,7 +262,7 @@ export class ComposerMenu {
     if (id === null) return;
     this.fly = null;
     this.flyout.hidden = true;
-    this.flyout.replaceChildren();
+    render(null, this.flyout);
     for (const item of this.list.children) {
       if (!(item instanceof HTMLElement) || item.dataset.groupId === undefined) continue;
       item.classList.remove('open');
