@@ -552,8 +552,12 @@ setting is off. bbflow updates only after you confirm.
 
 An update downloads and verifies the new version while the server continues. Then it
 replaces the executable and restarts the server. A restart only restarts the server.
-The restart ends the live sessions. Their recorded history stays. Open tabs reload when
-the new server starts, unless they have unsaved edits.
+The restart ends the live sessions. Their recorded history stays. Open tabs normally reload
+when the new server starts, unless they have unsaved edits.
+
+When you upgrade from a version before the switch to Connect RPC, reload each
+old tab manually once. Copy any unsaved text and note unsaved settings before
+reloading. If the address changed, run `bbflow ui` to open the new address.
 
 If the dot is red, the card shows the version of the failed update and the reason. If
 the card also shows **Update…** or **Restart…**, you can try again. If it shows neither

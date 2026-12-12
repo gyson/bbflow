@@ -24,10 +24,31 @@ type rpcRequest struct {
 
 func currentRPC(ctx context.Context) *rpcRequest { return ctx.Value(rpcKey{}).(*rpcRequest) }
 
+// Connect decodes a request inside the generated handler. A remote access
+// change can cancel the call while Receive reads or decodes the body.
+type checkedStream struct {
+	connect.ServerStream
+	ctx context.Context
+}
+
+func (s checkedStream) Receive(msg any) error {
+	if err := s.ServerStream.Receive(msg); err != nil {
+		return err
+	}
+	return s.ctx.Err()
+}
+
+func (s checkedStream) Send(msg any) error {
+	if err := s.ctx.Err(); err != nil {
+		return err
+	}
+	return s.ServerStream.Send(msg)
+}
+
 func protect(next connect.ServerFunc) connect.ServerFunc {
 	return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
 		var err error
-		if failure := guard.Run(spec.Procedure, func() { err = next(ctx, spec, stream) }); failure != nil {
+		if failure := guard.Run(spec.Procedure, func() { err = next(ctx, spec, checkedStream{stream, ctx}) }); failure != nil {
 			return connect.NewError(connect.CodeInternal, failure.Error())
 		}
 		var rpcErr *connect.Error
@@ -78,8 +99,25 @@ func (s *Server) rpcHandler(local func(*http.Request) bool) http.Handler {
 		s.mu.Unlock()
 		defer s.wg.Done()
 		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
 		conn := &protocol.Conn{Cancel: cancel}
-		defer conn.Close()
+		if view {
+			defer conn.Close()
+		} else {
+			controller := http.NewResponseController(w)
+			controller.SetReadDeadline(time.Now().Add(30 * time.Second))
+			defer controller.SetReadDeadline(time.Time{})
+			if remote {
+				// The request context alone cannot interrupt HTTP body reads or
+				// response writes. Only remote revocation calls Close here.
+				conn.Cancel = func() {
+					cancel()
+					now := time.Now()
+					controller.SetReadDeadline(now)
+					controller.SetWriteDeadline(now)
+				}
+			}
+		}
 		if remote {
 			if !s.remote.add(conn, r) {
 				http.Error(w, "remote access changed", http.StatusForbidden)
@@ -99,9 +137,6 @@ func (s *Server) rpcHandler(local func(*http.Request) bool) http.Handler {
 			})()
 		} else {
 			defer context.AfterFunc(s.ctx, cancel)()
-			controller := http.NewResponseController(w)
-			controller.SetReadDeadline(time.Now().Add(30 * time.Second))
-			defer controller.SetReadDeadline(time.Time{})
 		}
 		state := &rpcRequest{conn: conn}
 		mux.ServeHTTP(w, r.WithContext(context.WithValue(ctx, rpcKey{}, state)))

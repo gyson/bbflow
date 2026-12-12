@@ -57,7 +57,8 @@ func TestInvalidSize(t *testing.T) {
 
 func TestConcurrentSendsRemainSeparate(t *testing.T) {
 	var messages []*pb.Event
-	c := &protocol.Conn{Write: func(m *pb.Event) error { messages = append(messages, m); return nil }}
+	c := &protocol.Conn{Cancel: func() {}, Write: func(m *pb.Event) error { messages = append(messages, m); return nil }}
+	t.Cleanup(func() { c.Close() })
 	var wg sync.WaitGroup
 	for i := range 50 {
 		wg.Go(func() { c.Send(&pb.Event{Body: &pb.Event_Frame{Frame: &pb.Frame{Revision: int64(i)}}}) })

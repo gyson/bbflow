@@ -288,7 +288,7 @@ The server then does these steps in the background:
   failed and names `update.log`.
 - A server that stops during the download stops the installer and does not start again.
   If it stops after the rename, the next server start uses the new executable.
-- When the new server keeps the port, open tabs reconnect and reload. A tab with an
+- When the new server keeps the port, Connect tabs reconnect and reload. A tab with an
   edit that was not saved keeps the edit and asks the user to reload. See
   [Reconnection after a server restart](#reconnection-after-a-server-restart).
 
@@ -835,8 +835,10 @@ glide.
 
 A server restart or update keeps the port, unless Settings names another port or
 another program holds it. See [Port selection](#port-selection). With the same port,
-open tabs reconnect at the same address, and a tab reloads once for a replacement
-server and keeps its path. A tab cannot follow a new port. A new port, an incomplete
+tabs that use Connect reconnect at the same address. A tab reloads once for a
+replacement server and keeps its path. Tabs from before protocol 69 retry the
+removed `/ws` endpoint and cannot detect the replacement. Copy unsaved edits
+and reload those tabs manually once. A tab cannot follow a new port. A new port, an incomplete
 greeting, or a greeting with another directory needs manual recovery: open the UI again
 with `bbflow ui` or **Open UI**. See [Reconnection](PROTOCOL.md#reconnection) for the
 greeting rules.

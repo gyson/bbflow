@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -216,5 +217,71 @@ func TestRejectOversizedRPC(t *testing.T) {
 	defer cancel()
 	if _, err := client.SettingsGet(ctx, &pb.SettingsGetRequest{}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Revoke access after admission, while Connect still has to read the command.
+type revokingBody struct {
+	io.ReadCloser
+	revoke func()
+}
+
+func (b *revokingBody) Read(p []byte) (int, error) {
+	if b.revoke != nil {
+		b.revoke()
+		b.revoke = nil
+	}
+	return b.ReadCloser.Read(p)
+}
+
+type deadlineRecorder struct {
+	*httptest.ResponseRecorder
+	read, write bool
+}
+
+func (w *deadlineRecorder) SetReadDeadline(t time.Time) error {
+	if !t.IsZero() && !t.After(time.Now()) {
+		w.read = true
+	}
+	return nil
+}
+func (w *deadlineRecorder) SetWriteDeadline(t time.Time) error {
+	if !t.IsZero() && !t.After(time.Now()) {
+		w.write = true
+	}
+	return nil
+}
+
+func TestRemoteRevocationDuringRPCBody(t *testing.T) {
+	const host, login = "my-mac.example.ts.net", "user@example.com"
+	s, id := composerServer(t)
+	s.ctx = t.Context()
+	settings, err := s.store.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.RemoteOn, settings.RemoteHost, settings.RemoteLogin = true, host, login
+	s.remote.saved(settings, nil)
+	req := httptest.NewRequest(http.MethodPost, "https://"+host+rpc.WorkspaceServiceSessionRenameProcedure,
+		strings.NewReader(`{"session":"`+string(id)+`","name":"Revoked"}`))
+	req.Header.Set("Origin", "https://"+host)
+	req.Header.Set(loginHeader, login)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Connect-Protocol-Version", "1")
+	req.Header.Set(protocol.ProtocolHeader, protocol.Version)
+	req.Header.Set(protocol.InstanceHeader, s.info.Instance)
+	req.Body = &revokingBody{ReadCloser: req.Body, revoke: func() {
+		settings.RemoteOn = false
+		settings.Revision++
+		s.remote.saved(settings, nil)
+	}}
+	w := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+	s.rpcHandler(func(*http.Request) bool { return false }).ServeHTTP(w, req)
+	if !w.read || !w.write || w.Code == http.StatusOK {
+		t.Fatalf("read=%t write=%t code=%d", w.read, w.write, w.Code)
+	}
+	session, err := s.store.Session(id)
+	if err != nil || session.Title == "Revoked" {
+		t.Fatalf("rename after revocation: %q, %v", session.Title, err)
 	}
 }

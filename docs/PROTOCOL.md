@@ -848,8 +848,8 @@ state changes. The fields follow these rules:
 | `offer` | Absent when the server runs the newest release. A failed check keeps it. A check that finds another release or another action gives it a new `revision`. Its `installed` means that the update only restarts the server. Its `state` is `updating` while the server installs the release and restarts. |
 | `failed` | Why the last update failed. A check that changes or removes the offer keeps it. The next `update-start` removes it. |
 
-The daily check setting does not hide the offer. After the restart, open views reload
-with the UI of the new server.
+The daily check setting does not hide the offer. For the reload rules after a restart,
+including the upgrade to Connect, see [Reconnection](#reconnection).
 
 The executable can change after the check, so that it no longer agrees with the
 confirmed offer. Then `update-start` changes nothing, and `failed` gives the reason. The
@@ -978,6 +978,11 @@ seconds. Idle readers must send a message within 30 seconds. Clients send `ping`
 five seconds, detect missing server activity after about 20 seconds, and retry transport
 failures with delays from 0.5 to 5 seconds. A stalled transport may be closed, but its
 process and capture continue.
+
+The browser limits outstanding terminal controls to 1 MiB, including an
+allowance for encoding. It sends an extra `ping` after each 64 KiB batch.
+Each `pong` releases the matching batch in order. A pong only confirms receipt
+by the server. A submission still needs its own PTY write receipt.
 
 ### Reconnection
 

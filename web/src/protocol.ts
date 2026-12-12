@@ -314,7 +314,7 @@ export class Peer {
 
   send(message: Control): boolean {
     if (!this.active || this.socket.readyState !== 1) return false;
-    if (this.socket.bufferedAmount > 1024 * 1024) {
+    if (this.socket.bufferedAmount + controlSize(message) > 1024 * 1024) {
       this.fail('Connection is too slow. Some input may have been delivered; reconnect before continuing.');
       return false;
     }
@@ -453,10 +453,19 @@ function eventMessage({ body }: ViewEvent): ServerMessage {
   }
 }
 
+// Include an allowance for the Protobuf envelope, even for tiny inputs.
+function controlSize(message: Control): number {
+  return message.type === 'input' ? 32 + message.data.length + 3 * (message.id?.length ?? 0) : 32;
+}
+
 class View {
   private readonly abort = new AbortController();
   private readonly input = new TransformStream<MessageInitShape<typeof ControlSchema>>();
   private readonly writer = this.input.writable.getWriter();
+  // Connect can consume a write while the WebSocket still buffers it.
+  // Each pong accounts for the controls up to its matching ping, in order.
+  private readonly batches: number[] = [];
+  private pending = 0;
   bufferedAmount = 0;
   readyState = 1;
   onmessage?: (event: ServerMessage) => void;
@@ -474,6 +483,7 @@ class View {
       // reader so that cleanup never tries to lock the stream a second time.
       const controls = this.input.readable.values();
       for await (const event of client(baseUrl).view(controls, { signal })) {
+        if (event.body.case === 'pong') this.bufferedAmount -= this.batches.shift() ?? 0;
         this.onmessage?.(eventMessage(event));
       }
     } catch {
@@ -485,11 +495,22 @@ class View {
   }
 
   send(message: Outgoing) {
-    const bytes = message.type === 'input' ? message.data.length : 1;
-    this.bufferedAmount += bytes;
+    this.write(message);
+    if (message.type === 'request' || message.type === 'frame-ack') return;
+    const size = controlSize(message);
+    this.bufferedAmount += size;
+    this.pending += size;
+    if (message.type === 'ping' || this.pending >= 64 * 1024) {
+      this.batches.push(this.pending);
+      this.pending = 0;
+      if (message.type !== 'ping') this.write({ type: 'ping' });
+    }
+  }
+
+  private write(message: Outgoing) {
     this.writer.write(control(message)).catch(() => {
       if (!this.abort.signal.aborted) this.onerror?.();
-    }).finally(() => { this.bufferedAmount -= bytes; });
+    });
   }
 
   close() {

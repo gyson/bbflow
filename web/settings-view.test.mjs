@@ -1709,7 +1709,8 @@ test('Add tool installs a CLI plugin after the server checks its manifest', asyn
   assert.match(nodes['plugin-editor-error'].textContent, /^The manifest is not valid JSON: /);
   // The check waits for a pause in the typing.
   const manifest = { apiVersion: 2, id: 'acme/agent', name: 'Acme Agent', program: 'acme', models: { source: 'command', command: 'acme models' }, terminal: { args: ['chat'], model: { args: ['--model', '{model}'] } } };
-  type('plugin-json', JSON.stringify(manifest));
+  const manifestText = '  ' + JSON.stringify(manifest, null, 2) + '\n';
+  type('plugin-json', manifestText);
   assert.ok(nodes['plugin-editor-error'].hidden);
   t.mock.timers.tick(299);
   assert.ok(!pending.some(call => call.request.operation === 'plugin-check'));
@@ -1719,7 +1720,7 @@ test('Add tool installs a CLI plugin after the server checks its manifest', asyn
   // The list names startup steps, because such a plugin types in the terminal.
   const descriptor = { id: 'acme/agent', name: 'Acme Agent', origin: 'external', program: 'acme', hasSession: true, models: { source: 'command' }, startupSteps: true };
   const check = await reply('plugin-check', { plugin: descriptor, session: 'acme chat', models: 'acme models' });
-  assert.deepEqual(check.plugin, manifest);
+  assert.equal(check.plugin, manifestText);
   assert.equal(nodes['plugin-preview'].textContent, 'PluginAcme Agent (acme/agent)SupportsSessions, models, startup stepsSession commandacme chatModel list commandacme models');
   assert.ok(!nodes['plugin-preview'].hidden);
   assert.ok(!nodes['plugin-enable-field'].hidden && nodes['plugin-enable'].checked);
@@ -1736,7 +1737,7 @@ test('Add tool installs a CLI plugin after the server checks its manifest', asyn
   plugins.revision = 2;
   plugins.plugins = [...fixturePlugins, descriptor];
   const add = await reply('plugin-add', { settings: { ...view.saves.saved, revision: 5, tools: [...view.saves.saved.tools, tool], plugins: [manifest] }, added: true, pluginsRevision: 2 });
-  assert.deepEqual({ ...add, protocol: undefined }, { operation: 'plugin-add', plugin: manifest, enable: true, resetInvalidDefaults: false, protocol: undefined });
+  assert.deepEqual({ ...add, protocol: undefined }, { operation: 'plugin-add', plugin: manifestText, enable: true, resetInvalidDefaults: false, protocol: undefined });
   // The views of the saved settings, such as the Usage button, see the new plugin.
   assert.ok(savedPlugins.at(-1).includes('acme/agent'));
   await reply('title-tools', { tools: [], sample: 'Sample' });
@@ -1803,7 +1804,7 @@ test('the manifest of an installed plugin updates, and an update that makes a pr
   nodes['plugin-editor'].onsubmit(event);
   await tick();
   const add = await reply('plugin-add', { settings: { ...view.saves.saved, revision: 10, tools: [{ ...tool, profiles: [{ ...careful, permission: '' }] }, agent], plugins: [update] }, added: false, pluginsRevision: 2 });
-  assert.deepEqual(add.plugin, update);
+  assert.equal(add.plugin, JSON.stringify(update));
   assert.equal(add.enable, false);
   assert.equal(add.resetInvalidDefaults, true);
 });

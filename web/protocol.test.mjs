@@ -344,3 +344,79 @@ test('model readers preserve empty changes and validate revisions and usage', as
   assert.throws(() => readUsageWindow(create(UsageWindowSchema)), /Missing field/);
   assert.throws(() => readChatStep(create(ChatStepSchema, { kind: 'unknown' })), /Invalid value/);
 });
+
+test('Connect sends the original editor bytes on plugin check and install', async t => {
+  const { WorkspaceService } = await import('./dist/gen/bbflow/v1/service_pb.js');
+  const text = '  { "apiVersion": 2.0, "name": "示例" }\n';
+  globalThis.location = { origin: 'http://localhost:1234' };
+  t.after(() => { delete globalThis.location; });
+  const seen = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const check = url.endsWith('/PluginCheck');
+    const method = check ? WorkspaceService.method.pluginCheck : WorkspaceService.method.pluginAdd;
+    const input = fromBinary(method.input, init.body);
+    seen.push([method.name, new TextDecoder().decode(input.plugin)]);
+    const response = check ? { plugin: { origin: 'external' } } : { settings: {} };
+    return new Response(toBinary(method.output, create(method.output, response)), {
+      headers: { 'Content-Type': 'application/proto' },
+    });
+  });
+  await call(server, { operation: 'plugin-check', plugin: text });
+  await call(server, { operation: 'plugin-add', plugin: text });
+  assert.deepEqual(seen, [['PluginCheck', text], ['PluginAdd', text]]);
+});
+
+test('a stalled WebSocket bounds input across ticks until the matching pong', async t => {
+  const { EventSchema } = await import('./dist/gen/bbflow/v1/view_pb.js');
+  const original = globalThis.WebSocket;
+  t.after(() => { globalThis.WebSocket = original; });
+  const ready = Promise.withResolvers();
+  let socket, error;
+  globalThis.WebSocket = class extends EventTarget {
+    bufferedAmount = 0;
+    pings = 0;
+    constructor(_url, [protocol]) {
+      super();
+      socket = this;
+      this.protocol = protocol;
+      queueMicrotask(() => this.dispatchEvent(new Event('open')));
+    }
+    receive(kind, value) {
+      const data = Uint8Array.of(66, ...toBinary(EventSchema, create(EventSchema, { body: { case: kind, value } })));
+      this.dispatchEvent(new MessageEvent('message', { data: data.buffer }));
+    }
+    send(data) {
+      if (typeof data === 'string') {
+        this.dispatchEvent(new MessageEvent('message', { data }));
+        this.receive('server', server);
+        return;
+      }
+      const { body } = fromBinary(ControlSchema, data.subarray(1));
+      if (body.case === 'sessionResume') this.receive('session', { active: true, session: 'one' });
+      if (body.case === 'ping') this.pings++;
+      this.bufferedAmount += data.byteLength;
+    }
+    close() { this.dispatchEvent(new Event('close')); }
+  };
+  const peer = new Peer(server, request, {
+    message: m => { if (m.type === 'session') ready.resolve(); },
+    error: e => { error = e; ready.reject(e); },
+  }, undefined, 'https://fixture.test');
+  t.after(() => peer.close());
+  await ready.promise;
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  const input = { type: 'input', data: new Uint8Array(16384) };
+  for (let i = 0; i < 4; i++) assert.ok(peer.send(input));
+  await tick();
+  assert.equal(socket.pings, 1);
+  socket.bufferedAmount = 0;
+  assert.ok(peer.send(input));
+  socket.receive('pong', {});
+  await tick();
+  assert.ok(peer.socket.bufferedAmount >= input.data.length);
+  assert.ok(peer.socket.bufferedAmount < 2 * input.data.length);
+  for (let i = 0; i < 128 && peer.send(input); i++) await tick();
+  assert.match(error.message, /too slow/);
+  assert.ok(socket.bufferedAmount <= 1024 * 1024);
+  assert.equal(peer.send(input), false);
+});

@@ -158,8 +158,8 @@ func (g *generator) methods() {
 					typ = "number"
 					value = "BigInt(" + value + ")"
 				case f.Kind() == pr.BytesKind:
-					typ = "unknown"
-					value = "new TextEncoder().encode(JSON.stringify(" + value + "))"
+					typ = "string"
+					value = "new TextEncoder().encode(" + value + ")"
 				case key == "members" && name == "SessionStop":
 					typ = "string[]"
 					value = "{ ids: r.members }"

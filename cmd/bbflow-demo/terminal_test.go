@@ -16,7 +16,8 @@ func TestAwaitSessionSkipsRunningStatuses(t *testing.T) {
 		{Body: &pb.Event_Session{Session: &pb.OpenedSession{Session: "one", Active: true}}},
 		{Body: &pb.Event_Error{Error: "fixture error"}},
 	}
-	conn := &protocol.ClientConn{Read: func() (*pb.Event, error) { m := messages[0]; messages = messages[1:]; return m, nil }}
+	conn := &protocol.ClientConn{Cancel: func() {}, Read: func() (*pb.Event, error) { m := messages[0]; messages = messages[1:]; return m, nil }}
+	t.Cleanup(func() { conn.Close() })
 	if message, err := awaitSession(conn); err != nil || message.Session != "one" {
 		t.Fatal(message, err)
 	}
