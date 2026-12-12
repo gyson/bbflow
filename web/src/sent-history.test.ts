@@ -107,3 +107,32 @@ test('Messages prepends older pages and keeps the current row and plain text', a
   assert.deepEqual(opened, [1]);
   assert.ok(node('sent-more').hidden);
 });
+
+test('Messages positions both pages after the fold buttons take up space', async t => {
+  mountPage();
+  const list = node('sent-list');
+  // Simulate 12 lines of text and the extra height of each visible fold control.
+  Object.defineProperty(window.HTMLDivElement.prototype, 'scrollHeight', { configurable: true, value: 240 });
+  t.after(() => { Reflect.deleteProperty(window.HTMLDivElement.prototype, 'scrollHeight'); });
+  const height = () => list.querySelectorAll('.sent-item').length * 160 + list.querySelectorAll('.sent-fold:not([hidden])').length * 35;
+  Object.defineProperty(list, 'scrollHeight', { get: height });
+  const server: ServerInfo = { pid: 1, executable: '', protocol: 'test', instance: 'test', port: 1234, dataDir: '/fixture' };
+  const message: SentMessage = { revision: 2, text: 'line\n'.repeat(12), created: inLive, attachments: [], confirmed: true };
+  const pages = [{ messages: [message], more: true }, { messages: [{ ...message, revision: 1 }], more: false }];
+  const view = new SentHistory(() => server, {
+    terminals: () => [live], shown: () => live, state: () => 'missing',
+    go: () => false, open() {}, unread: () => false, retry() {},
+  }, (async () => pages.shift()!) as typeof call);
+  view.select('session');
+  view.setShown(true);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(list.scrollHeight, 195);
+  assert.equal(list.scrollTop, list.scrollHeight);
+  list.scrollTop = 0;
+  const anchor = list.querySelector<HTMLElement>('.sent-item')!;
+  anchor.getBoundingClientRect = () => new window.DOMRect(0, height() - 195 - list.scrollTop, 450, 195);
+  node('sent-more').click();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(list.scrollHeight, 390);
+  assert.equal(anchor.getBoundingClientRect().top, 0);
+});

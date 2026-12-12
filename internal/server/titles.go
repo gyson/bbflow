@@ -436,7 +436,7 @@ func (s *Server) titleAfterReceipt(sid history.SessionID, inputID string, data [
 }
 
 // editorBytes returns the two inputs that the message editor can write for a send:
-// with bracketed paste, and without it. It follows composeInput in web/src/composer.ts.
+// with bracketed paste, and without it. It follows composeInput in web/src/composer.tsx.
 // Attachment paths follow the text in single quotes, one on each line. Line breaks
 // become carriage returns, and a carriage return ends the input.
 func editorBytes(text string, paths []string) (bracketed, plain string) {

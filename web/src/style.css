@@ -443,7 +443,7 @@ button.chat-info:hover, button.chat-info:focus-visible, button.chat-info[aria-ex
 #terminal-hint.info { color: var(--info); }
 /* The message editor has the attached files, the text, and the action row. The text has
    the height of its lines, from one line to the limit in --lines. See limitLines in
-   composer.ts. */
+   composer.tsx. */
 #composer { flex: none; display: flex; flex-direction: column; gap: 6px; margin-top: 12px; border: 1px solid var(--selected-border); border-radius: 14px; padding: 12px 10px 7px 14px; background: var(--raised); box-shadow: 0 8px 26px var(--shadow-overlay); }
 #composer > :not(textarea) { flex-shrink: 0; }
 /* requestFit in app.ts needs the exact height of one line. The line height of 1.5 gives

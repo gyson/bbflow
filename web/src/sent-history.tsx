@@ -100,11 +100,18 @@ export class SentHistory {
         </Fragment>
       );
     })}</>, this.list);
-    position?.();
-    if (selected !== undefined && this.current !== selected && this.shown) {
-      this.list.querySelector('.current')?.scrollIntoView({ block: 'nearest' });
-    }
+    const changed = selected !== undefined && this.current !== selected;
     this.current = selected;
+    const scroll = () => {
+      position?.();
+      if (changed && this.shown) this.list.querySelector('.current')?.scrollIntoView({ block: 'nearest' });
+    };
+    if (!position) return scroll();
+    // Preact queues the fold button updates during layout. Measure the page after them.
+    const request = this.request;
+    queueMicrotask(() => {
+      if (request === this.request && selected === this.current) scroll();
+    });
   }
 
   private clear(): void {

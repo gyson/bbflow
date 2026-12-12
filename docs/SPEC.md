@@ -125,7 +125,7 @@ the place of another. Their values in SQLite and in JSON are plain strings.
 ### Build
 
 esbuild bundles `web/src` and its npm dependencies into `internal/webui/dist`, which Go
-embeds and Git ignores. The dependencies are xterm.js, CodeMirror 6 with
+embeds and Git ignores. The dependencies include Preact, xterm.js, CodeMirror 6 with
 `@codemirror/merge` and a fixed set of language modes, and markdown-it. The executable
 also embeds `/assets/licenses.txt`. It holds the licenses of bbflow, Go, and the npm
 runtime packages, and the license and notice files of the Go modules that `go.mod`
