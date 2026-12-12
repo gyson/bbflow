@@ -221,6 +221,47 @@ func TestACPTurn(t *testing.T) {
 	}
 }
 
+// A stop interrupts a write of the prompt that a full pipe blocks. The CLI ignores
+// SIGHUP and stops reading after one byte of the prompt, so only the kill after the
+// grace time ends it.
+func TestStopInterruptsABlockedACPWrite(t *testing.T) {
+	store, session := chatStore(t)
+	reading := filepath.Join(t.TempDir(), "reading")
+	agent := `trap '' HUP
+read -r line
+echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}'
+read -r line
+echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"a-1"}}'
+dd bs=1 count=1 2>/dev/null >/dev/null
+touch ` + reading + `
+sleep 30`
+	ctx, cancel := context.WithCancel(context.Background())
+	var stopped time.Time
+	go func() {
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if _, err := os.Stat(reading); err == nil {
+				// The rest of the prompt fills the pipe in this time.
+				time.Sleep(200 * time.Millisecond)
+				stopped = time.Now()
+				cancel()
+				return
+			}
+		}
+	}()
+	var sent []error
+	launch := Launch{Command: agent, Chat: &Chat{ACP: &acp.Turn{Message: strings.Repeat("&", 64000)}}}
+	launch.Before = func() error { return nil }
+	launch.After = func(err error) { sent = append(sent, err) }
+	run, _ := runChat(t, ctx, store, session, launch)
+	if run.Status != history.RunStopped || stopped.IsZero() || time.Since(stopped) > 5*time.Second {
+		t.Fatalf("run = %+v, %v after the stop", run, time.Since(stopped))
+	}
+	// The prompt did not go out whole, so its message stays unconfirmed.
+	if len(sent) != 1 || sent[0] == nil {
+		t.Fatalf("sent = %v", sent)
+	}
+}
+
 // An ACP turn that fails before its prompt ends the agent, and the run detail has the
 // error. The hooks of the message do not run, because the prompt did not go out. The
 // process start is reported.

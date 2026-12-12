@@ -181,7 +181,7 @@ func RunChat(ctx context.Context, store *history.Store, session history.Session,
 	report(status())
 	var client *acp.Client
 	// After a stop, the input of the CLI is closed, and the client records and writes no
-	// other message. inputMu orders a write and the close.
+	// other message. inputMu orders the record of a message and the close.
 	var inputMu sync.Mutex
 	inputClosed := false
 	closeInput := func() {
@@ -192,16 +192,20 @@ func RunChat(ctx context.Context, store *history.Store, session history.Session,
 	}
 	if acpTurn {
 		client = acp.NewClient(func(line []byte) error {
+			// The lock covers the check and the record, not the write. A close at a stop
+			// then interrupts a write that a full pipe blocks.
 			inputMu.Lock()
-			defer inputMu.Unlock()
 			if inputClosed {
+				inputMu.Unlock()
 				return errors.New("the turn stopped")
 			}
 			data := append(bytes.Clone(line), '\n')
 			if err := record(history.EventStdin, data); err != nil {
+				inputMu.Unlock()
 				report(err)
 				return err
 			}
+			inputMu.Unlock()
 			stdin.SetWriteDeadline(time.Now().Add(chatWriteWait))
 			_, err := stdin.Write(data)
 			return err

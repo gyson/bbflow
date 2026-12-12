@@ -100,3 +100,52 @@ func TestASendWritesItsEnterAlone(t *testing.T) {
 		t.Errorf("reads of typed input %q, want one read", got)
 	}
 }
+
+// A send whose CLI ends during the pause before the Enter gets no Enter. Its receipt has
+// the error, the terminal goes on, and the shell does not run the text.
+func TestASendWritesNoEnterAfterTheCLIEnded(t *testing.T) {
+	defer func(pause time.Duration) { enterPause = pause }(enterPause)
+	enterPause = time.Second
+	store, err := history.Open(filepath.Join(t.TempDir(), "history.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := store.CreateSession("enter", t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var output strings.Builder
+	parser := &history.Text{}
+	publish := func(event history.Event) ([]byte, error) {
+		if event.Kind == history.EventOutput {
+			mu.Lock()
+			defer mu.Unlock()
+			output.WriteString(parser.Push(event.Data))
+		}
+		return nil, nil
+	}
+	text := func() string { mu.Lock(); defer mu.Unlock(); return output.String() }
+	controls := make(chan Control, 2)
+	launch := Launch{Run: protocol.Run{Workspace: session.Workspace, Command: `sh -c "printf 'PROMPT%s ' '>'; sleep 0.3"`, Size: protocol.Size{Rows: 24, Cols: 80}}, Shell: "/bin/sh", Env: os.Environ()}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		Run(ctx, store, session, launch, controls, publish)
+	}()
+	t.Cleanup(func() { cancel(); <-done; store.Close() })
+	// The echo of the command does not have the prompt, so the CLI has the terminal now.
+	until(t, "the prompt", func() bool { return strings.Contains(text(), "PROMPT> ") })
+	acked := make(chan error, 1)
+	controls <- Control{Message: protocol.Message{Type: "input", Data: []byte("pwd\r"), ID: "draft-1"}, Submit: true, Ack: func(err error) { acked <- err }}
+	if err := <-acked; err != errLeftAfterText {
+		t.Fatalf("receipt error = %v", err)
+	}
+	// An Enter would make the shell print its folder.
+	controls <- Control{Message: protocol.Message{Type: "input", Data: []byte("\x15echo marker-$((40+2))\r")}}
+	until(t, "the marker", func() bool { return strings.Contains(text(), "marker-42") })
+	if strings.Contains(text(), "\n/") {
+		t.Errorf("the shell ran the text of the send:\n%s", text())
+	}
+}

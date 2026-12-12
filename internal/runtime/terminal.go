@@ -427,14 +427,25 @@ wait:
 				}
 				var err error
 				if control.Submit {
-					err = submit(control.Data, nil)
+					// The Enter goes to the foreground job of the text. A send in the
+					// shell works while the shell keeps the terminal.
+					target := foregroundGroup(tty)
+					err = submit(control.Data, func() error {
+						if foregroundGroup(tty) != target {
+							return errLeftAfterText
+						}
+						return nil
+					})
 				} else if err = appendEvent(history.EventInput, control.Data, "", control.Report); err == nil {
 					err = write(control.Data)
 				}
 				if control.Ack != nil {
 					control.Ack(err)
 				}
-				report(err)
+				// A send without its Enter has an uncertain receipt. The terminal goes on.
+				if !errors.Is(err, errLeftAfterText) {
+					report(err)
+				}
 			case "resize":
 				if size.Rows == control.Size.Rows && size.Cols == control.Size.Cols {
 					// A new view gets the server's current screen. Reattachment at the same size must
@@ -502,10 +513,11 @@ func resize(tty *os.File, size *pty.Winsize) error {
 	return errors.Join(err, ioctlErr)
 }
 
-// The errors of a write of a startup step when the CLI is no longer the foreground job.
+// The errors of a write when the CLI is no longer the foreground job: of a startup step,
+// and of the Enter of a send.
 var (
 	errNotForeground = errors.New("the CLI is not the foreground job of the terminal, so bbflow wrote nothing")
-	errLeftAfterText = errors.New("the CLI left the terminal after bbflow typed the text, so bbflow did not write the Enter; the shell can show the text")
+	errLeftAfterText = errors.New("the program of the terminal changed after bbflow typed the text, so bbflow did not write the Enter; the terminal can show the text")
 )
 
 // Query through SyscallConn so the PTY stays registered with the poller.

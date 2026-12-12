@@ -1850,6 +1850,11 @@ read.
 - No other input goes to the PTY between the two writes.
 - The receipt comes after both writes. After a failed write of the text, the server
   writes no carriage return.
+- The carriage return goes to the foreground job of the text. When another job has the
+  terminal after the pause, for example the shell after the CLI ended, the server writes
+  no carriage return. The receipt then has an error, so the delivery stays uncertain,
+  and the terminal goes on. A send in the shell works while the shell keeps the
+  terminal.
 - The recording has two `input` events for a send: the text, and then the carriage
   return.
 - The pause is not a check that the application is ready. An application that does not
