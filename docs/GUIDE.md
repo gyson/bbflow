@@ -386,8 +386,10 @@ message again.
 
 While a turn runs, the button of the message editor is **Stop**. Click it to end the
 turn. To correct the agent, type your message first, then click **Stop and send**, or
-press Command+Enter. The turn ends, and your message starts the next turn. With the
-same tool, it continues the same conversation. A command that the stop ended does not
+press Command+Enter. The turn ends. When the next turn can continue the same
+conversation, your message starts it. Otherwise your message stays in the editor with
+the reason, for example after a first turn that stopped before the agent started its
+session. Check the message, then click **Send**. A command that the stop ended does not
 continue, and the changes that the agent made to files stay.
 
 A long chat first shows its latest turns. To read earlier turns, click **Earlier turns**

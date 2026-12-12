@@ -19,7 +19,7 @@ import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import './style.css';
 import { element, showCommand } from './dom.js';
-import { Composer } from './composer.js';
+import { Composer, stopKept } from './composer.js';
 import { ActionMenu } from './action-menu.js';
 import { RowMenus } from './row-menu.js';
 import type { RowAction } from './row-menu.js';
@@ -280,13 +280,15 @@ const composer = new Composer({
   turn: () => chatActive() && live(selected?.status),
   async stopTurn() {
     const id = selected?.id;
-    if (!id) return false;
+    if (!id) return stopKept;
     await stopSelected();
-    if (selected?.id !== id) return false;
-    // The bar of the next turn shows now, and it loads its choices.
-    controls();
+    if (selected?.id !== id) return stopKept;
     await continueLoading;
-    return selected?.id === id && continueShown() && continueReady;
+    if (selected?.id !== id || !continueShown() || !continueReady || continueProblem() || continueInputs.missing) return stopKept;
+    // A turn without a resume starts a new native session, and the message can have the
+    // handoff block now. The user checks it first.
+    if (!chatResumes()) return 'The turn stopped. The next turn starts a new session. Check the message, then send it.';
+    return '';
   },
 });
 const chatView = new ChatView($('chat-view'), {
@@ -1854,16 +1856,24 @@ function followChat(running: boolean): void {
 // Stop the live terminal or the running chat turn of the selected session. The request
 // replies after the process ended.
 async function stopSelected(): Promise<void> {
-  if (!server || !selected?.id) return;
-  const { stopped } = await call(server, { operation: 'session-stop', session: selected.id });
+  const id = selected?.id;
+  if (!server || !id) return;
+  const { stopped } = await call(server, { operation: 'session-stop', session: id });
   // The status and the exit hint show a stop. The hint also shows a stop without effect.
-  if (stopped) selected.status = 'ended';
-  else hint('The session has no live terminal. Nothing was stopped.', 'info');
+  if (stopped && selected?.id === id) selected.status = 'ended';
+  else if (!stopped) hint('The session has no live terminal. Nothing was stopped.', 'info');
   // A view of an earlier terminal gets no exit message. The refresh reads the stored
   // status of the stopped run.
   await refreshSessions();
+  if (selected?.id !== id) return;
   if (stopped) showStatus();
-  await loadTerminals(selected.id);
+  await loadTerminals(id);
+  // The status is ended now, so the status watch does not report the end of a chat
+  // turn. Read the handoff offer here, and show the bar of the next turn.
+  if (stopped && selected?.id === id && chatActive()) {
+    controls();
+    await settleHandoff(id, loadHandoff(id));
+  }
 }
 
 // A chat session shows no terminal.

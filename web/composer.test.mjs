@@ -717,18 +717,24 @@ test('a chat starts only with a message', async t => {
   await composer.flush();
 });
 
-// A chat whose turn runs until stopTurn. ready tells whether the next turn can start
-// after the stop.
-function turnHost(ready = true) {
+// A chat whose turn runs until stopTurn. problem is the reason that stopTurn gives when
+// the next turn cannot start. gate holds the end of the stop until the test opens it.
+function turnHost(problem = '', gate = null) {
   const calls = [];
   const state = { running: true };
   return { calls, state, host: {
     turn: () => state.running,
-    stopTurn: async () => { calls.push('stop'); state.running = false; return ready; },
+    stopTurn: async () => { calls.push('stop'); await gate?.promise; state.running = false; return problem; },
     draft: () => (state.running ? { ready: false, delivery: 'argument', label: 'Send', target: 'the next turn', message: true }
-      : { ready, delivery: 'argument', label: 'Send', target: 'the next turn', message: true }),
+      : { ready: true, delivery: 'argument', label: 'Send', target: 'the next turn', message: true }),
     start: async message => { calls.push(`start ${message}`); },
   } };
+}
+
+function gated() {
+  let open;
+  const promise = new Promise(resolve => { open = resolve; });
+  return { promise, open };
 }
 
 test('during a chat turn, the button stops the turn, and a message makes it stop and send', async t => {
@@ -767,17 +773,79 @@ test('during a chat turn, the shortcut stops and sends a message, and does nothi
   assert.deepEqual(calls, ['stop', `start ${saved.at(-1).revision}`]);
 });
 
-test('a stop and send keeps the message when the next turn cannot start', async t => {
-  const { calls, host } = turnHost(false);
+test('a stop and send keeps the message and the reason when the next turn cannot start', async t => {
+  const reason = 'The turn stopped. The next turn starts a new session. Check the message, then send it.';
+  const { calls, host } = turnHost(reason);
   const { composer, nodes } = await fixture(t, () => Promise.resolve(), host);
+  type(nodes, 'Skip the slow test');
+  composer.controls(false, false);
+  // The click comes before the save of the edit.
+  await nodes['composer-submit'].onclick();
+  await settle();
+  assert.deepEqual(calls, ['stop']);
+  assert.equal(nodes['composer-text'].value, 'Skip the slow test');
+  assert.equal(nodes['composer-status'].textContent, reason);
+  // No later save replaces the reason.
+  await new Promise(resolve => setTimeout(resolve, 500));
+  await settle();
+  assert.equal(nodes['composer-status'].textContent, reason);
+});
+
+test('a stop and send fixes the message at the click, and sends the revision of the click', async t => {
+  const gate = gated();
+  const { calls, host } = turnHost('', gate);
+  const { composer, nodes, saved } = await fixture(t, () => Promise.resolve(), host);
+  type(nodes, 'Skip the slow test');
+  composer.controls(false, false);
+  const click = nodes['composer-submit'].onclick();
+  await settle();
+  const revision = saved.at(-1).revision;
+  assert.equal(saved.at(-1).text, 'Skip the slow test');
+  // The stop takes time. The text, the inserts, and the files are off until the start.
+  assert.equal(nodes['composer-text'].disabled, true);
+  assert.equal(nodes['composer-attach'].disabled, true);
+  assert.equal(composer.insertBlocked(), 'Wait for the current action to finish.');
+  assert.equal(nodes['composer-submit-label'].textContent, 'Stopping…');
+  gate.open();
+  await click;
+  await settle();
+  assert.deepEqual(calls, ['stop', `start ${revision}`]);
+});
+
+test('a stop and send sends nothing when another view changed the message during the stop', async t => {
+  const gate = gated();
+  const { calls, host } = turnHost('', gate);
+  const { composer, nodes, saved, watch } = await fixture(t, () => Promise.resolve(), host);
+  type(nodes, 'Skip the slow test');
+  composer.controls(false, false);
+  const click = nodes['composer-submit'].onclick();
+  await settle();
+  watch().reply(pushed(saved.at(-1).revision + 1, 'their draft'));
+  await settle();
+  // The draft of the other view waits until the stop ends.
+  assert.equal(nodes['composer-text'].value, 'Skip the slow test');
+  gate.open();
+  await click;
+  await settle();
+  assert.deepEqual(calls, ['stop']);
+  assert.equal(nodes['composer-text'].value, 'their draft');
+  assert.equal(nodes['composer-status'].textContent, 'The turn stopped. Another view changed the message, so it was not sent.');
+});
+
+test('a stop and send keeps the message while the view holds the start for the handoff offer', async t => {
+  const { calls, state, host } = turnHost();
+  let composer;
+  // The view reads the handoff offer, and it holds the start, when the stop ends.
+  const { composer: shown, nodes } = await fixture(t, () => Promise.resolve(),
+    { ...host, stopTurn: async () => { calls.push('stop'); state.running = false; composer.holdStart(true); return ''; } });
+  composer = shown;
   type(nodes, 'Skip the slow test');
   composer.controls(false, false);
   await nodes['composer-submit'].onclick();
   await settle();
   assert.deepEqual(calls, ['stop']);
-  assert.equal(nodes['composer-text'].value, 'Skip the slow test');
   assert.equal(nodes['composer-status'].textContent, 'The turn stopped. The message stays in the editor.');
-  await composer.flush();
+  composer.holdStart(false);
 });
 
 test('a start waits until the view applied the handoff offer, also for two reads', async t => {

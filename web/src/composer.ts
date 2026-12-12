@@ -6,6 +6,8 @@ import type { Attachment, ComposerState, Draft, Peer, ServerInfo } from './proto
 const encoder = new TextEncoder();
 const empty = (): ComposerState => ({ draft: { revision: 0, text: '', attachments: [], pending: false }, attachments: [] });
 const sentElsewhere = 'A message was sent from another view. Your last edit here was not saved.';
+export const stopKept = 'The turn stopped. The message stays in the editor.';
+const stopChanged = 'The turn stopped. Another view changed the message, so it was not sent.';
 
 // Decide whether a pushed draft replaces the draft in this view. The latest save wins,
 // so this view keeps its own unsaved edits. A pushed pending draft always applies,
@@ -92,8 +94,9 @@ interface Host {
   delivered?(): void;
   // True while a turn of the chat runs. The button then stops the turn.
   turn?(): boolean;
-  // Stop the running turn. It tells whether the next turn can start now.
-  stopTurn?(): Promise<boolean>;
+  // Stop the running turn. It gives the reason why the next turn cannot start now with
+  // the message, or an empty text.
+  stopTurn?(): Promise<string>;
 }
 
 export class Composer {
@@ -266,22 +269,32 @@ export class Composer {
   }
 
   // Stop the running turn. A message in the editor then starts the next turn with the
-  // choices of the bar. When the bar cannot start it, the message stays in the editor.
+  // choices of the bar. The message is fixed from the click, as in a start: the text, the
+  // inserts, and the files are off, and a draft from another view waits. When the next
+  // turn cannot start, or another view changed the message, the message stays.
   private async stopAndSend(): Promise<void> {
     if (!this.host.stopTurn) return;
     const filled = !this.empty;
+    const session = this.session, generation = this.generation;
     this.stopping = true;
+    this.starting = filled;
     this.controls();
-    let ready = false;
+    let problem = stopKept;
     try {
-      ready = await this.host.stopTurn();
+      if (filled) await this.flush();
+      problem = await this.host.stopTurn();
     } finally {
-      this.stopping = false;
-      this.controls();
+      if (session === this.session) {
+        this.stopping = this.starting = false;
+        this.reconcile();
+        this.controls();
+      }
     }
-    if (!filled) return;
-    if (ready && this.host.draft?.()?.ready) await this.begin();
-    else this.message('The turn stopped. The message stays in the editor.');
+    if (!filled || session !== this.session) return;
+    if (!problem && generation !== this.generation) problem = stopChanged;
+    if (!problem && (!this.host.draft?.()?.ready || this.held > 0)) problem = stopKept;
+    if (problem) this.message(problem);
+    else await this.begin();
   }
 
   // Start the session of the draft. A tool can take the message in its startup command.
