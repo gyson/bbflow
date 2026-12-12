@@ -430,7 +430,7 @@ func TestChatLaunch(t *testing.T) {
 	// The options of codex go before its exec command, and resume follows exec.
 	full := history.Choices{Permission: "full-access"}
 	codex, _, _ := s.chatLaunch(builtinManifest("codex"), turn(builtinManifest("codex"), full), full, "th-1", "", 7)
-	if codex != "codex --no-alt-screen --sandbox danger-full-access --ask-for-approval never exec --json resume th-1" {
+	if codex != "codex --no-alt-screen --sandbox danger-full-access -c approval_policy=never exec --json resume th-1" {
 		t.Fatalf("codex turn = %q", codex)
 	}
 	// A turn of agy runs its ACP server, and it passes the choices and the folder over

@@ -55,7 +55,7 @@
           "approvals_reviewer=user"
         ]
       },
-      "full-access": {"args": ["--sandbox", "danger-full-access", "--ask-for-approval", "never"]}
+      "full-access": {"args": ["--sandbox", "danger-full-access", "-c", "approval_policy=never"]}
     },
     "argsSuffix": ["exec", "--json"],
     "message": {"style": "positional-after-dash"},

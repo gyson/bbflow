@@ -1222,7 +1222,7 @@ the value. The launch adds the options after the model and effort options:
 | Codex | **Ask for approval** | `ask` | `--sandbox workspace-write --ask-for-approval on-request -c approvals_reviewer=user` |
 | Codex | **Approve for me** | `approve-for-me` | `--approve-for-me` |
 | Codex | **Read Only** | `read-only` | `--sandbox read-only --ask-for-approval on-request -c approvals_reviewer=user` |
-| Codex | **Full Access** | `full-access` | `--sandbox danger-full-access --ask-for-approval never` |
+| Codex | **Full Access** | `full-access` | Terminal uses `--sandbox danger-full-access --ask-for-approval never`. Chat uses `--sandbox danger-full-access -c approval_policy=never`. |
 | Claude Code | **Manual** | `manual` | `--permission-mode manual` |
 | Claude Code | **Accept edits** | `accept-edits` | `--permission-mode acceptEdits` |
 | Claude Code | **Plan** | `plan` | `--permission-mode plan` |
@@ -1243,9 +1243,12 @@ limits. See [Title models](#title-models).
 
 #### Limits of permission modes
 
-- The table is fixed in the bbflow release. The help of Codex CLI 0.172.0, Claude Code
-  2.1.332, Antigravity 1.5.18, and Pi 1.8.0 lists these options. Another version can
-  rename or remove a mode. The CLI then shows its error in the terminal.
+- The table is fixed in the bbflow release. The terminal options come from the help of
+  Codex CLI 0.172.0, Claude Code 2.1.332, Antigravity 1.5.18, and Pi 1.8.0. Another
+  version can rename or remove a mode. The CLI then shows its error in the terminal.
+- In Codex CLI 0.177.3, `codex exec` can keep `on-request` with the terminal option
+  `--ask-for-approval never`. The chat option sets the policy to `never` on both new
+  and resumed turns.
 - The CLI decides if a mode is available, for example by an account or a policy. A
   mode can ask for a confirmation in the terminal.
 - bbflow does not limit the choice of a mode. The help of each CLI says that **Full
@@ -3710,10 +3713,10 @@ replies at chosen times, and they check edits against newer settings from anothe
 
 Plugin fixtures check manifest decoding, the list of each error of a manifest, the
 bindings of each mode, the quoting of commands for each shell, the built-in commands,
-and the parsers and runners of each format. They also check the conversion of a
-version 1 manifest: each built-in manifest equals its version 1 file of bbflow 0.0.40
-after the conversion, except for the chat of Antigravity, and a store test opens a
-format 36 database with a saved version 1 manifest. Server fixtures check the plugin
+and the parsers and runners of each format. They compare the converted version 1 files
+of bbflow 0.0.40 with the current built-in manifests. The exceptions are Antigravity
+chat and the **Full Access** options for Codex chat. A store test opens a format 36
+database with a saved version 1 manifest. Server fixtures check the plugin
 operations, saved settings that an update makes invalid and their reset, the length
 limits of commands, launch inputs, and the built-in model lists and usage checks with
 fake CLIs. CLI fixtures check `bbflow tool`, `bbflow settings`, and `bbflow plugin`.
