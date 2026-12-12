@@ -243,10 +243,14 @@ test('ModelPicker hides controls per capability and refreshes open pickers on pl
   assert.ok(values.includes('fresh-v2'), `expected fresh-v2 in ${JSON.stringify(values)}`);
   assert.ok(!values.includes('stale-v1'), `stale-v1 leaked into picker: ${JSON.stringify(values)}`);
 
-  // Each show of a type asks the server again. The menu keeps its list, with no loading
-  // state, until the reply.
+  // A show of the type reuses the list of the page for 1 minute. After that it asks the
+  // server again. The menu keeps its list, with no loading state, until the reply.
   latest = 'newer-v3';
   const asked = calls.filter(c => c.operation === 'tool-models').length;
+  picker.set('acme/dyn', '', '', '');
+  assert.equal(calls.filter(c => c.operation === 'tool-models').length, asked);
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now + 60_000);
   picker.set('acme/dyn', '', '', '');
   assert.equal(calls.filter(c => c.operation === 'tool-models').length, asked + 1);
   assert.ok(nodes['p-model'].children.some(o => o.value === 'fresh-v2'));

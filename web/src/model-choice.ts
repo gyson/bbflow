@@ -98,11 +98,18 @@ export function fitEffort(plugin: PluginDescriptor | undefined, list: ToolModels
 }
 
 // The model lists of this page, keyed by (server instance, plugins revision, plugin ID).
-// The server keeps the lists and decides when to run the list command again. A picker
-// asks the server each time it shows a type. A request on its way serves all pickers.
+// The server keeps the lists too, and it decides when to run the list command again. A
+// page reuses a reply for listReuse. A request on its way serves all pickers.
 const lists = new Map<string, Promise<ToolModels>>();
-// The reply of each list request that has one.
-const replies = new WeakMap<Promise<ToolModels>, ToolModels>();
+const listReuse = 60_000;
+// The reply of each list request that has one, and the time of the reply.
+const replies = new WeakMap<Promise<ToolModels>, { list: ToolModels; at: number }>();
+
+// reusable reports whether a shared list can serve a picker without a new request.
+function reusable(list: Promise<ToolModels>): boolean {
+  const reply = replies.get(list);
+  return !reply || Date.now() - reply.at < listReuse;
+}
 
 // forgetModelLists drops the cached model lists of this page (after a CLI path change or
 // a plugin mutation).
@@ -124,10 +131,15 @@ onPluginsChanged(() => {
 function loadList(server: ServerInfo, type: string, refresh: boolean, send: typeof call): Promise<ToolModels> {
   const key = listKey(server, type);
   const current = lists.get(key);
-  if (current && !refresh && !replies.has(current)) return current;
+  if (current && !refresh && reusable(current)) return current;
   const list = send(server, { operation: 'tool-models', toolType: type, refresh });
   lists.set(key, list);
-  list.then(reply => { replies.set(list, reply); }, () => { if (lists.get(key) === list) lists.delete(key); });
+  // A failed request keeps the last list of the page.
+  list.then(reply => { replies.set(list, { list: reply, at: Date.now() }); }, () => {
+    if (lists.get(key) !== list) return;
+    if (current && replies.has(current)) lists.set(key, current);
+    else lists.delete(key);
+  });
   return list;
 }
 
@@ -215,21 +227,31 @@ export class ModelPicker {
   get permission(): string { return this.chosenPermission; }
 
   // set shows the plugin type with a model, an effort, and a permission mode, and loads
-  // the model list only if the plugin declares models. The last list of the type stays in
-  // the menu until the reply.
+  // the model list only if the plugin declares models.
   set(type: string, model: string, effort: string, permission = ''): void {
     const sameType = type === this.type;
     this.type = type; this.chosen = model; this.chosenEffort = effort; this.chosenPermission = permission; this.other = false;
     this.otherInput.value = '';
+    this.show(!sameType);
+  }
+
+  // check shows the newest list of the page, and it keeps the choices.
+  check(): void {
+    this.show(false);
+  }
+
+  // show takes the shared list of the type. An old list stays in the menu while the picker
+  // asks the server again.
+  private show(newType: boolean): void {
     const server = this.host.server();
-    const shared = server ? lists.get(listKey(server, type)) : undefined;
-    if (!sameType || !shared) {
+    const shared = server ? lists.get(listKey(server, this.type)) : undefined;
+    if (newType || !shared || shared !== this.from) {
       this.token++; this.error = ''; this.loading = false;
       this.from = shared;
-      this.list = (shared && replies.get(shared)) ?? null;
+      this.list = (shared && replies.get(shared)?.list) ?? null;
     }
     this.render();
-    void this.load(false, !!this.list);
+    if (!this.list || (shared && !reusable(shared))) void this.load(false, !!this.list);
   }
 
   set disabled(disabled: boolean) {
@@ -265,6 +287,7 @@ export class ModelPicker {
       const list = await from;
       if (token !== this.token || revision !== currentPluginsRevision()) return;
       this.list = list;
+      this.error = '';
       // Only the current shared list goes to the other pickers. An earlier refresh that
       // ends after a later one started is no longer current.
       if (refresh && lists.get(listKey(server, type)) === from) {

@@ -1159,8 +1159,10 @@ The **Model** menus suggest the models of each type. **CLI default** adds no opt
 choice. The server runs a list command and keeps its list for 10 minutes, until a
 request with `refresh`, a change of the program, an install, an update, or a removal of
 any plugin, or a server restart. A CLI can get new models without an update, so a list
-expires. A failed command keeps no list. A picker asks the server for the list each time
-it shows a type. It shows its last list of the type until the reply. See
+expires. A failed command keeps no list. A page reuses a list of the server for 1 minute.
+After that, a picker asks the server again when it shows a type, and Settings asks for
+the list of the title tool when it opens. The picker shows its last list until the
+reply, and it keeps that list after a failed request. See
 [Model lists and usage limits](PROTOCOL.md#model-lists-and-usage-limits) for
 `tool-models`.
 

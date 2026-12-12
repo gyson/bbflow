@@ -390,6 +390,7 @@ export class SettingsView {
       this.renderTitleToolOptions();
     } else void this.refreshTitleTools(server);
     await this.reload(server);
+    this.titleModels.check();
     this.panel.hidden = false;
     void this.checkInstalled(server);
   }
