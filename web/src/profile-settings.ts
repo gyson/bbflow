@@ -62,7 +62,7 @@ export class ProfileSettings {
   private busy = false;
 
   constructor(private readonly host: Host) {
-    this.models = new ModelPicker('profile', { server: () => this.host.server(), changed: () => this.editorChanged(), send: this.host.send, launch: true });
+    this.models = new ModelPicker('profile', { server: () => this.host.server(), changed: () => this.editorChanged(), send: this.host.send, launch: true, hidden: () => !this.editorOpen() });
     this.previewReq = new PreviewRequester(this.host.send);
     this.cancel.onclick = this.closeButton.onclick = () => this.closeEditor();
     this.name.oninput = () => this.host.status();

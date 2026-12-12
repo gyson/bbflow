@@ -1161,9 +1161,9 @@ request with `refresh`, a change of the program, an install, an update, or a rem
 any plugin, or a server restart. A CLI can get new models without an update, so a list
 expires. A failed command keeps no list. A page reuses a list of the server for 1 minute.
 After that, a picker asks the server again when it shows a type, and Settings asks for
-the list of the title tool when it opens. Settings sends no list request while it is
-closed. The picker shows its last list until the reply, and it keeps that list after a
-failed request. See
+the list of the title tool when it opens. Settings and its profile editor send no list
+request while they are closed, also after a plugin change. The picker shows its last
+list until the reply, and it keeps that list after a failed request. See
 [Model lists and usage limits](PROTOCOL.md#model-lists-and-usage-limits) for
 `tool-models`.
 

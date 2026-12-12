@@ -1233,6 +1233,62 @@ test('Settings asks for the list of the saved title tool when it opens after a m
   assert.ok(models('title-model').includes('model-b'));
 });
 
+test('Settings reads or joins a request that started while it was closed', async t => {
+  const { nodes, view, reopen, reply, list, models, asked, openEditor } = await modelSetup('codex');
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now + 11 * 60_000);
+  // The reply comes while Settings is closed.
+  await openEditor();
+  assert.equal(asked(), 1);
+  nodes['profile-cancel'].onclick();
+  view.close();
+  await reply('tool-models', list('model-b'));
+  await reopen();
+  assert.equal(asked(), 0);
+  assert.ok(models('title-model').includes('model-b'));
+  // The reply comes after Settings opens again.
+  t.mock.method(Date, 'now', () => now + 22 * 60_000);
+  await openEditor();
+  assert.equal(asked(), 1);
+  nodes['profile-cancel'].onclick();
+  view.close();
+  await reopen();
+  assert.equal(asked(), 1);
+  await reply('tool-models', list('model-c'));
+  assert.ok(models('title-model').includes('model-c'));
+});
+
+test('a reply from before a CLI path change does not return to the menus', async t => {
+  const { nodes, reply, list, models, asked, openEditor } = await modelSetup();
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now + 11 * 60_000);
+  await openEditor();
+  nodes['profile-cancel'].onclick();
+  // A CLI path change forgets the lists, as the tool editor does.
+  forgetModelLists();
+  await reply('tool-models', list('model-old'));
+  await openEditor();
+  assert.equal(asked(), 1);
+  assert.ok(!models('profile-model').includes('model-old'));
+  assert.ok(!models('profile-model').includes('model-a'));
+});
+
+test('closed Settings asks for no list at a new plugin revision, and asks when it opens', async () => {
+  const { nodes, view, reopen, asked, openEditor } = await modelSetup('codex');
+  await openEditor();
+  nodes['profile-cancel'].onclick();
+  view.close();
+  await applyPluginsRevision(server, 50, async () => ({ revision: 50, plugins: allPlugins() }));
+  assert.equal(asked(), 0);
+  assert.equal(nodes['title-model-help'].textContent, '');
+  assert.equal(nodes['profile-model-help'].textContent, '');
+  // The pickers of earlier tests stay in the module, and they share its lists. Drop their
+  // requests.
+  forgetModelLists();
+  await reopen();
+  assert.equal(asked(), 1);
+});
+
 test('a picker keeps the last list when it joins a request that fails, and after two failed requests', async t => {
   const { nodes, view, reopen, fail, models, asked, openEditor } = await modelSetup('codex');
   view.close();

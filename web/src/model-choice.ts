@@ -106,6 +106,9 @@ const lastLists = new Map<string, ToolModels>();
 const listReuse = 60_000;
 // The time of the reply of each list request that has one.
 const replies = new WeakMap<Promise<ToolModels>, number>();
+// generation counts the calls of forgetModelLists. A reply of an earlier generation does
+// not enter lastLists.
+let generation = 0;
 
 // reusable reports whether a shared list can serve a picker without a new request.
 function reusable(list: Promise<ToolModels>): boolean {
@@ -118,6 +121,7 @@ function reusable(list: Promise<ToolModels>): boolean {
 export function forgetModelLists(): void {
   lists.clear();
   lastLists.clear();
+  generation++;
 }
 
 const listKey = (server: ServerInfo, type: string) => `${server.instance} ${currentPluginsRevision()} ${type}`;
@@ -137,9 +141,11 @@ function loadList(server: ServerInfo, type: string, refresh: boolean, send: type
   if (current && !refresh && reusable(current)) return current;
   const list = send(server, { operation: 'tool-models', toolType: type, refresh });
   lists.set(key, list);
+  const asked = generation;
   // A reply does not replace a reply of a later request. A failure keeps lastLists.
   list.then(reply => {
     replies.set(list, Date.now());
+    if (asked !== generation) return;
     const newest = lists.get(key);
     if (!newest || newest === list || !replies.has(newest)) lastLists.set(key, reply);
   }, () => { if (lists.get(key) === list) lists.delete(key); });
@@ -256,9 +262,12 @@ export class ModelPicker {
       this.list = lastLists.get(key) ?? null;
     }
     this.render();
-    // A request of this picker that is on its way already waits for the shared list.
+    // A request of this picker that is on its way already waits for the shared list. A
+    // hidden picker does not wait, so its next show reads the list again.
     const ask = !shared || !reusable(shared) || (reset && !replies.has(shared));
-    if (ask && !this.host.hidden?.()) void this.load(false, !!this.list);
+    if (!ask) return;
+    if (this.host.hidden?.()) this.from = undefined;
+    else void this.load(false, !!this.list);
   }
 
   set disabled(disabled: boolean) {
@@ -267,14 +276,15 @@ export class ModelPicker {
   }
 
   // pluginsChanged drops the list and a reply that is still on its way, and it loads the
-  // list of the new plugin revision.
+  // list of the new plugin revision. A hidden picker loads it at its next show.
   pluginsChanged(): void {
     this.token++;
     this.list = null;
     this.error = '';
     this.loading = false;
+    this.from = undefined;
     this.render();
-    void this.load(false);
+    if (!this.host.hidden?.()) void this.load(false);
   }
 
   // load asks the server for the list. A background load shows no loading state.
