@@ -285,6 +285,8 @@ const composer = new Composer({
     if (selected?.id !== id) return stopKept;
     await continueLoading;
     if (selected?.id !== id || !continueShown() || !continueReady || continueProblem() || continueInputs.missing) return stopKept;
+    // Without the handoff information, the view cannot tell whether the turn resumes.
+    if (handoff?.session !== id) return stopKept;
     // A turn without a resume starts a new native session, and the message can have the
     // handoff block now. The user checks it first.
     if (!chatResumes()) return 'The turn stopped. The next turn starts a new session. Check the message, then send it.';
@@ -1869,8 +1871,9 @@ async function stopSelected(): Promise<void> {
   if (stopped) showStatus();
   await loadTerminals(id);
   // The status is ended now, so the status watch does not report the end of a chat
-  // turn. Read the handoff offer here, and show the bar of the next turn.
-  if (stopped && selected?.id === id && chatActive()) {
+  // turn. Read the handoff offer here, and show the bar of the next turn. A turn that
+  // ended just before the stop also needs this, so stopped does not matter.
+  if (selected?.id === id && chatActive() && !live(selected.status)) {
     controls();
     await settleHandoff(id, loadHandoff(id));
   }

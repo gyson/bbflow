@@ -2391,18 +2391,20 @@ has no **Messages** view, because the chat shows the messages.
 - During a turn, the button of the message editor is **Stop**. It sends
   [`session-stop`](PROTOCOL.md#session-stop), without a confirmation, and it shows
   **Stopping…** until the process ends. Then the view reads the
-  [handoff offer](#next-turn), because the status watch reports no end of the turn.
+  [handoff offer](#next-turn), because the status watch reports no end of the turn. It
+  also reads it when the turn ended just before the stop.
 - With text or a file in the editor, the button is **Stop and send**. The click saves
   the draft. From the click, the text, inserts, and files are off, and a draft from
-  another view waits, as in a [start with a message](#message-at-the-start).
+  another view waits, as in a [start with a message](#message-at-the-start). When the
+  server rejects the save after a send from another view, nothing stops.
 - After the stop, **Stop and send** sends the message as the next turn only when that
   turn resumes the native session with the tool of the bar. Otherwise the message stays
   in the editor with the reason, and the user sends it. Such a turn starts a new native
   session, for example after a first turn that stopped before the CLI printed its
   session ID. The message can then get the [handoff block](#handoff-block).
-- The message also stays when the bar cannot start the turn, when the view still holds
-  the start for the handoff offer, and when another view changed the draft during the
-  stop.
+- The message also stays when the bar cannot start the turn, when the view could not
+  read the handoff information, when the view still holds the start for the handoff
+  offer, and when another view changed the draft during the stop.
 - The send shortcut does what **Stop and send** does. With an empty editor, it does
   nothing, so a repeated shortcut does not stop the turn that it started.
 - **Stop session** also ends a running turn.
@@ -3863,9 +3865,9 @@ call, the line of the steps, the rule at a change of tool, the details of a turn
 repeated read. A fixture of the draft checks that the command preview of a chat draft
 asks for the command of a chat turn. Composer fixtures check **Stop** and **Stop and
 send** during a turn, the send shortcut with and without a message, the lock of the
-message during a slow stop, a draft from another view during the stop, a start that the
-view holds, and a reason that stays after the save delay when the next turn cannot
-start.
+message during a slow stop, a draft from another view during the stop, a rejected save
+before the stop, a start that the view holds, and a reason that stays after the save
+delay when the next turn cannot start.
 
 After a change of the chat options, of a chat format, or of the turn process, run a
 chat with each installed CLI. Send a second turn with the same tool, and check that it

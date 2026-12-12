@@ -832,6 +832,19 @@ test('a stop and send sends nothing when another view changed the message during
   assert.equal(nodes['composer-status'].textContent, 'The turn stopped. Another view changed the message, so it was not sent.');
 });
 
+test('a stop and send stops nothing when the save finds a send from another view', async t => {
+  const { calls, host } = turnHost();
+  const { composer, nodes, reject } = await fixture(t, () => Promise.resolve(), host);
+  type(nodes, 'Skip the slow test');
+  composer.controls(false, false);
+  // Another view sent a message, so the server rejects the save of this edit.
+  reject({ draft: { revision: 4, text: '', attachments: [], pending: false }, attachments: [] });
+  await nodes['composer-submit'].onclick();
+  await settle();
+  assert.deepEqual(calls, []);
+  assert.equal(nodes['composer-status'].textContent, 'A message was sent from another view. Your last edit here was not saved.');
+});
+
 test('a stop and send keeps the message while the view holds the start for the handoff offer', async t => {
   const { calls, state, host } = turnHost();
   let composer;

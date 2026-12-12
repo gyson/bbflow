@@ -281,7 +281,12 @@ export class Composer {
     this.controls();
     let problem = stopKept;
     try {
-      if (filled) await this.flush();
+      if (filled) {
+        await this.flush();
+        // The server rejected the save after a send from another view. That view can
+        // have started the next turn, so nothing stops, and the warning stays.
+        if (generation !== this.generation) return;
+      }
       problem = await this.host.stopTurn();
     } finally {
       if (session === this.session) {
