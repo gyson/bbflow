@@ -15,7 +15,7 @@
     <label class="search-label"><span class="sr-only">Search projects and sessions</span><input id="filter" type="search" maxlength="200" placeholder="Search names and folders…"></label>
     <div id="archived-heading" class="section-heading" hidden><span>ARCHIVED SESSIONS</span><button id="sessions-open" aria-label="Back to sessions">← Back</button></div>
     <p id="list-problem" role="status" hidden></p>
-    <nav id="sessions" aria-label="Projects and sessions"><p class="muted">Connecting…</p></nav>
+    <nav id="sessions" aria-label="Projects and sessions"></nav>
     <span id="row-menu-status" class="sr-only" role="status"></span>
     <div class="sidebar-actions"><button id="add-project" aria-haspopup="dialog" aria-label="Add project">＋ Project</button><button id="archives-open" aria-pressed="false">Archived</button><span class="sidebar-group"><button id="usage-open" aria-haspopup="dialog" hidden>Usage</button><button id="settings-open">Settings</button></span></div>
     <p id="connection" role="status">Connecting to server</p>
@@ -70,7 +70,7 @@
       </div>
       <section id="preparation" aria-label="Session options" hidden>
         <form id="launch-form">
-          <div id="launch-mode" class="mode-cards" role="group" aria-label="Mode"><button id="launch-mode-terminal" type="button" class="mode-card" aria-pressed="true"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M4.5 6l2 2-2 2M8 10.5h3.5"/></svg>Terminal</button><button id="launch-mode-chat" type="button" class="mode-card" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11a1 1 0 011 1v6a1 1 0 01-1 1H7l-3 2.5v-2.5H2.5a1 1 0 01-1-1v-6a1 1 0 011-1z"/></svg>Chat</button></div>
+          <div id="launch-mode" class="mode-cards" role="group" aria-label="Mode"></div>
           <div class="launch-card">
             <select id="launch-tool" aria-label="Tool" hidden></select>
             <div id="launch-tool-cards" class="tool-cards" role="group" aria-label="Tool"></div>
@@ -86,19 +86,7 @@
               <div id="launch-inputs" class="input-fields" hidden></div>
               <p class="form-help launch-command"><code id="launch-command"></code></p>
             </div>
-            <div id="launch-workspace" class="launch-workspace">
-              <label id="launch-worktree-option" class="checkbox"><input id="launch-worktree" type="checkbox">Use worktree</label><span id="launch-place-title" class="launch-box-title" hidden>Workspace</span>
-              <div id="launch-place" class="place-group" role="radiogroup" aria-labelledby="launch-place-title" hidden>
-                <label class="place"><input id="launch-place-parent" type="radio" name="launch-place"><span class="place-text"><strong id="launch-place-parent-label">Parent workspace</strong><small id="launch-parent-path"></small></span></label>
-                <label class="place"><input id="launch-place-worktree" type="radio" name="launch-place"><span class="place-text"><strong>New worktree</strong></span></label>
-                <p id="launch-place-help" class="form-help place-help">In the parent workspace, both sessions change the same files.</p>
-              </div>
-              <div id="worktree-options" class="worktree-fields" hidden>
-                <label>from<input id="launch-base" placeholder="HEAD" maxlength="250"></label>
-                <label>branch<input id="launch-branch" placeholder="automatic" maxlength="250"></label>
-              </div>
-              <p id="launch-repository" class="form-help"></p>
-            </div>
+            <div id="launch-workspace" class="launch-workspace"></div>
           </div>
           <p id="launch-error" class="form-error" role="alert" hidden></p>
         </form>
@@ -148,9 +136,7 @@
           <div class="settings-content">
             <p id="settings-error" class="form-error" role="alert" hidden></p>
             <div id="settings-pane-general">
-              <section class="settings-card"><h3>Appearance</h3>
-                <select id="settings-appearance" aria-label="Appearance"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select>
-              </section>
+              <section class="settings-card" id="settings-theme"></section>
               <section id="settings-updates" class="settings-card" aria-labelledby="settings-updates-title">
                 <h3 id="settings-updates-title" tabindex="-1">Updates</h3>
                 <p id="release-version" class="release-version"></p>
@@ -158,42 +144,12 @@
                 <p id="release-status" class="release-status" role="status"></p>
                 <p id="release-problem" class="form-warning" hidden></p>
                 <div class="release-actions"><button id="update-open" type="button" class="primary" aria-haspopup="dialog" hidden></button><button id="release-check" type="button">Check now</button><a id="release-notes" target="_blank" rel="noreferrer" hidden>Release notes ↗</a></div>
-                <label class="checkbox"><input id="settings-update-check" type="checkbox">Check for a new version every day</label>
+                <label id="settings-update-option" class="checkbox"></label>
                 <p class="form-help">A check sends no history or settings.</p>
               </section>
             </div>
             <div id="settings-pane-sessions" hidden>
-              <section id="session-defaults" class="settings-card" aria-labelledby="session-defaults-title">
-                <h3 id="session-defaults-title" tabindex="-1">Session defaults</h3>
-                <div class="defaults-grid">
-                  <label>Default tool<select id="settings-tool"></select></label>
-                  <label>Automatic titles<select id="title-tool"></select></label>
-                </div>
-                <div id="title-panel" class="title-panel" hidden>
-                  <div id="title-models" class="model-fields" hidden>
-                    <div class="model-field"><label for="title-model">Model</label><select id="title-model"></select>
-                      <input id="title-model-other" maxlength="200" spellcheck="false" autocomplete="off" placeholder="Type the full model name" aria-label="Title model name" hidden>
-                      <p class="model-help"><span id="title-model-help"></span> <button type="button" id="title-model-refresh" class="link-button">Refresh list</button></p></div>
-                    <div class="model-field"><label for="title-effort">Thinking effort</label><select id="title-effort"></select><p id="title-effort-help" class="model-help"></p></div>
-                  </div>
-                  <p id="title-builtin" class="title-command" hidden>Command <code id="title-tool-command"></code></p>
-                  <p id="title-preview-error" class="form-error" role="alert" hidden></p>
-                  <div id="title-notes" class="title-notes">
-                    <p id="title-note-claude" class="form-help" hidden><strong>Claude</strong> sends your first message to its provider, with paths masked and the tools of the CLI turned off. It can save each call in its own history.</p>
-                    <p id="title-note-codex" class="form-help" hidden><strong>Codex</strong> sends your first message to its provider, with paths masked and the tools of the CLI turned off.</p>
-                    <p id="title-note-pi" class="form-help" hidden><strong>Pi</strong> sends your first message to the provider of its model, with paths masked and the tools of the CLI turned off.</p>
-                    <p id="title-note-apple" class="form-help" hidden><strong>Apple</strong> uses the on-device model of macOS 27 and keeps your message on this Mac. Before you use Apple, run <code>sudo /usr/bin/fm license</code> and accept the terms.</p>
-                    <p id="title-note-external" class="form-warning" hidden>bbflow cannot check that the title command of a plugin turns off the tools of its CLI or its access to files.<span id="title-note-arguments" hidden> This plugin gets your message in its command arguments, where other programs on this Mac can read it.</span></p>
-                  </div>
-                  <div class="title-actions"><button id="title-model-save" type="button" class="primary" hidden>Save and test</button><button id="title-test" type="button" hidden disabled>Test</button><button id="title-cancel" type="button" hidden>Cancel</button><span id="title-spinner" class="spinner" role="img" aria-label="Testing" hidden></span></div>
-                  <div id="title-test-result" role="status" hidden><p id="title-test-sample" class="form-help"></p><p id="title-test-outcome"></p><p id="title-test-detail" class="form-help"></p></div>
-                </div>
-                <form id="settings-form" class="worktree-defaults">
-                  <label class="checkbox"><input id="settings-worktree" type="checkbox">Start new Git sessions in a new worktree</label>
-                  <label>Starting branch or commit<input id="settings-base" placeholder="HEAD" maxlength="250"></label>
-                  <p class="form-help">Uncommitted changes are not included.</p>
-                </form>
-              </section>
+              <section id="session-defaults" class="settings-card" aria-labelledby="session-defaults-title"></section>
               <section class="settings-card" aria-labelledby="settings-tools-title">
                 <div class="settings-heading"><h3 id="settings-tools-title">Tools</h3><button id="tool-add" type="button">＋ Add tool</button></div>
                 <div class="tool-table-box">
@@ -218,28 +174,7 @@
                 <button id="prompt-group-add" type="button" class="tool-add">＋ Add group</button>
               </section>
             </div>
-            <div id="settings-pane-server" hidden>
-              <form id="settings-port-form">
-                <section class="settings-card" aria-labelledby="settings-port-title">
-                  <h3 id="settings-port-title" class="sr-only">Server port</h3>
-                  <label>Port<input id="settings-port" inputmode="numeric" placeholder="Automatic" spellcheck="false" autocomplete="off"></label>
-                  <p id="settings-port-error" class="form-error" role="alert" hidden></p>
-                  <p id="settings-port-status" class="form-help" role="status"></p>
-                  <p class="form-help">A new port applies after a server restart, which stops all sessions.</p>
-                </section>
-              </form>
-              <section class="settings-card">
-                <div class="settings-heading"><h3>Remote access</h3><button id="settings-remote-switch" type="button" class="switch" role="switch" aria-checked="false" aria-label="Remote access"></button></div>
-                <p class="form-help">A person who can use remote access can run commands on this Mac as you.</p>
-                <p id="settings-remote-error" class="form-error" role="alert" hidden></p>
-                <label>Tailscale host name<input id="settings-remote-host" maxlength="259" placeholder="my-mac.example.ts.net" spellcheck="false" autocomplete="off" autocapitalize="off"></label>
-                <p id="settings-remote-host-error" class="form-error" role="alert" hidden></p>
-                <label>Tailscale login<input id="settings-remote-login" maxlength="254" placeholder="you@example.com" spellcheck="false" autocomplete="off" autocapitalize="off"></label>
-                <p id="settings-remote-login-error" class="form-error" role="alert" hidden></p>
-                <p id="settings-remote-status" class="form-help" role="status"></p>
-                <p class="form-help">A remote view that turns the switch off cannot turn it on again.</p>
-              </section>
-            </div>
+            <div id="settings-pane-server" hidden></div>
           </div>
         </div>
       </div>
@@ -346,112 +281,14 @@
       <button id="stop-submit" type="submit" class="primary">Stop session</button>
     </form>
   </dialog>
-  <dialog id="tool-editor-dialog" class="tool-editor-dialog" aria-labelledby="tool-editor-title">
-    <div class="dialog-heading"><h2 id="tool-editor-title">Add tool</h2><button type="button" id="tool-close" class="text-button" aria-label="Close the tool editor">✕</button></div>
-    <form id="tool-editor" class="tool-editor">
-      <div class="model-field">
-        <label for="tool-path">CLI path</label>
-        <input id="tool-path" class="tool-command" maxlength="500" spellcheck="false" autocomplete="off">
-        <p id="tool-path-help" class="model-help"></p>
-      </div>
-      <div id="tool-first-message-field" class="model-field" hidden>
-        <label for="tool-first-message">First message of a session</label>
-        <select id="tool-first-message"><option id="tool-first-message-start" value="argument">Pass in the startup command</option><option value="manual">Keep in the message editor</option></select>
-      </div>
-      <p class="tool-preview"><code id="tool-preview"></code></p>
-      <p id="tool-editor-error" class="form-error" role="alert" hidden></p>
-      <div class="tool-editor-actions">
-        <div id="tool-plugin-actions" class="tool-plugin-actions" hidden><button id="tool-manifest" type="button">Update manifest…</button><button id="tool-plugin-remove" type="button">Remove plugin</button></div>
-        <button id="tool-cancel" type="button">Cancel</button><button id="tool-submit" type="submit" class="primary">Save</button>
-      </div>
-    </form>
-    <form id="plugin-editor" class="tool-editor" hidden novalidate>
-      <div class="model-field">
-        <label for="plugin-json">Manifest</label>
-        <textarea id="plugin-json" class="tool-command plugin-json" rows="12" spellcheck="false" autocomplete="off" placeholder='{"apiVersion": 2, "id": "namespace/name", "name": "My Agent", "program": "my-agent", "terminal": {}}'></textarea>
-        <p class="model-help"><button type="button" id="plugin-open" class="link-button">Open a file…</button><input id="plugin-file" type="file" accept=".json,application/json" hidden></p>
-      </div>
-      <dl id="plugin-preview" class="plugin-preview" hidden></dl>
-      <p id="plugin-reset-reason" class="form-warning" hidden></p>
-      <label id="plugin-reset-field" class="checkbox" hidden><input id="plugin-reset" type="checkbox">Reset invalid defaults</label>
-      <label id="plugin-enable-field" class="checkbox" hidden><input id="plugin-enable" type="checkbox" checked>Turn on for new sessions</label>
-      <p id="plugin-editor-error" class="form-error" role="alert" hidden></p>
-      <div class="tool-editor-actions"><button id="plugin-cancel" type="button">Cancel</button><button id="plugin-submit" type="submit" class="primary" disabled>Install plugin</button></div>
-    </form>
-  </dialog>
-  <dialog id="tool-remove-dialog" aria-labelledby="tool-remove-title">
-    <form id="tool-remove-form">
-      <div class="dialog-heading"><h2 id="tool-remove-title">Remove this plugin?</h2><button type="button" id="cancel-tool-remove" class="text-button" aria-label="Close remove plugin">✕</button></div>
-      <p id="tool-remove-summary" class="form-help"></p>
-      <p id="tool-remove-default" class="form-help" hidden></p>
-      <p id="tool-remove-titles" class="form-help" hidden></p>
-      <button id="tool-remove-submit" type="submit" class="primary">Remove plugin</button>
-    </form>
-  </dialog>
-  <dialog id="prompt-editor-dialog" class="tool-editor-dialog" aria-labelledby="prompt-editor-title">
-    <form id="prompt-editor" class="tool-editor" novalidate>
-      <div class="dialog-heading"><h2 id="prompt-editor-title">New prompt</h2><button type="button" id="prompt-close" class="text-button" aria-label="Close the prompt editor">✕</button></div>
-      <div class="model-field"><label for="prompt-name">Name</label><input id="prompt-name" placeholder="Review PR" autocomplete="off"></div>
-      <div class="model-field"><label for="prompt-group">Group</label><select id="prompt-group"></select></div>
-      <div id="prompt-new-group-field" class="model-field" hidden><label for="prompt-new-group">Name of the new group</label><input id="prompt-new-group" placeholder="Reviews" autocomplete="off"></div>
-      <div class="model-field">
-        <label for="prompt-text">Text</label>
-        <textarea id="prompt-text" rows="8" placeholder="Use the review-loop skill as the reviewer for PR #" spellcheck="true"></textarea>
-      </div>
-      <p id="prompt-editor-error" class="form-error" role="alert" hidden></p>
-      <div class="tool-editor-actions"><button id="prompt-cancel" type="button">Cancel</button><button id="prompt-submit" type="submit" class="primary">Add prompt</button></div>
-    </form>
-  </dialog>
-  <dialog id="profile-editor-dialog" class="tool-editor-dialog" aria-labelledby="profile-editor-title">
-    <form id="profile-editor" class="tool-editor" novalidate>
-      <div class="dialog-heading"><h2 id="profile-editor-title">New profile</h2><button type="button" id="profile-close" class="text-button" aria-label="Close the profile editor">✕</button></div>
-      <div class="model-field"><label for="profile-name">Name</label><input id="profile-name" maxlength="200" placeholder="Deep work" autocomplete="off"></div>
-      <div id="profile-models" class="model-fields" hidden>
-        <div class="model-field"><label for="profile-model">Model</label><select id="profile-model"></select>
-          <input id="profile-model-other" maxlength="200" spellcheck="false" autocomplete="off" placeholder="Type the full model name" aria-label="Model name" hidden>
-          <p class="model-help"><span id="profile-model-help"></span> <button type="button" id="profile-model-refresh" class="link-button">Refresh list</button></p></div>
-        <div class="model-field"><label for="profile-effort">Thinking effort</label><select id="profile-effort"></select><p id="profile-effort-help" class="model-help"></p></div>
-        <div class="model-field"><label for="profile-permission">Permissions</label><select id="profile-permission"></select></div>
-      </div>
-      <p class="tool-preview"><code id="profile-command"></code></p>
-      <p id="profile-editor-error" class="form-error" role="alert" hidden></p>
-      <div class="tool-editor-actions"><button id="profile-cancel" type="button">Cancel</button><button id="profile-submit" type="submit" class="primary">Add profile</button></div>
-    </form>
-  </dialog>
-  <dialog id="profile-remove-dialog" aria-labelledby="profile-remove-title">
-    <form id="profile-remove-form">
-      <div class="dialog-heading"><h2 id="profile-remove-title">Remove this profile?</h2><button type="button" id="cancel-profile-remove" class="text-button" aria-label="Close remove profile">✕</button></div>
-      <p id="profile-remove-summary" class="form-help"></p>
-      <button id="profile-remove-submit" type="submit" class="primary">Remove profile</button>
-    </form>
-  </dialog>
-  <dialog id="prompt-remove-dialog" aria-labelledby="prompt-remove-title">
-    <form id="prompt-remove-form">
-      <div class="dialog-heading"><h2 id="prompt-remove-title">Remove this prompt?</h2><button type="button" id="cancel-prompt-remove" class="text-button" aria-label="Close remove prompt">✕</button></div>
-      <p id="prompt-remove-summary" class="form-help"></p>
-      <button id="prompt-remove-submit" type="submit" class="primary">Remove prompt</button>
-    </form>
-  </dialog>
-  <dialog id="prompt-group-dialog" aria-labelledby="prompt-group-title">
-    <form id="prompt-group-form" class="tool-editor" novalidate>
-      <div class="dialog-heading"><h2 id="prompt-group-title">New group</h2><button type="button" id="prompt-group-close" class="text-button" aria-label="Close the group editor">✕</button></div>
-      <div class="model-field"><label for="prompt-group-name">Name</label><input id="prompt-group-name" placeholder="Reviews" autocomplete="off"></div>
-      <p id="prompt-group-error" class="form-error" role="alert" hidden></p>
-      <div class="tool-editor-actions"><button id="prompt-group-cancel" type="button">Cancel</button><button id="prompt-group-submit" type="submit" class="primary">Add group</button></div>
-    </form>
-  </dialog>
-  <dialog id="prompt-group-remove-dialog" aria-labelledby="prompt-group-remove-title">
-    <form id="prompt-group-remove-form">
-      <div class="dialog-heading"><h2 id="prompt-group-remove-title">Remove this group?</h2><button type="button" id="cancel-prompt-group-remove" class="text-button" aria-label="Close remove group">✕</button></div>
-      <fieldset id="prompt-group-remove-choice" class="group-removal">
-        <legend class="sr-only">The prompts of the group</legend>
-        <div class="group-removal-choice"><input id="prompt-group-keep" type="radio" name="prompt-group-fate" value="keep" checked><span class="group-removal-body"><label id="prompt-group-keep-text" for="prompt-group-keep"></label><select id="prompt-group-destination" aria-label="Move the prompts to"></select></span></div>
-        <label class="group-removal-choice" for="prompt-group-drop"><input id="prompt-group-drop" type="radio" name="prompt-group-fate" value="remove"><span class="group-removal-body"><span id="prompt-group-drop-text"></span><span id="prompt-group-drop-names" class="group-removal-names"></span></span></label>
-        <p class="form-help">A removal has no undo.</p>
-      </fieldset>
-      <button id="prompt-group-remove-submit" type="submit" class="primary">Remove group</button>
-    </form>
-  </dialog>
+  <dialog id="tool-editor-dialog" class="tool-editor-dialog" aria-labelledby="tool-editor-title"></dialog>
+  <dialog id="tool-remove-dialog" aria-labelledby="tool-remove-title"></dialog>
+  <dialog id="prompt-editor-dialog" class="tool-editor-dialog" aria-labelledby="prompt-editor-title"></dialog>
+  <dialog id="profile-editor-dialog" class="tool-editor-dialog" aria-labelledby="profile-editor-title"></dialog>
+  <dialog id="profile-remove-dialog" aria-labelledby="profile-remove-title"></dialog>
+  <dialog id="prompt-remove-dialog" aria-labelledby="prompt-remove-title"></dialog>
+  <dialog id="prompt-group-dialog" aria-labelledby="prompt-group-title"></dialog>
+  <dialog id="prompt-group-remove-dialog" aria-labelledby="prompt-group-remove-title"></dialog>
   <dialog id="rename-dialog" aria-labelledby="rename-title">
     <form id="rename-form">
       <div class="dialog-heading"><h2 id="rename-title">Rename session</h2><button type="button" id="cancel-rename" class="text-button" aria-label="Close rename">✕</button></div>
@@ -470,11 +307,7 @@
       <div class="dialog-actions"><button id="update-close" type="button">Cancel</button><button id="update-submit" type="submit" class="primary">Update and restart</button></div>
     </form>
   </dialog>
-  <dialog id="usage-dialog" class="usage-dialog" aria-labelledby="usage-title">
-    <div class="dialog-heading"><h2 id="usage-title">Usage</h2><button type="button" id="usage-close" class="text-button" aria-label="Close usage">✕</button></div>
-    <div id="usage-list" class="usage-list"></div>
-    <div class="dialog-actions"><button id="usage-done" type="button">Close</button><button id="usage-check" type="button" class="primary">Check now</button></div>
-  </dialog>
+  <dialog id="usage-dialog" class="usage-dialog" aria-labelledby="usage-title"></dialog>
   <dialog id="preview-dialog" class="preview-dialog" aria-labelledby="preview-title">
     <div class="dialog-heading"><h2 id="preview-title"></h2><button type="button" id="preview-close" class="text-button" aria-label="Close preview">✕</button></div>
     <article id="preview-body" class="markdown-body"></article>

@@ -1,58 +1,38 @@
-import { transport, ConnectionError } from './dist/protocol.js';
-import { test } from 'node:test';
+import { transport, ConnectionError } from './protocol.js';
+import { mountPage, node } from './test/page.js';
+import type { Prompt, PromptGroup } from './protocol.js';
+import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { ComposerMenu, summary } from './dist/composer-menu.js';
-import { VERSION } from './dist/protocol.js';
+import { ComposerMenu, summary } from './composer-menu.js';
+import { VERSION } from './protocol.js';
 
-const server = { protocol: VERSION, instance: 'fixture', dataDir: '/fixture', port: 1234 };
+const server = { pid: 1, executable: '', protocol: VERSION, instance: 'fixture', dataDir: '/fixture', port: 1234 };
 const settle = async () => { for (let turn = 0; turn < 4; turn++) await new Promise(resolve => setTimeout(resolve, 2)); };
 
 
-// A small fake DOM and a fake server. Each settings-get reply comes from replies, or
-// fails when replies has no entry. A reply is a list of prompts, or the prompts and the
-// groups. room gives the menu the room for a flyout at its right.
-async function fixture(t, replies, room = false) {
-  class Node {
-    hidden = false; disabled = false; textContent = ''; title = ''; className = ''; type = '';
-    children = []; parent = null; dataset = {}; attributes = new Map(); listeners = {}; style = {}; offsetHeight = 0; scrollTop = 0;
-    classList = { toggle: (name, on) => { this.className = on ? `${this.className} ${name}`.trim() : this.className.replace(name, '').trim(); }, remove: name => this.classList.toggle(name, false) };
-    append(...nodes) { for (const node of nodes) { node.parent = this; this.children.push(node); } }
-    replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
-    setAttribute(key, value) { this.attributes.set(key, value); }
-    getAttribute(key) { return this.attributes.get(key) ?? null; }
-    addEventListener(type, listener) { (this.listeners[type] ??= []).push(listener); }
-    contains(node) { for (; node; node = node.parent) if (node === this) return true; return false; }
-    querySelectorAll() { return []; }
-    getBoundingClientRect() { return { top: 100, right: 400, height: 300 }; }
-    focus() { document.activeElement = this; }
-    closest() { return this; }
-    click() { this.onclick?.({ detail: 1, stopPropagation() {} }); }
-  }
-  const ids = ['composer-menu-box', 'composer-menu-open', 'composer-menu', 'composer-menu-status',
-    'composer-menu-actions', 'composer-attach', 'composer-prompts-label', 'composer-prompts', 'composer-prompts-note', 'composer-prompts-manage', 'composer-flyout'];
-  const nodes = Object.fromEntries(ids.map(id => [id, new Node()]));
-  nodes['composer-menu-box'].append(nodes['composer-menu-open'], nodes['composer-menu']);
-  nodes['composer-flyout'].hidden = true;
-  nodes['composer-menu-actions'].append(nodes['composer-attach']);
-  nodes['composer-menu'].append(nodes['composer-menu-actions'], nodes['composer-prompts-label'], nodes['composer-prompts'],
-    nodes['composer-prompts-note'], nodes['composer-prompts-manage'], nodes['composer-flyout']);
+type Reply = Prompt[] | { prompts: Prompt[]; promptGroups: PromptGroup[] };
+
+function buttons(parent: Element) {
+  return [...parent.querySelectorAll<HTMLButtonElement>(':scope > button')];
+}
+
+async function fixture(t: TestContext, replies: Reply[], room = false) {
+  mountPage();
+  const nodes = {
+    'composer-menu': node('composer-menu'), 'composer-attach': node<HTMLButtonElement>('composer-attach'),
+    'composer-menu-actions': node('composer-menu-actions'), 'composer-prompts': node('composer-prompts'),
+    'composer-prompts-label': node('composer-prompts-label'), 'composer-prompts-note': node('composer-prompts-note'),
+    'composer-prompts-manage': node('composer-prompts-manage'), 'composer-flyout': node('composer-flyout'),
+  };
+  nodes['composer-attach'].disabled = false;
+  Object.defineProperty(document.documentElement, 'clientWidth', { value: room ? 1200 : 500 });
+  nodes['composer-menu'].getBoundingClientRect = () => new window.DOMRect(0, 100, 400, 300);
   t.mock.method(transport, 'unary', async () => {
     const entry = replies.shift();
     if (!entry) throw new ConnectionError('database is locked', false, true);
     return Array.isArray(entry) ? { prompts: entry, promptGroups: [] } : entry;
   });
-  const globals = { location: { host: 'localhost:1234' }, HTMLElement: Node, HTMLButtonElement: Node,
-    Element: Node, ResizeObserver: class { observe() {} },
-    document: { getElementById: id => nodes[id], createElement: () => new Node(), addEventListener() {}, activeElement: null, documentElement: { clientWidth: room ? 1200 : 500 } } };
-  for (const [name, value] of Object.entries(globals)) {
-    const original = Object.getOwnPropertyDescriptor(globalThis, name);
-    Object.defineProperty(globalThis, name, { value, configurable: true });
-    t.after(() => {
-      if (original) Object.defineProperty(globalThis, name, original);
-      else delete globalThis[name];
-    });
-  }
-  const host = { blocked: undefined, inserted: [], problems: [], managed: 0 };
+  const host = { blocked: undefined as string | undefined, inserted: [] as string[], problems: [] as string[], managed: 0 };
   const menu = new ComposerMenu({
     server: () => server,
     blocked: () => host.blocked,
@@ -61,17 +41,12 @@ async function fixture(t, replies, room = false) {
     manage: () => { host.managed++; },
   });
   // open clicks ＋ when the menu is closed, and close clicks it when the menu is open.
-  const toggle = () => nodes['composer-menu-open'].onclick();
-  const items = (parent = 'composer-prompts') => nodes[parent].children.map(item => item.children.length ? item.children.map(part => part.textContent) : item.textContent);
-  // key sends a key to the menu, as a keydown on the focused element.
-  const key = name => {
-    const event = { key: name, prevented: false, preventDefault() { this.prevented = true; }, stopPropagation() {} };
-    for (const listener of nodes['composer-menu'].listeners.keydown) listener(event);
-    return event.prevented;
-  };
-  // point sends a mouse pointerover on item to the menu, and leave sends a pointerleave.
-  const point = item => { for (const listener of nodes['composer-menu'].listeners.pointerover) listener({ pointerType: 'mouse', target: item }); };
-  const leave = () => { for (const listener of nodes['composer-menu'].listeners.pointerleave) listener({}); };
+  const toggle = () => node('composer-menu-open').click();
+  const items = (parent: 'composer-prompts' | 'composer-flyout' = 'composer-prompts') =>
+    buttons(nodes[parent]).map(item => item.children.length ? [...item.children].map(part => part.textContent) : item.textContent);
+  const key = (key: string) => !nodes['composer-menu'].dispatchEvent(new window.KeyboardEvent('keydown', { key, cancelable: true }));
+  const point = (item: HTMLElement) => item.dispatchEvent(new window.PointerEvent('pointerover', { pointerType: 'mouse', bubbles: true }));
+  const leave = () => nodes['composer-menu'].dispatchEvent(new window.PointerEvent('pointerleave'));
   return { nodes, menu, host, toggle, items, key, point, leave };
 }
 
@@ -91,24 +66,26 @@ test('the menu shows the saved prompts of the latest read, and an item inserts t
   assert.deepEqual(items(), [['Review PR', review.text]]);
   await settle();
   assert.deepEqual(items(), [['Review PR', review.text], ['Summarize the branch', 'Summarize the changes on this branch against main. List the risks.']]);
-  nodes['composer-prompts'].children[1].onclick();
+  buttons(nodes['composer-prompts'])[1]!.click();
   assert.deepEqual(host.inserted, [summarize.text]);
-  nodes['composer-prompts-manage'].onclick();
+  nodes['composer-prompts-manage'].click();
   assert.equal(host.managed, 1);
 });
 
 test('the items wait while text cannot go into the editor, and the note tells why', async t => {
-  const { nodes, host, toggle, items } = await fixture(t, [[review], []]);
+  const { nodes, host, menu, toggle, items } = await fixture(t, [[review], []]);
   host.blocked = 'A send may have reached the terminal. Check the terminal and unlock the draft first.';
   toggle();
   await settle();
   assert.deepEqual(items(), [['Review PR', review.text]]);
-  assert.ok(nodes['composer-prompts'].children[0].disabled);
+  assert.ok(buttons(nodes['composer-prompts'])[0]!.disabled);
   assert.equal(nodes['composer-prompts-note'].textContent, host.blocked);
   // An insert that the editor refuses at the click shows the problem in the editor.
-  nodes['composer-prompts'].children[0].onclick();
+  host.blocked = undefined;
+  menu.update();
+  host.blocked = 'A send may have reached the terminal. Check the terminal and unlock the draft first.';
+  buttons(nodes['composer-prompts'])[0]!.click();
   assert.deepEqual(host.problems, [host.blocked]);
-  toggle();
   host.blocked = undefined;
   toggle();
   await settle();
@@ -137,15 +114,15 @@ test('an open menu follows the lock of the draft, also with an empty list', asyn
   const { nodes, menu, host, toggle } = await fixture(t, [[review, summarize], []]);
   toggle();
   await settle();
-  const prompts = nodes['composer-prompts'].children;
-  prompts[1].focus();
+  const prompts = buttons(nodes['composer-prompts']);
+  prompts[1]!.focus();
   // Another view sends the draft. The editor reports its controls, and the items go off.
   host.blocked = 'A send may have reached the terminal. Check the terminal and unlock the draft first.';
   menu.update();
   assert.ok(prompts.every(item => item.disabled));
   assert.equal(nodes['composer-prompts-note'].textContent, host.blocked);
   assert.ok(!nodes['composer-prompts-note'].hidden);
-  assert.equal(document.activeElement, nodes['composer-prompts-manage'], 'the focus stays in the menu');
+  assert.ok(document.activeElement === nodes['composer-prompts-manage'], 'the focus stays in the menu');
   // The user unlocks the draft. The items come back on, and the note goes.
   host.blocked = undefined;
   menu.update();
@@ -174,20 +151,21 @@ test('the lock keeps the focus in the menu when it turns off Attach files', asyn
   nodes['composer-attach'].disabled = true;
   host.blocked = 'A send may have reached the terminal. Check the terminal and unlock the draft first.';
   menu.update();
-  assert.equal(document.activeElement, nodes['composer-prompts-manage'], 'Escape still reaches the menu');
+  assert.ok(document.activeElement === nodes['composer-prompts-manage'], 'Escape still reaches the menu');
   // The host turns off Handoff prompt during an action. Its controls keep the focus too.
-  const handoff = new nodes['composer-menu'].constructor();
+  const handoff = document.createElement('button');
   nodes['composer-menu'].append(handoff);
   handoff.focus();
   handoff.disabled = true;
   menu.controls();
-  assert.equal(document.activeElement, nodes['composer-prompts-manage']);
+  assert.ok(document.activeElement === nodes['composer-prompts-manage']);
   // A focus outside the menu stays where it is.
-  const editor = new nodes['composer-menu'].constructor();
+  const editor = document.createElement('button');
+  document.body.append(editor);
   editor.focus();
   editor.disabled = true;
   menu.update();
-  assert.equal(document.activeElement, editor);
+  assert.ok(document.activeElement === editor);
 });
 
 test('a read keeps the focus on the same prompt after another view changed the order', async t => {
@@ -197,17 +175,17 @@ test('a read keeps the focus on the same prompt after another view changed the o
   toggle();
   // The menu opens with the last read. The user moves to Review PR before the reply.
   toggle();
-  nodes['composer-prompts'].children[0].focus();
-  assert.equal(document.activeElement.dataset.promptId, 'p1');
+  buttons(nodes['composer-prompts'])[0]!.focus();
+  assert.equal((document.activeElement as HTMLElement).dataset.promptId, 'p1');
   await settle();
-  assert.deepEqual(nodes['composer-prompts'].children.map(item => item.dataset.promptId), ['p2', 'p1']);
-  assert.equal(document.activeElement.dataset.promptId, 'p1', 'Enter still inserts Review PR');
+  assert.deepEqual(buttons(nodes['composer-prompts']).map(item => item.dataset.promptId), ['p2', 'p1']);
+  assert.equal((document.activeElement as HTMLElement).dataset.promptId, 'p1', 'Enter still inserts Review PR');
   toggle();
   // Another view removed the focused prompt. Manage prompts gets the focus.
   toggle();
-  nodes['composer-prompts'].children[1].focus();
+  buttons(nodes['composer-prompts'])[1]!.focus();
   await settle();
-  assert.equal(document.activeElement, nodes['composer-prompts-manage']);
+  assert.ok(document.activeElement === nodes['composer-prompts-manage']);
 });
 
 test('a menu item shows the text of a prompt on one line, cut at the limit', () => {
@@ -233,30 +211,32 @@ test('the menu shows the prompts without a group, then one item for each group w
   await settle();
   assert.deepEqual(items(), [['Review PR', review.text], ['Git and PRs', '›'], ['Tests', '›']]);
   assert.ok(!nodes['composer-prompts-label'].hidden);
-  assert.equal(nodes['composer-prompts'].children[1].getAttribute('aria-haspopup'), 'menu');
+  assert.equal(buttons(nodes['composer-prompts'])[1]!.getAttribute('aria-haspopup'), 'menu');
 });
 
 test('without room for a flyout, a group replaces the items, and Back or Escape returns to the group', async t => {
   const { nodes, host, toggle, items, key } = await fixture(t, [grouped]);
   toggle();
   await settle();
-  nodes['composer-prompts'].children[1].click();
+  buttons(nodes['composer-prompts'])[1]!.click();
   assert.deepEqual(items(), ['‹ Git and PRs', ['Commit', commit.text], ['Write the PR description', pr.text]]);
   assert.ok(nodes['composer-menu-actions'].hidden && nodes['composer-prompts-label'].hidden);
   assert.ok(nodes['composer-flyout'].hidden);
-  assert.equal(document.activeElement.dataset.promptId, 'c', 'the first prompt of the group has the focus');
-  document.activeElement.click();
+  assert.equal((document.activeElement as HTMLElement).dataset.promptId, 'c', 'the first prompt of the group has the focus');
+  (document.activeElement as HTMLElement).click();
   assert.deepEqual(host.inserted, [commit.text]);
+  toggle();
+  buttons(nodes['composer-prompts'])[1]!.click();
   // Back returns to the items of the menu, with the focus on the group.
-  nodes['composer-prompts'].children[0].click();
+  buttons(nodes['composer-prompts'])[0]!.click();
   assert.equal(items().length, 3);
   assert.ok(!nodes['composer-menu-actions'].hidden);
-  assert.equal(document.activeElement.dataset.groupId, 'g');
+  assert.equal((document.activeElement as HTMLElement).dataset.groupId, 'g');
   // The Right key opens the group. Left and Escape return.
   assert.ok(key('ArrowRight'));
-  assert.equal(document.activeElement.dataset.promptId, 'c');
+  assert.equal((document.activeElement as HTMLElement).dataset.promptId, 'c');
   assert.ok(key('Escape'));
-  assert.equal(document.activeElement.dataset.groupId, 'g');
+  assert.equal((document.activeElement as HTMLElement).dataset.groupId, 'g');
   assert.ok(!key('Escape'), 'a second Escape reaches the action menu, which closes the menu');
 });
 
@@ -264,35 +244,36 @@ test('with room, a group opens a flyout at the right, and Left or Escape closes 
   const { nodes, host, toggle, items, key } = await fixture(t, [grouped], true);
   toggle();
   await settle();
-  const row = nodes['composer-prompts'].children[2];
+  const row = buttons(nodes['composer-prompts'])[2]!;
   // A click opens the flyout and keeps the focus on the group.
-  row.click();
+  row.focus();
+  row.dispatchEvent(new window.MouseEvent('click', { detail: 1, bubbles: true }));
   assert.ok(!nodes['composer-flyout'].hidden);
   assert.deepEqual(items('composer-flyout'), [['Race', race.text]]);
   assert.equal(nodes['composer-flyout'].getAttribute('aria-label'), 'Tests');
   assert.equal(row.getAttribute('aria-expanded'), 'true');
-  assert.equal(document.activeElement, row);
+  assert.ok(document.activeElement === row);
   assert.equal(items().length, 3, 'the items of the menu stay');
   // Down closes the flyout and moves to the next item. Right opens a group with the
   // focus on its first prompt.
-  nodes['composer-prompts'].children[1].focus();
+  buttons(nodes['composer-prompts'])[1]!.focus();
   assert.ok(key('ArrowRight'));
   assert.deepEqual(items('composer-flyout'), [['Commit', commit.text], ['Write the PR description', pr.text]]);
-  assert.equal(document.activeElement.dataset.promptId, 'c');
+  assert.equal((document.activeElement as HTMLElement).dataset.promptId, 'c');
   assert.ok(key('ArrowDown'));
-  assert.equal(document.activeElement.dataset.promptId, 'd');
+  assert.equal((document.activeElement as HTMLElement).dataset.promptId, 'd');
   assert.ok(key('ArrowDown'));
-  assert.equal(document.activeElement.dataset.promptId, 'c', 'Down stays in the flyout');
+  assert.equal((document.activeElement as HTMLElement).dataset.promptId, 'c', 'Down stays in the flyout');
   assert.ok(key('ArrowLeft'));
   assert.ok(nodes['composer-flyout'].hidden);
-  assert.equal(document.activeElement.dataset.groupId, 'g');
+  assert.equal((document.activeElement as HTMLElement).dataset.groupId, 'g');
   assert.ok(key('ArrowRight'));
   assert.ok(key('Escape'));
   assert.ok(nodes['composer-flyout'].hidden);
-  assert.equal(document.activeElement.dataset.groupId, 'g');
+  assert.equal((document.activeElement as HTMLElement).dataset.groupId, 'g');
   // A prompt of the flyout goes in at the cursor.
   key('ArrowRight');
-  nodes['composer-flyout'].children[1].click();
+  buttons(nodes['composer-flyout'])[1]!.click();
   assert.deepEqual(host.inserted, [pr.text]);
 });
 
@@ -300,12 +281,12 @@ test('a pointer on any item without a group closes the flyout, and a pointer tha
   const { nodes, toggle, point, leave } = await fixture(t, [grouped], true);
   toggle();
   await settle();
-  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
-  point(nodes['composer-prompts'].children[1]);
+  const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+  point(buttons(nodes['composer-prompts'])[1]!);
   await wait(120);
   assert.ok(!nodes['composer-flyout'].hidden);
   // A pointer in the flyout keeps it open.
-  point(nodes['composer-flyout'].children[0]);
+  point(buttons(nodes['composer-flyout'])[0]!);
   await wait(260);
   assert.ok(!nodes['composer-flyout'].hidden);
   // Manage prompts is outside the list of prompts, and it closes the flyout too.
@@ -313,12 +294,12 @@ test('a pointer on any item without a group closes the flyout, and a pointer tha
   await wait(260);
   assert.ok(nodes['composer-flyout'].hidden);
   // A pointer that passes over a group and leaves the menu opens nothing.
-  point(nodes['composer-prompts'].children[2]);
+  point(buttons(nodes['composer-prompts'])[2]!);
   leave();
   await wait(120);
   assert.ok(nodes['composer-flyout'].hidden);
   // A pending open does nothing after the menu closes.
-  point(nodes['composer-prompts'].children[2]);
+  point(buttons(nodes['composer-prompts'])[2]!);
   toggle();
   await wait(120);
   assert.ok(nodes['composer-flyout'].hidden);

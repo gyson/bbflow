@@ -125,7 +125,7 @@ the place of another. Their values in SQLite and in JSON are plain strings.
 ### Build
 
 esbuild bundles `web/src` and its npm dependencies into `internal/webui/dist`, which Go
-embeds and Git ignores. The dependencies are xterm.js, CodeMirror 6 with
+embeds and Git ignores. The dependencies include Preact, xterm.js, CodeMirror 6 with
 `@codemirror/merge` and a fixed set of language modes, and markdown-it. The executable
 also embeds `/assets/licenses.txt`. It holds the licenses of bbflow, Go, and the npm
 runtime packages, and the license and notice files of the Go modules that `go.mod`
@@ -571,6 +571,9 @@ has Esc, Tab, Shift+Tab, Ctrl, the arrow keys, and Enter. A held arrow key repea
 
 ### Sidebar
 
+Preact renders the [session list](../web/src/session-list.tsx) and its row menus.
+An open menu keeps its row while the status watch updates the available actions.
+
 The sidebar lists the saved projects in name order, which ignores the case of ASCII
 letters only. Each project has a group of its most recent sessions.
 [Pinned](#pinned-sessions) comes first. The user can resize and hide the sidebar, and a
@@ -627,6 +630,11 @@ terminals continue and the history stays. See [Session stop](PROTOCOL.md#session
   without a dialog. See [Session status](#session-status).
 
 ### Home
+
+Preact renders the project menu, group headings, and row contents in
+[Home](../web/src/home.tsx). Home keeps the same button and restores keyboard focus
+when a row moves between groups. It keeps the previous list height during the move
+so that Safari keeps the scroll position.
 
 Home is the page at `/`. It lists the sessions of all projects that have a live
 terminal, in the groups **Running** and **Idle**. **＋ New session** creates a draft in
@@ -773,6 +781,10 @@ Removal preserves recorded workspace paths, runs, recordings, drafts, and files.
 
 #### Drafts and Start session
 
+Preact renders the [draft mode and workspace controls](../web/src/preparation.tsx).
+Drafts and the bar of a new terminal share the tool cards, profile buttons,
+and plugin input fields.
+
 **＋** beside a project creates a draft and launches no process. A draft shows the
 [preparation](#preparation) above the message editor, whose button is
 **Start session**. **Start session** replaces the preparation with the terminal. It
@@ -913,6 +925,10 @@ worktree** gives a session its own checkout and branch. bbflow creates it at Sta
 a base commit.
 
 #### Settings page
+
+Preact renders the settings fields, tool table, profile and prompt lists, and their
+dialogs. The [Settings view](../web/src/settings.tsx) keeps edits and queues saves.
+The shared model picker manages the model, effort, and permission controls.
 
 Settings is an instance-wide page at `/settings`, without a session ID. **Port** sets
 the port of the next server start. The page saves only a whole number from 1024 to
@@ -1472,6 +1488,9 @@ reset time. The server asks each agent CLI. A check sends no prompt and no histo
 
 #### Usage dialog
 
+Preact renders the contents of the native HTML dialog from TSX components in
+[`usage.tsx`](../web/src/usage.tsx). The page restores focus when the dialog closes.
+
 The dialog has a section for each plugin tool that is on and whose plugin declares
 `usage`. The built-in tools with a check are Codex, Claude Code, and Antigravity.
 **Usage** is hidden without such a tool. A read or a save of the settings in the tab
@@ -1793,6 +1812,10 @@ plugin gets the same first message. Its manifest decides where the message goes.
 
 ### Message editor
 
+Preact renders the [handoff prompt and attachments](../web/src/composer.tsx) and the
+[saved prompt menu](../web/src/composer-menu.tsx). The editor keeps the native
+text area for selection, undo, and keyboard input.
+
 The message editor below the terminal writes a message to the session terminal as one
 input. On a draft, it starts the session. See
 [Drafts and Start session](#drafts-and-start-session). Each session has one saved draft,
@@ -1925,6 +1948,9 @@ again. See [Input receipts](PROTOCOL.md#input-receipts).
 
 #### Sent messages
 
+Preact renders the [Messages list](../web/src/sent-history.tsx). Each message uses
+its revision as a key so it keeps its expanded text when an older page loads.
+
 The **Messages** view of the [workspace pane](#workspace-pane) lists the sent messages
 of the session, also a [message at the start](#message-at-the-start), but not direct
 terminal input. `composer-sent` derives them from the pending draft revisions. A
@@ -1981,6 +2007,9 @@ view scroll the terminal to a message. Only the browser derives the positions. T
 server, the protocol, and the archive have no position data.
 
 #### Search of the terminal rows
+
+Preact renders the [search results](../web/src/history-search.tsx), including
+the highlighted matches and recorded rows. A query change cancels pending reads.
 
 The view searches the screen and the scrollback rows that it keeps for the text that
 Send wrote for each message, without regard to spaces and line breaks. A view of an
@@ -3668,6 +3697,11 @@ list, the unsent draft, the latest sent message, and the text without a project.
 Fixtures with simulated replies check when each row reads its data, and that a hidden
 Home reads nothing. Fixtures with a small fake page check the rows of a removed project,
 the buttons during an action, and a row that keeps its place across a list change.
+
+To check scrolling in iPhone Safari, open Home with 12 live sessions in a demo
+instance. Scroll to the bottom. From another view, send `/work` to four idle Demo
+agent terminals. Check that Home keeps its scroll position as the rows move to
+**Running** and return to **Idle**. Repeat with `overflow-anchor: none` on `#home`.
 
 ### Checks of session families
 

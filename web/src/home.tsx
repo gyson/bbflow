@@ -1,3 +1,4 @@
+import { render } from 'preact';
 import { ActionMenu } from './action-menu.js';
 import { element } from './dom.js';
 import { call, sessionTitle } from './protocol.js';
@@ -282,29 +283,23 @@ interface RowModel {
   unsent: boolean;
 }
 
-// The elements of one row, and the group that holds its button. group is '' while the
-// button is in no group.
-interface RowParts {
-  button: HTMLButtonElement; icon: HTMLElement; title: HTMLElement; time: HTMLElement; place: HTMLElement;
-  message: HTMLElement; words: HTMLElement; sent: HTMLElement; chip: HTMLElement;
-  group: string;
-}
-
-// Give the elements of a row their contents. A part without contents does not show.
-function showRow(parts: RowParts, item: RowModel): void {
-  const write = (node: HTMLElement, text: string) => { if (node.textContent !== text) node.textContent = text; };
-  parts.icon.className = `status-icon ${item.status}`;
-  parts.icon.title = item.tip;
-  write(parts.title, item.title);
-  write(parts.time, item.time);
-  parts.time.hidden = !item.time;
-  parts.time.title = item.time ? `Last used: ${new Date(item.updated).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}` : '';
-  write(parts.place, item.place);
-  write(parts.words, item.last);
-  write(parts.sent, item.sent ? `${item.sent} ago` : '');
-  parts.sent.hidden = !item.sent;
-  parts.message.hidden = !item.last;
-  parts.chip.hidden = !item.unsent;
+function HomeRow({ item }: { item: RowModel }) {
+  const updated = item.time ? new Date(item.updated).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '';
+  return <>
+    <span class={`status-icon ${item.status}`} title={item.tip} aria-hidden="true" />
+    <span class="home-row-body">
+      <span class="home-row-top">
+        <strong>{item.title}</strong>
+        <span class="home-time" hidden={!item.time} title={updated ? `Last used: ${updated}` : ''}>{item.time}</span>
+      </span>
+      <span class="home-place">{item.place}</span>
+      <span class="home-message" hidden={!item.last}>
+        <span class="home-message-text">{item.last}</span>{' '}
+        <span class="home-message-time" hidden={!item.sent}>{item.sent && `${item.sent} ago`}</span>
+      </span>
+      <span class="home-chip" hidden={!item.unsent}>Unsent message</span>
+    </span>
+  </>;
 }
 
 interface Host {
@@ -337,18 +332,15 @@ export class HomeView {
   private trouble = '';
   private rowsOff = false;
   private rendered = '';
-  private menuProjects = '';
-  // The count and the list of each group. The first render of the rows creates them.
-  private readonly lists: { key: 'running' | 'idle'; count: HTMLElement; list: HTMLElement }[] = [];
-  // The elements of each row, by the ID of its session.
-  private readonly parts = new Map<string, RowParts>();
+  // Keep the same button when a session moves between Running and Idle.
+  private readonly buttons = new Map<string, HTMLButtonElement>();
 
   constructor(private readonly host: Host) {
     // A hidden Home reads nothing, also when a reply arrives after Home hides.
     this.rows = new HomeRows(() => this.visible ? host.reads() : null, () => this.render());
     this.addProject.onclick = () => host.addProject();
     // The times of the rows change without a message from the server.
-    setInterval(() => this.render(), 30000);
+    window.setInterval(() => this.render(), 30000);
     this.menu.controls();
   }
 
@@ -430,37 +422,45 @@ export class HomeView {
     // Without a project, ＋ Project takes the place of ＋ New session.
     this.addProject.hidden = model.projects > 0;
     this.groups.hidden = !!model.text;
-    if (!this.lists.length) this.createGroups();
-    // A render keeps the button of each session and changes its contents, so that the
-    // main area keeps its scroll position.
-    // The main area is a query container. Safari lays it out in the middle of a style
-    // update that also has changes outside the main area. That layout is without the
-    // rows that moved, and the scroll position does not stay below the shorter contents.
-    // Thus the row changes get a style update of their own: one read of a height before
-    // them and one after them.
-    void this.groups.offsetHeight;
+    // Safari can lay out the main query container while moving rows are absent.
+    // Keep the previous height until the rows reach their new positions, so that
+    // the shorter list cannot limit the scroll position.
+    if (this.view.scrollTop > 0) {
+      this.groups.style.minHeight = `${this.groups.offsetHeight}px`;
+      // Apply the minimum before the first button moves.
+      void this.groups.offsetHeight;
+    }
     const focused = document.activeElement instanceof HTMLElement && this.groups.contains(document.activeElement) ? document.activeElement.dataset.session : undefined;
     const byId = new Map([...running, ...idle].map(session => [session.id, session]));
-    const group = new Map([...model.running, ...model.idle].map(item => [item.id, item.status]));
-    // Remove the rows that left their group first, so that the other rows do not move.
-    for (const [id, parts] of this.parts) {
-      if (group.get(id) === parts.group) continue;
-      parts.button.remove();
-      if (group.has(id)) parts.group = '';
-      else this.parts.delete(id);
+    const groups = [['Running', 'running'], ['Idle', 'idle']] as const;
+    render(<>{groups.map(([name, key]) =>
+      <section key={key} class="home-group" aria-labelledby={`home-${key}`}>
+        <h2 id={`home-${key}`}><span class="home-group-name">{name}</span>{' '}<span class="home-count">{model[key].length}</span></h2>
+        <div class="home-rows" hidden={!model[key].length} />
+      </section>
+    )}</>, this.groups);
+    // Preact owns the contents of each button. Move the buttons across lists here
+    // because a key only preserves identity within one parent.
+    for (const [id, button] of this.buttons) {
+      if (byId.has(id)) continue;
+      button.remove();
+      this.buttons.delete(id);
     }
-    for (const { key, count, list } of this.lists) {
-      const rows = model[key];
-      count.textContent = String(rows.length);
-      // The count of the heading tells that a group has no session.
-      list.hidden = !rows.length;
-      const buttons = rows.map(item => {
-        const parts = this.parts.get(item.id) ?? this.createRow(item.id);
-        parts.group = key;
-        showRow(parts, item);
+    for (const [, key] of groups) {
+      const list = element(`home-${key}`, HTMLElement).nextElementSibling!;
+      const buttons = model[key].map(item => {
+        let button = this.buttons.get(item.id);
+        if (!button) {
+          button = document.createElement('button');
+          button.className = 'home-row';
+          button.dataset.session = item.id;
+          button.disabled = this.rowsOff;
+          this.buttons.set(item.id, button);
+        }
+        render(<HomeRow item={item} />, button);
         const session = byId.get(item.id)!;
-        parts.button.onclick = () => this.host.open(session);
-        return parts.button;
+        button.onclick = () => this.host.open(session);
+        return button;
       });
       // Move as few buttons as possible. A button that moves loses the keyboard focus,
       // and the browser cannot keep the visible rows in place with it.
@@ -474,73 +474,15 @@ export class HomeView {
       }
     }
     void this.groups.offsetHeight;
-    const button = focused ? this.parts.get(focused)?.button : undefined;
+    this.groups.style.minHeight = '';
+    const button = focused ? this.buttons.get(focused) : undefined;
     if (button && document.activeElement !== button) button.focus({ preventScroll: true });
   }
 
-  // Create the two groups: a heading with the number of its sessions, and a list.
-  private createGroups(): void {
-    for (const [name, key] of [['Running', 'running'], ['Idle', 'idle']] as const) {
-      const section = document.createElement('section');
-      section.className = 'home-group';
-      const heading = document.createElement('h2');
-      heading.id = `home-${key}`;
-      const label = document.createElement('span');
-      label.className = 'home-group-name';
-      label.textContent = name;
-      const count = document.createElement('span');
-      count.className = 'home-count';
-      heading.append(label, ' ', count);
-      section.setAttribute('aria-labelledby', heading.id);
-      const list = document.createElement('div');
-      list.className = 'home-rows';
-      section.append(heading, list);
-      this.groups.append(section);
-      this.lists.push({ key, count, list });
-    }
-  }
-
-  // Create the button of a row, with all of its parts. showRow gives them their contents.
-  private createRow(id: string): RowParts {
-    const part = (tag: string, name: string) => {
-      const node = document.createElement(tag);
-      node.className = name;
-      return node;
-    };
-    const button = document.createElement('button');
-    button.className = 'home-row';
-    button.dataset.session = id;
-    button.disabled = this.rowsOff;
-    const icon = part('span', 'status-icon');
-    icon.setAttribute('aria-hidden', 'true');
-    const body = part('span', 'home-row-body'), top = part('span', 'home-row-top');
-    const title = document.createElement('strong'), time = part('span', 'home-time'), place = part('span', 'home-place');
-    const message = part('span', 'home-message'), words = part('span', 'home-message-text'), sent = part('span', 'home-message-time');
-    const chip = part('span', 'home-chip');
-    chip.textContent = 'Unsent message';
-    top.append(title, time);
-    message.append(words, ' ', sent);
-    body.append(top, place, message, chip);
-    button.append(icon, body);
-    const parts = { button, icon, title, time, place, message, words, sent, chip, group: '' };
-    this.parts.set(id, parts);
-    return parts;
-  }
-
-  // The New session menu has one item for each project, in the order of the sidebar.
-  // Without a project, the menu button does not show.
   private renderMenu(): void {
-    const fingerprint = JSON.stringify(this.projects.map(project => [project.id, project.name]));
-    if (fingerprint === this.menuProjects) return;
-    this.menuProjects = fingerprint;
-    this.items.replaceChildren(...this.projects.map(project => {
-      const item = document.createElement('button');
-      item.setAttribute('role', 'menuitem');
-      item.textContent = project.name;
-      item.title = project.workspace;
-      item.onclick = () => this.host.draft(project);
-      return item;
-    }));
+    render(<>{this.projects.map(project =>
+      <button key={project.id} role="menuitem" title={project.workspace} onClick={() => this.host.draft(project)}>{project.name}</button>
+    )}</>, this.items);
     this.menu.controls();
   }
 }

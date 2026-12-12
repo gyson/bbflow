@@ -6,8 +6,8 @@
   "scripts": {
     "generate": "cd .. && web/node_modules/.bin/buf generate && go run ./internal/modelgen",
     "build": "npm run generate && tsc --noEmit && node build.mjs",
-    "typecheck": "npm run generate && tsc --noEmit",
-    "test": "npm run generate && tsc && node --test *.test.mjs"
+    "typecheck": "npm run generate && tsc --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "test": "npm run generate && tsc -p tsconfig.test.json && node --test *.test.mjs dist/*.test.js"
   },
   "dependencies": {
     "@bufbuild/protobuf": "2.17.0",
@@ -29,13 +29,16 @@
     "@connectrpc/connect-web": "2.4.1",
     "@lezer/highlight": "1.2.5",
     "@xterm/xterm": "6.0.0",
-    "markdown-it": "15.0.3"
+    "markdown-it": "15.0.3",
+    "preact": "11.3.0"
   },
   "devDependencies": {
     "@bufbuild/buf": "1.76.0",
     "@bufbuild/protoc-gen-es": "2.17.0",
     "@resvg/resvg-js": "2.6.2",
+    "@types/node": "26.6.12",
     "esbuild": "0.28.2",
+    "happy-dom": "21.0.4",
     "typescript": "7.0.2"
   }
 }

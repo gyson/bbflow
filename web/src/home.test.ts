@@ -1,9 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { HomeRows, HomeView, elapsedText, homeGroups, homeText, lastMessage, listedSession, longestIncreasing, placeLine, since, unlisted, unsent } from './dist/home.js';
+import { HomeRows, HomeView, elapsedText, homeGroups, homeText, lastMessage, listedSession, longestIncreasing, placeLine, since, unlisted, unsent } from './home.js';
 
-const session = (id, extra = {}) => ({ id, projectId: 'repo', parentId: '', title: id, autoTitle: '', workspace: '/work/repo', updated: '', status: 'ended', archived: false, pinned: false, viewers: 0, ...extra });
-const ids = groups => ({ running: groups.running.map(item => item.id), idle: groups.idle.map(item => item.id) });
+import { mountPage, node } from './test/page.js';
+import type { HomeReads, HomeGroups } from './home.js';
+import type { SessionInfo } from './protocol.js';
+import { create } from '@bufbuild/protobuf';
+import { PreparationSchema, WorktreeSchema } from './gen/bbflow/v1/model_pb.js';
+import { readPreparation, readWorktree } from './gen/api.js';
+
+const preparation = readPreparation(create(PreparationSchema, { toolName: 'Codex' }));
+const session = (id: string, extra: Partial<SessionInfo> = {}): SessionInfo => ({ id, projectId: 'repo', parentId: '', title: id, autoTitle: '', workspace: '/work/repo', updated: '', status: 'ended', archived: false, pinned: false, viewers: 0, ...extra });
+const ids = (groups: HomeGroups) => ({ running: groups.running.map(item => item.id), idle: groups.idle.map(item => item.id) });
 
 test('Home lists only the sessions with a live terminal, by their pushed status', () => {
   const listed = [
@@ -54,11 +62,11 @@ test('a saved draft is an unsent message unless it is empty or pending', () => {
 });
 
 test('the latest sent message is the first of the page', () => {
-  const message = (text, attachments = []) => ({ revision: 1, created: '2026-11-26T10:00:00Z', text, attachments, confirmed: true });
+  const message = (text: string, files: number[] = []) => ({ revision: 1, created: '2026-11-26T10:00:00Z', text, attachments: files.map(id => ({ id, name: '', path: '', size: 0, mediaType: '' })), confirmed: true });
   assert.equal(lastMessage({ messages: [], more: false }), undefined);
   assert.deepEqual(lastMessage({ messages: [message('  Newest\nline 2 '), message('Older')], more: false }), { text: 'Newest\nline 2', created: '2026-11-26T10:00:00Z' });
-  assert.equal(lastMessage({ messages: [message('', [{ id: 1 }])], more: false }).text, '1 attachment');
-  assert.equal(lastMessage({ messages: [message('', [{ id: 1 }, { id: 2 }])], more: false }).text, '2 attachments');
+  assert.equal(lastMessage({ messages: [message('', [1])], more: false })?.text, '1 attachment');
+  assert.equal(lastMessage({ messages: [message('', [1, 2])], more: false })?.text, '2 attachments');
   assert.equal(lastMessage({ messages: [message('')], more: false }), undefined);
 });
 
@@ -78,12 +86,11 @@ test('a time span shows in one unit', () => {
 });
 
 test('the place line names the project, the tool, the worktree, and the parent', () => {
-  const projects = [{ id: 'repo', name: 'Orbit API', workspace: '/work/repo' }];
-  const preparation = { toolName: 'Codex' };
+  const projects = [{ id: 'repo', name: 'Orbit API', created: '', workspace: '/work/repo' }];
   const parent = session('parent', { title: 'Refactor orbit' });
   assert.equal(placeLine(session('a', { preparation }), projects, undefined), 'Orbit API · Codex');
   assert.equal(placeLine(session('a', { preparation }), projects, undefined, 'Claude Code'), 'Orbit API · Claude Code', 'the tool of the latest terminal comes first');
-  assert.equal(placeLine(session('a', { preparation, worktree: { path: '/w' }, parentId: 'parent' }), projects, parent, 'Codex'), 'Orbit API · Codex · worktree · ↳ Refactor orbit');
+  assert.equal(placeLine(session('a', { preparation, worktree: readWorktree(create(WorktreeSchema, { path: '/w' })), parentId: 'parent' }), projects, parent, 'Codex'), 'Orbit API · Codex · worktree · ↳ Refactor orbit');
   assert.equal(placeLine(session('a', { projectId: '' }), projects, undefined), '/work/repo', 'a session without a saved project shows its workspace');
   assert.equal(placeLine(session('a'), projects, session('parent', { title: '' })), 'Orbit API · ↳ Untitled session');
 });
@@ -102,28 +109,37 @@ test('the saved data of a session becomes a list row without an update time', ()
 // The reads of HomeRows, with a log of the requests. answer gives the replies of the
 // oldest read of a row that has no reply yet, or fails that read.
 function fixture() {
-  const log = [], waiting = [];
+  const log: string[] = [];
+  type Kind = keyof HomeReads;
+  type Reply<K extends Kind> = Awaited<ReturnType<HomeReads[K]>>;
+  type Pending<K extends Kind> = { kind: K; id: string; resolve(result: Reply<K>): void; reject(error: Error): void };
+  const waiting: Pending<Kind>[] = [];
   let changes = 0, available = true;
-  const setAvailable = value => { available = value; };
-  const ask = (kind, id) => new Promise((resolve, reject) => { log.push(`${kind}:${id}`); waiting.push({ kind, id, resolve, reject }); });
-  const reads = { session: id => ask('session', id), sent: id => ask('sent', id), draft: id => ask('draft', id), terminals: id => ask('terminals', id) };
+  const setAvailable = (value: boolean) => { available = value; };
+  const ask = <K extends Kind>(kind: K, id: string) => new Promise<Reply<K>>((resolve, reject) => {
+    log.push(`${kind}:${id}`);
+    waiting.push({ kind, id, resolve, reject } as Pending<K>);
+  });
+  const reads: HomeReads = { session: id => ask('session', id), sent: id => ask('sent', id), draft: id => ask('draft', id), terminals: id => ask('terminals', id) };
   const rows = new HomeRows(() => available ? reads : null, () => { changes += 1; });
-  const take = (kind, id) => {
+  const take = <K extends Kind>(kind: K, id: string) => {
     const index = waiting.findIndex(item => item.kind === kind && item.id === id);
-    return index < 0 ? undefined : waiting.splice(index, 1)[0];
+    assert.ok(index >= 0, `Missing ${kind} read for ${id}`);
+    return waiting.splice(index, 1)[0] as Pending<K>;
   };
-  const settled = () => new Promise(resolve => setImmediate(resolve));
-  const answer = async (id, { tools = ['Codex', 'Claude Code'], text = 'Run the tests.', draft = '', fail = false } = {}) => {
-    const sent = take('sent', id), saved = take('draft', id), terminals = take('terminals', id);
+  const settled = () => new Promise<void>(resolve => setImmediate(resolve));
+  const answer = async (id: string, { tools = ['Codex', 'Claude Code'], text = 'Run the tests.', draft = '', fail = false } = {}) => {
+    const sent = take('sent', id), saved = take('draft', id);
+    const terminals = waiting.some(item => item.kind === 'terminals' && item.id === id) ? take('terminals', id) : undefined;
     if (fail) sent.reject(new Error('The read failed.'));
     else sent.resolve({ messages: text ? [{ revision: 1, created: '2026-11-26T10:00:00Z', text, attachments: [], confirmed: true }] : [], more: false });
     saved.resolve({ draft: { revision: 2, text: draft, attachments: [], pending: false }, attachments: [] });
-    terminals?.resolve(tools.map((tool, index) => ({ number: index + 1, run: `r${index}`, tool, status: 'running', started: '', ended: '' })));
+    terminals?.resolve(tools.map((tool, index) => ({ number: index + 1, run: `r${index}`, tool, inputs: {}, status: 'running', started: '', ended: '' })));
     await settled();
   };
   return { rows, reads, log, waiting, answer, take, settled, changes: () => changes, setAvailable };
 }
-const launched = (id, status) => session(id, { status, preparation: { toolName: 'Codex' } });
+const launched = (id: string, status: string) => session(id, { status, preparation });
 
 test('the first read of a row gives the tool of the latest terminal, the latest message, and the draft', async () => {
   const { rows, log, answer, changes } = fixture();
@@ -160,7 +176,7 @@ test('a row reads its terminals again when a newer read replaces the first reply
   await answer('a', { text: 'The reply of the first read.' });
   assert.equal(rows.detail('a'), undefined, 'the reply of the replaced read does not show');
   await answer('a');
-  assert.equal(rows.detail('a').tool, 'Claude Code');
+  assert.equal(rows.detail('a')?.tool, 'Claude Code');
   rows.update([launched('a', 'idle')], { a: 'idle' });
   rows.load();
   assert.deepEqual(log.slice(6), ['sent:a', 'draft:a'], 'the tool is known now');
@@ -178,7 +194,7 @@ test('a row reads its terminals again after a failed first read', async () => {
   rows.load();
   assert.deepEqual(log.slice(3), ['sent:a', 'draft:a', 'terminals:a']);
   await answer('a');
-  assert.equal(rows.detail('a').tool, 'Claude Code');
+  assert.equal(rows.detail('a')?.tool, 'Claude Code');
 });
 
 test('a row keeps its data when a later read fails', async () => {
@@ -189,7 +205,7 @@ test('a row keeps its data when a later read fails', async () => {
   rows.update([launched('a', 'idle')], { a: 'running' });
   rows.load();
   await answer('a', { fail: true });
-  assert.equal(rows.detail('a').last.text, 'Run the tests.');
+  assert.equal(rows.detail('a')?.last?.text, 'Run the tests.');
 });
 
 test('Home reads each row again when it opens, and the rows keep their data until the replies', async () => {
@@ -200,9 +216,9 @@ test('Home reads each row again when it opens, and the rows keep their data unti
   rows.reopen();
   rows.load();
   assert.deepEqual(log.slice(3), ['sent:a', 'draft:a', 'terminals:a']);
-  assert.equal(rows.detail('a').tool, 'Claude Code');
+  assert.equal(rows.detail('a')?.tool, 'Claude Code');
   await answer('a', { tools: ['Codex', 'Claude Code', 'Codex'] });
-  assert.equal(rows.detail('a').tool, 'Codex');
+  assert.equal(rows.detail('a')?.tool, 'Codex');
 });
 
 test('a session that ends leaves Home, and a new terminal reads its data again', async () => {
@@ -232,10 +248,10 @@ test('Home reads a live session outside the list, and then the data of its row',
   take('session', 'x').resolve({ archived: false, pinned: false, id: 'x', projectId: 'repo', parentId: 'p', title: 'Older session', workspace: '/w', status: 'idle' });
   await settled();
   assert.deepEqual(rows.groups().idle.map(item => item.id), ['x']);
-  assert.equal(rows.session('x').parentId, 'p');
+  assert.equal(rows.session('x')?.parentId, 'p');
   assert.deepEqual(log.slice(2), ['sent:x', 'draft:x', 'terminals:x', 'session:p'], 'the row data, then the top-level session');
   await answer('x');
-  assert.equal(rows.detail('x').tool, 'Claude Code');
+  assert.equal(rows.detail('x')?.tool, 'Claude Code');
   rows.update([], {});
   rows.load();
   assert.deepEqual(rows.groups(), { running: [], idle: [] });
@@ -291,7 +307,7 @@ test('Home reads the top-level session of a row when no list holds it', async ()
   assert.equal(rows.session('p'), undefined);
   take('session', 'p').resolve(parent);
   await settled();
-  assert.equal(rows.session('p').title, 'Refactor orbit');
+  assert.equal(rows.session('p')?.title, 'Refactor orbit');
   assert.equal(changes(), 1);
   assert.deepEqual(rows.groups().idle.map(item => item.id), ['c'], 'the ended session is not a row');
   await answer('c');
@@ -307,7 +323,7 @@ test('Home reads the top-level session of a row when no list holds it', async ()
 });
 
 test('the longest run of increasing positions tells which rows need no move', () => {
-  const run = positions => [...longestIncreasing(positions)].sort((a, b) => a - b);
+  const run = (positions: number[]) => [...longestIncreasing(positions)].sort((a, b) => a - b);
   assert.deepEqual(run([]), []);
   assert.deepEqual(run([0, 1, 2]), [0, 1, 2]);
   assert.deepEqual(run([1, 2, 3, 0]), [0, 1, 2], 'the first row moved to the end');
@@ -317,68 +333,23 @@ test('the longest run of increasing positions tells which rows need no move', ()
   assert.deepEqual(run([2, 1, 0]).length, 1);
 });
 
-// A small page for HomeView: the elements that it reads, with their children.
-class Node {
-  // The number of elements that a parent got since the last reset.
-  static inserts = 0;
-  constructor(tag = 'div') { this.tagName = tag; }
-  hidden = false;
-  disabled = false;
-  className = '';
-  textContent = '';
-  title = '';
-  dataset = {};
-  attributes = {};
-  children = [];
-  parent = null;
-  names = new Set();
-  classList = { toggle: (name, on) => { if (on) this.names.add(name); else this.names.delete(name); } };
-  append(...nodes) { for (const node of nodes) if (node instanceof Node) this.insertBefore(node, null); }
-  insertBefore(node, before) {
-    Node.inserts += 1;
-    node.remove();
-    this.children.splice(before ? this.children.indexOf(before) : this.children.length, 0, node);
-    node.parent = this;
-  }
-  remove() {
-    if (!this.parent) return;
-    this.parent.children.splice(this.parent.children.indexOf(this), 1);
-    this.parent = null;
-  }
-  replaceChildren(...nodes) { for (const child of [...this.children]) child.remove(); this.append(...nodes); }
-  setAttribute(key, value) { this.attributes[key] = value; }
-  addEventListener() {}
-  contains(node) { return node === this || this.children.some(child => child.contains(node)); }
-  querySelectorAll(selector) {
-    const matches = node => selector.startsWith('.') ? node.className.split(' ').includes(selector.slice(1)) : node.tagName === selector;
-    return this.children.flatMap(child => [...(matches(child) ? [child] : []), ...child.querySelectorAll(selector)]);
-  }
-  focus() {}
-  // The text that shows. A hidden element shows nothing.
-  get text() { return this.hidden ? '' : [this.textContent, ...this.children.map(child => child.text)].filter(Boolean).join(' | '); }
+function page() {
+  mountPage();
+  const { reads, log, take, settled } = fixture();
+  let available = true;
+  const opened: string[] = [];
+  const view = new HomeView({ reads: () => available ? reads : null, open: item => opened.push(item.id), draft() {}, addProject() {} });
+  const $ = (id: string) => node<HTMLButtonElement>(id);
+  const rows = () => [...$('home-groups').querySelectorAll<HTMLButtonElement>('.home-row')];
+  return { view, $, log, take, settled, opened, rows, noServer: () => { available = false; } };
 }
 
-function page() {
-  const nodes = new Map();
-  globalThis.HTMLElement = globalThis.HTMLButtonElement = Node;
-  globalThis.document = {
-    activeElement: null,
-    getElementById(id) { if (!nodes.has(id)) nodes.set(id, new Node()); return nodes.get(id); },
-    createElement: tag => new Node(tag),
-    addEventListener() {},
-  };
-  // HomeView starts a timer for the times of the rows. A test must not keep it.
-  const timer = globalThis.setInterval;
-  globalThis.setInterval = () => 0;
-  const { reads, log, take, settled, setAvailable } = fixture();
-  let available = true;
-  const opened = [];
-  const view = new HomeView({ reads: () => available ? reads : null, open: item => opened.push(item.id), draft() {}, addProject() {} });
-  globalThis.setInterval = timer;
-  const $ = id => document.getElementById(id);
-  return { view, $, log, take, settled, opened, rows: () => $('home-groups').querySelectorAll('.home-row'), setAvailable, noServer: () => { available = false; } };
+function visible(element: HTMLElement): string {
+  if (element.hidden) return '';
+  return [...element.childNodes].map(child => child instanceof HTMLElement ? visible(child) : child.textContent?.trim()).filter(Boolean).join(' | ');
 }
-const repo = [{ id: 'repo', name: 'Orbit API', workspace: '/work/repo' }];
+
+const repo = [{ id: 'repo', name: 'Orbit API', created: '', workspace: '/work/repo' }];
 
 test('Home shows the live sessions of a removed project, with Project in place of New session', () => {
   const { view, $, rows, noServer } = page();
@@ -388,7 +359,7 @@ test('Home shows the live sessions of a removed project, with Project in place o
   assert.equal($('home-text').hidden, true);
   assert.equal($('home-add-project').hidden, false);
   assert.equal($('home-new-open').hidden, true);
-  assert.deepEqual(rows().map(row => row.text), ['a | /work/repo']);
+  assert.deepEqual(rows().map(row => visible(row)), ['a | /work/repo']);
   view.update([], [session('a')], {});
   assert.equal($('home-groups').hidden, true, 'without a project and a live session, the text replaces the groups');
   assert.equal($('home-text').textContent, 'No projects yet.');
@@ -396,7 +367,7 @@ test('Home shows the live sessions of a removed project, with Project in place o
   assert.equal($('home-add-project').hidden, false);
   view.update(repo, [session('a')], {});
   assert.equal($('home-groups').hidden, false);
-  assert.equal($('home-groups').text, 'Running | 0 | Idle | 0', 'a group without a session shows only its heading');
+  assert.equal(visible($('home-groups')), 'Running | 0 | Idle | 0', 'a group without a session shows only its heading');
   assert.equal($('home-text').hidden, true);
   assert.equal($('home-add-project').hidden, true);
   assert.equal($('home-new-open').hidden, false);
@@ -418,10 +389,10 @@ test('the buttons of Home are off while an action runs, also on new rows', () =>
   const { view, $, rows, opened, noServer } = page();
   noServer();
   view.update(repo, [session('a', { status: 'idle' })], { a: 'idle' });
-  rows()[0].onclick();
+  rows()[0]!.click();
   assert.deepEqual(opened, ['a']);
   view.controls(true);
-  assert.deepEqual([$('home-add-project').disabled, $('home-new-open').disabled, rows()[0].disabled], [true, true, true]);
+  assert.deepEqual([$('home-add-project').disabled, $('home-new-open').disabled, rows()[0]!.disabled], [true, true, true]);
   view.update(repo, [session('a', { status: 'idle' }), session('b', { status: 'running' })], { a: 'idle', b: 'running' });
   assert.deepEqual(rows().map(row => row.disabled), [true, true]);
   view.controls(false);
@@ -433,21 +404,24 @@ test('the session rows of Home stay on during an open of a session view, also ne
   noServer();
   view.update(repo, [session('a', { status: 'idle' })], { a: 'idle' });
   view.controls(true, false);
-  assert.deepEqual([$('home-add-project').disabled, $('home-new-open').disabled, rows()[0].disabled], [true, true, false]);
+  assert.deepEqual([$('home-add-project').disabled, $('home-new-open').disabled, rows()[0]!.disabled], [true, true, false]);
   view.update(repo, [session('a', { status: 'idle' }), session('b', { status: 'running' })], { a: 'idle', b: 'running' });
   assert.deepEqual(rows().map(row => row.disabled), [false, false]);
 });
 
 test('Home keeps the button of each row when the rows change', async () => {
   const { view, $, rows, opened, take, settled } = page();
-  const list = (...items) => items.map(([id, status]) => session(id, { status }));
+  const list = (...items: [string, string][]) => items.map(([id, status]) => session(id, { status }));
   view.update(repo, list(['a', 'idle'], ['b', 'idle'], ['c', 'idle']), { a: 'idle', b: 'idle', c: 'idle' });
   const [a, b, c] = rows();
-  assert.equal($('home-groups').text, 'Running | 0 | Idle | 3 | a | Orbit API | b | Orbit API | c | Orbit API');
+  assert.ok(a && b && c);
+  b.focus();
+  assert.equal(visible($('home-groups')), 'Running | 0 | Idle | 3 | a | Orbit API | b | Orbit API | c | Orbit API');
   view.update(repo, list(['a', 'idle'], ['b', 'idle'], ['c', 'idle']), { a: 'idle', b: 'running', c: 'idle' });
+  assert.equal(document.activeElement, b);
   assert.deepEqual(rows(), [b, a, c], 'a status change moves the button to the other group');
-  assert.equal($('home-groups').text, 'Running | 1 | b | Orbit API | Idle | 2 | a | Orbit API | c | Orbit API');
-  assert.deepEqual([b.children[0].className, a.children[0].className], ['status-icon running', 'status-icon idle']);
+  assert.equal(visible($('home-groups')), 'Running | 1 | b | Orbit API | Idle | 2 | a | Orbit API | c | Orbit API');
+  assert.deepEqual([b.children[0]!.className, a.children[0]!.className], ['status-icon running', 'status-icon idle']);
   // The status change replaced the first read of the row. Its reply shows nothing.
   for (const text of ['The reply of the first read.', 'Run the tests.']) {
     take('sent', 'b').resolve({ messages: [{ revision: 1, created: '', text, attachments: [], confirmed: true }], more: false });
@@ -456,23 +430,46 @@ test('Home keeps the button of each row when the rows change', async () => {
   }
   await settled();
   assert.deepEqual(rows(), [b, a, c]);
-  assert.equal(b.text, 'b | Orbit API | Run the tests. | Unsent message', 'new data of a row shows in its button');
+  assert.equal(visible(b), 'b | Orbit API | Run the tests. | Unsent message', 'new data of a row shows in its button');
   view.update(repo, list(['a0', 'idle'], ['b', 'idle'], ['c', 'idle']), { a0: 'idle', b: 'idle', c: 'idle' });
   assert.deepEqual(rows().map(row => row.dataset.session), ['a0', 'b', 'c']);
   assert.deepEqual(rows().slice(1), [b, c], 'a session that ends removes only its button, and a new session adds one');
-  assert.equal(a.parent, null);
-  b.onclick();
+  assert.equal(a.parentNode, null);
+  b.click();
   assert.deepEqual(opened, ['b']);
   // One row moves to the end, and one moves to the start. The other rows stay.
-  const item = (id, updated) => session(id, { status: 'idle', updated });
+  const item = (id: string, updated: string) => session(id, { status: 'idle', updated });
   const statuses = { a0: 'idle', b: 'idle', c: 'idle' };
   view.update(repo, [item('a0', '2026-11-26T10:03:00Z'), item('b', '2026-11-26T10:02:00Z'), item('c', '2026-11-26T10:01:00Z')], statuses);
-  for (const [times, order] of [[['', '2026-11-26T10:02:00Z', '2026-11-26T10:01:00Z'], ['b', 'c', 'a0']], [['', '2026-11-26T10:02:00Z', '2026-11-26T10:04:00Z'], ['c', 'b', 'a0']]]) {
-    Node.inserts = 0;
+  for (const [times, order] of [[['', '2026-11-26T10:02:00Z', '2026-11-26T10:01:00Z'], ['b', 'c', 'a0']], [['', '2026-11-26T10:02:00Z', '2026-11-26T10:04:00Z'], ['c', 'b', 'a0']]] as const) {
+    const observer = new window.MutationObserver(() => {});
+    observer.observe(node('home-groups'), { childList: true, subtree: true });
     view.update(repo, [item('a0', times[0]), item('b', times[1]), item('c', times[2])], statuses);
     assert.deepEqual(rows().map(row => row.dataset.session), order);
-    assert.equal(Node.inserts, 1, 'only one button moves');
+    const added = observer.takeRecords().flatMap(record => [...record.addedNodes]);
+    observer.disconnect();
+    assert.equal(added.filter(child => child instanceof HTMLButtonElement).length, 1, 'only one button moves');
   }
+});
+
+test('a scrolled Home reserves the list height until the moved row reaches its group', () => {
+  const { view, $, noServer } = page();
+  noServer();
+  const list = [session('a', { status: 'idle' }), session('b', { status: 'idle' })];
+  view.update(repo, list, { a: 'idle', b: 'idle' });
+  $('home').scrollTop = 50;
+  const groups = $('home-groups');
+  // The fixture has no layout. Record which group holds the row at each height read.
+  const reserved = new Set<string>();
+  Object.defineProperty(groups, 'offsetHeight', { get() {
+    if (groups.style.minHeight === '200px') {
+      reserved.add($('home-running').nextElementSibling?.querySelector('[data-session="a"]') ? 'running' : 'idle');
+    }
+    return 200;
+  } });
+  view.update(repo, list, { a: 'running', b: 'idle' });
+  assert.deepEqual([...reserved], ['idle', 'running']);
+  assert.equal(groups.style.minHeight, '');
 });
 
 test('Home shows why the page cannot read the session list, also before the first list', () => {
@@ -482,8 +479,8 @@ test('Home shows why the page cannot read the session list, also before the firs
   assert.equal($('home-problem').hidden, false);
   assert.equal($('home-groups').children.length, 0, 'Home shows no groups before the first list');
   view.update(repo, [session('a', { status: 'idle' })], { a: 'idle' });
-  assert.equal($('home').names.has('stale'), true, 'the rows can be out of date');
+  assert.equal($('home').classList.contains('stale'), true, 'the rows can be out of date');
   view.problem('');
   assert.equal($('home-problem').hidden, true);
-  assert.equal($('home').names.has('stale'), false);
+  assert.equal($('home').classList.contains('stale'), false);
 });
