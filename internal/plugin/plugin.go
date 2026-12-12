@@ -167,7 +167,7 @@ type Manifest struct {
 	Title       *TitleSpec    `json:"title,omitempty"`
 	Usage       *UsageSpec    `json:"usage,omitempty"`
 	// v1Errors are the errors of a version 1 manifest that its conversion would hide.
-	// Such a manifest has no chat. ManifestErrors reports them.
+	// ManifestErrors reports them.
 	v1Errors []error
 }
 

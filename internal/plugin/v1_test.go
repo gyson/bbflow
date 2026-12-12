@@ -180,17 +180,30 @@ func TestVersion1ManifestIsChecked(t *testing.T) {
 			t.Errorf("%s: error %v, want one with %q", name, err, c.want)
 		}
 	}
-	// The full check reports the rules of version 1 with the other errors, and not the
-	// rules of the converted chat.
-	_, errs := CheckManifest([]byte(`{"apiVersion":1,"id":"Bad ID","name":"","program":"","session":{"chat":{}}}`))
-	var got []string
-	for _, err := range errs {
-		got = append(got, err.Error())
+	// The full check reports the rules of version 1 with the other errors, also the other
+	// errors of the chat. The rules of the current format do not report the missing
+	// message and arguments again.
+	check := func(data string, want ...string) {
+		t.Helper()
+		_, errs := CheckManifest([]byte(data))
+		var got []string
+		for _, err := range errs {
+			got = append(got, err.Error())
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("errors:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
 	}
-	want := []string{"session.chat requires session.firstMessage", "session.chat.args is required"}
-	if len(got) < 4 || !strings.Contains(got[0], "Bad ID") || !strings.Contains(got[1], "plugin name") || !slices.Equal(got[2:4], want) || slices.ContainsFunc(got, func(text string) bool { return strings.HasPrefix(text, "chat") }) {
-		t.Fatalf("errors:\n%s", strings.Join(got, "\n"))
-	}
+	check(`{"apiVersion":1,"id":"Bad ID","name":"","program":"","session":{"chat":{}}}`,
+		`external plugin ID "Bad ID" must use <namespace>/<name> in lowercase ASCII (at most 93 bytes)`,
+		"plugin name: name must be 1 to 200 characters without control characters",
+		"session.chat requires session.firstMessage", "session.chat.args is required",
+		"plugin program is required", "chat.resume must contain {id} once")
+	check(`{"apiVersion":1,"id":"acme/x","name":"X","program":"x","session":{"firstMessage":{"style":"positional-after-dash"},`+
+		`"chat":{"resume":["--resume"],"handoff":["--allow"],"message":{"style":"unsupported"}}}}`,
+		"session.chat.args is required",
+		`chat.message.style must be "positional-after-dash" or "flag-equals"`,
+		"chat.resume must contain {id} once", "chat.handoff must contain the token {folder} once")
 }
 
 func marshal(t *testing.T, m Manifest) string {

@@ -114,10 +114,7 @@ func decodeManifest(data []byte, strict bool) (Manifest, error) {
 			return Manifest{}, err
 		}
 		m := v1.upgrade()
-		// The rules of the current format would name the fields of the converted chat.
-		if m.v1Errors = v1.check(); len(m.v1Errors) > 0 {
-			m.Chat = nil
-		}
+		m.v1Errors = v1.check()
 		return m, nil
 	}
 	// plain has the fields of Manifest without UnmarshalJSON.
@@ -394,7 +391,7 @@ func ManifestErrors(m Manifest, origin Origin) []error {
 		validateMode(p, m, mode, effort, program, typed)
 	}
 	if m.Chat != nil {
-		validateChat(p, m.Chat)
+		validateChat(p, m.Chat, len(m.v1Errors) > 0)
 	}
 	if m.Title != nil {
 		validateTitleSpec(p, m, program && models)
@@ -949,7 +946,12 @@ func ValidateUsageReport(report UsageReport) (UsageReport, error) {
 
 // validateChat checks the fields of a chat that validateMode does not check: the
 // protocol, and the options of the native session.
-func validateChat(p *problems, chat *ChatSpec) {
+//
+// v1 tells that the rules of version 1 failed. A converted chat lacks a message only
+// without session.firstMessage, and it lacks arguments only without session.chat.args.
+// Those rules report each such mistake, so the rules of the message and the arguments
+// are left out.
+func validateChat(p *problems, chat *ChatSpec, v1 bool) {
 	switch chat.Protocol {
 	case "":
 	case ChatACP:
@@ -961,10 +963,10 @@ func validateChat(p *problems, chat *ChatSpec) {
 		// ManifestErrors reports the protocol.
 		return
 	}
-	if chat.Message == nil {
+	if chat.Message == nil && !v1 {
 		p.addf("chat.message is required")
 	}
-	if len(chat.Args) == 0 && len(chat.ArgsSuffix) == 0 {
+	if len(chat.Args) == 0 && len(chat.ArgsSuffix) == 0 && !v1 {
 		p.addf("chat.args or chat.argsSuffix is required")
 	}
 	for _, list := range [][]string{chat.Resume, chat.Handoff} {
