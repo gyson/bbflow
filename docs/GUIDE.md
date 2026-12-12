@@ -382,8 +382,13 @@ with the handoff prompt**.
 A chat cannot show the approval prompts of an agent. The agent denies each action that
 needs an approval, and the turn lists these actions under **Denied without a prompt**.
 To allow them, click **Change permissions**, select other **Permissions**, and send the
-message again. To end a turn that takes too long, click **Stop session** in the
-**More actions** (⋯) menu.
+message again.
+
+While a turn runs, the button of the message editor is **Stop**. Click it to end the
+turn. To correct the agent, type your message first, then click **Stop and send**, or
+press Command+Enter. The turn ends, and your message starts the next turn. With the
+same tool, it continues the same conversation. A command that the stop ended does not
+continue, and the changes that the agent made to files stay.
 
 A long chat first shows its latest turns. To read earlier turns, click **Earlier turns**
 at the top.

@@ -2388,7 +2388,18 @@ has no **Messages** view, because the chat shows the messages.
   turn. It shows only when the view can start the next turn.
 - The details of a turn give the label of its permission mode from the plugin of its
   tool. A tool that the settings no longer have shows the recorded value.
-- **Stop session** ends a running turn.
+- During a turn, the button of the message editor is **Stop**. It sends
+  [`session-stop`](PROTOCOL.md#session-stop), without a confirmation, and it shows
+  **Stopping…** until the process ends. With text or a file in the editor, the button is
+  **Stop and send**. After the stop, it sends the message as the next turn, with the
+  choices of the bar of the next turn. When the bar cannot start that turn, the message
+  stays in the editor. The send shortcut does what **Stop and send** does. With an
+  empty editor, it does nothing, so a repeated shortcut does not stop the turn that it
+  started.
+- **Stop session** also ends a running turn.
+- The stop ends the CLI as described in [Turn process](#turn-process). The next turn
+  resumes the native session as after any other turn. A tool call that the stop cut off
+  does not continue, and its changes to files stay.
 - The [side terminal](#side-terminal) and the Changes and Files views work as in a
   terminal session.
 
@@ -2402,7 +2413,7 @@ has no **Messages** view, because the chat shows the messages.
 - Pi prints an event for each token, so its recording is large. `chat-turns` reads all
   recorded lines of each turn at each read.
 - A turn can block when the CLI waits for an answer. `codex exec` was seen to wait in a
-  loop after it asked a question. **Stop session** ends the turn.
+  loop after it asked a question. **Stop** ends the turn.
 - A resume depends on the session files of the CLI. bbflow keeps no native state.
 - Codex and Pi have no handoff options. They read the handoff folder only with their
   usual file access. An ACP CLI without additional directories does the same.
@@ -3842,7 +3853,9 @@ the tool cards, the **Not confirmed** badge of a message in a chat, the time of 
 call, the line of the steps, the rule at a change of tool, the details of a turn,
 **Show in chat**, and the join of the pages of a chat after a refresh and after a
 repeated read. A fixture of the draft checks that the command preview of a chat draft
-asks for the command of a chat turn.
+asks for the command of a chat turn. Composer fixtures check **Stop** and **Stop and
+send** during a turn, the send shortcut with and without a message, and a message that
+stays after a stop when the next turn cannot start.
 
 After a change of the chat options, of a chat format, or of the turn process, run a
 chat with each installed CLI. Send a second turn with the same tool, and check that it

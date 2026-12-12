@@ -717,6 +717,69 @@ test('a chat starts only with a message', async t => {
   await composer.flush();
 });
 
+// A chat whose turn runs until stopTurn. ready tells whether the next turn can start
+// after the stop.
+function turnHost(ready = true) {
+  const calls = [];
+  const state = { running: true };
+  return { calls, state, host: {
+    turn: () => state.running,
+    stopTurn: async () => { calls.push('stop'); state.running = false; return ready; },
+    draft: () => (state.running ? { ready: false, delivery: 'argument', label: 'Send', target: 'the next turn', message: true }
+      : { ready, delivery: 'argument', label: 'Send', target: 'the next turn', message: true }),
+    start: async message => { calls.push(`start ${message}`); },
+  } };
+}
+
+test('during a chat turn, the button stops the turn, and a message makes it stop and send', async t => {
+  const { calls, state, host } = turnHost();
+  const { composer, nodes, saved } = await fixture(t, () => Promise.resolve(), host);
+  composer.controls(false, false);
+  assert.equal(nodes['composer-submit-label'].textContent, 'Stop');
+  assert.equal(nodes['composer-submit'].disabled, false);
+  await nodes['composer-submit'].onclick();
+  await settle();
+  assert.deepEqual(calls, ['stop']);
+  state.running = true;
+  type(nodes, 'Skip the slow test');
+  composer.controls(false, false);
+  assert.equal(nodes['composer-submit-label'].textContent, 'Stop and send');
+  await nodes['composer-submit'].onclick();
+  await settle();
+  assert.deepEqual(calls, ['stop', 'stop', `start ${saved.at(-1).revision}`]);
+  assert.equal(nodes['composer-submit-label'].textContent, 'Send');
+});
+
+test('during a chat turn, the shortcut stops and sends a message, and does nothing without one', async t => {
+  const { calls, state, host } = turnHost();
+  const { composer, nodes, saved } = await fixture(t, () => Promise.resolve(), host);
+  const shortcut = () => nodes['composer-text'].onkeydown({ key: 'Enter', metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, isComposing: false, repeat: false, preventDefault() {} });
+  composer.controls(false, false);
+  shortcut();
+  await settle();
+  assert.deepEqual(calls, []);
+  assert.equal(state.running, true);
+  type(nodes, 'Skip the slow test');
+  composer.controls(false, false);
+  assert.equal(nodes['composer-help'].textContent, 'Enter adds a line. Command+Enter or Ctrl+Enter stops the turn and sends the message.');
+  shortcut();
+  await settle();
+  assert.deepEqual(calls, ['stop', `start ${saved.at(-1).revision}`]);
+});
+
+test('a stop and send keeps the message when the next turn cannot start', async t => {
+  const { calls, host } = turnHost(false);
+  const { composer, nodes } = await fixture(t, () => Promise.resolve(), host);
+  type(nodes, 'Skip the slow test');
+  composer.controls(false, false);
+  await nodes['composer-submit'].onclick();
+  await settle();
+  assert.deepEqual(calls, ['stop']);
+  assert.equal(nodes['composer-text'].value, 'Skip the slow test');
+  assert.equal(nodes['composer-status'].textContent, 'The turn stopped. The message stays in the editor.');
+  await composer.flush();
+});
+
 test('a start waits until the view applied the handoff offer, also for two reads', async t => {
   const starts = [];
   const host = {
