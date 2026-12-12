@@ -1472,6 +1472,9 @@ reset time. The server asks each agent CLI. A check sends no prompt and no histo
 
 #### Usage dialog
 
+Preact renders the contents of the native HTML dialog from TSX components in
+[`usage.tsx`](../web/src/usage.tsx). The page restores focus when the dialog closes.
+
 The dialog has a section for each plugin tool that is on and whose plugin declares
 `usage`. The built-in tools with a check are Codex, Claude Code, and Antigravity.
 **Usage** is hidden without such a tool. A read or a save of the settings in the tab

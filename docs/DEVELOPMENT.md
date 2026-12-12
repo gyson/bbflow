@@ -74,9 +74,12 @@ make skill-check
 | `make test` | Go tests with `CGO_ENABLED=0`. `TestDemo` builds both executables, then seeds and cleans real servers. `TestScreenshots` checks the [view records](#screenshots) of the screenshots. `go test -short` skips both tests. |
 | `make check` | `go vet`, the [lint tools](#lint-tools), a check that `internal/server` and `internal/runtime` start each goroutine with `guard.Go`, and a syntax check of the shell scripts. |
 | `make race` | Go tests with the race detector, without `TestScreenshots`. |
-| `make web-check` | Frontend fixtures. It compiles modules into the ignored `web/dist/`. |
+| `make web-check` | Compile the frontend and its TypeScript tests into the ignored `web/dist/`. Run those tests and the JavaScript fixtures. |
 | `make skill-check` | Fixture checks of the project skill scripts. It needs `jq` and no network access. |
 
+- `web/tsconfig.json` checks browser code without Node.js globals. `web/tsconfig.test.json`
+  also includes `web/src/*.test.ts`. These tests use the Node.js test runner and can
+  use `happy-dom` to render components.
 - `make test`, `make check`, and `make race` build the frontend first.
 - The Checks workflow runs for each pull request and each push to `main`. Its `make`
   job runs `make -k test race check web-check skill-check` on one macOS runner. With
