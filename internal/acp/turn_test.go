@@ -157,7 +157,7 @@ func run(t *testing.T, scenario string, turn Turn) (map[string]map[string]any, e
 			}
 		}
 	}()
-	err = client.Turn(turn, "test")
+	err = client.Turn(turn, "test", nil, nil)
 	clientOut.Close()
 	<-read
 	mu.Lock()

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -232,6 +233,29 @@ func TestLongReplyIsNotAStep(t *testing.T) {
 		parseTerminalTurn([]byte(recording), nil, command, &turn)
 		if !turn.Result || strings.TrimSpace(turn.Reply) != strings.TrimSpace(long) || len(turn.Steps) != 0 {
 			t.Fatalf("%s: reply %d bytes, steps = %d", command, len(turn.Reply), len(turn.Steps))
+		}
+	}
+}
+
+// A turn without a PTY reads the standard error and the standard output with two readers,
+// so the rejection of Codex can come before the start of its command or after its end.
+// The denial then stays, without its command.
+func TestCodexDenialInEachOrder(t *testing.T) {
+	started := `{"type":"item.started","item":{"id":"i1","type":"command_execution","command":"touch x","status":"in_progress"}}`
+	completed := `{"type":"item.completed","item":{"id":"i1","type":"command_execution","command":"touch x","status":"failed","exit_code":1}}`
+	rejected := `ERROR codex_core::tools::router: error=exec_command failed: CreateProcess { message: "Rejected(\"approval request failed\")" }`
+	end := `{"type":"turn.completed"}`
+	for name, c := range map[string]struct {
+		lines []acpLine
+		want  string
+	}{
+		"during the command": {[]acpLine{received(started), {history.EventStderr, rejected}, received(completed), received(end)}, "Shell: touch x"},
+		"before the command": {[]acpLine{{history.EventStderr, rejected}, received(started), received(completed), received(end)}, unknownDenial},
+		"after the command":  {[]acpLine{received(started), received(completed), {history.EventStderr, rejected}, received(end)}, unknownDenial},
+	} {
+		turn := parseLines(c.lines)
+		if !slices.Equal(turn.Denials, []string{c.want}) || turn.Problem != "" {
+			t.Errorf("%s: denials %q, problem %q", name, turn.Denials, turn.Problem)
 		}
 	}
 }

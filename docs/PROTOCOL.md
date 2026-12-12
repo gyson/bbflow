@@ -775,8 +775,11 @@ with `chat-turns`, and the [status watch](#status-watch) shows that the session 
   a tool without chat. A turn that resumes the native session of the same tool writes no
   handoff folder and records no `handoff`. The reply is the session with its `status`
   and its new `run`.
-- The rules of `message` are the rules of the [first message](#first-message). The
-  draft becomes pending before the CLI starts, and it clears after the start.
+- The rules of `message` are the rules of the [first message](#first-message). In the
+  print mode, the draft becomes pending before the CLI starts, and it clears after the
+  start. In an ACP turn, it becomes pending before the write of `session/prompt`, and it
+  clears after that write. An ACP turn that fails before its prompt leaves the draft as
+  it was.
 - A rejected request writes no files and starts no process. After a lost reply, read
   `session-config`. Do not send the request again only because a reply was lost.
 - When the process of the turn cannot start, the reply is the error, and the session

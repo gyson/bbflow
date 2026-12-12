@@ -28,6 +28,8 @@ type Chat struct {
 	ACP *acp.Turn
 	// Version is the version of bbflow, which an ACP turn sends to the CLI.
 	Version string
+	// Started runs after the start of the process, with its error. It can be nil.
+	Started func(error)
 }
 
 // UsesACP tells that a launch is a chat turn of a CLI with the ACP protocol. It is false
@@ -142,14 +144,20 @@ func RunChat(ctx context.Context, store *history.Store, session history.Session,
 		}
 		cmd.Stdin = childIn
 	}
-	if request.Before != nil {
+	// The command of the print mode has the message, so the start of the process is its
+	// delivery. An ACP turn sends the message later, in session/prompt. See Launch.
+	acpTurn := request.Chat.ACP != nil
+	if request.Before != nil && !acpTurn {
 		if err = request.Before(); err != nil {
 			return fail(err)
 		}
 	}
 	err = cmd.Start()
-	if request.After != nil {
+	if request.After != nil && !acpTurn {
 		request.After(err)
+	}
+	if request.Chat.Started != nil {
+		request.Chat.Started(err)
 	}
 	if err != nil {
 		return fail(err)
@@ -172,8 +180,23 @@ func RunChat(ctx context.Context, store *history.Store, session history.Session,
 	}
 	report(status())
 	var client *acp.Client
-	if request.Chat.ACP != nil {
+	// After a stop, the input of the CLI is closed, and the client records and writes no
+	// other message. inputMu orders a write and the close.
+	var inputMu sync.Mutex
+	inputClosed := false
+	closeInput := func() {
+		inputMu.Lock()
+		defer inputMu.Unlock()
+		inputClosed = true
+		stdin.Close()
+	}
+	if acpTurn {
 		client = acp.NewClient(func(line []byte) error {
+			inputMu.Lock()
+			defer inputMu.Unlock()
+			if inputClosed {
+				return errors.New("the turn stopped")
+			}
 			data := append(bytes.Clone(line), '\n')
 			if err := record(history.EventStdin, data); err != nil {
 				report(err)
@@ -204,7 +227,7 @@ func RunChat(ctx context.Context, store *history.Store, session history.Session,
 		turnDone = make(chan error, 1)
 		turn := *request.Chat.ACP
 		turn.Dir = session.Workspace
-		guard.Go(task+" ACP", func() { turnDone <- client.Turn(turn, request.Chat.Version) })
+		guard.Go(task+" ACP", func() { turnDone <- client.Turn(turn, request.Chat.Version, request.Before, request.After) })
 	}
 	exited := make(chan error, 1)
 	guard.Go(task+" exit", func() { exited <- cmd.Wait() })
@@ -222,7 +245,7 @@ wait:
 		case turnErr = <-turnDone:
 			// The CLI ends when its input closes.
 			turnDone = nil
-			stdin.Close()
+			closeInput()
 			if deadline == nil {
 				deadline = time.After(chatExitWait)
 			}
@@ -231,6 +254,11 @@ wait:
 			deadline = nil
 		case <-ctx.Done():
 			stopping = true
+			// A CLI that ignores SIGHUP can still answer. The turn sends it nothing more.
+			if client != nil {
+				client.End()
+				closeInput()
+			}
 			syscall.Kill(-group, syscall.SIGHUP)
 			deadline = time.After(2 * time.Second)
 			ctx = context.Background()

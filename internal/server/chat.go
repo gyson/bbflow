@@ -478,18 +478,24 @@ const codexRejected = `Rejected(\"approval request failed\")`
 // chatParser holds the state of the parse of a turn. tools maps the ID of a tool call, an item,
 // or a step to its step in turn. reply is the latest text of the agent, the reply of a
 // format whose result does not repeat it. at is the time when the server recorded the
-// end of the current line.
+// end of the current line. unknown counts the denials without an open tool step.
 type chatParser struct {
-	turn   *protocol.ChatTurn
-	tools  map[string]int
-	texts  map[string]string
-	reply  string
-	denied []int
-	other  []string
-	echo   string
-	at     string
-	acp    acpState
+	turn    *protocol.ChatTurn
+	tools   map[string]int
+	texts   map[string]string
+	reply   string
+	denied  []int
+	unknown int
+	other   []string
+	echo    string
+	at      string
+	acp     acpState
 }
+
+// unknownDenial is a denial whose command the parser cannot tell. Codex prints its
+// rejection on the standard error, and the order of that line and the events of the
+// standard output is not fixed.
+const unknownDenial = "Shell: a command that the parser cannot identify"
 
 // echoMark returns the end of a startup command without its spaces. The shell echoes the
 // command when it reads it. Where the echo wraps at the end of a row, the line editor of
@@ -642,6 +648,9 @@ func (p *chatParser) finish() {
 	for _, i := range p.denied {
 		turn.Denials = append(turn.Denials, turn.Steps[i].Name+": "+turn.Steps[i].Input)
 	}
+	for range p.unknown {
+		turn.Denials = append(turn.Denials, unknownDenial)
+	}
 	// The result repeats the last text of the turn.
 	if n := len(turn.Steps); turn.Result && n > 0 && turn.Steps[n-1].Kind == protocol.ChatText && turn.Steps[n-1].Text == cut(strings.TrimSpace(turn.Reply), chatStepText) {
 		turn.Steps = turn.Steps[:n-1]
@@ -655,11 +664,17 @@ func (p *chatParser) finish() {
 func (p *chatParser) text(text string) {
 	switch {
 	case strings.Contains(text, codexRejected):
-		for i := len(p.turn.Steps) - 1; i >= 0; i-- {
-			if p.turn.Steps[i].Kind == protocol.ChatTool && !p.turn.Steps[i].Done {
-				p.denied = append(p.denied, i)
+		open := -1
+		for i, step := range slices.Backward(p.turn.Steps) {
+			if step.Kind == protocol.ChatTool && !step.Done {
+				open = i
 				break
 			}
+		}
+		if open >= 0 {
+			p.denied = append(p.denied, open)
+		} else {
+			p.unknown++
 		}
 	case hasEcho(text, p.echo):
 		p.other = nil

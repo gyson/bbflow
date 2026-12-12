@@ -2212,8 +2212,11 @@ process group of its own.
   startup command applies. See [Chat sessions](PLUGIN.md#chat-sessions) in PLUGIN.md
   for the options of each plugin.
 - A print mode CLI reads its standard input from the null device.
-- The archive records the message as a sent message. The draft becomes pending before
-  the process starts, and it clears after the start. See
+- The archive records the message as a sent message. In the print mode, the draft
+  becomes pending before the process starts, and it clears after the start. In an ACP
+  turn, it becomes pending before the write of the prompt, and it clears after that
+  write. An ACP turn that fails before its prompt leaves the draft as it was, so the
+  user can send it again. A failed write of the prompt leaves the draft pending. See
   [Message at the start](#message-at-the-start).
 - The start event has `chat` (`print` or `acp`) and the `command` of the process, with
   the choices of the turn, as for a new terminal. See [Request rules](#request-rules).
@@ -2331,7 +2334,7 @@ the user chooses the permissions before a send.
 | Type | Source of a denial |
 | --- | --- |
 | Claude Code | `permission_denials` of the result. |
-| Codex | The line `Rejected("approval request failed")` of the standard error. It marks the running command. |
+| Codex | The line `Rejected("approval request failed")` of the standard error. It marks the running command. The standard error and the standard output have separate readers, so the line can come before the start or after the end of the command. The denial then has no command. |
 | ACP, such as Antigravity | Each `session/request_permission` of the CLI. |
 | Pi | None. Pi has no approvals. Its **Read only** permission limits the tools. |
 

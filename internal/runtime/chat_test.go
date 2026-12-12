@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -220,12 +222,90 @@ func TestACPTurn(t *testing.T) {
 }
 
 // An ACP turn that fails before its prompt ends the agent, and the run detail has the
-// error.
+// error. The hooks of the message do not run, because the prompt did not go out. The
+// process start is reported.
 func TestACPTurnFailure(t *testing.T) {
 	store, session := chatStore(t)
-	run, events := runChat(t, context.Background(), store, session, Launch{Command: `read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":2}}'; cat >/dev/null`, Chat: &Chat{ACP: &acp.Turn{Message: "Hi"}}})
+	var calls []string
+	launch := Launch{Command: `read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":2}}'; cat >/dev/null`, Chat: &Chat{ACP: &acp.Turn{Message: "Hi"}}}
+	launch.Before = func() error { calls = append(calls, "before"); return nil }
+	launch.After = func(error) { calls = append(calls, "after") }
+	launch.Chat.Started = func(err error) { calls = append(calls, fmt.Sprintf("started %v", err)) }
+	run, events := runChat(t, context.Background(), store, session, launch)
 	if run.Status != history.RunExited || !strings.Contains(run.Detail, "ACP version 2") || strings.Contains(events[history.EventStdin], "session/new") {
 		t.Fatalf("run = %+v, events %q", run, events)
+	}
+	if !slices.Equal(calls, []string{"started <nil>"}) {
+		t.Fatalf("calls = %q", calls)
+	}
+}
+
+// The hooks of the message of an ACP turn run around the write of the prompt: before,
+// after the session exists, and after, when the prompt is in the recording.
+func TestACPTurnRecordsTheMessageAtThePrompt(t *testing.T) {
+	store, session := chatStore(t)
+	agent := filepath.Join(t.TempDir(), "agent")
+	if err := os.WriteFile(agent, []byte(acpAgent(false)), 0755); err != nil {
+		t.Fatal(err)
+	}
+	var calls []string
+	stdin := func() string {
+		latest, err := store.LatestRun(session.ID)
+		if err != nil || latest == nil {
+			return ""
+		}
+		page, _ := store.ChatPage(session.ID, latest.ID, 0, math.MaxInt64)
+		text := ""
+		for _, event := range page {
+			if event.Kind == history.EventStdin {
+				text += string(event.Data)
+			}
+		}
+		return text
+	}
+	launch := Launch{Command: agent, Chat: &Chat{ACP: &acp.Turn{Message: "Hi"}}}
+	launch.Before = func() error {
+		calls = append(calls, fmt.Sprintf("before: session %v, prompt %v", strings.Contains(stdin(), "session/new"), strings.Contains(stdin(), "session/prompt")))
+		return nil
+	}
+	launch.After = func(err error) {
+		calls = append(calls, fmt.Sprintf("after %v: prompt %v", err, strings.Contains(stdin(), "session/prompt")))
+	}
+	if run, _ := runChat(t, context.Background(), store, session, launch); run.Status != history.RunExited {
+		t.Fatalf("run = %+v", run)
+	}
+	if want := []string{"before: session true, prompt false", "after <nil>: prompt true"}; !slices.Equal(calls, want) {
+		t.Fatalf("calls = %q, want %q", calls, want)
+	}
+}
+
+// A stop during the setup of an ACP turn ends the input of the CLI. A CLI that ignores
+// SIGHUP and answers later gets no prompt.
+func TestStopEndsTheInputOfAnACPTurn(t *testing.T) {
+	store, session := chatStore(t)
+	asked := filepath.Join(t.TempDir(), "asked")
+	agent := `trap '' HUP
+while IFS= read -r line; do
+id=$(printf '%s\n' "$line" | sed -n 's/^{"jsonrpc":"2.0","id":\([0-9]*\),.*/\1/p')
+case $line in
+*'"method":"initialize"'*) echo '{"jsonrpc":"2.0","id":'$id',"result":{"protocolVersion":1,"agentCapabilities":{}}}';;
+*'"method":"session/new"'*) touch ` + asked + `; sleep 0.5; echo '{"jsonrpc":"2.0","id":'$id',"result":{"sessionId":"a-1"}}';;
+esac
+done`
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if _, err := os.Stat(asked); err == nil {
+				cancel()
+				return
+			}
+		}
+	}()
+	before := false
+	launch := Launch{Command: agent, Chat: &Chat{ACP: &acp.Turn{Message: "Hi"}}, Before: func() error { before = true; return nil }}
+	run, events := runChat(t, ctx, store, session, launch)
+	if run.Status != history.RunStopped || strings.Contains(events[history.EventStdin], "session/prompt") || before {
+		t.Fatalf("run = %+v, before %v, stdin %q", run, before, events[history.EventStdin])
 	}
 }
 

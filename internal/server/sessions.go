@@ -419,11 +419,7 @@ func (s *Server) startChat(session history.Session, run *agent.Launch) error {
 	// The first value is the result of the start. A failed start gives its error at the
 	// end of the turn, after the run records the failure.
 	started := make(chan error, 2)
-	after := run.After
-	run.After = func(err error) {
-		if after != nil {
-			after(err)
-		}
+	run.Chat.Started = func(err error) {
 		if err == nil {
 			started <- nil
 		}

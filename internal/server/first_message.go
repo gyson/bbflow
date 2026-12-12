@@ -96,9 +96,9 @@ func inCommand(m plugin.Manifest, mode plugin.Mode) bool {
 // leaves the trust option out, as trustWorktree does.
 //
 // The launch records the send as the message editor does. Before the command goes to the
-// PTY, or before the CLI of a chat turn starts, the draft becomes pending. After the PTY
-// accepts the command, or after the CLI started, the draft clears, and the message can
-// give the session its title. The pending revision is saved after the run starts, so the
+// PTY, before the CLI of a print mode turn starts, or before the prompt of an ACP turn
+// goes out, the draft becomes pending. After that write or that start, the draft clears,
+// and the message can give the session its title. The pending revision is saved after the run starts, so the
 // message belongs to this run. A failed write leaves the draft pending, because the
 // delivery is then not known.
 //

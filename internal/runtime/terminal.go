@@ -51,7 +51,8 @@ type Launch struct {
 	// Before runs after the run starts and before the startup command goes to the PTY. An
 	// error stops the launch, and the command does not go out. After runs after the write
 	// of the command, with its error. Both can be nil. The server uses them to record a
-	// first message that the command passes to the agent.
+	// first message that the command passes to the agent. A chat turn runs them around
+	// the start of its process, and an ACP turn around the write of its prompt.
 	Before  func() error
 	After   func(error)
 	Startup *Startup
@@ -252,8 +253,9 @@ func runPTY(ctx context.Context, record recording, run *history.Run, dataDir str
 	// the message editor, or a line of a startup step. It writes the Enter alone after a
 	// pause, as a person types it. Some CLIs do not submit a text when they read its Enter
 	// in the same read. The control loop waits during the pause, so no other input comes
-	// between them. After a failed write of the text, it writes no Enter.
-	submit := func(data []byte) error {
+	// between them. After a failed write of the text, it writes no Enter. ready, when it
+	// is not nil, runs before each write, and its error stops the send.
+	submit := func(data []byte, ready func() error) error {
 		parts := [][]byte{data}
 		if len(data) > 1 && data[len(data)-1] == '\r' {
 			parts = [][]byte{data[:len(data)-1], data[len(data)-1:]}
@@ -261,6 +263,11 @@ func runPTY(ctx context.Context, record recording, run *history.Run, dataDir str
 		for i, part := range parts {
 			if i > 0 {
 				time.Sleep(enterPause)
+			}
+			if ready != nil {
+				if err := ready(); err != nil {
+					return err
+				}
 			}
 			if err := appendEvent(history.EventInput, part, "", false); err != nil {
 				return err
@@ -272,10 +279,25 @@ func runPTY(ctx context.Context, record recording, run *history.Run, dataDir str
 		return nil
 	}
 	// A startup step types only while a program other than the shell is the foreground
-	// job. The shell is the leader of its process group.
+	// job. The shell is the leader of its process group. Each write of a step goes to the
+	// foreground job of its first write, so that an Enter after the pause never goes to
+	// the shell or to another program.
 	steps := newStartup(request.Startup, request.Tool, func(data []byte) error {
-		err := submit(data)
-		report(err)
+		target := foregroundGroup(tty)
+		written := false
+		err := submit(data, func() error {
+			if group := foregroundGroup(tty); group <= 0 || group == cmd.Process.Pid || group != target {
+				if written {
+					return errLeftAfterText
+				}
+				return errNotForeground
+			}
+			written = true
+			return nil
+		})
+		if !errors.Is(err, errLeftAfterText) && !errors.Is(err, errNotForeground) {
+			report(err)
+		}
 		return err
 	}, func() bool {
 		group := foregroundGroup(tty)
@@ -405,7 +427,7 @@ wait:
 				}
 				var err error
 				if control.Submit {
-					err = submit(control.Data)
+					err = submit(control.Data, nil)
 				} else if err = appendEvent(history.EventInput, control.Data, "", control.Report); err == nil {
 					err = write(control.Data)
 				}
@@ -479,6 +501,12 @@ func resize(tty *os.File, size *pty.Winsize) error {
 	})
 	return errors.Join(err, ioctlErr)
 }
+
+// The errors of a write of a startup step when the CLI is no longer the foreground job.
+var (
+	errNotForeground = errors.New("the CLI is not the foreground job of the terminal, so bbflow wrote nothing")
+	errLeftAfterText = errors.New("the CLI left the terminal after bbflow typed the text, so bbflow did not write the Enter; the shell can show the text")
+)
 
 // Query through SyscallConn so the PTY stays registered with the poller.
 func foregroundGroup(tty *os.File) int {

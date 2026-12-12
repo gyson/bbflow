@@ -372,6 +372,7 @@ The placeholder of `send` selects what the step types:
 | A wait takes too long. | The output does not match `expect` or `confirm` in 60 seconds. For example, the CLI refused the value, or it asks another question first. |
 | A view sends input. | Typed keys, a paste, a send of the message editor, or Ctrl+C. A focus report, a mouse report, and a size change do not stop the steps. |
 | The shell has the terminal. | The CLI ended after a step typed a line, or it did not start before the end of the wait of the first step. |
+| The CLI left the terminal during a line. | The CLI ended after bbflow typed the text of a line and before its Enter. bbflow writes no Enter. |
 | The message cannot go out. | The draft changed after the start, or the message has a line break or a tab and the CLI did not turn on bracketed paste. |
 
 This `terminal` asks for an issue, then selects the model, then sends the first
@@ -402,8 +403,11 @@ message. The manifest also has `inputs` with `issue`, and `models`:
   waits for later output.
 - The text of a prompt can change with the version of the CLI. The wait then ends after
   60 seconds, and the user types the values.
-- The check of the foreground job and the write are two operations. A CLI that ends
-  between them leaves the line to the shell.
+- bbflow checks the foreground job before the text of a line and again before its
+  Enter. When another job has the terminal at the second check, bbflow writes no Enter,
+  and the steps stop. The shell can then show the text without running it.
+- A check of the foreground job and the write after it are two operations. A CLI that
+  ends between them leaves that write to the shell.
 - A written message is not proof that the CLI accepted it. A failed write of the
   message leaves the draft pending. See
   [Pending draft and receipt](SPEC.md#pending-draft-and-receipt).

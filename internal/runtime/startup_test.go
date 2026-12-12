@@ -231,6 +231,25 @@ func TestStartupStepsDoNotTypeIntoTheShell(t *testing.T) {
 	}
 }
 
+// A CLI that ends during the pause before the Enter of a line gets no Enter, and the
+// shell does not run the typed text. The steps stop with a warning.
+func TestStartupStepsWriteNoEnterAfterTheCLIEnded(t *testing.T) {
+	defer func(pause time.Duration) { enterPause = pause }(enterPause)
+	enterPause = 500 * time.Millisecond
+	r := startSteps(t, `sh -c "printf 'Ticket ID (required): '; sleep 0.05"`, "pwd")
+	until(t, "the stopped report", func() bool { return len(r.reported()) == 2 })
+	if got := r.reported()[1]; got != "stopped: The write of Ticket failed: "+errLeftAfterText.Error()+". bbflow did not send the message." {
+		t.Errorf("report = %q", got)
+	}
+	// An Enter would make the shell print its folder.
+	time.Sleep(300 * time.Millisecond)
+	r.controls <- Control{Message: protocol.Message{Type: "input", Data: []byte("\x15echo marker-$((40+2))\r")}}
+	until(t, "the marker", func() bool { return strings.Contains(r.text(), "marker-42") })
+	if text := r.text(); strings.Count(text, "\n/") > 0 {
+		t.Errorf("the shell ran the typed text:\n%s", text)
+	}
+}
+
 // A prompt of the shell that matches the first expect does not stop the steps. They
 // wait for the prompt of the CLI.
 func TestStartupStepsWaitForTheCLIAfterAShellPrompt(t *testing.T) {

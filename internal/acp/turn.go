@@ -156,6 +156,12 @@ func (c *Client) answer(m incoming) {
 
 // call sends a request and waits for its response.
 func (c *Client) call(method string, params any) (json.RawMessage, error) {
+	return c.request(method, params, nil)
+}
+
+// request sends a request and waits for its response. sent, when it is not nil, runs
+// after the write of the request, with its error.
+func (c *Client) request(method string, params any, sent func(error)) (json.RawMessage, error) {
 	c.mu.Lock()
 	if c.ended {
 		c.mu.Unlock()
@@ -166,7 +172,11 @@ func (c *Client) call(method string, params any) (json.RawMessage, error) {
 	reply := make(chan response, 1)
 	c.pending[id] = reply
 	c.mu.Unlock()
-	if err := c.write(message{ID: json.RawMessage(id), Method: method, Params: params}); err != nil {
+	err := c.write(message{ID: json.RawMessage(id), Method: method, Params: params})
+	if sent != nil {
+		sent(err)
+	}
+	if err != nil {
 		return nil, fmt.Errorf("send %s: %w", method, err)
 	}
 	select {
@@ -232,7 +242,11 @@ func (o configOption) values() []string {
 // Turn initializes the connection, opens the session, sets the choices, and sends the
 // prompt. It returns when the agent answers the prompt, or when the turn fails. version
 // is the version of bbflow.
-func (c *Client) Turn(turn Turn, version string) error {
+//
+// before runs before the write of the prompt. Its error ends the turn, and the prompt
+// does not go out. sent runs after the write of the prompt, with its error. Both can be
+// nil. The server uses them to record the message of the turn.
+func (c *Client) Turn(turn Turn, version string, before func() error, sent func(error)) error {
 	result, err := c.call("initialize", map[string]any{
 		"protocolVersion":    protocolVersion,
 		"clientCapabilities": map[string]any{"fs": map[string]bool{"readTextFile": false, "writeTextFile": false}, "terminal": false},
@@ -288,10 +302,15 @@ func (c *Client) Turn(turn Turn, version string) error {
 			}
 		}
 	}
-	_, err = c.call("session/prompt", map[string]any{
+	if before != nil {
+		if err = before(); err != nil {
+			return err
+		}
+	}
+	_, err = c.request("session/prompt", map[string]any{
 		"sessionId": s.SessionID,
 		"prompt":    []map[string]string{{"type": "text", "text": turn.Message}},
-	})
+	}, sent)
 	return err
 }
 

@@ -299,3 +299,49 @@ func TestExternalACPChat(t *testing.T) {
 		t.Fatalf("turns: %+v, %v", turns, err)
 	}
 }
+
+// An ACP turn that fails before its prompt leaves the message in the editor. The turn
+// has no sent message, and the message can go in the next turn.
+func TestACPChatKeepsTheMessageOfAFailedSetup(t *testing.T) {
+	t.Setenv("SHELL", "/bin/sh")
+	s, _ := composerServer(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	s.ctx = ctx
+	t.Cleanup(func() { cancel(); s.jobs.Wait() })
+	project, err := s.addProject("ACP project", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	program := filepath.Join(t.TempDir(), "old-agent")
+	script := "#!/bin/sh\nread -r line\necho '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":2}}'\ncat >/dev/null\n"
+	if err := os.WriteFile(program, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{"apiVersion":2,"id":"acme/old","name":"Old Agent","program":"` + program + `","terminal":{},"chat":{"protocol":"acp","args":["acp"]}}`
+	if _, err := s.addPlugin(&protocol.Request{Plugin: []byte(manifest), Enable: true}); err != nil {
+		t.Fatal(err)
+	}
+	draft, err := s.prepareProject(ctx, project.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if draft, err = s.savePreparation(&protocol.Request{Session: draft.ID, Preparation: &protocol.PreparationConfig{Revision: draft.Preparation.Revision, ToolID: "plugin-acme/old", Chat: true}}); err != nil {
+		t.Fatal(err)
+	}
+	state, err := s.composer(draft.ID, &protocol.Draft{Text: "Keep me", Attachments: []int64{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, run, err := s.launchPrepared(ctx, draft.ID, draft.Preparation.Revision, state.Draft.Revision, protocol.Size{}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runTurn(t, s, session, run)
+	if latest := mustDraft(t, s, draft.ID); latest.Pending || latest.Text != "Keep me" {
+		t.Fatalf("draft after the failed setup: %+v", latest)
+	}
+	turns, err := s.chatTurns(ctx, draft.ID)
+	if err != nil || len(turns) != 1 || turns[0].Message != nil || !strings.Contains(turns[0].Problem, "ACP version 2") {
+		t.Fatalf("turns: %+v, %v", turns, err)
+	}
+}
