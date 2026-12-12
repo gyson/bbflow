@@ -1028,10 +1028,11 @@ title-only `apple`) use the same format. The bbflow binary includes them in
 [`bbflow plugin`](COMMANDS.md#manage-plugins) and the manifest editor of Settings
 manage them while the server runs.
 
-bbflow saves each manifest with `apiVersion` 2. It also reads a manifest of version 1,
-from a file and from the saved settings, and it converts that manifest when it reads
-it. A saved manifest of version 1 stays as it is until the next save of the settings.
-See [Version 1 manifests](PLUGIN.md#version-1-manifests).
+bbflow saves each manifest with `apiVersion` 2. It reads two versions: the current
+version and the version before it. Thus it also reads a manifest of version 1, from a
+file and from the saved settings, and it converts that manifest when it reads it. A
+saved manifest of version 1 stays as it is until the next save of the settings. See
+[Version 1 manifests](PLUGIN.md#version-1-manifests).
 
 The manifest editor checks a manifest with `plugin-check` while the user types. See
 [Plugins and command preview](PROTOCOL.md#plugins-and-command-preview). An update that

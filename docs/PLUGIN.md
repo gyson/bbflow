@@ -583,10 +583,15 @@ bbflow 0.0.39 and 0.0.40 used `apiVersion` 1. In that version, `session` held th
 terminal command, `session.chat` added its arguments to that command, and `models` held
 the arguments of the model and of the effort.
 
-bbflow still reads a manifest of version 1: from a file, from the manifest editor, and
-from the saved settings. It converts the manifest to version 2, and each command keeps
-its text. A save of the settings writes version 2. The manifest editor shows an
+bbflow reads two versions of the manifest: the current version and the version before
+it. Thus it still reads a manifest of version 1: from a file, from the manifest editor,
+and from the saved settings. It converts the manifest to version 2, and each command
+keeps its text. A save of the settings writes version 2. The manifest editor shows an
 installed plugin in version 2.
+
+The release that adds version 3 removes version 1. That release converts the installed
+plugins of version 1, but it rejects a file of version 1. Write such a file again in
+version 2 before that release.
 
 | Version 1 | Version 2 |
 | --- | --- |
