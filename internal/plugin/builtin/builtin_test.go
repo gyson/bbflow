@@ -110,7 +110,8 @@ func TestBuiltinCommandEquivalence(t *testing.T) {
 		id                                           plugin.ID
 		model, effort, permission, native, wantFirst string
 	}{
-		{CodexID, "gpt-6-luna", "low", "read-only", "abc", "codex --no-alt-screen --model gpt-6-luna -c model_reasoning_effort=low --sandbox read-only --ask-for-approval on-request -c approvals_reviewer=user exec --json"},
+		{CodexID, "gpt-6-luna", "low", "ask", "", "codex --no-alt-screen --model gpt-6-luna -c model_reasoning_effort=low --sandbox workspace-write -c approval_policy=on-request -c approvals_reviewer=user exec --json"},
+		{CodexID, "gpt-6-luna", "low", "read-only", "abc", "codex --no-alt-screen --model gpt-6-luna -c model_reasoning_effort=low --sandbox read-only -c approval_policy=on-request -c approvals_reviewer=user exec --json"},
 		{CodexID, "gpt-6-luna", "low", "full-access", "", "codex --no-alt-screen --model gpt-6-luna -c model_reasoning_effort=low --sandbox danger-full-access -c approval_policy=never exec --json"},
 		{ClaudeID, "opus", "high", "auto", "abc", "claude --model opus --effort high --permission-mode auto -p --output-format stream-json --verbose"},
 		// Antigravity talks ACP in a chat. Its turn passes the model, the effort, and a
@@ -173,10 +174,12 @@ func TestBuiltinManifestsMatchTheirVersion1Files(t *testing.T) {
 			t.Fatalf("%s: %v", current.ID, err)
 		}
 		if current.ID == CodexID {
-			// Version 1 used the terminal options for Full Access in chat too.
+			// Version 1 used the terminal approval options in chat too.
 			chat := *current.Chat
 			chat.Permissions = maps.Clone(chat.Permissions)
-			chat.Permissions["full-access"] = current.Terminal.Permissions["full-access"]
+			for _, id := range []string{"ask", "read-only", "full-access"} {
+				chat.Permissions[id] = current.Terminal.Permissions[id]
+			}
 			current.Chat = &chat
 		}
 		if current.ID == AgyID {

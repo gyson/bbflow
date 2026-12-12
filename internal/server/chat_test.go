@@ -427,11 +427,19 @@ func TestChatLaunch(t *testing.T) {
 	if unsafe != "claude -p --output-format stream-json --verbose" {
 		t.Fatalf("turn with an unsafe ID = %q", unsafe)
 	}
-	// The options of codex go before its exec command, and resume follows exec.
-	full := history.Choices{Permission: "full-access"}
-	codex, _, _ := s.chatLaunch(builtinManifest("codex"), turn(builtinManifest("codex"), full), full, "th-1", "", 7)
-	if codex != "codex --no-alt-screen --sandbox danger-full-access -c approval_policy=never exec --json resume th-1" {
-		t.Fatalf("codex turn = %q", codex)
+	// Each explicit policy must override the policy that Codex saved on the thread.
+	codex := builtinManifest("codex")
+	for _, tc := range []struct{ permission, options string }{
+		{"full-access", "--sandbox danger-full-access -c approval_policy=never"},
+		{"ask", "--sandbox workspace-write -c approval_policy=on-request -c approvals_reviewer=user"},
+		{"read-only", "--sandbox read-only -c approval_policy=on-request -c approvals_reviewer=user"},
+	} {
+		choices := history.Choices{Permission: tc.permission}
+		got, _, err := s.chatLaunch(codex, turn(codex, choices), choices, "th-1", "", 7)
+		want := "codex --no-alt-screen " + tc.options + " exec --json resume th-1"
+		if err != nil || got != want {
+			t.Errorf("codex resume with %s = %q, %v, want %q", tc.permission, got, err, want)
+		}
 	}
 	// A turn of agy runs its ACP server, and it passes the choices and the folder over
 	// ACP. The command of agy has no options of the model, the effort, or a session mode.
