@@ -1,18 +1,20 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { showButton, showMessage, terminalHeadingText } from './dist/sent-history.js';
+import { mountPage, node } from './test/page.js';
+import type { call, ServerInfo, SentMessage } from './protocol.js';
+import { SentHistory, type SentHost, showButton, showMessage, terminalHeadingText } from './sent-history.js';
 
-const terminal = (number, status, started, ended) => ({ number, run: `run-${number}`, tool: number === 2 ? 'Claude' : 'Codex', status, started, ended });
+const terminal = (number: number, status: string, started: string, ended: string) => ({ inputs: {}, number, run: `run-${number}`, tool: number === 2 ? 'Claude' : 'Codex', status, started, ended });
 const terminals = [
   terminal(1, 'exited', '2026-11-23T10:00:00Z', '2026-11-23T11:00:00Z'),
   terminal(2, 'stopped', '2026-11-23T11:05:00Z', '2026-11-23T12:00:00Z'),
   terminal(3, 'running', '2026-11-23T12:10:00Z', ''),
 ];
-const [first, , live] = terminals;
+const first = terminals[0]!, live = terminals[2]!;
 const inFirst = '2026-11-23T10:30:00Z', inLive = '2026-11-23T12:30:00Z';
 
 test('the button scrolls the shown terminal to a message that it shows', () => {
-  for (const state of ['found', 'current']) {
+  for (const state of ['found', 'current'] as const) {
     const button = showButton(state, terminals, live, inLive);
     assert.equal(button.text, 'Show in terminal');
     assert.equal(button.disabled, false);
@@ -58,8 +60,8 @@ test('after a failed read of the sent messages, the button of a message of the s
 });
 
 test('a click scrolls the shown terminal, opens another terminal, or reads the sent messages again', () => {
-  const calls = [];
-  const host = (found, unread) => ({
+  const calls: string[] = [];
+  const host = (found: boolean, unread: boolean): SentHost => ({
     state: () => 'missing', terminals: () => terminals, shown: () => live,
     go: revision => { calls.push(`go ${revision}`); return found; },
     open: (revision, terminal) => calls.push(`open ${revision} in ${terminal.number}`),
@@ -71,4 +73,37 @@ test('a click scrolls the shown terminal, opens another terminal, or reads the s
   assert.equal(showMessage(host(false, true), { revision: 4, created: inLive }), true);
   assert.equal(showMessage(host(false, false), { revision: 4, created: inLive }), false);
   assert.deepEqual(calls, ['go 4', 'go 1', 'open 1 in 1', 'go 4', 'retry 4', 'go 4']);
+});
+
+test('Messages prepends older pages and keeps the current row and plain text', async () => {
+  mountPage();
+  const server: ServerInfo = { pid: 1, executable: '', protocol: 'test', instance: 'test', port: 1234, dataDir: '/fixture' };
+  const newest: SentMessage = { revision: 2, text: '<b>new</b>', created: inLive, attachments: [], confirmed: true };
+  const older = { ...newest, revision: 1, created: inFirst, confirmed: false, text: '',
+    attachments: [{ id: 1, name: 'note.txt', mediaType: 'text/plain', path: '/note.txt', size: 1 }] };
+  const pages = [{ messages: [newest], more: true }, { messages: [older], more: false }];
+  const send = (async () => pages.shift()!) as typeof call;
+  const opened: number[] = [];
+  const view = new SentHistory(() => server, {
+    terminals: () => terminals, shown: () => live, state: revision => revision === 2 ? 'current' : 'missing',
+    go: () => false, open: revision => opened.push(revision), unread: () => false, retry() {},
+  }, send);
+  view.select('session');
+  view.setShown(true);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  const list = node('sent-list');
+  const current = list.querySelector('.current');
+  assert.ok(current);
+  assert.equal(current.querySelector('.sent-text')?.textContent, newest.text);
+  assert.ok(!current.querySelector('b'));
+  node('sent-more').click();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.ok(list.querySelector('.current') === current);
+  assert.equal(list.querySelectorAll('.sent-terminal').length, 2);
+  assert.equal(list.querySelector('.unconfirmed')?.textContent, 'Not confirmed');
+  assert.equal(list.querySelector('.composer-file')?.textContent, 'note.txt');
+  assert.equal(list.querySelectorAll('button')[1]?.disabled, true);
+  list.querySelector('button')!.click();
+  assert.deepEqual(opened, [1]);
+  assert.ok(node('sent-more').hidden);
 });

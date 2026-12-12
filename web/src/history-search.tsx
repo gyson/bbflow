@@ -1,3 +1,4 @@
+import { render, Fragment } from 'preact';
 import { element } from './dom.js';
 import { call, errorMessage } from './protocol.js';
 import type { HistoryContext, HistoryCursor, HistoryFilter, HistoryHit, HistoryScope, Project, ServerInfo, TerminalInfo } from './protocol.js';
@@ -29,11 +30,8 @@ const contextRows = 12;
 // A jump to the terminal finds the row with at most this number of lines on each side.
 const jumpLines = 2;
 
-// The heading above the results of one terminal.
-interface Heading { session: string; run: string; chat: boolean; badge: HTMLElement }
-// The recorded rows of a result, and the read that loads them.
-interface Rows { box: HTMLElement; text: HTMLPreElement; status: HTMLElement; read: AbortController | null }
-interface Item { hit: HistoryHit; entry: HTMLLIElement; go: HTMLButtonElement; rows: Rows | null }
+interface Rows { read: AbortController | null; text?: HistoryContext; error?: string }
+interface Item { hit: HistoryHit; go: HTMLButtonElement | null; rows: Rows | null }
 
 // The Search view of the workspace pane finds literal text in the rows that the terminals
 // showed. A heading names the terminal of each group of results. Show in terminal scrolls
@@ -56,7 +54,6 @@ export class HistorySearch {
   private project: { id: string; name: string } | null = null;
   private filter: HistoryFilter | null = null;
   private items: Item[] = [];
-  private headings: Heading[] = [];
   private cursor: HistoryCursor | undefined;
   private request: AbortController | undefined;
   private generation = 0;
@@ -89,14 +86,14 @@ export class HistorySearch {
       const first = this.items[0];
       if (event.key !== 'ArrowDown' || !first) return;
       event.preventDefault();
-      first.go.focus();
+      first.go?.focus();
     });
     this.list.addEventListener('keydown', event => {
       if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
       const index = this.items.findIndex(item => item.go === document.activeElement);
       if (index < 0) return;
       event.preventDefault();
-      this.items[Math.max(0, Math.min(this.items.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1)))]?.go.focus();
+      this.items[Math.max(0, Math.min(this.items.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1)))]?.go?.focus();
     });
     this.message('');
   }
@@ -180,12 +177,35 @@ export class HistorySearch {
   // selected session gets a button that names its terminal.
   mark(): void {
     const terminals = this.host.terminals(), shown = this.page.session ? this.host.shown() : undefined;
-    for (const heading of this.headings) heading.badge.hidden = heading.chat || !shown || heading.session !== this.page.session || heading.run !== shown.run;
-    for (const item of this.items) {
-      const button = showButton(item.hit, this.page.session, terminals, shown);
-      item.go.textContent = button.text;
-      item.go.title = button.title;
-    }
+    const session = this.page.session;
+    // Pages only append results. A new query clears the list before it starts.
+    render(<>{this.items.map((item, index) => {
+      const { hit, rows } = item;
+      const last = this.items[index - 1]?.hit.anchor;
+      const heading = last?.session !== hit.anchor.session || last.run !== hit.anchor.run;
+      const current = item === this.current?.item;
+      const button = showButton(hit, session, terminals, shown);
+      return (
+        <Fragment key={index}>
+          {heading && <Heading hit={hit} own={this.filter?.scope === 'session'}
+            shown={!hit.chat && hit.anchor.session === session && hit.anchor.run === shown?.run} />}
+          <li class={current ? 'search-result current' : 'search-result'} aria-current={current || undefined}>
+            <div class="search-meta">
+              <time dateTime={hit.created}>{new Date(hit.created).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</time>
+              <button type="button" class="search-go" title={button.title} ref={go => { item.go = go; }}
+                onClick={() => this.show(item)}>{button.text}</button>
+            </div>
+            <Snippet text={hit.context} />
+            {rows && <RecordedRows rows={rows} close={() => {
+              rows.read?.abort();
+              item.rows = null;
+              this.mark();
+              item.go?.focus();
+            }} />}
+          </li>
+        </Fragment>
+      );
+    })}</>, this.list);
   }
 
   // The terminal does not show the row of a jump. The result shows its recorded rows,
@@ -197,7 +217,7 @@ export class HistorySearch {
     // A search that runs when the view shows replaces the results.
     if (this.current !== current) return false;
     void this.loadRows(current.item);
-    current.item.entry.scrollIntoView({ block: 'nearest' });
+    current.item.go?.closest('li')?.scrollIntoView({ block: 'nearest' });
     return true;
   }
 
@@ -225,10 +245,9 @@ export class HistorySearch {
   private reset(): void {
     this.filter = null;
     this.items = [];
-    this.headings = [];
     this.current = null;
     this.cursor = undefined;
-    this.list.replaceChildren();
+    render(null, this.list);
     this.more.hidden = true;
     this.more.disabled = false;
     this.scrolled = this.results.scrollTop = 0;
@@ -275,7 +294,7 @@ export class HistorySearch {
       const page = await this.send(server, { operation: 'history-search', search: filter }, controller.signal);
       if (generation !== this.generation) return;
       this.cursor = page.cursor ?? (page.incomplete ? filter.cursor : undefined);
-      for (const hit of page.matches) this.add(hit, filter.scope);
+      for (const hit of page.matches) this.items.push({ hit, go: null, rows: null });
       this.mark();
       this.more.hidden = !page.more && !page.incomplete;
       this.more.textContent = page.incomplete ? (page.more ? 'Continue search' : 'Retry search') : 'Show more results';
@@ -295,57 +314,6 @@ export class HistorySearch {
     }
   }
 
-  // Add a result below the others. A result of another terminal than the result above it
-  // gets a heading first.
-  private add(hit: HistoryHit, scope: HistoryScope): void {
-    const last = this.headings.at(-1);
-    if (last?.session !== hit.anchor.session || last.run !== hit.anchor.run) this.headings.push(this.heading(hit, scope));
-    const entry = document.createElement('li');
-    entry.className = 'search-result';
-    const meta = document.createElement('div');
-    meta.className = 'search-meta';
-    const time = document.createElement('time');
-    time.dateTime = hit.created;
-    time.textContent = new Date(hit.created).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-    const go = document.createElement('button');
-    go.type = 'button';
-    go.className = 'search-go';
-    meta.append(time, go);
-    entry.append(meta, snippet(hit.context));
-    const item: Item = { hit, entry, go, rows: null };
-    go.onclick = () => this.show(item);
-    this.items.push(item);
-    this.list.append(entry);
-  }
-
-  // The heading above the results of one terminal. It names the terminal and its tool.
-  // Outside the scope of one session, it names the session first. It says when the
-  // session view shows the terminal.
-  private heading(hit: HistoryHit, scope: HistoryScope): Heading {
-    const row = document.createElement('li');
-    row.className = 'search-terminal';
-    const names = document.createElement('span');
-    names.className = 'search-terminal-names';
-    const terminal = `${hit.chat ? 'Turn' : 'Terminal'} ${hit.terminal} · ${hit.tool || 'Tool not recorded'}`;
-    const first = document.createElement('strong');
-    names.append(first);
-    if (scope === 'session') first.textContent = terminal;
-    else {
-      first.textContent = hit.title || 'Untitled session';
-      first.title = hit.workspace;
-      const second = document.createElement('span');
-      second.textContent = terminal;
-      names.append(second);
-    }
-    const badge = document.createElement('span');
-    badge.className = 'badge';
-    badge.textContent = 'Shown';
-    badge.hidden = true;
-    row.append(names, badge);
-    this.list.append(row);
-    return { session: hit.anchor.session, run: hit.anchor.run, chat: !!hit.chat, badge };
-  }
-
   // Show in terminal. The jump looks for the line of the match and its nearest lines. A
   // later result of the same terminal can have the same text, for example the same reply
   // to another message. The jump then skips the places of such copies.
@@ -354,13 +322,8 @@ export class HistorySearch {
     target.later = this.items.filter(other => other.hit.anchor.run === hit.anchor.run && other.hit.anchor.row > hit.anchor.row && sameText(jumpTarget(other.hit), target)).length;
     // The user works with these results now. A jump to another session keeps them.
     this.automatic = false;
-    if (this.current) {
-      this.current.item.entry.classList.remove('current');
-      this.current.item.entry.removeAttribute('aria-current');
-    }
-    item.entry.classList.add('current');
-    item.entry.setAttribute('aria-current', 'true');
     this.current = { item, target };
+    this.mark();
     if (hit.chat) this.host.showTurn(hit);
     else this.host.show(target);
   }
@@ -370,62 +333,52 @@ export class HistorySearch {
   private async loadRows(item: Item): Promise<void> {
     const server = this.server();
     if (!server) return;
-    const rows = item.rows ?? this.rowsBox(item);
-    rows.read?.abort();
-    const controller = rows.read = new AbortController();
-    rows.status.textContent = 'Loading the recorded rows…';
-    rows.status.classList.remove('form-error');
-    try {
-      const text = await this.send(server, { operation: 'history-context', context: { anchor: item.hit.anchor, before: contextRows, after: contextRows } }, controller.signal);
-      if (rows.read !== controller) return;
-      rows.status.textContent = '';
-      const mark = document.createElement('mark');
-      mark.textContent = text.match;
-      rows.text.replaceChildren(document.createTextNode(text.before), mark, document.createTextNode(text.after));
-      // The rows before the match can fill the box. Show the match in the middle.
-      rows.text.scrollTop = mark.offsetTop - rows.text.clientHeight / 2;
-    } catch (error) {
-      if (rows.read !== controller) return;
-      rows.status.textContent = `Cannot read the recorded rows: ${errorMessage(error)}`;
-      rows.status.classList.add('form-error');
-    } finally {
-      if (rows.read === controller) rows.read = null;
-    }
-  }
-
-  // The box of the recorded rows below the snippet of a result. Its close button removes
-  // it.
-  private rowsBox(item: Item): Rows {
-    const box = document.createElement('div');
-    box.className = 'search-rows';
-    const head = document.createElement('div');
-    head.className = 'search-rows-head';
-    const note = document.createElement('span');
-    note.textContent = 'The terminal no longer shows this row. These rows come from the recorded output.';
-    const hide = document.createElement('button');
-    hide.type = 'button';
-    hide.className = 'icon-button';
-    hide.textContent = '×';
-    hide.title = 'Hide the recorded rows';
-    hide.setAttribute('aria-label', hide.title);
-    head.append(note, hide);
-    const status = document.createElement('p');
-    status.className = 'search-rows-status';
-    status.setAttribute('role', 'status');
-    const text = document.createElement('pre');
-    box.append(head, status, text);
-    item.entry.append(box);
-    const rows: Rows = { box, text, status, read: null };
-    hide.onclick = () => {
-      rows.read?.abort();
-      rows.read = null;
-      box.remove();
-      item.rows = null;
-      item.go.focus();
-    };
+    item.rows?.read?.abort();
+    const controller = new AbortController();
+    const rows: Rows = { read: controller };
     item.rows = rows;
-    return rows;
+    this.mark();
+    try {
+      rows.text = await this.send(server, { operation: 'history-context', context: { anchor: item.hit.anchor, before: contextRows, after: contextRows } }, controller.signal);
+    } catch (error) {
+      rows.error = `Cannot read the recorded rows: ${errorMessage(error)}`;
+    }
+    if (controller.signal.aborted || rows !== item.rows) return;
+    rows.read = null;
+    this.mark();
+    const text = item.go?.closest('li')?.querySelector('pre');
+    const mark = text?.querySelector('mark');
+    if (text && mark) text.scrollTop = mark.offsetTop - text.clientHeight / 2;
   }
+}
+
+function Heading({ hit, own, shown }: { hit: HistoryHit; own: boolean; shown: boolean }) {
+  const terminal = `${hit.chat ? 'Turn' : 'Terminal'} ${hit.terminal} · ${hit.tool || 'Tool not recorded'}`;
+  return (
+    <li class="search-terminal">
+      <span class="search-terminal-names">
+        {own ? <strong>{terminal}</strong> : <>
+          <strong title={hit.workspace}>{hit.title || 'Untitled session'}</strong>
+          <span>{terminal}</span>
+        </>}
+      </span>
+      <span class="badge" hidden={!shown}>Shown</span>
+    </li>
+  );
+}
+
+function RecordedRows({ rows, close }: { rows: Rows; close(): void }) {
+  const { text, error, read } = rows;
+  return (
+    <div class="search-rows">
+      <div class="search-rows-head">
+        <span>The terminal no longer shows this row. These rows come from the recorded output.</span>
+        <button type="button" class="icon-button" title="Hide the recorded rows" aria-label="Hide the recorded rows" onClick={close}>×</button>
+      </div>
+      <p class={error ? 'search-rows-status form-error' : 'search-rows-status'} role="status">{read ? 'Loading the recorded rows…' : error}</p>
+      <pre>{text && <>{text.before}<mark>{text.match}</mark>{text.after}</>}</pre>
+    </div>
+  );
 }
 
 // The Show in terminal button of a result. A result of another terminal of the selected
@@ -457,14 +410,13 @@ function jumpTarget(hit: HistoryHit): RowTarget {
 }
 
 // The text around the match in at most three lines. The match is marked.
-function snippet(text: HistoryContext): HTMLElement {
-  const node = document.createElement('div');
-  node.className = 'search-snippet';
-  const mark = document.createElement('mark');
-  mark.textContent = text.match;
+function Snippet({ text }: { text: HistoryContext }) {
   const before = Array.from(text.before).slice(-60).join('');
   const after = Array.from(text.after).slice(0, 90).join('');
-  node.append(document.createTextNode((text.moreBefore || text.before.length > before.length ? '…' : '') + before), mark,
-    document.createTextNode(after + (text.moreAfter || text.after.length > after.length ? '…' : '')));
-  return node;
+  return (
+    <div class="search-snippet">
+      {(text.moreBefore || text.before.length > before.length) && '…'}{before}<mark>{text.match}</mark>{after}
+      {(text.moreAfter || text.after.length > after.length) && '…'}
+    </div>
+  );
 }

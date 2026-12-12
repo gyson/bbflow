@@ -1,3 +1,5 @@
+import { Fragment, render } from 'preact';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { element } from './dom.js';
 import { messageTerminal } from './message-marks.js';
 import { call, errorMessage } from './protocol.js';
@@ -42,10 +44,10 @@ export class SentHistory {
   private loaded = false; // The list shows the newest messages of the session.
   private oldest = 0;
   private request = 0; // Changes on each load and each session. A late reply is ignored.
-  private readonly items = new Map<number, { item: HTMLLIElement; go: HTMLButtonElement; created: string }>();
-  private grouped = ''; // The terminals and messages of the shown headings. See group.
+  private messages: SentMessage[] = [];
+  private current: number | undefined;
 
-  constructor(private readonly server: () => ServerInfo | null, private readonly host: SentHost) {
+  constructor(private readonly server: () => ServerInfo | null, private readonly host: SentHost, private readonly send: typeof call = call) {
     this.more.onclick = () => { void this.load(); };
   }
 
@@ -72,49 +74,46 @@ export class SentHistory {
   // Show which messages the shown terminal shows, and the message that the view reads. A
   // message of another terminal gets a button that names its terminal.
   mark(): void {
+    this.render();
+  }
+
+  private render(position?: () => void): void {
     const terminals = this.host.terminals();
     const shown = this.host.shown();
     const unread = this.host.unread();
-    this.group(terminals, shown);
-    for (const [revision, { item, go, created }] of this.items) {
-      const state = this.host.state(revision);
-      const current = state === 'current';
-      if (current && !item.classList.contains('current') && this.shown) item.scrollIntoView({ block: 'nearest' });
-      item.classList.toggle('current', current);
-      const button = showButton(state, terminals, shown, created, unread);
-      go.disabled = button.disabled;
-      go.textContent = button.text;
-      go.title = button.title;
-    }
-  }
-
-  // A session with several terminals shows a heading above the messages of each
-  // terminal. The heading of the shown terminal says that the view shows it. The
-  // headings change only when the terminals or the messages change.
-  private group(terminals: readonly TerminalInfo[], shown: TerminalInfo | undefined): void {
-    const key = terminals.length < 2 ? '' : [shown?.number ?? 0, this.items.size,
-      ...terminals.map(terminal => `${terminal.number}|${terminal.tool}|${terminal.status}|${terminal.started}|${terminal.ended}`)].join(' ');
-    if (key === this.grouped) return;
-    this.grouped = key;
-    this.list.classList.toggle('grouped', !!key);
-    for (const heading of this.list.querySelectorAll('.sent-terminal')) heading.remove();
-    if (!key) return;
     let last: TerminalInfo | null | undefined = null;
-    for (const item of this.list.querySelectorAll<HTMLLIElement>('.sent-item')) {
-      const terminal = messageTerminal(terminals, item.dataset.created ?? '');
-      if (terminal === last) continue;
+    let selected: number | undefined;
+    this.list.classList.toggle('grouped', terminals.length > 1);
+    render(<>{this.messages.map(message => {
+      const { revision, created } = message;
+      const terminal = terminals.length > 1 ? messageTerminal(terminals, created) : undefined;
+      const heading = terminals.length > 1 && terminal !== last;
       last = terminal;
-      item.before(terminalHeading(terminal, !!terminal && terminal.number === shown?.number));
+      const state = this.host.state(revision);
+      if (state === 'current') selected = revision;
+      return (
+        <Fragment key={revision}>
+          {heading && <TerminalHeading terminal={terminal} shown={!!terminal && terminal.number === shown?.number} />}
+          <Message message={message} current={state === 'current'} button={showButton(state, terminals, shown, created, unread)}
+            go={() => { if (!showMessage(this.host, message)) this.mark(); }}
+            failed={error => this.message(`Cannot copy the message: ${errorMessage(error)}`, true)} />
+        </Fragment>
+      );
+    })}</>, this.list);
+    position?.();
+    if (selected !== undefined && this.current !== selected && this.shown) {
+      this.list.querySelector('.current')?.scrollIntoView({ block: 'nearest' });
     }
+    this.current = selected;
   }
 
   private clear(): void {
     this.request++;
     this.loaded = false;
     this.oldest = 0;
-    this.items.clear();
-    this.grouped = '';
-    this.list.replaceChildren();
+    this.messages = [];
+    this.current = undefined;
+    render(null, this.list);
     this.more.hidden = true;
     this.message('');
   }
@@ -136,23 +135,21 @@ export class SentHistory {
     if (older) this.more.textContent = 'Loading…';
     else this.message('Loading sent messages…');
     try {
-      const page = await call(server, { operation: 'composer-sent', session: this.session, ...(older ? { revision: this.oldest } : {}) });
+      const page = await this.send(server, { operation: 'composer-sent', session: this.session, ...(older ? { revision: this.oldest } : {}) });
       if (request !== this.request) return;
       this.loaded = true;
       // An older page keeps the first visible message in place. A heading above it can
       // move to the new messages, so the view measures the message itself.
       const anchor = older ? this.list.querySelector('.sent-item') : null;
       const top = anchor?.getBoundingClientRect().top ?? 0;
-      const items = page.messages.map(message => this.item(message)).reverse();
-      this.list.prepend(...items);
-      for (const item of items) this.fold(item);
+      this.messages = [...page.messages].reverse().concat(this.messages);
       this.oldest = page.messages.at(-1)?.revision ?? this.oldest;
       this.more.hidden = !page.more;
-      this.group(this.host.terminals(), this.host.shown());
-      if (anchor) this.list.scrollTop += anchor.getBoundingClientRect().top - top;
-      else this.list.scrollTop = this.list.scrollHeight;
+      this.render(() => {
+        if (anchor) this.list.scrollTop += anchor.getBoundingClientRect().top - top;
+        else this.list.scrollTop = this.list.scrollHeight;
+      });
       this.message(this.list.childElementCount ? '' : 'Send has not sent a message in this session.');
-      this.mark();
     } catch (error) {
       if (request === this.request) this.message(`Cannot load sent messages: ${errorMessage(error)}`, true);
     } finally {
@@ -163,114 +160,85 @@ export class SentHistory {
     }
   }
 
-  // A long message shows its first lines. Show more shows a step of lines, and each step
-  // is double the previous one. Show less returns to the first lines. Call fold after the
-  // item is in the list, because it measures the rendered text.
-  private fold(item: HTMLLIElement): void {
-    const text = item.querySelector<HTMLElement>('.sent-text');
-    const fold = item.querySelector<HTMLElement>('.sent-fold');
-    if (!text || !fold) return;
-    const line = parseFloat(getComputedStyle(text).lineHeight) || 20;
-    const lines = () => Math.round(text.scrollHeight / line);
-    let shown = 0, step = 0;
-    const more = document.createElement('button');
-    const less = document.createElement('button');
-    less.textContent = 'Show less';
-    const show = (count: number) => {
-      // Measure after the height change, because a new list scroll bar can change the wrap.
-      text.style.maxHeight = `${count * line}px`;
-      const total = lines();
-      // Show all of the text when only a few lines stay hidden.
-      shown = total - count < foldMinimum ? total : count;
-      const hidden = total - shown;
-      text.classList.toggle('folded', hidden > 0);
-      text.style.maxHeight = hidden > 0 ? `${shown * line}px` : '';
-      const next = hidden - step < foldMinimum ? hidden : step;
-      more.hidden = hidden === 0;
-      more.textContent = next === hidden ? `Show ${hidden} more lines` : `Show ${next} more lines (${hidden} hidden)`;
-      less.hidden = shown <= foldLines;
-      fold.hidden = more.hidden && less.hidden;
-    };
-    // When a click hides its button, the other button gets the keyboard focus.
-    more.onclick = () => {
-      const count = shown + step;
-      step *= 2;
-      show(count);
-      if (more.hidden) less.focus();
-    };
-    less.onclick = () => {
-      step = foldStep;
-      show(foldLines);
-      if (less.hidden) more.focus({ preventScroll: true });
-      item.scrollIntoView({ block: 'nearest' });
-    };
-    fold.append(more, less);
-    step = foldStep;
-    show(foldLines);
-  }
+}
 
-  private show(message: SentMessage): void {
-    if (!showMessage(this.host, message)) this.mark();
-  }
+interface MessageProps {
+  message: SentMessage;
+  current: boolean;
+  button: ReturnType<typeof showButton>;
+  go(): void;
+  failed(error: unknown): void;
+}
 
-  private item(message: SentMessage): HTMLLIElement {
-    const item = document.createElement('li');
-    item.className = 'sent-item';
-    item.dataset.created = message.created;
-    const meta = document.createElement('div');
-    meta.className = 'sent-meta';
-    // Only a message without a receipt gets a badge. The pane lists sent messages, so a
-    // confirmed message needs no label.
-    if (!message.confirmed) {
-      const state = document.createElement('span');
-      state.className = 'badge unconfirmed';
-      state.textContent = 'Not confirmed';
-      state.title = 'bbflow did not get a receipt for this message. Check the terminal output.';
-      meta.append(state);
+function Message({ message, current, button, go, failed }: MessageProps) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useLayoutEffect(() => () => clearTimeout(timer.current), []);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(message.text);
+      setCopied(true);
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => setCopied(false), 1500);
+    } catch (error) { failed(error); }
+  };
+  return (
+    <li class={current ? 'sent-item current' : 'sent-item'} data-created={message.created}>
+      <div class="sent-meta">
+        {!message.confirmed && <span class="badge unconfirmed"
+          title="bbflow did not get a receipt for this message. Check the terminal output.">Not confirmed</span>}
+        <time dateTime={message.created}>{new Date(message.created).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</time>
+        <button disabled={button.disabled} title={button.title} onClick={go}>{button.text}</button>
+        <button disabled={!message.text} onClick={copy}>{copied ? 'Copied' : 'Copy'}</button>
+      </div>
+      <MessageText text={message.text} />
+      {!!message.attachments.length && <div class="sent-files" aria-label="Attached files">
+        {message.attachments.map(file => <span key={file.id} class="composer-file" title={file.path}>{file.name}</span>)}
+      </div>}
+    </li>
+  );
+}
+
+// Measure the wrapped lines after the browser lays out the text. Each click doubles
+// the step. Keep the expansion when a terminal changes or an older page arrives.
+function MessageText({ text }: { text: string }) {
+  const content = useRef<HTMLDivElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
+  const less = useRef<HTMLButtonElement>(null);
+  const clicked = useRef<'more' | 'less' | null>(null);
+  const [fold, setFold] = useState({ shown: foldLines, hidden: 0, step: foldStep });
+  const measure = (count: number, step: number) => {
+    const node = content.current!;
+    const line = parseFloat(getComputedStyle(node).lineHeight) || 20;
+    node.style.maxHeight = `${count * line}px`;
+    const total = Math.round(node.scrollHeight / line);
+    const shown = total - count < foldMinimum ? total : count;
+    node.style.maxHeight = total > shown ? `${shown * line}px` : '';
+    setFold({ shown, hidden: total - shown, step });
+  };
+  useLayoutEffect(() => { measure(foldLines, foldStep); }, [text]);
+  useLayoutEffect(() => {
+    // A button loses focus as soon as it becomes hidden.
+    if (clicked.current === 'more' && !fold.hidden) less.current?.focus();
+    if (clicked.current === 'less') {
+      more.current?.focus({ preventScroll: true });
+      content.current?.closest('li')?.scrollIntoView({ block: 'nearest' });
     }
-    const time = document.createElement('time');
-    time.dateTime = message.created;
-    time.textContent = new Date(message.created).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-    const copy = document.createElement('button');
-    copy.textContent = 'Copy';
-    copy.disabled = !message.text;
-    let reset: ReturnType<typeof setTimeout> | undefined;
-    copy.onclick = async () => {
-      try {
-        await navigator.clipboard.writeText(message.text);
-        copy.textContent = 'Copied';
-        clearTimeout(reset);
-        reset = setTimeout(() => { copy.textContent = 'Copy'; }, 1500);
-      } catch (error) { this.message(`Cannot copy the message: ${errorMessage(error)}`, true); }
-    };
-    const go = document.createElement('button');
-    go.textContent = 'Show in terminal';
-    go.onclick = () => this.show(message);
-    this.items.set(message.revision, { item, go, created: message.created });
-    meta.append(time, go, copy);
-    const text = document.createElement('div');
-    text.className = 'sent-text';
-    text.textContent = message.text || 'No text';
-    text.classList.toggle('empty', !message.text);
-    const fold = document.createElement('div');
-    fold.className = 'sent-fold';
-    fold.hidden = true;
-    item.append(meta, text, fold);
-    if (message.attachments.length) {
-      const files = document.createElement('div');
-      files.className = 'sent-files';
-      files.setAttribute('aria-label', 'Attached files');
-      for (const file of message.attachments) {
-        const chip = document.createElement('span');
-        chip.className = 'composer-file';
-        chip.title = file.path;
-        chip.textContent = file.name;
-        files.append(chip);
-      }
-      item.append(files);
-    }
-    return item;
-  }
+    clicked.current = null;
+  }, [fold]);
+  const { shown, hidden, step } = fold;
+  return <>
+    <div ref={content} class={'sent-text' + (text ? '' : ' empty') + (hidden ? ' folded' : '')}>{text || 'No text'}</div>
+    <div class="sent-fold" hidden={!hidden && shown <= foldLines}>
+      <button ref={more} hidden={!hidden} onClick={() => { clicked.current = 'more'; measure(shown + step, step * 2); }}>
+        {hidden - step < foldMinimum ? `Show ${hidden} more lines` : `Show ${step} more lines (${hidden} hidden)`}
+      </button>
+      <button ref={less} hidden={shown <= foldLines} onClick={() => {
+        clicked.current = 'less';
+        measure(foldLines, foldStep);
+      }}>Show less</button>
+    </div>
+  </>;
 }
 
 // showMessage does a click of Show in terminal. It scrolls the shown terminal to the
@@ -324,24 +292,12 @@ function elsewhere(terminals: readonly TerminalInfo[], shown: TerminalInfo | und
 
 // The heading above the messages of one terminal. It names the terminal, its tool, its
 // status, and its times.
-function terminalHeading(terminal: TerminalInfo | undefined, shown: boolean): HTMLLIElement {
-  const row = document.createElement('li');
-  row.className = 'sent-terminal';
-  const name = document.createElement('span');
-  name.className = 'sent-terminal-name';
-  name.textContent = terminalHeadingText(terminal);
-  row.append(name);
-  if (terminal) {
-    const times = document.createElement('span');
-    times.className = 'sent-terminal-times';
-    times.textContent = terminalTimes(terminal);
-    row.append(times);
-  }
-  if (shown) {
-    const badge = document.createElement('span');
-    badge.className = 'badge';
-    badge.textContent = 'Shown';
-    row.append(badge);
-  }
-  return row;
+function TerminalHeading({ terminal, shown }: { terminal: TerminalInfo | undefined; shown: boolean }) {
+  return (
+    <li class="sent-terminal">
+      <span class="sent-terminal-name">{terminalHeadingText(terminal)}</span>
+      {terminal && <span class="sent-terminal-times">{terminalTimes(terminal)}</span>}
+      {shown && <span class="badge">Shown</span>}
+    </li>
+  );
 }

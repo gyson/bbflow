@@ -7,6 +7,7 @@ const page = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
 let mounted: Window | undefined;
 
 export function mountPage() {
+  if (mounted) void mounted.happyDOM.close();
   const browser = new Window();
   mounted = browser;
   const { document } = browser;
@@ -18,8 +19,8 @@ export function mountPage() {
     option.value = value;
     return option;
   }
-  Object.assign(globalThis, { window: browser, document, Option });
-  for (const name of ['Node', 'Element', 'HTMLElement', 'HTMLFormElement', 'HTMLInputElement', 'HTMLSelectElement', 'HTMLOptionElement', 'HTMLButtonElement', 'HTMLDialogElement', 'HTMLTextAreaElement'] as const) {
+  Object.assign(globalThis, { window: browser, document, Option, getComputedStyle: browser.getComputedStyle.bind(browser) });
+  for (const name of ['Node', 'Element', 'HTMLElement', 'HTMLOListElement', 'HTMLFormElement', 'HTMLInputElement', 'HTMLSelectElement', 'HTMLOptionElement', 'HTMLButtonElement', 'HTMLDialogElement', 'HTMLTextAreaElement'] as const) {
     Object.assign(globalThis, { [name]: browser[name] });
   }
 }

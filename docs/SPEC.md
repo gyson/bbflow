@@ -1939,6 +1939,9 @@ again. See [Input receipts](PROTOCOL.md#input-receipts).
 
 #### Sent messages
 
+Preact renders the [Messages list](../web/src/sent-history.tsx). Each message uses
+its revision as a key so it keeps its expanded text when an older page loads.
+
 The **Messages** view of the [workspace pane](#workspace-pane) lists the sent messages
 of the session, also a [message at the start](#message-at-the-start), but not direct
 terminal input. `composer-sent` derives them from the pending draft revisions. A
@@ -1995,6 +1998,9 @@ view scroll the terminal to a message. Only the browser derives the positions. T
 server, the protocol, and the archive have no position data.
 
 #### Search of the terminal rows
+
+Preact renders the [search results](../web/src/history-search.tsx), including
+the highlighted matches and recorded rows. A query change cancels pending reads.
 
 The view searches the screen and the scrollback rows that it keeps for the text that
 Send wrote for each message, without regard to spaces and line breaks. A view of an
