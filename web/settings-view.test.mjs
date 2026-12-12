@@ -1216,7 +1216,7 @@ test('a picker asks again after a minute, keeps the last list after a failure, a
   assert.equal(nodes['profile-model-help'].textContent, '');
 });
 
-test('Settings asks for the list of the saved title tool when it opens after a minute', async t => {
+test('Settings asks for the list of the saved title tool when it opens after a minute, and not while closed', async t => {
   const { reply, view, reopen, list, models, asked } = await modelSetup('codex');
   view.close();
   view.close();
@@ -1224,11 +1224,44 @@ test('Settings asks for the list of the saved title tool when it opens after a m
   assert.equal(asked(), 0);
   view.close();
   const now = Date.now();
-  t.mock.method(Date, 'now', () => now + 60_000);
+  t.mock.method(Date, 'now', () => now + 11 * 60_000);
+  view.close();
+  assert.equal(asked(), 0);
   await reopen();
   assert.equal(asked(), 1);
   await reply('tool-models', list('model-b'));
   assert.ok(models('title-model').includes('model-b'));
+});
+
+test('a picker keeps the last list when it joins a request that fails, and after two failed requests', async t => {
+  const { nodes, view, reopen, fail, models, asked, openEditor } = await modelSetup('codex');
+  view.close();
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now + 11 * 60_000);
+  // The profile editor joins the request of the title picker, and keeps list A.
+  await reopen();
+  assert.equal(asked(), 1);
+  await openEditor();
+  assert.equal(asked(), 1);
+  assert.ok(models('profile-model').includes('model-a'));
+  assert.equal(nodes['profile-model-help'].textContent, '');
+  await fail('tool-models', 'offline');
+  assert.ok(models('profile-model').includes('model-a'));
+  assert.ok(models('title-model').includes('model-a'));
+  assert.match(nodes['profile-model-help'].textContent, /^offline/);
+  // A refresh during a request, and two failures.
+  nodes['profile-cancel'].onclick();
+  view.close();
+  await reopen();
+  await openEditor();
+  nodes['profile-model-refresh'].onclick();
+  assert.equal(asked(), 2);
+  await fail('tool-models', 'offline');
+  await fail('tool-models', 'offline');
+  nodes['profile-cancel'].onclick();
+  await openEditor();
+  assert.ok(models('profile-model').includes('model-a'));
+  assert.ok(models('title-model').includes('model-a'));
 });
 
 // The rows of the Prompts card, as name and text, in the blocks of the top level and of

@@ -371,7 +371,7 @@ export class SettingsView {
     this.titleTool.onchange = () => this.selectTitleTool(this.titleTool.value);
     this.titleTest.onclick = () => void this.testTitleTool();
     this.titleCancel.onclick = () => this.cancelTitle();
-    this.titleModels = new ModelPicker('title', { server: () => this.server(), changed: () => { this.showTitleTool(); this.showStatus(); }, send: this.send });
+    this.titleModels = new ModelPicker('title', { server: () => this.server(), changed: () => { this.showTitleTool(); this.showStatus(); }, send: this.send, hidden: () => !!this.panel.hidden });
     // A change of the model or the effort saves only after a passed test.
     this.titleModelSave.onclick = () => void this.setTitleTool(this.titleTool.value, this.titleModels.model, this.titleModels.effort);
     window.addEventListener('beforeunload', event => { if (this.unsaved) event.preventDefault(); });
@@ -390,8 +390,8 @@ export class SettingsView {
       this.renderTitleToolOptions();
     } else void this.refreshTitleTools(server);
     await this.reload(server);
-    this.titleModels.check();
     this.panel.hidden = false;
+    this.titleModels.check();
     void this.checkInstalled(server);
   }
 
