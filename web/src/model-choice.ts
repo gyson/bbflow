@@ -98,13 +98,30 @@ export function fitEffort(plugin: PluginDescriptor | undefined, list: ToolModels
 }
 
 // The model lists of this page, keyed by (server instance, plugins revision, plugin ID).
-// The server keeps them too. A refresh or plugin update runs the list command again.
+// The server keeps the lists too, and it decides when to run the list command again. A
+// page reuses a reply for listReuse. A request on its way serves all pickers. lists holds
+// the newest request of each key, and lastLists holds the newest list that came.
 const lists = new Map<string, Promise<ToolModels>>();
+const lastLists = new Map<string, ToolModels>();
+const listReuse = 60_000;
+// The time of the reply of each list request that has one.
+const replies = new WeakMap<Promise<ToolModels>, number>();
+// generation counts the calls of forgetModelLists. A reply of an earlier generation does
+// not enter lastLists.
+let generation = 0;
+
+// reusable reports whether a shared list can serve a picker without a new request.
+function reusable(list: Promise<ToolModels>): boolean {
+  const at = replies.get(list);
+  return at === undefined || Date.now() - at < listReuse;
+}
 
 // forgetModelLists drops the cached model lists of this page (after a CLI path change or
 // a plugin mutation).
 export function forgetModelLists(): void {
   lists.clear();
+  lastLists.clear();
+  generation++;
 }
 
 const listKey = (server: ServerInfo, type: string) => `${server.instance} ${currentPluginsRevision()} ${type}`;
@@ -120,12 +137,18 @@ onPluginsChanged(() => {
 
 function loadList(server: ServerInfo, type: string, refresh: boolean, send: typeof call): Promise<ToolModels> {
   const key = listKey(server, type);
-  let list = lists.get(key);
-  if (!list || refresh) {
-    list = send(server, { operation: 'tool-models', toolType: type, refresh });
-    lists.set(key, list);
-    list.catch(() => { if (lists.get(key) === list) lists.delete(key); });
-  }
+  const current = lists.get(key);
+  if (current && !refresh && reusable(current)) return current;
+  const list = send(server, { operation: 'tool-models', toolType: type, refresh });
+  lists.set(key, list);
+  const asked = generation;
+  // A reply does not replace a reply of a later request. A failure keeps lastLists.
+  list.then(reply => {
+    replies.set(list, Date.now());
+    if (asked !== generation) return;
+    const newest = lists.get(key);
+    if (!newest || newest === list || !replies.has(newest)) lastLists.set(key, reply);
+  }, () => { if (lists.get(key) === list) lists.delete(key); });
   return list;
 }
 
@@ -169,7 +192,7 @@ export class ModelPicker {
   // shared list, and the next set reads the new one.
   private from: Promise<ToolModels> | undefined;
 
-  constructor(prefix: string, private readonly host: { server(): ServerInfo | null; changed(): void; send?: typeof call; quiet?: boolean; launch?: boolean }) {
+  constructor(prefix: string, private readonly host: { server(): ServerInfo | null; changed(): void; send?: typeof call; quiet?: boolean; launch?: boolean; hidden?(): boolean }) {
     this.fields = element(`${prefix}-models`, HTMLElement);
     this.modelSelect = element(`${prefix}-model`, HTMLSelectElement);
     this.otherInput = element(`${prefix}-model-other`, HTMLInputElement);
@@ -218,11 +241,33 @@ export class ModelPicker {
     const sameType = type === this.type;
     this.type = type; this.chosen = model; this.chosenEffort = effort; this.chosenPermission = permission; this.other = false;
     this.otherInput.value = '';
+    this.show(!sameType);
+  }
+
+  // check shows the newest list of the page, and it keeps the choices.
+  check(): void {
+    this.show(false);
+  }
+
+  // show takes the last list of the type. That list stays in the menu while the picker
+  // asks the server again. A hidden picker does not ask.
+  private show(newType: boolean): void {
     const server = this.host.server();
-    const shared = server ? lists.get(listKey(server, type)) : undefined;
-    if (!sameType || !shared || shared !== this.from) { this.token++; this.list = null; this.error = ''; this.loading = false; }
+    const key = server ? listKey(server, this.type) : '';
+    const shared = lists.get(key);
+    const reset = newType || !shared || shared !== this.from;
+    if (reset) {
+      this.token++; this.error = ''; this.loading = false;
+      this.from = shared;
+      this.list = lastLists.get(key) ?? null;
+    }
     this.render();
-    if (!this.list) void this.load(false);
+    // A request of this picker that is on its way already waits for the shared list. A
+    // hidden picker does not wait, so its next show reads the list again.
+    const ask = !shared || !reusable(shared) || (reset && !replies.has(shared));
+    if (!ask) return;
+    if (this.host.hidden?.()) this.from = undefined;
+    else void this.load(false, !!this.list);
   }
 
   set disabled(disabled: boolean) {
@@ -231,37 +276,50 @@ export class ModelPicker {
   }
 
   // pluginsChanged drops the list and a reply that is still on its way, and it loads the
-  // list of the new plugin revision.
+  // list of the new plugin revision. A hidden picker loads it at its next show.
   pluginsChanged(): void {
     this.token++;
     this.list = null;
     this.error = '';
     this.loading = false;
+    this.from = undefined;
     this.render();
-    void this.load(false);
+    if (!this.host.hidden?.()) void this.load(false);
   }
 
-  private async load(refresh: boolean): Promise<void> {
+  // load asks the server for the list. A background load shows no loading state.
+  private async load(refresh: boolean, background = false): Promise<void> {
     const server = this.host.server(), type = this.type;
     const plugin = getPlugin(type);
     if (!server || !hasModels(plugin)) return;
     const token = ++this.token;
     const revision = currentPluginsRevision();
-    this.loading = true; this.error = '';
-    this.render();
+    if (!background) {
+      this.loading = true; this.error = '';
+      this.render();
+    }
+    const asked = generation;
+    // A result from before forgetModelLists is of an earlier program. The picker then
+    // shows the list of the current program, with the same choices.
+    const forgotten = () => {
+      if (asked === generation) return false;
+      this.show(false);
+      return true;
+    };
     try {
       const from = loadList(server, type, refresh, this.host.send ?? call);
       this.from = from;
       const list = await from;
-      if (token !== this.token || revision !== currentPluginsRevision()) return;
+      if (token !== this.token || revision !== currentPluginsRevision() || forgotten()) return;
       this.list = list;
+      this.error = '';
       // Only the current shared list goes to the other pickers. An earlier refresh that
       // ends after a later one started is no longer current.
       if (refresh && lists.get(listKey(server, type)) === from) {
         for (const other of pickers) if (other !== this) other.adopt(server, type, from, list);
       }
     } catch (error) {
-      if (token !== this.token || revision !== currentPluginsRevision()) return;
+      if (token !== this.token || revision !== currentPluginsRevision() || forgotten()) return;
       this.error = errorMessage(error);
     }
     this.loading = false;

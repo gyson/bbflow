@@ -1143,6 +1143,199 @@ test('of two refreshes that overlap, the later one reaches every picker', async 
   assert.ok(models('profile-model').includes('model-c'));
 });
 
+// modelSetup opens Settings with the built-in Codex tool. The title picker shows Codex
+// with list A.
+async function modelSetup(titleTool = 'none') {
+  const codex = { id: 'codex', name: 'Codex', command: 'codex exec -', type: 'codex', model: '', effort: '' };
+  const builtin = { id: 'builtin-codex', name: 'Codex', command: 'codex --no-alt-screen', type: 'codex', origin: 'builtin', profiles: [], defaultProfile: '', enabled: true, path: '' };
+  const fixture = await setup([codex]);
+  const { nodes, view, reply } = fixture;
+  view.saves.update({ ...view.saves.saved, revision: 9, tools: [builtin, agent], titleTool });
+  if (titleTool === 'none') {
+    nodes['title-tool'].value = 'codex';
+    nodes['title-tool'].onchange();
+  }
+  const list = id => ({ type: 'codex', source: 'codex debug models', loaded: 'now', efforts: [], models: [{ id, name: id, efforts: [] }] });
+  await reply('tool-models', list('model-a'));
+  const models = id => nodes[id].children.map(option => option.value);
+  const asked = () => fixture.pending.filter(call => call.request.operation === 'tool-models').length;
+  const openEditor = async () => {
+    document.getElementById('profile-add-builtin-codex').onclick();
+    await tick();
+  };
+  return { ...fixture, list, models, asked, openEditor };
+}
+
+test('a refresh reaches the other pickers when its picker shows again before the reply', async () => {
+  const { nodes, reply, list, models, asked, openEditor } = await modelSetup();
+  await openEditor();
+  nodes['profile-model-refresh'].onclick();
+  nodes['profile-cancel'].onclick();
+  await openEditor();
+  assert.equal(asked(), 1);
+  await reply('tool-models', list('model-b'));
+  assert.ok(models('profile-model').includes('model-b'));
+  assert.ok(models('title-model').includes('model-b'));
+});
+
+test('a picker asks again after a minute, keeps the last list after a failure, and clears the error after a list', async t => {
+  const { nodes, reply, fail, list, models, asked, openEditor } = await modelSetup();
+  await openEditor();
+  assert.equal(asked(), 0);
+  nodes['profile-cancel'].onclick();
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now + 60_000);
+  // The old list stays in the menu, with no loading state, while the picker asks again.
+  await openEditor();
+  assert.equal(asked(), 1);
+  assert.ok(models('profile-model').includes('model-a'));
+  assert.equal(nodes['profile-model-help'].textContent, '');
+  await fail('tool-models', 'offline');
+  assert.ok(models('profile-model').includes('model-a'));
+  assert.match(nodes['profile-model-help'].textContent, /^offline/);
+  // The next show keeps list A without the error, and it asks again.
+  nodes['profile-cancel'].onclick();
+  await openEditor();
+  assert.ok(models('profile-model').includes('model-a'));
+  assert.equal(nodes['profile-model-help'].textContent, '');
+  await reply('tool-models', list('model-b'));
+  assert.ok(models('profile-model').includes('model-b'));
+  assert.equal(nodes['profile-model-help'].textContent, '');
+  // A list from another picker also clears an error.
+  t.mock.method(Date, 'now', () => now + 120_000);
+  nodes['profile-cancel'].onclick();
+  await openEditor();
+  await fail('tool-models', 'offline');
+  assert.match(nodes['profile-model-help'].textContent, /^offline/);
+  nodes['profile-cancel'].onclick();
+  nodes['title-model-refresh'].onclick();
+  await reply('tool-models', list('model-c'));
+  await openEditor();
+  assert.equal(asked(), 0);
+  assert.ok(models('profile-model').includes('model-c'));
+  assert.equal(nodes['profile-model-help'].textContent, '');
+});
+
+test('Settings asks for the list of the saved title tool when it opens after a minute, and not while closed', async t => {
+  const { reply, view, reopen, list, models, asked } = await modelSetup('codex');
+  view.close();
+  view.close();
+  await reopen();
+  assert.equal(asked(), 0);
+  view.close();
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now + 11 * 60_000);
+  view.close();
+  assert.equal(asked(), 0);
+  await reopen();
+  assert.equal(asked(), 1);
+  await reply('tool-models', list('model-b'));
+  assert.ok(models('title-model').includes('model-b'));
+});
+
+test('Settings reads or joins a request that started while it was closed', async t => {
+  const { nodes, view, reopen, reply, list, models, asked, openEditor } = await modelSetup('codex');
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now + 11 * 60_000);
+  // The reply comes while Settings is closed.
+  await openEditor();
+  assert.equal(asked(), 1);
+  nodes['profile-cancel'].onclick();
+  view.close();
+  await reply('tool-models', list('model-b'));
+  await reopen();
+  assert.equal(asked(), 0);
+  assert.ok(models('title-model').includes('model-b'));
+  // The reply comes after Settings opens again.
+  t.mock.method(Date, 'now', () => now + 22 * 60_000);
+  await openEditor();
+  assert.equal(asked(), 1);
+  nodes['profile-cancel'].onclick();
+  view.close();
+  await reopen();
+  assert.equal(asked(), 1);
+  await reply('tool-models', list('model-c'));
+  assert.ok(models('title-model').includes('model-c'));
+});
+
+test('a reply from before a CLI path change does not return to the menus', async t => {
+  const { nodes, view, pending, reply, type, reopen, list, models, asked, openEditor } = await modelSetup('codex');
+  view.close();
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now + 11 * 60_000);
+  // The visible title picker asks again. The user saves a new CLI path before the reply.
+  await reopen();
+  assert.equal(asked(), 1);
+  document.getElementById('tool-edit-builtin-codex').onclick();
+  type('tool-path', '/opt/new/codex');
+  nodes['tool-editor'].onsubmit(event);
+  await tick();
+  await reply('settings-save');
+  for (const operation of ['title-tools', 'tool-check']) {
+    const titles = { tools: [{ id: 'codex', name: 'Codex', command: 'codex exec -', type: 'codex', model: '', effort: '' }], sample: 'Sample' };
+    if (pending.some(call => call.request.operation === operation)) await reply(operation, operation === 'tool-check' ? { installed: {} } : titles);
+  }
+  // The reply for the earlier program comes. The picker asks for the list of the new
+  // program instead.
+  await reply('tool-models', list('model-old'));
+  assert.ok(!models('title-model').includes('model-old'));
+  assert.equal(asked(), 1);
+  await reply('tool-models', list('model-new'));
+  assert.ok(models('title-model').includes('model-new'));
+  // The profile editor has the new list.
+  await openEditor();
+  assert.equal(asked(), 0);
+  assert.ok(!models('profile-model').includes('model-old'));
+  assert.ok(models('profile-model').includes('model-new'));
+});
+
+test('closed Settings asks for no list at a new plugin revision, and asks when it opens', async () => {
+  const { nodes, view, reopen, asked, openEditor } = await modelSetup('codex');
+  await openEditor();
+  nodes['profile-cancel'].onclick();
+  view.close();
+  await applyPluginsRevision(server, 50, async () => ({ revision: 50, plugins: allPlugins() }));
+  assert.equal(asked(), 0);
+  assert.equal(nodes['title-model-help'].textContent, '');
+  assert.equal(nodes['profile-model-help'].textContent, '');
+  // The pickers of earlier tests stay in the module, and they share its lists. Drop their
+  // requests.
+  forgetModelLists();
+  await reopen();
+  assert.equal(asked(), 1);
+});
+
+test('a picker keeps the last list when it joins a request that fails, and after two failed requests', async t => {
+  const { nodes, view, reopen, fail, models, asked, openEditor } = await modelSetup('codex');
+  view.close();
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now + 11 * 60_000);
+  // The profile editor joins the request of the title picker, and keeps list A.
+  await reopen();
+  assert.equal(asked(), 1);
+  await openEditor();
+  assert.equal(asked(), 1);
+  assert.ok(models('profile-model').includes('model-a'));
+  assert.equal(nodes['profile-model-help'].textContent, '');
+  await fail('tool-models', 'offline');
+  assert.ok(models('profile-model').includes('model-a'));
+  assert.ok(models('title-model').includes('model-a'));
+  assert.match(nodes['profile-model-help'].textContent, /^offline/);
+  // A refresh during a request, and two failures.
+  nodes['profile-cancel'].onclick();
+  view.close();
+  await reopen();
+  await openEditor();
+  nodes['profile-model-refresh'].onclick();
+  assert.equal(asked(), 2);
+  await fail('tool-models', 'offline');
+  await fail('tool-models', 'offline');
+  nodes['profile-cancel'].onclick();
+  await openEditor();
+  assert.ok(models('profile-model').includes('model-a'));
+  assert.ok(models('title-model').includes('model-a'));
+});
+
 // The rows of the Prompts card, as name and text, in the blocks of the top level and of
 // each group.
 const promptRows = nodes => nodes['settings-prompt-groups'].children.flatMap(block =>

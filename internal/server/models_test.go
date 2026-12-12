@@ -122,7 +122,7 @@ func TestDraftsTakeTheDefaultProfileAndLaunchWithTheChosenModelAndPermissions(t 
 	}
 }
 
-func TestToolModelsRunsTheListCommandUntilARefresh(t *testing.T) {
+func TestToolModelsRunsTheListCommandUntilARefreshOrAnExpiry(t *testing.T) {
 	s, _ := composerServer(t)
 	dir := t.TempDir()
 	count := filepath.Join(dir, "count")
@@ -164,6 +164,18 @@ func TestToolModelsRunsTheListCommandUntilARefresh(t *testing.T) {
 	}
 	if _, err := s.toolModels(context.Background(), string(builtin.AgyID), true); err != nil || runs() != 2 {
 		t.Fatalf("a refresh did not run the command again: %d %v", runs(), err)
+	}
+	// An expired list runs the command again without a refresh.
+	s.models.mu.Lock()
+	entry := s.models.entries[string(builtin.AgyID)]
+	entry.loaded = entry.loaded.Add(-modelListFresh)
+	s.models.entries[string(builtin.AgyID)] = entry
+	s.models.mu.Unlock()
+	if _, err := s.toolModels(context.Background(), string(builtin.AgyID), false); err != nil || runs() != 3 {
+		t.Fatalf("an expired list did not run the command again: %d %v", runs(), err)
+	}
+	if _, err := s.toolModels(context.Background(), string(builtin.AgyID), false); err != nil || runs() != 3 {
+		t.Fatalf("a new list ran the command again: %d %v", runs(), err)
 	}
 	// A failed list saves nothing, so the next request tries again.
 	for range 2 {

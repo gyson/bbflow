@@ -179,13 +179,14 @@ test('ModelPicker hides controls per capability and refreshes open pickers on pl
 
   const calls = [];
   let resolveSlowV1;
+  let latest = 'fresh-v2';
   const send = (_srv, req) => {
     calls.push(req);
     if (req.operation === 'tool-models' && calls.filter(c => c.operation === 'tool-models').length === 1) {
       return new Promise(r => { resolveSlowV1 = r; });
     }
     if (req.operation === 'tool-models') {
-      return Promise.resolve({ type: 'acme/dyn', source: 'v2', loaded: 'now', efforts: [], models: [{ id: 'fresh-v2', name: 'Fresh V2', efforts: [] }] });
+      return Promise.resolve({ type: 'acme/dyn', source: 'v2', loaded: 'now', efforts: [], models: [{ id: latest, name: latest, efforts: [] }] });
     }
     if (req.operation === 'plugin-list') {
       return Promise.resolve({ revision: 2, plugins: [applePlugin, minimalExternal, permsOnlyExternal, dynamicExternal] });
@@ -241,6 +242,22 @@ test('ModelPicker hides controls per capability and refreshes open pickers on pl
   const values = nodes['p-model'].children.map(o => o.value);
   assert.ok(values.includes('fresh-v2'), `expected fresh-v2 in ${JSON.stringify(values)}`);
   assert.ok(!values.includes('stale-v1'), `stale-v1 leaked into picker: ${JSON.stringify(values)}`);
+
+  // A show of the type reuses the list of the page for 1 minute. After that it asks the
+  // server again. The menu keeps its list, with no loading state, until the reply.
+  latest = 'newer-v3';
+  const asked = calls.filter(c => c.operation === 'tool-models').length;
+  picker.set('acme/dyn', '', '', '');
+  assert.equal(calls.filter(c => c.operation === 'tool-models').length, asked);
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now + 60_000);
+  picker.set('acme/dyn', '', '', '');
+  assert.equal(calls.filter(c => c.operation === 'tool-models').length, asked + 1);
+  assert.ok(nodes['p-model'].children.some(o => o.value === 'fresh-v2'));
+  assert.equal(nodes['p-model-help'].textContent, '');
+  await new Promise(r => setImmediate(r));
+  const newer = nodes['p-model'].children.map(o => o.value);
+  assert.ok(newer.includes('newer-v3') && !newer.includes('fresh-v2'), JSON.stringify(newer));
 
   // A render with the same choices keeps the options, so that an open menu stays where
   // the user scrolled it. A change of the choices replaces them.
