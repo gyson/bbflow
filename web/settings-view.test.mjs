@@ -1259,18 +1259,34 @@ test('Settings reads or joins a request that started while it was closed', async
 });
 
 test('a reply from before a CLI path change does not return to the menus', async t => {
-  const { nodes, reply, list, models, asked, openEditor } = await modelSetup();
+  const { nodes, view, pending, reply, type, reopen, list, models, asked, openEditor } = await modelSetup('codex');
+  view.close();
   const now = Date.now();
   t.mock.method(Date, 'now', () => now + 11 * 60_000);
-  await openEditor();
-  nodes['profile-cancel'].onclick();
-  // A CLI path change forgets the lists, as the tool editor does.
-  forgetModelLists();
-  await reply('tool-models', list('model-old'));
-  await openEditor();
+  // The visible title picker asks again. The user saves a new CLI path before the reply.
+  await reopen();
   assert.equal(asked(), 1);
+  document.getElementById('tool-edit-builtin-codex').onclick();
+  type('tool-path', '/opt/new/codex');
+  nodes['tool-editor'].onsubmit(event);
+  await tick();
+  await reply('settings-save');
+  for (const operation of ['title-tools', 'tool-check']) {
+    const titles = { tools: [{ id: 'codex', name: 'Codex', command: 'codex exec -', type: 'codex', model: '', effort: '' }], sample: 'Sample' };
+    if (pending.some(call => call.request.operation === operation)) await reply(operation, operation === 'tool-check' ? { installed: {} } : titles);
+  }
+  // The reply for the earlier program comes. The picker asks for the list of the new
+  // program instead.
+  await reply('tool-models', list('model-old'));
+  assert.ok(!models('title-model').includes('model-old'));
+  assert.equal(asked(), 1);
+  await reply('tool-models', list('model-new'));
+  assert.ok(models('title-model').includes('model-new'));
+  // The profile editor has the new list.
+  await openEditor();
+  assert.equal(asked(), 0);
   assert.ok(!models('profile-model').includes('model-old'));
-  assert.ok(!models('profile-model').includes('model-a'));
+  assert.ok(models('profile-model').includes('model-new'));
 });
 
 test('closed Settings asks for no list at a new plugin revision, and asks when it opens', async () => {

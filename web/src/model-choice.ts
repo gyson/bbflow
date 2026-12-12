@@ -298,11 +298,19 @@ export class ModelPicker {
       this.loading = true; this.error = '';
       this.render();
     }
+    const asked = generation;
+    // A result from before forgetModelLists is of an earlier program. The picker then
+    // shows the list of the current program, with the same choices.
+    const forgotten = () => {
+      if (asked === generation) return false;
+      this.show(false);
+      return true;
+    };
     try {
       const from = loadList(server, type, refresh, this.host.send ?? call);
       this.from = from;
       const list = await from;
-      if (token !== this.token || revision !== currentPluginsRevision()) return;
+      if (token !== this.token || revision !== currentPluginsRevision() || forgotten()) return;
       this.list = list;
       this.error = '';
       // Only the current shared list goes to the other pickers. An earlier refresh that
@@ -311,7 +319,7 @@ export class ModelPicker {
         for (const other of pickers) if (other !== this) other.adopt(server, type, from, list);
       }
     } catch (error) {
-      if (token !== this.token || revision !== currentPluginsRevision()) return;
+      if (token !== this.token || revision !== currentPluginsRevision() || forgotten()) return;
       this.error = errorMessage(error);
     }
     this.loading = false;
