@@ -332,6 +332,8 @@ h1 { margin: 0; font-size: 18px; font-weight: 600; overflow: hidden; text-overfl
 #terminal-stack > #terminal { isolation: isolate; }
 /* The chat view reaches the top and the right edge of the session area. */
 #chat-view { z-index: 1; overflow-y: auto; scrollbar-gutter: stable both-edges; background: var(--workspace); margin: calc(-1 * var(--session-top)) calc(-1 * var(--session-side)) 0 0; padding: calc(var(--session-top) + 4px) calc(var(--session-side) + 4px) 24px 4px; }
+/* The workspace divider overlaps the session area by 4px. The chat view ends before it. */
+#page-row:has(> #workspace-divider:not([hidden])) #chat-view { margin-right: calc(4px - var(--session-side)); padding-right: var(--session-side); }
 #session-view.chat-mode :is(#terminal-keys, .view-heading), #chat-view[hidden] { display: none; }
 .chat-turns { max-width: var(--content-width); margin: 0 auto; display: flex; flex-direction: column; }
 .chat-earlier { align-self: center; margin-bottom: 12px; }
