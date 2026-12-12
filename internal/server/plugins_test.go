@@ -12,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"bbflow/internal/client"
+	pb "bbflow/internal/gen/bbflow/v1"
+	rpc "bbflow/internal/gen/bbflow/v1/bbflowv1connect"
 	"bbflow/internal/history"
 	"bbflow/internal/plugin"
 	"bbflow/internal/plugin/builtin"
@@ -43,7 +46,7 @@ func TestPluginCheckPreviewsAManifestAndAnUpdate(t *testing.T) {
 		"models": {"source": "static", "flag": ["--model", "{model}"], "items": [{"id": "fast", "name": "Fast"}]},
 		"usage": {"command": "acme usage --json"}
 	}`)
-	check, err := s.checkPlugin(&protocol.Request{Plugin: manifest})
+	check, err := s.checkPlugin(manifest)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,20 +62,20 @@ func TestPluginCheckPreviewsAManifestAndAnUpdate(t *testing.T) {
 
 	// Both operations reject an unknown field, as bbflow plugin add does for a file.
 	typo := json.RawMessage(`{"apiVersion": 1, "id": "acme/agent", "name": "Acme Agent", "program": "acme", "session": {"permission": []}}`)
-	if _, err := s.checkPlugin(&protocol.Request{Plugin: typo}); err == nil || !strings.Contains(err.Error(), "unknown field") {
+	if _, err := s.checkPlugin(typo); err == nil || !strings.Contains(err.Error(), "unknown field") {
 		t.Fatalf("check of an unknown field: %v", err)
 	}
-	if _, err := s.addPlugin(&protocol.Request{Plugin: typo}); err == nil || !strings.Contains(err.Error(), "unknown field") {
+	if _, err := s.addPlugin(&pb.PluginAddRequest{Plugin: typo}); err == nil || !strings.Contains(err.Error(), "unknown field") {
 		t.Fatalf("add of an unknown field: %v", err)
 	}
-	if _, err := s.checkPlugin(&protocol.Request{}); err == nil || err.Error() != "missing plugin manifest" {
+	if _, err := s.checkPlugin(nil); err == nil || err.Error() != "missing plugin manifest" {
 		t.Fatalf("check without a manifest: %v", err)
 	}
 
-	if _, err := s.addPlugin(&protocol.Request{Plugin: manifest, Enable: true}); err != nil {
+	if _, err := s.addPlugin(&pb.PluginAddRequest{Plugin: manifest, Enable: true}); err != nil {
 		t.Fatal(err)
 	}
-	if check, err = s.checkPlugin(&protocol.Request{Plugin: manifest}); err != nil || !check.Update || check.Reset != "" {
+	if check, err = s.checkPlugin(manifest); err != nil || !check.Update || check.Reset != "" {
 		t.Fatalf("check of the installed manifest = %+v, err=%v", check, err)
 	}
 	// An update keeps the CLI path of the plugin tool, so the commands of the check use it.
@@ -88,7 +91,7 @@ func TestPluginCheckPreviewsAManifestAndAnUpdate(t *testing.T) {
 	if _, err = s.store.SaveSettings(settings); err != nil {
 		t.Fatal(err)
 	}
-	if check, err = s.checkPlugin(&protocol.Request{Plugin: manifest}); err != nil ||
+	if check, err = s.checkPlugin(manifest); err != nil ||
 		check.Session != "/opt/acme/bin/acme chat --profile 'work space'" || check.Title != "/opt/acme/bin/acme title --model fast" {
 		t.Fatalf("check with a CLI path = %+v, err=%v", check, err)
 	}
@@ -107,14 +110,14 @@ func TestPluginCheckPreviewsAManifestAndAnUpdate(t *testing.T) {
 	// An update without the saved permission needs a reset. The check tells why, with
 	// the name of the choice of the web UI. plugin-add names the CLI option.
 	update := json.RawMessage(strings.Replace(string(manifest), `"permissions": [{"value": "ask", "label": "Ask", "args": ["--ask"]}]`, `"permissions": []`, 1))
-	check, err = s.checkPlugin(&protocol.Request{Plugin: update})
+	check, err = s.checkPlugin(update)
 	if err != nil || !check.Update || !strings.HasPrefix(check.Reset, `updated manifest invalidates the saved profiles "Ask" of "Acme Agent"`) || !strings.HasSuffix(check.Reset, "; reset invalid defaults to clear their invalid choices") {
 		t.Fatalf("check of an update that needs a reset = %+v, err=%v", check, err)
 	}
-	if _, err := s.addPlugin(&protocol.Request{Plugin: update}); err == nil || !strings.HasSuffix(err.Error(), "; pass --reset-invalid-defaults to clear their invalid choices") {
+	if _, err := s.addPlugin(&pb.PluginAddRequest{Plugin: update}); err == nil || !strings.HasSuffix(err.Error(), "; pass --reset-invalid-defaults to clear their invalid choices") {
 		t.Fatalf("add of an update that needs a reset: %v", err)
 	}
-	if _, err := s.addPlugin(&protocol.Request{Plugin: update, ResetInvalidDefaults: true}); err != nil {
+	if _, err := s.addPlugin(&pb.PluginAddRequest{Plugin: update, ResetInvalidDefaults: true}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -141,12 +144,12 @@ func TestPluginListAndToolPreview(t *testing.T) {
 		t.Fatalf("unexpected Apple descriptor: %+v", apple)
 	}
 	// Session preview on a title-only plugin returns an inline error.
-	if prev, err := s.previewTool(&protocol.Request{ToolType: "apple"}); err != nil || !strings.Contains(prev.Error, "does not support interactive sessions") {
+	if prev, err := s.previewTool(&protocol.Preview{ToolType: "apple"}); err != nil || !strings.Contains(prev.Error, "does not support interactive sessions") {
 		t.Fatalf("expected inline error for title-only session preview: %+v, err=%v", prev, err)
 	}
 
 	// Settings tool editor preview with CLI path and options.
-	prev, err := s.previewTool(&protocol.Request{
+	prev, err := s.previewTool(&protocol.Preview{
 		ToolType:   "codex",
 		Path:       "/opt/bin/codex",
 		Model:      "gpt-6-sol",
@@ -157,7 +160,7 @@ func TestPluginListAndToolPreview(t *testing.T) {
 		t.Fatalf("preview codex = %+v, err=%v", prev, err)
 	}
 	// Draft snapshot preview with Base.
-	prev, err = s.previewTool(&protocol.Request{
+	prev, err = s.previewTool(&protocol.Preview{
 		ToolType:   "claude",
 		Base:       "/custom/claude",
 		Model:      "opus",
@@ -168,7 +171,7 @@ func TestPluginListAndToolPreview(t *testing.T) {
 		t.Fatalf("preview claude draft = %+v, err=%v", prev, err)
 	}
 	// Title tool preview.
-	prev, err = s.previewTool(&protocol.Request{
+	prev, err = s.previewTool(&protocol.Preview{
 		TitleTool: "codex",
 		Model:     "gpt-6-luna",
 		Effort:    "low",
@@ -177,10 +180,10 @@ func TestPluginListAndToolPreview(t *testing.T) {
 		t.Fatalf("preview title codex = %+v, err=%v", prev, err)
 	}
 	// Inline validation errors on invalid Path or unknown plugin.
-	if prev, err = s.previewTool(&protocol.Request{ToolType: "codex", Path: "codex; id"}); err != nil || prev.Error == "" {
+	if prev, err = s.previewTool(&protocol.Preview{ToolType: "codex", Path: "codex; id"}); err != nil || prev.Error == "" {
 		t.Fatalf("expected inline error for bad path: %+v, %v", prev, err)
 	}
-	if prev, err = s.previewTool(&protocol.Request{ToolType: "acme/missing"}); err != nil || !strings.Contains(prev.Error, "not installed") {
+	if prev, err = s.previewTool(&protocol.Preview{ToolType: "acme/missing"}); err != nil || !strings.Contains(prev.Error, "not installed") {
 		t.Fatalf("expected inline error for missing plugin: %+v, %v", prev, err)
 	}
 }
@@ -204,7 +207,7 @@ func TestAppleIsTitleOnlyAndPinnedToSystemFM(t *testing.T) {
 	if err != nil || tool.Command != wantTitle {
 		t.Fatalf("Apple title command = %q (err=%v), want %q", tool.Command, err, wantTitle)
 	}
-	prev, err := s.previewTool(&protocol.Request{TitleTool: "apple"})
+	prev, err := s.previewTool(&protocol.Preview{TitleTool: "apple"})
 	if err != nil || prev.Error != "" || prev.Command != wantTitle {
 		t.Fatalf("Apple title preview = %+v (err=%v), want %q", prev, err, wantTitle)
 	}
@@ -238,7 +241,7 @@ func TestExternalTitleOnlyAndSessionTitlePlugins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	addRes, err := s.addPlugin(&protocol.Request{Plugin: manifestJSON(t, titleOnly)})
+	addRes, err := s.addPlugin(&pb.PluginAddRequest{Plugin: manifestJSON(t, titleOnly)})
 	if err != nil || !addRes.Added {
 		t.Fatalf("addPlugin title-only: %+v, err=%v", addRes, err)
 	}
@@ -256,7 +259,7 @@ func TestExternalTitleOnlyAndSessionTitlePlugins(t *testing.T) {
 	if !found {
 		t.Fatalf("acme/titler missing from title-tools: %+v", listedTitles.Tools)
 	}
-	prev, err := s.previewTool(&protocol.Request{TitleTool: "acme/titler", Model: "pro"})
+	prev, err := s.previewTool(&protocol.Preview{TitleTool: "acme/titler", Model: "pro"})
 	if err != nil || prev.Error != "" || prev.Command != titlerScript+" --fast --model pro" {
 		t.Fatalf("preview external title tool: %+v, err=%v", prev, err)
 	}
@@ -290,7 +293,7 @@ func TestExternalTitleOnlyAndSessionTitlePlugins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	addBoth, err := s.addPlugin(&protocol.Request{Plugin: manifestJSON(t, both), Enable: true})
+	addBoth, err := s.addPlugin(&pb.PluginAddRequest{Plugin: manifestJSON(t, both), Enable: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,7 +305,7 @@ func TestExternalTitleOnlyAndSessionTitlePlugins(t *testing.T) {
 	if _, err := s.store.SaveSettings(addBoth.Settings); err != nil {
 		t.Fatal(err)
 	}
-	prevBoth, err := s.previewTool(&protocol.Request{TitleTool: "acme/both"})
+	prevBoth, err := s.previewTool(&protocol.Preview{TitleTool: "acme/both"})
 	if err != nil || prevBoth.Command != altScript+" --title" {
 		t.Fatalf("session+title external plugin did not use CLI path override: %+v, err=%v", prevBoth, err)
 	}
@@ -332,7 +335,7 @@ func TestDraftLaunchUsesTheCurrentManifestAndRefusesAMissingPlugin(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	addRes, err := s.addPlugin(&protocol.Request{Plugin: manifestJSON(t, manifest), Enable: true})
+	addRes, err := s.addPlugin(&pb.PluginAddRequest{Plugin: manifestJSON(t, manifest), Enable: true})
 	if err != nil || !addRes.Added || addRes.PluginsRevision != 1 {
 		t.Fatalf("addPlugin: %+v, err=%v", addRes, err)
 	}
@@ -340,7 +343,7 @@ func TestDraftLaunchUsesTheCurrentManifestAndRefusesAMissingPlugin(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	saved, err := s.savePreparation(&protocol.Request{
+	saved, err := s.savePreparation(&protocol.Configure{
 		Session: draft.ID,
 		Preparation: &protocol.PreparationConfig{
 			Revision:   draft.Preparation.Revision,
@@ -365,7 +368,7 @@ func TestDraftLaunchUsesTheCurrentManifestAndRefusesAMissingPlugin(t *testing.T)
 			terminal.Permissions = map[string]plugin.Binding{id: {Args: args}}
 		}
 		changed.Terminal = &terminal
-		if _, err := s.addPlugin(&protocol.Request{Plugin: manifestJSON(t, changed), Enable: true}); err != nil {
+		if _, err := s.addPlugin(&pb.PluginAddRequest{Plugin: manifestJSON(t, changed), Enable: true}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -409,10 +412,10 @@ func TestExternalPluginModelsUsageTildeAndCacheInvalidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.addPlugin(&protocol.Request{Plugin: manifestJSON(t, minimal), Enable: true}); err != nil {
+	if _, err := s.addPlugin(&pb.PluginAddRequest{Plugin: manifestJSON(t, minimal), Enable: true}); err != nil {
 		t.Fatal(err)
 	}
-	if prev, err := s.previewTool(&protocol.Request{ToolType: "acme/minimal"}); err != nil || prev.Command != "acme-min" {
+	if prev, err := s.previewTool(&protocol.Preview{ToolType: "acme/minimal"}); err != nil || prev.Command != "acme-min" {
 		t.Fatalf("minimal preview: %+v, %v", prev, err)
 	}
 	if _, err := s.toolModels(context.Background(), "acme/minimal", false); err == nil {
@@ -440,7 +443,7 @@ func TestExternalPluginModelsUsageTildeAndCacheInvalidation(t *testing.T) {
 		Terminal:   &plugin.TerminalSpec{ModeSpec: plugin.ModeSpec{Model: &plugin.Binding{Args: []string{"--model", "{model}"}}}},
 		Usage:      &plugin.UsageSpec{Command: usageOK},
 	}
-	if _, err := s.addPlugin(&protocol.Request{Plugin: manifestJSON(t, dynamic), Enable: true}); err != nil {
+	if _, err := s.addPlugin(&pb.PluginAddRequest{Plugin: manifestJSON(t, dynamic), Enable: true}); err != nil {
 		t.Fatal(err)
 	}
 	list1, err := s.toolModels(context.Background(), "acme/dyn", false)
@@ -463,7 +466,7 @@ func TestExternalPluginModelsUsageTildeAndCacheInvalidation(t *testing.T) {
 	// Updating manifest clears both model and usage caches immediately (no refresh flag needed).
 	dynamic.Models.Command = modelsV2
 	dynamic.Usage.Command = usageBad
-	if _, err := s.addPlugin(&protocol.Request{Plugin: manifestJSON(t, dynamic)}); err != nil {
+	if _, err := s.addPlugin(&pb.PluginAddRequest{Plugin: manifestJSON(t, dynamic)}); err != nil {
 		t.Fatal(err)
 	}
 	list2, err := s.toolModels(context.Background(), "acme/dyn", false)
@@ -493,7 +496,7 @@ func TestInFlightModelListDoesNotOverwriteAfterPluginUpdate(t *testing.T) {
 		Models:     &plugin.ModelSpec{Source: plugin.SourceCommand, Command: slowV1},
 		Terminal:   &plugin.TerminalSpec{ModeSpec: plugin.ModeSpec{Model: &plugin.Binding{Args: []string{"--model", "{model}"}}}},
 	}
-	if _, err := s.addPlugin(&protocol.Request{Plugin: manifestJSON(t, manifest), Enable: true}); err != nil {
+	if _, err := s.addPlugin(&pb.PluginAddRequest{Plugin: manifestJSON(t, manifest), Enable: true}); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan protocol.ToolModels, 1)
@@ -509,7 +512,7 @@ func TestInFlightModelListDoesNotOverwriteAfterPluginUpdate(t *testing.T) {
 	}
 	// Update manifest while the v1 model list command is still running.
 	manifest.Models.Command = fastV2
-	if _, err := s.addPlugin(&protocol.Request{Plugin: manifestJSON(t, manifest)}); err != nil {
+	if _, err := s.addPlugin(&pb.PluginAddRequest{Plugin: manifestJSON(t, manifest)}); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(release, nil, 0o600); err != nil {
@@ -535,18 +538,18 @@ func TestStatusWatchPublishesThePluginRevision(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s: %v", reason, err)
 			}
-			if message.Type == "statuses" && message.PluginsRevision == want {
+			if message.GetStatuses() != nil && message.GetStatuses().PluginsRevision == want {
 				return
 			}
 		}
 	}
 	revision("first message", 0)
 	manifest := json.RawMessage(`{"apiVersion":1,"id":"acme/watch","name":"Acme Watch","program":"acme","session":{}}`)
-	if _, err := u.target.Call(protocol.Request{Operation: "plugin-add", Plugin: manifest}); err != nil {
+	if _, err := client.Call(u.target, rpc.WorkspaceServiceClient.PluginAdd, &pb.PluginAddRequest{Plugin: manifest}); err != nil {
 		t.Fatal(err)
 	}
 	revision("after plugin-add", 1)
-	if _, err := u.target.Call(protocol.Request{Operation: "plugin-remove", PluginID: "acme/watch"}); err != nil {
+	if _, err := client.Call(u.target, rpc.WorkspaceServiceClient.PluginRemove, &pb.PluginRemoveRequest{PluginId: "acme/watch"}); err != nil {
 		t.Fatal(err)
 	}
 	revision("after plugin-remove", 2)
@@ -570,7 +573,7 @@ func TestSavedManifestChecksAgainNearTheSizeLimit(t *testing.T) {
 	if len(file) > plugin.MaxManifestBytes {
 		t.Fatalf("the manifest has %d bytes", len(file))
 	}
-	if _, err := s.addPlugin(&protocol.Request{Plugin: file}); err != nil {
+	if _, err := s.addPlugin(&pb.PluginAddRequest{Plugin: file}); err != nil {
 		t.Fatal(err)
 	}
 	settings, err := s.store.Settings()
@@ -587,7 +590,7 @@ func TestSavedManifestChecksAgainNearTheSizeLimit(t *testing.T) {
 	if got := bytes.TrimSpace(saved.Bytes()); !bytes.Equal(got, file) {
 		t.Fatalf("the saved manifest has %d bytes, the file %d", len(got), len(file))
 	}
-	if _, err = s.checkPlugin(&protocol.Request{Plugin: bytes.TrimSpace(saved.Bytes())}); err != nil {
+	if _, err = s.checkPlugin(bytes.TrimSpace(saved.Bytes())); err != nil {
 		t.Fatal(err)
 	}
 }

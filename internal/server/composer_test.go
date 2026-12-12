@@ -17,8 +17,10 @@ import (
 	"testing"
 	"time"
 
+	pb "bbflow/internal/gen/bbflow/v1"
 	"bbflow/internal/history"
 	"bbflow/internal/protocol"
+	"bbflow/internal/testview"
 )
 
 const fixtureInstance = "composer-fixture"
@@ -136,11 +138,11 @@ func TestComposerWatchPushesNewestDraft(t *testing.T) {
 	conn, peer := attachmentPair(t)
 	done := make(chan struct{})
 	go func() { defer close(done); s.watchComposer(ctx, conn, id) }()
-	read := func() protocol.Message {
+	read := func() testview.Event {
 		t.Helper()
 		peer.SetReadDeadline(time.Now().Add(5 * time.Second))
-		var m protocol.Message
-		if err := peer.ReadJSON(&m); err != nil {
+		m, err := peer.Receive()
+		if err != nil {
 			t.Fatal(err)
 		}
 		return m
@@ -178,7 +180,7 @@ func TestComposerWatchPushesNewestDraft(t *testing.T) {
 	if stale, err := s.composer(id, &protocol.Draft{Revision: saved.Draft.Revision - 1, Text: "stale"}); err != nil || !stale.Rejected {
 		t.Fatalf("stale save: %+v, %v", stale, err)
 	}
-	if err = peer.WriteJSON(protocol.Message{Type: "ping"}); err != nil {
+	if err = peer.Send(&pb.Control{Body: &pb.Control_Ping{Ping: &pb.Empty{}}}); err != nil {
 		t.Fatal(err)
 	}
 	if m := read(); m.Type != "pong" {
@@ -196,8 +198,8 @@ func TestComposerWatchPushesNewestDraft(t *testing.T) {
 	missingConn, missingPeer := attachmentPair(t)
 	go s.watchComposer(context.Background(), missingConn, "missing")
 	missingPeer.SetReadDeadline(time.Now().Add(5 * time.Second))
-	var m protocol.Message
-	if err = missingPeer.ReadJSON(&m); err != nil || m.Type != "error" {
+	m, err := missingPeer.Receive()
+	if err != nil || m.Type != "error" {
 		t.Fatalf("watch accepted a missing session: %+v, %v", m, err)
 	}
 }

@@ -23,7 +23,7 @@ import (
 func TestMenuQuitIsBoundToItsServerInstance(t *testing.T) {
 	for _, expectedID := range []string{"current", "previous"} {
 		t.Run(expectedID, func(t *testing.T) {
-			target, received := fixtureServer(t, "bbflow/other", nil, protocol.Message{Type: "result", Result: json.RawMessage(`{"stopping":true}`)})
+			target, received := fixtureServer(t, "bbflow/other", nil, fixtureMessage{Type: "result", Result: json.RawMessage(`{"stopping":true}`)})
 			expected, err := instance.Read(target.Dir)
 			if err != nil {
 				t.Fatal(err)
@@ -48,7 +48,7 @@ func TestMenuQuitIsBoundToItsServerInstance(t *testing.T) {
 func TestMenuQuitDoesNotRereadConnectionFile(t *testing.T) {
 	for _, change := range []string{"missing", "malformed", "replacement", "removed-directory"} {
 		t.Run(change, func(t *testing.T) {
-			target, received := fixtureServer(t, "bbflow/other", nil, protocol.Message{Type: "result", Result: json.RawMessage(`{"stopping":true}`)})
+			target, received := fixtureServer(t, "bbflow/other", nil, fixtureMessage{Type: "result", Result: json.RawMessage(`{"stopping":true}`)})
 			expected, err := instance.Read(target.Dir)
 			if err != nil {
 				t.Fatal(err)
@@ -59,7 +59,7 @@ func TestMenuQuitDoesNotRereadConnectionFile(t *testing.T) {
 			case "malformed":
 				err = os.WriteFile(filepath.Join(target.Dir, "server.json"), []byte("{"), 0600)
 			case "replacement":
-				other, _ := fixtureServer(t, "bbflow/other", nil, protocol.Message{})
+				other, _ := fixtureServer(t, "bbflow/other", nil, fixtureMessage{})
 				var replacement protocol.ServerInfo
 				replacement, err = instance.Read(other.Dir)
 				if err == nil {
@@ -83,22 +83,22 @@ func TestMenuQuitDoesNotRereadConnectionFile(t *testing.T) {
 	}
 }
 
-func fixtureServer(t *testing.T, version string, change func(*protocol.Message), reply protocol.Message) (Target, <-chan protocol.Message) {
+func fixtureServer(t *testing.T, version string, change func(*fixtureMessage), reply fixtureMessage) (Target, <-chan fixtureMessage) {
 	t.Helper()
 	directory, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	info := protocol.ServerInfo{Protocol: version, Instance: "current", DataDir: directory}
-	received := make(chan protocol.Message, 1)
+	received := make(chan fixtureMessage, 1)
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if version == protocol.Version {
 			if r.URL.Path == "/client-config" {
 				greetingInfo := info
-				greeting := protocol.Message{Type: "server", Server: &greetingInfo}
+				greeting := fixtureMessage{Type: "server", Server: &greetingInfo}
 				if change != nil {
 					change(&greeting)
-					received <- protocol.Message{}
+					received <- fixtureMessage{}
 				}
 				if greeting.Type != "server" {
 					greeting.Server = nil
@@ -116,7 +116,7 @@ func fixtureServer(t *testing.T, version string, change func(*protocol.Message),
 			if err := proto.Unmarshal(data, &req); err != nil {
 				t.Error(err)
 			}
-			received <- protocol.Message{Type: "request", Request: &protocol.Request{Protocol: r.Header.Get(protocol.ProtocolHeader), Operation: "stop", Instance: req.Instance}}
+			received <- fixtureMessage{Type: "request", Request: &fixtureRequest{Protocol: r.Header.Get(protocol.ProtocolHeader), Operation: "stop", Instance: req.Instance}}
 			w.Header().Set("Content-Type", "application/proto")
 			data, _ = proto.Marshal(&pb.StopResult{Stopping: true})
 			w.Write(data)
@@ -128,13 +128,13 @@ func fixtureServer(t *testing.T, version string, change func(*protocol.Message),
 		}
 		defer conn.Close()
 		greetingInfo := info
-		greeting := protocol.Message{Type: "server", Server: &greetingInfo}
+		greeting := fixtureMessage{Type: "server", Server: &greetingInfo}
 		if change != nil {
 			change(&greeting)
 		}
 		conn.WriteJSON(greeting)
 		conn.SetReadDeadline(time.Now().Add(3 * time.Second))
-		var message protocol.Message
+		var message fixtureMessage
 		if conn.ReadJSON(&message) == nil {
 			conn.WriteJSON(reply)
 		}
@@ -149,21 +149,21 @@ func fixtureServer(t *testing.T, version string, change func(*protocol.Message),
 	return Target{Dir: directory}, received
 }
 
-func receiveRequest(t *testing.T, received <-chan protocol.Message) protocol.Message {
+func receiveRequest(t *testing.T, received <-chan fixtureMessage) fixtureMessage {
 	t.Helper()
 	select {
 	case message := <-received:
 		return message
 	case <-time.After(4 * time.Second):
 		t.Fatal("connection was not closed")
-		return protocol.Message{}
+		return fixtureMessage{}
 	}
 }
 
 func TestClientsVerifyGreetingBeforeSendingOperation(t *testing.T) {
 	for name, operation := range map[string]func(Target) error{
 		"query": func(target Target) error {
-			_, err := target.Call(protocol.Request{Operation: "query", SQL: "SELECT 1"})
+			_, err := Call(target, rpc.WorkspaceServiceClient.Query, &pb.QueryRequest{Sql: "SELECT 1"})
 			return err
 		},
 		"stop": Target.Stop,
@@ -178,7 +178,7 @@ func TestClientsVerifyGreetingBeforeSendingOperation(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			for _, mismatch := range []string{"directory", "instance", "port", "pid", "protocol", "empty-protocol", "missing-server", "message-type"} {
 				t.Run(mismatch, func(t *testing.T) {
-					target, received := fixtureServer(t, protocol.Version, func(greeting *protocol.Message) {
+					target, received := fixtureServer(t, protocol.Version, func(greeting *fixtureMessage) {
 						switch mismatch {
 						case "directory":
 							greeting.Server.DataDir = filepath.Join(greeting.Server.DataDir, "other")
@@ -197,7 +197,7 @@ func TestClientsVerifyGreetingBeforeSendingOperation(t *testing.T) {
 						case "message-type":
 							greeting.Type = "result"
 						}
-					}, protocol.Message{})
+					}, fixtureMessage{})
 					if err := operation(target); err == nil {
 						t.Fatal("accepted mismatched greeting")
 					}
@@ -212,12 +212,12 @@ func TestClientsVerifyGreetingBeforeSendingOperation(t *testing.T) {
 
 func TestQueryAndHealthRequireCurrentProtocol(t *testing.T) {
 	for _, health := range []bool{false, true} {
-		target, received := fixtureServer(t, "bbflow/other", nil, protocol.Message{})
+		target, received := fixtureServer(t, "bbflow/other", nil, fixtureMessage{})
 		var err error
 		if health {
 			_, err = target.Health()
 		} else {
-			_, err = target.Call(protocol.Request{Operation: "query", SQL: "SELECT 1"})
+			_, err = Call(target, rpc.WorkspaceServiceClient.Query, &pb.QueryRequest{Sql: "SELECT 1"})
 		}
 		if err == nil {
 			t.Fatalf("health=%t accepted another protocol version", health)
@@ -231,7 +231,7 @@ func TestQueryAndHealthRequireCurrentProtocol(t *testing.T) {
 func TestStopUsesVerifiedServerProtocol(t *testing.T) {
 	for _, version := range []string{protocol.Version, "bbflow/other"} {
 		t.Run(version, func(t *testing.T) {
-			target, received := fixtureServer(t, version, nil, protocol.Message{Type: "result", Result: json.RawMessage(`{"stopping":true}`)})
+			target, received := fixtureServer(t, version, nil, fixtureMessage{Type: "result", Result: json.RawMessage(`{"stopping":true}`)})
 			if err := target.Stop(); err != nil {
 				t.Fatal(err)
 			}
@@ -244,7 +244,7 @@ func TestStopUsesVerifiedServerProtocol(t *testing.T) {
 }
 
 func TestStopRequiresAcknowledgement(t *testing.T) {
-	for _, reply := range []protocol.Message{
+	for _, reply := range []fixtureMessage{
 		{Type: "error", Error: "shutdown refused"},
 		{Type: "session"},
 		{Type: "result"},
@@ -255,4 +255,13 @@ func TestStopRequiresAcknowledgement(t *testing.T) {
 			t.Fatalf("accepted shutdown reply: %+v", reply)
 		}
 	}
+}
+
+type fixtureRequest struct{ Protocol, Operation, Instance string }
+type fixtureMessage struct {
+	Type    string               `json:"type"`
+	Error   string               `json:"error,omitempty"`
+	Server  *protocol.ServerInfo `json:"server,omitempty"`
+	Request *fixtureRequest      `json:"request,omitempty"`
+	Result  json.RawMessage      `json:"result,omitempty"`
 }

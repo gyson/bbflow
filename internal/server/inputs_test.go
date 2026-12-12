@@ -75,7 +75,7 @@ func TestStartNeedsEachInputAndPassesItsFlag(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return s.savePreparation(&protocol.Request{Session: draft.ID, Name: "Fix", Preparation: &protocol.PreparationConfig{
+		return s.savePreparation(&protocol.Configure{Session: draft.ID, Name: "Fix", Preparation: &protocol.PreparationConfig{
 			Revision: current.Preparation.Revision, ToolID: toolID, Base: "HEAD", Inputs: inputs,
 		}})
 	}
@@ -118,11 +118,11 @@ func TestContinueNeedsEachInput(t *testing.T) {
 	if err != nil || len(terminals) != 1 || terminals[0].Inputs["issue"] != "XYZABCD-123" {
 		t.Fatalf("terminal list: %+v, %v", terminals, err)
 	}
-	request := func(tool string, inputs map[plugin.InputID]string) *protocol.Request {
-		return &protocol.Request{Session: session.ID, LatestRun: first.ID, Tool: tool, Inputs: inputs, Size: protocol.Size{Rows: 24, Cols: 80}}
+	request := func(tool string, inputs map[plugin.InputID]string) *protocol.Continue {
+		return &protocol.Continue{Session: session.ID, LatestRun: first.ID, Tool: tool, Inputs: inputs, Size: protocol.Size{Rows: 24, Cols: 80}}
 	}
 	for name, c := range map[string]struct {
-		request *protocol.Request
+		request *protocol.Continue
 		want    string
 	}{
 		"no value":     {request(toolID, nil), "enter Issue before you start Ticket"},
@@ -157,7 +157,7 @@ func TestPreviewShowsTheInputs(t *testing.T) {
 		"no value": {nil, program, ""},
 		"unsafe":   {map[plugin.InputID]string{"issue": "a b"}, program, "Issue has at most 200"},
 	} {
-		preview, err := s.previewTool(&protocol.Request{ToolType: "acme/ticket", Inputs: c.inputs})
+		preview, err := s.previewTool(&protocol.Preview{ToolType: "acme/ticket", Inputs: c.inputs})
 		if err != nil || preview.Command != c.command || !strings.Contains(preview.Error, c.error) || (c.error == "") != (preview.Error == "") {
 			t.Errorf("%s: preview %+v, %v", name, preview, err)
 		}

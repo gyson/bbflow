@@ -2,38 +2,27 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"bbflow/internal/client"
+	pb "bbflow/internal/gen/bbflow/v1"
+	rpc "bbflow/internal/gen/bbflow/v1/bbflowv1connect"
 	"bbflow/internal/history"
 	"bbflow/internal/protocol"
 )
 
 func sideView(t *testing.T, operation string, id history.SessionID) *sessionView {
 	t.Helper()
-	return openSessionView(t, protocol.Request{Operation: operation, Session: id, Size: protocol.Size{Rows: 24, Cols: 80}})
+	return openSessionView(t, sideRequest(operation, id))
 }
 
 func (c *sessionView) shellID() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.shell
-}
-
-func sideCall(t *testing.T, request protocol.Request) (map[string]bool, error) {
-	t.Helper()
-	output, err := testTarget(t).Call(request)
-	if err != nil {
-		return nil, err
-	}
-	var result map[string]bool
-	if err = json.Unmarshal(output, &result); err != nil {
-		t.Fatal(err)
-	}
-	return result, nil
 }
 
 // noSide checks that the session has no live side terminal.
@@ -110,13 +99,13 @@ func TestSideTerminalIsSeparateFromTheSession(t *testing.T) {
 	waitFor(t, func() bool { return strings.Contains(resumed.text(), "after-42") })
 
 	// Stop ends the shell for every view.
-	result, err := sideCall(t, protocol.Request{Operation: "side-terminal-stop", Session: id})
-	if err != nil || !result["stopped"] {
+	result, err := client.Call(testTarget(t), rpc.WorkspaceServiceClient.SideTerminalStop, &pb.SideTerminalStopRequest{Session: string(id)})
+	if err != nil || !result.Stopped {
 		t.Fatalf("stop = %v, %v", result, err)
 	}
 	resumed.wait(t, 129)
 	noSide(t, id)
-	if result, err = sideCall(t, protocol.Request{Operation: "side-terminal-stop", Session: id}); err != nil || result["stopped"] {
+	if result, err = client.Call(testTarget(t), rpc.WorkspaceServiceClient.SideTerminalStop, &pb.SideTerminalStopRequest{Session: string(id)}); err != nil || result.Stopped {
 		t.Fatalf("second stop = %v, %v", result, err)
 	}
 
@@ -127,7 +116,7 @@ func TestSideTerminalIsSeparateFromTheSession(t *testing.T) {
 	if first == "" || exiting.shellID() == "" || exiting.shellID() == first {
 		t.Fatalf("shell IDs = %q, then %q", first, exiting.shellID())
 	}
-	stale := openSessionView(t, protocol.Request{Operation: "side-terminal-resume", Session: id, Shell: first, Size: protocol.Size{Rows: 24, Cols: 80}})
+	stale := openSessionView(t, &pb.Control{Body: &pb.Control_SideTerminalResume{SideTerminalResume: &pb.Side{Session: string(id), Shell: first, Size: protocol.WireSize(protocol.Size{Rows: 24, Cols: 80})}}})
 	select {
 	case m := <-stale.done:
 		if m.Type != "history-end" {
@@ -136,10 +125,10 @@ func TestSideTerminalIsSeparateFromTheSession(t *testing.T) {
 	case <-time.After(8 * time.Second):
 		t.Fatal("resume of an ended shell did not end")
 	}
-	if result, err = sideCall(t, protocol.Request{Operation: "side-terminal-stop", Session: id, Shell: first}); err != nil || result["stopped"] {
+	if result, err = client.Call(testTarget(t), rpc.WorkspaceServiceClient.SideTerminalStop, &pb.SideTerminalStopRequest{Session: string(id), Shell: first}); err != nil || result.Stopped {
 		t.Fatalf("stop of an ended shell = %v, %v", result, err)
 	}
-	current := openSessionView(t, protocol.Request{Operation: "side-terminal-resume", Session: id, Shell: exiting.shellID(), Size: protocol.Size{Rows: 24, Cols: 80}})
+	current := openSessionView(t, &pb.Control{Body: &pb.Control_SideTerminalResume{SideTerminalResume: &pb.Side{Session: string(id), Shell: exiting.shellID(), Size: protocol.WireSize(protocol.Size{Rows: 24, Cols: 80})}}})
 	waitFor(t, func() bool { return strings.Contains(current.text(), "BBFLOW_SHELL_PROMPT> ") })
 
 	// A shell that exits ends the side terminal.
@@ -152,7 +141,7 @@ func TestSideTerminalIsSeparateFromTheSession(t *testing.T) {
 	// Archive stops the side terminal. An archived session cannot open one.
 	archived := sideView(t, "side-terminal-open", id)
 	waitFor(t, func() bool { return strings.Contains(archived.text(), "BBFLOW_SHELL_PROMPT> ") })
-	if _, err = sideCall(t, protocol.Request{Operation: "session-archive", Session: id, Archived: true}); err != nil {
+	if _, err = client.Call(testTarget(t), rpc.WorkspaceServiceClient.SessionArchive, &pb.SessionArchiveRequest{Session: string(id), Archived: true}); err != nil {
 		t.Fatal(err)
 	}
 	archived.wait(t, 129)
@@ -184,13 +173,13 @@ func TestSideTerminalTakesTheSizeOfAJoiningView(t *testing.T) {
 	id := sessionInfos(t, 10)[0].ID
 	first := sideView(t, "side-terminal-open", id)
 	waitFor(t, func() bool { return strings.Contains(first.text(), "BBFLOW_SHELL_PROMPT> ") })
-	second := openSessionView(t, protocol.Request{Operation: "side-terminal-resume", Session: id, Size: protocol.Size{Rows: 30, Cols: 100}})
+	second := openSessionView(t, &pb.Control{Body: &pb.Control_SideTerminalResume{SideTerminalResume: &pb.Side{Session: string(id), Size: protocol.WireSize(protocol.Size{Rows: 30, Cols: 100})}}})
 	waitFor(t, func() bool { return strings.Contains(second.text(), "BBFLOW_SHELL_PROMPT> ") })
 	if _, err := second.Write([]byte("echo SIZE-$(stty size | tr ' ' x)\r")); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool { return strings.Contains(second.text(), "SIZE-30x100") })
-	if _, err := sideCall(t, protocol.Request{Operation: "side-terminal-stop", Session: id}); err != nil {
+	if _, err := client.Call(testTarget(t), rpc.WorkspaceServiceClient.SideTerminalStop, &pb.SideTerminalStopRequest{Session: string(id)}); err != nil {
 		t.Fatal(err)
 	}
 	stopTestSession(t, id)
@@ -200,7 +189,7 @@ func TestSideTerminalNeedsAStartedSession(t *testing.T) {
 	t.Parallel()
 	startTestServer(t, t.TempDir())
 	request := shellStartRequest(t, t.TempDir(), "draft", protocol.Size{Rows: 24, Cols: 80})
-	refused := sideView(t, "side-terminal-open", request.Session)
+	refused := sideView(t, "side-terminal-open", history.SessionID(request.GetSessionStart().Session))
 	select {
 	case m := <-refused.done:
 		if m.Type != "error" || !strings.Contains(m.Error, "start the session") {
@@ -217,5 +206,17 @@ func TestSideTerminalNeedsAStartedSession(t *testing.T) {
 		}
 	case <-time.After(8 * time.Second):
 		t.Fatal("missing session resume did not fail")
+	}
+}
+
+func sideRequest(operation string, id history.SessionID) *pb.Control {
+	side := &pb.Side{Session: string(id), Size: &pb.Size{Rows: 24, Cols: 80}}
+	switch operation {
+	case "side-terminal-open":
+		return &pb.Control{Body: &pb.Control_SideTerminalOpen{SideTerminalOpen: side}}
+	case "side-terminal-resume":
+		return &pb.Control{Body: &pb.Control_SideTerminalResume{SideTerminalResume: side}}
+	default:
+		panic(operation)
 	}
 }

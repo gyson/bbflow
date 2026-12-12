@@ -17,6 +17,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	pb "bbflow/internal/gen/bbflow/v1"
+	"bbflow/internal/gen/bridge"
 	"bbflow/internal/guard"
 	"bbflow/internal/history"
 	"bbflow/internal/protocol"
@@ -196,7 +198,7 @@ func (s *Server) watchComposer(ctx context.Context, conn *protocol.Conn, sid his
 		return
 	}
 	w.offer(state)
-	incoming := make(chan protocol.Message)
+	incoming := make(chan *pb.Control)
 	readerDone := make(chan struct{})
 	closed := make(chan struct{})
 	guard.Go(fmt.Sprintf("session %s: draft watch reader", sid), func() {
@@ -227,17 +229,17 @@ func (s *Server) watchComposer(ctx context.Context, conn *protocol.Conn, sid his
 			next := w.latest
 			w.mu.Unlock()
 			if next.Draft.Revision > sent {
-				if conn.Send(protocol.Message{Type: "draft", Session: sid, Composer: &next}) != nil {
+				if conn.Send(&pb.Event{Body: &pb.Event_Draft{Draft: &pb.DraftUpdate{Session: string(sid), Composer: bridge.ToComposer(next)}}}) != nil {
 					return
 				}
 				sent = next.Draft.Revision
 			}
 		case message := <-incoming:
-			if message.Type != "ping" {
+			if message.GetPing() == nil {
 				viewError(conn, errors.New("unsupported draft watch message"))
 				return
 			}
-			if conn.Send(protocol.Message{Type: "pong"}) != nil {
+			if conn.Send(&pb.Event{Body: &pb.Event_Pong{Pong: &pb.Empty{}}}) != nil {
 				return
 			}
 		}

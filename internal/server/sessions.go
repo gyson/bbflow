@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	pb "bbflow/internal/gen/bbflow/v1"
 	"bbflow/internal/guard"
 	"bbflow/internal/history"
 	"bbflow/internal/plugin"
@@ -38,7 +39,7 @@ type runningSession struct {
 	tool      string // The tool of the run. It does not change.
 	toolID    string // The tool ID of the run, or empty for Shell. It does not change.
 	ended     bool
-	exit      protocol.Message
+	exit      *pb.Exit
 	activity  activity
 	side      bool // A side terminal has no run, no recording, and no session status.
 	chat      bool // A chat turn has no PTY, no terminal, and no views. See startChat.
@@ -80,8 +81,8 @@ type runningSession struct {
 
 type attachment struct {
 	conn     *protocol.Conn
-	messages chan protocol.Message // Carries reliable receipts only.
-	changed  chan struct{}         // Combines render requests. Excludes PTY events.
+	messages chan *pb.Receipt // Carries reliable receipts only.
+	changed  chan struct{}    // Combines render requests. Excludes PTY events.
 	closed   chan struct{}
 	once     sync.Once
 	// shown describes the reports of the frame that the view acknowledged last. pending
@@ -100,7 +101,7 @@ type attachment struct {
 // must also be a report in a frame of the view. report uses these frames, not the
 // current modes of the application, because the view makes its reports from the frame
 // that it shows. It returns the bytes for the PTY, see terminal.Reports.Translate.
-func (a *attachment) report(message protocol.Message) (data []byte, ok bool) {
+func (a *attachment) report(message protocol.TerminalControl) (data []byte, ok bool) {
 	if message.Type != "input" || !message.Report {
 		return nil, false
 	}
@@ -126,7 +127,7 @@ func (a *attachment) wake() {
 func (r *runningSession) subscribe(conn *protocol.Conn) *attachment {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	a := &attachment{conn: conn, messages: make(chan protocol.Message, 16), changed: make(chan struct{}, 1), closed: make(chan struct{})}
+	a := &attachment{conn: conn, messages: make(chan *pb.Receipt, 16), changed: make(chan struct{}, 1), closed: make(chan struct{})}
 	if r.clients == nil {
 		r.clients = make(map[*attachment]struct{})
 	}
@@ -143,7 +144,7 @@ func (r *runningSession) leave(a *attachment) {
 	delete(r.clients, a)
 }
 func (a *attachment) inputAck(id string, err error) {
-	message := protocol.Message{Type: "input-ack", ID: id}
+	message := &pb.Receipt{Id: id}
 	if err != nil {
 		message.Error = "Input delivery is uncertain: " + err.Error()
 	}
@@ -160,7 +161,7 @@ func (a *attachment) inputAck(id string, err error) {
 // terminal at its PTY size. Serialize accepted controls so that a resize reaches the PTY
 // before input that a view sends after it. Input receipts always go to the view that
 // sent the input.
-func (r *runningSession) control(a *attachment, message protocol.Message) {
+func (r *runningSession) control(a *attachment, message protocol.TerminalControl) {
 	r.controlMu.Lock()
 	defer r.controlMu.Unlock()
 	controls, burst := r.accept(a, message)
@@ -183,7 +184,7 @@ func (r *runningSession) control(a *attachment, message protocol.Message) {
 // accept is the part of control that needs r.mu. It returns the controls for the PTY,
 // and whether the view action ends a burst. A view that left, or an ended terminal,
 // gives no control.
-func (r *runningSession) accept(a *attachment, message protocol.Message) (controls []agent.Control, burst bool) {
+func (r *runningSession) accept(a *attachment, message protocol.TerminalControl) (controls []agent.Control, burst bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	_, present := r.clients[a]
@@ -205,7 +206,7 @@ func (r *runningSession) accept(a *attachment, message protocol.Message) (contro
 	}
 	if !ignored {
 		// A send of the message editor names its draft revision in its input ID.
-		control := agent.Control{Message: message, Submit: message.Type == "input" && !report && strings.HasPrefix(message.ID, receiptPrefix)}
+		control := agent.Control{TerminalControl: message, Submit: message.Type == "input" && !report && strings.HasPrefix(message.ID, receiptPrefix)}
 		if message.Type == "input" && message.ID != "" {
 			received := r.received
 			control.Ack = func(err error) {
@@ -400,7 +401,7 @@ func (r *runningSession) finish(code int, status history.RunStatus, err error) {
 	defer r.mu.Unlock()
 	r.ended = true
 	r.revision++
-	r.exit = protocol.Message{Type: "exit", Code: code, Status: string(status), Run: r.runID}
+	r.exit = &pb.Exit{Code: int32(code), Status: string(status), Run: string(r.runID)}
 	if err != nil {
 		r.exit.Error = err.Error()
 	}
@@ -635,7 +636,7 @@ func (s *Server) resumeSession(conn *protocol.Conn, id history.SessionID, runID 
 	if run != nil {
 		status, runID = string(run.Status), run.ID
 	}
-	if err = conn.Send(protocol.Message{Type: "session", Session: id, Status: status}); err != nil {
+	if err = conn.Send(&pb.Event{Body: &pb.Event_Session{Session: &pb.OpenedSession{Session: string(id), Status: status}}}); err != nil {
 		return
 	}
 	view, err := s.loadScreen(id, runID)
@@ -644,7 +645,7 @@ func (s *Server) resumeSession(conn *protocol.Conn, id history.SessionID, runID 
 		return
 	}
 	data, _ := view.Render(nil)
-	if err = conn.Send(protocol.Message{Type: "frame", Data: data, Size: view.Size, Revision: 1, Full: true}); err != nil {
+	if err = conn.Send(&pb.Event{Body: &pb.Event_Frame{Frame: &pb.Frame{Data: data, Size: protocol.WireSize(view.Size), Revision: 1, Full: true}}}); err != nil {
 		return
 	}
 	conn.SetReadDeadline(time.Now().Add(30 * time.Second))
@@ -653,15 +654,15 @@ func (s *Server) resumeSession(conn *protocol.Conn, id history.SessionID, runID 
 		if err != nil {
 			return
 		}
-		if ack.Type == "ping" {
-			conn.Send(protocol.Message{Type: "pong"})
+		if ack.GetPing() != nil {
+			conn.Send(&pb.Event{Body: &pb.Event_Pong{Pong: &pb.Empty{}}})
 			continue
 		}
-		if ack.Type != "frame-ack" || ack.Revision != 1 {
+		if ack.GetFrameAck() != 1 {
 			viewError(conn, errors.New("expected frame acknowledgement"))
 			return
 		}
-		conn.Send(protocol.Message{Type: "history-end"})
+		conn.Send(&pb.Event{Body: &pb.Event_HistoryEnd{HistoryEnd: &pb.Empty{}}})
 		return
 	}
 }
@@ -692,7 +693,7 @@ func (s *Server) attach(conn *protocol.Conn, r *runningSession, size protocol.Si
 	}
 	defer a.close()
 	defer r.leave(a)
-	if err := conn.Send(protocol.Message{Type: "session", Session: r.id, Active: true, Shell: r.shell, Notice: notice}); err != nil {
+	if err := conn.Send(&pb.Event{Body: &pb.Event_Session{Session: &pb.OpenedSession{Session: string(r.id), Active: true, Shell: r.shell, Notice: notice}}}); err != nil {
 		return
 	}
 	// Each live view gets the session status now and after each change.
@@ -706,7 +707,7 @@ func (s *Server) attach(conn *protocol.Conn, r *runningSession, size protocol.Si
 			return nil
 		}
 		status = next
-		return conn.Send(protocol.Message{Type: "status", Status: string(status)})
+		return conn.Send(&pb.Event{Body: &pb.Event_Status{Status: string(status)}})
 	}
 	if sendStatus() != nil {
 		return
@@ -729,7 +730,7 @@ func (s *Server) attach(conn *protocol.Conn, r *runningSession, size protocol.Si
 			return nil
 		}
 		startupSent = change
-		return conn.Send(protocol.Message{Type: "startup", Status: string(state), Notice: notice})
+		return conn.Send(&pb.Event{Body: &pb.Event_Startup{Startup: &pb.Startup{Status: string(state), Notice: notice}}})
 	}
 	if sendStartup() != nil {
 		return
@@ -737,9 +738,9 @@ func (s *Server) attach(conn *protocol.Conn, r *runningSession, size protocol.Si
 	// A side terminal fits each view that joins it. A session terminal keeps its size
 	// until a view asks for another size.
 	if launch == nil && r.side {
-		r.control(a, protocol.Message{Type: "resize", Size: size})
+		r.control(a, protocol.TerminalControl{Type: "resize", Size: size})
 	}
-	incoming := make(chan protocol.Message, 16)
+	incoming := make(chan *pb.Control, 16)
 	readerDone := make(chan struct{})
 	guard.Go(fmt.Sprintf("session %s: view reader", r.id), func() {
 		defer close(readerDone)
@@ -768,7 +769,7 @@ func (s *Server) attach(conn *protocol.Conn, r *runningSession, size protocol.Si
 		if dirty && sent == acked && (previous == nil || time.Since(sentAt) >= 50*time.Millisecond) {
 			var next *terminal.View
 			// The deferred unlock keeps r.mu free after a panic of the emulator.
-			revision, ended, exit := func() (int64, bool, protocol.Message) {
+			revision, ended, exit := func() (int64, bool, *pb.Exit) {
 				r.mu.Lock()
 				defer r.mu.Unlock()
 				// Each view gets the screen at the PTY size. A smaller view scrolls.
@@ -780,7 +781,7 @@ func (s *Server) attach(conn *protocol.Conn, r *runningSession, size protocol.Si
 			}()
 			if next != nil {
 				data, full := next.Render(previous)
-				if err := conn.Send(protocol.Message{Type: "frame", Data: data, Size: next.Size, Revision: revision, Full: full}); err != nil {
+				if err := conn.Send(&pb.Event{Body: &pb.Event_Frame{Frame: &pb.Frame{Data: data, Size: protocol.WireSize(next.Size), Revision: revision, Full: full}}}); err != nil {
 					return
 				}
 				// The first frame of a view has no earlier frame, and it is full.
@@ -788,7 +789,7 @@ func (s *Server) attach(conn *protocol.Conn, r *runningSession, size protocol.Si
 				previous, sent, sentAt = next, revision, time.Now()
 				a.pending = &next.Reports
 			} else if ended {
-				conn.Send(exit)
+				conn.Send(&pb.Event{Body: &pb.Event_Exit{Exit: exit}})
 				return
 			}
 			dirty = false
@@ -810,13 +811,13 @@ func (s *Server) attach(conn *protocol.Conn, r *runningSession, size protocol.Si
 				continue
 			}
 		case message := <-a.messages:
-			if err := conn.Send(message); err != nil {
+			if err := conn.Send(&pb.Event{Body: &pb.Event_InputAck{InputAck: message}}); err != nil {
 				return
 			}
 		case control := <-incoming:
-			switch control.Type {
-			case "frame-ack":
-				if control.Revision != sent || sent == acked {
+			switch b := control.Body.(type) {
+			case *pb.Control_FrameAck:
+				if b.FrameAck != sent || sent == acked {
 					viewError(conn, errors.New("unexpected frame acknowledgement"))
 					return
 				}
@@ -827,26 +828,30 @@ func (s *Server) attach(conn *protocol.Conn, r *runningSession, size protocol.Si
 					a.buttons = 0
 				}
 				dirty = true
-			case "ping":
-				if conn.Send(protocol.Message{Type: "pong"}) != nil {
+			case *pb.Control_Ping:
+				if conn.Send(&pb.Event{Body: &pb.Event_Pong{Pong: &pb.Empty{}}}) != nil {
 					return
 				}
-			case "input", "resize", "signal":
+			case *pb.Control_Input, *pb.Control_Resize, *pb.Control_Signal:
 				if acked == 0 {
 					viewError(conn, errors.New("terminal is not ready for input"))
 					return
 				}
-				if control.Type == "input" && len(control.ID) > 80 {
-					return
+				if in := control.GetInput(); in != nil {
+					if len(in.Id) > 80 {
+						return
+					}
+					r.control(a, protocol.TerminalControl{Type: "input", ID: in.Id, Data: in.Data, Report: in.Report})
+				} else if resize := control.GetResize(); resize != nil {
+					size, err := protocol.ReadSize(resize)
+					if err != nil || !terminal.ValidSize(size) {
+						viewError(conn, errors.New("terminal size must be 2–512 columns and 1–256 rows"))
+						return
+					}
+					r.control(a, protocol.TerminalControl{Type: "resize", Size: size})
+				} else if syscall.Signal(control.GetSignal()) == syscall.SIGINT {
+					r.control(a, protocol.TerminalControl{Type: "signal", Signal: int(control.GetSignal())})
 				}
-				if control.Type == "resize" && !terminal.ValidSize(control.Size) {
-					viewError(conn, errors.New("terminal size must be 2–512 columns and 1–256 rows"))
-					return
-				}
-				if control.Type == "signal" && syscall.Signal(control.Signal) != syscall.SIGINT {
-					continue
-				}
-				r.control(a, control)
 			default:
 				viewError(conn, errors.New("unsupported terminal control"))
 				return
@@ -903,11 +908,11 @@ func (s *Server) archiveSession(id history.SessionID, archived bool, members []h
 // nothing stops. A member without a live terminal is skipped, for example one that ended
 // after the client listed it. Other live sessions of the family continue. stopped is true
 // when the request ended at least one terminal. Side terminals continue.
-func (s *Server) stopSession(id history.SessionID, members []history.SessionID) (any, error) {
+func (s *Server) stopSession(id history.SessionID, members []history.SessionID) (bool, error) {
 	family := members != nil
 	if family {
 		if err := s.checkFamily(id, members); err != nil {
-			return nil, err
+			return false, err
 		}
 	} else {
 		members = []history.SessionID{id}
@@ -921,7 +926,7 @@ func (s *Server) stopSession(id history.SessionID, members []history.SessionID) 
 	}
 	if !family && len(stopping) == 0 {
 		if _, err := s.store.Session(id); err != nil {
-			return nil, err
+			return false, err
 		}
 	}
 	deadline := time.After(10 * time.Second)
@@ -930,12 +935,12 @@ func (s *Server) stopSession(id history.SessionID, members []history.SessionID) 
 		case <-r.done:
 		case <-deadline:
 			if family {
-				return nil, errors.New("a session of this family has not finished stopping")
+				return false, errors.New("a session of this family has not finished stopping")
 			}
-			return nil, errors.New("session has not finished stopping")
+			return false, errors.New("session has not finished stopping")
 		}
 	}
-	return map[string]bool{"stopped": len(stopping) > 0}, nil
+	return len(stopping) > 0, nil
 }
 
 // checkFamily reports an error unless id is a top-level session and each member is id or

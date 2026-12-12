@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	pb "bbflow/internal/gen/bbflow/v1"
 	"bbflow/internal/history"
 	"bbflow/internal/plugin"
 	"bbflow/internal/plugin/builtin"
@@ -162,7 +163,7 @@ func TestACPChatTurnsThroughTheServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if draft, err = s.savePreparation(&protocol.Request{Session: draft.ID, Preparation: &protocol.PreparationConfig{Revision: draft.Preparation.Revision, ToolID: claude, Chat: true}}); err != nil {
+	if draft, err = s.savePreparation(&protocol.Configure{Session: draft.ID, Preparation: &protocol.PreparationConfig{Revision: draft.Preparation.Revision, ToolID: claude, Chat: true}}); err != nil {
 		t.Fatal(err)
 	}
 	size := protocol.Size{Rows: 24, Cols: 200}
@@ -188,7 +189,7 @@ func TestACPChatTurnsThroughTheServer(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		session, run, err := s.prepareContinue(&protocol.Request{Session: draft.ID, LatestRun: current.Run.ID, Tool: agy, Model: "gemini-4-neon", Message: message(text), Size: size}, true)
+		session, run, err := s.prepareContinue(&protocol.Continue{Session: draft.ID, LatestRun: current.Run.ID, Tool: agy, Model: "gemini-4-neon", Message: message(text), Size: size}, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -250,7 +251,7 @@ func TestExternalACPChat(t *testing.T) {
 		`"permissions":[{"id":"careful","label":"Careful"}],"inputs":[{"id":"issue","label":"Issue"}],` +
 		`"terminal":{"permissions":{"careful":{"args":["--careful"]}},"startup":[{"expect":"Issue:","send":"{input.issue}","confirm":"Tracking {input.issue}"}]},` +
 		`"chat":{"protocol":"acp","permissions":{"careful":{"mode":"ask"}},"inputs":{"issue":{"args":["--issue","{value}"]}},"argsSuffix":["acp"]}}`
-	if _, err := s.addPlugin(&protocol.Request{Plugin: []byte(manifest), Enable: true}); err != nil {
+	if _, err := s.addPlugin(&pb.PluginAddRequest{Plugin: []byte(manifest), Enable: true}); err != nil {
 		t.Fatal(err)
 	}
 	const tool = "plugin-acme/ticket"
@@ -259,7 +260,7 @@ func TestExternalACPChat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if draft, err = s.savePreparation(&protocol.Request{Session: draft.ID, Preparation: &protocol.PreparationConfig{Revision: draft.Preparation.Revision, ToolID: tool, Chat: true, Inputs: inputs}}); err != nil {
+	if draft, err = s.savePreparation(&protocol.Configure{Session: draft.ID, Preparation: &protocol.PreparationConfig{Revision: draft.Preparation.Revision, ToolID: tool, Chat: true, Inputs: inputs}}); err != nil {
 		t.Fatal(err)
 	}
 	size := protocol.Size{Rows: 24, Cols: 200}
@@ -283,7 +284,7 @@ func TestExternalACPChat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	session, run, err = s.prepareContinue(&protocol.Request{Session: draft.ID, LatestRun: current.Run.ID, Tool: tool, Inputs: inputs, Message: message("second"), Size: size}, true)
+	session, run, err = s.prepareContinue(&protocol.Continue{Session: draft.ID, LatestRun: current.Run.ID, Tool: tool, Inputs: inputs, Message: message("second"), Size: size}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,14 +319,14 @@ func TestACPChatKeepsTheMessageOfAFailedSetup(t *testing.T) {
 		t.Fatal(err)
 	}
 	manifest := `{"apiVersion":2,"id":"acme/old","name":"Old Agent","program":"` + program + `","terminal":{},"chat":{"protocol":"acp","args":["acp"]}}`
-	if _, err := s.addPlugin(&protocol.Request{Plugin: []byte(manifest), Enable: true}); err != nil {
+	if _, err := s.addPlugin(&pb.PluginAddRequest{Plugin: []byte(manifest), Enable: true}); err != nil {
 		t.Fatal(err)
 	}
 	draft, err := s.prepareProject(ctx, project.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if draft, err = s.savePreparation(&protocol.Request{Session: draft.ID, Preparation: &protocol.PreparationConfig{Revision: draft.Preparation.Revision, ToolID: "plugin-acme/old", Chat: true}}); err != nil {
+	if draft, err = s.savePreparation(&protocol.Configure{Session: draft.ID, Preparation: &protocol.PreparationConfig{Revision: draft.Preparation.Revision, ToolID: "plugin-acme/old", Chat: true}}); err != nil {
 		t.Fatal(err)
 	}
 	state, err := s.composer(draft.ID, &protocol.Draft{Text: "Keep me", Attachments: []int64{}})

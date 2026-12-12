@@ -65,7 +65,7 @@ func TestDraftsTakeTheDefaultProfileAndLaunchWithTheChosenModelAndPermissions(t 
 		if err != nil {
 			t.Fatal(err)
 		}
-		return s.savePreparation(&protocol.Request{Session: draft.ID, Preparation: &protocol.PreparationConfig{
+		return s.savePreparation(&protocol.Configure{Session: draft.ID, Preparation: &protocol.PreparationConfig{
 			Revision: current.Preparation.Revision, ToolID: tool, Model: model, Effort: effort, Permission: permission}})
 	}
 	// The draft keeps its choice. Settings keep the profiles.

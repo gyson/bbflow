@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	pb "bbflow/internal/gen/bbflow/v1"
 	"bbflow/internal/guard"
 	"bbflow/internal/history"
 	"bbflow/internal/protocol"
@@ -49,8 +50,8 @@ func (s *Server) openSide(ctx context.Context, conn *protocol.Conn, id history.S
 		return
 	}
 	if r == nil {
-		if conn.Send(protocol.Message{Type: "session", Session: id}) == nil {
-			conn.Send(protocol.Message{Type: "history-end"})
+		if conn.Send(&pb.Event{Body: &pb.Event_Session{Session: &pb.OpenedSession{Session: string(id)}}}) == nil {
+			conn.Send(&pb.Event{Body: &pb.Event_HistoryEnd{HistoryEnd: &pb.Empty{}}})
 		}
 		return
 	}
@@ -114,16 +115,16 @@ func (s *Server) side(id history.SessionID) *runningSession {
 
 // stopSide ends the shell of the side terminal and its foreground job. The session
 // terminal continues. A shell ID stops only that shell. An empty ID stops the live shell.
-func (s *Server) stopSide(id history.SessionID, shell string) (map[string]bool, error) {
+func (s *Server) stopSide(id history.SessionID, shell string) (bool, error) {
 	r := s.side(id)
 	if r == nil || shell != "" && r.shell != shell {
-		return map[string]bool{"stopped": false}, nil
+		return false, nil
 	}
 	r.cancel()
 	select {
 	case <-r.done:
-		return map[string]bool{"stopped": true}, nil
+		return true, nil
 	case <-time.After(10 * time.Second):
-		return nil, errors.New("the side terminal has not finished stopping")
+		return false, errors.New("the side terminal has not finished stopping")
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"bbflow/internal/client"
+	pb "bbflow/internal/gen/bbflow/v1"
 	"bbflow/internal/history"
 	"bbflow/internal/protocol"
 )
@@ -19,16 +20,16 @@ const timeout = 30 * time.Second
 // frame, as the protocol requires.
 type terminal struct {
 	session  history.SessionID
-	conn     *protocol.Conn
-	receipts chan protocol.Message
+	conn     *protocol.ClientConn
+	receipts chan *pb.Receipt
 	exited   chan struct{}
 	closed   chan struct{}
 	inputs   int
 }
 
 // open sends a request that starts a terminal stream, then joins the stream.
-func open(target client.Target, request protocol.Request) *terminal {
-	request.Size = size
+func open(target client.Target, request *pb.Control) *terminal {
+
 	conn, err := target.Connect(request)
 	if err != nil {
 		panic(failure{err})
@@ -36,13 +37,13 @@ func open(target client.Target, request protocol.Request) *terminal {
 	first, err := awaitSession(conn)
 	if err != nil {
 		conn.Close()
-		fail("%s: %w", request.Operation, err)
+		fail("open terminal: %w", err)
 	}
 	conn.SetReadDeadline(time.Time{})
 	t := &terminal{
-		session:  first.Session,
+		session:  history.SessionID(first.Session),
 		conn:     conn,
-		receipts: make(chan protocol.Message, 8),
+		receipts: make(chan *pb.Receipt, 8),
 		exited:   make(chan struct{}),
 		closed:   make(chan struct{}),
 	}
@@ -53,10 +54,10 @@ func open(target client.Target, request protocol.Request) *terminal {
 	select {
 	case <-framed:
 	case <-t.closed:
-		fail("%s: the server closed the terminal stream", request.Operation)
+		fail("the server closed the terminal stream")
 	case <-time.After(timeout):
 		t.close()
-		fail("%s: no first frame in %s", request.Operation, timeout)
+		fail("no first frame in %s", timeout)
 	}
 	return t
 }
@@ -64,19 +65,19 @@ func open(target client.Target, request protocol.Request) *terminal {
 // awaitSession reads the reply of a request that starts a terminal stream. A slow
 // session start sends running statuses before its session message. Each status
 // extends the wait.
-func awaitSession(conn *protocol.Conn) (protocol.Message, error) {
+func awaitSession(conn *protocol.ClientConn) (*pb.OpenedSession, error) {
 	for {
 		conn.SetReadDeadline(time.Now().Add(timeout))
 		message, err := conn.Receive()
 		switch {
 		case err != nil:
-			return message, err
-		case message.Type == "status":
+			return nil, err
+		case message.GetStatus() != "":
 			continue
-		case message.Type != "session":
-			return message, fmt.Errorf("unexpected reply %q %s", message.Type, message.Error)
+		case message.GetSession() == nil:
+			return nil, fmt.Errorf("unexpected reply %T %s", message.Body, message.GetError())
 		}
-		return message, nil
+		return message.GetSession(), nil
 	}
 }
 
@@ -88,13 +89,13 @@ func (t *terminal) read(framed chan struct{}) {
 		if err != nil {
 			return
 		}
-		switch message.Type {
-		case "frame":
-			t.conn.Send(protocol.Message{Type: "frame-ack", Revision: message.Revision})
+		switch b := message.Body.(type) {
+		case *pb.Event_Frame:
+			t.conn.Send(&pb.Control{Body: &pb.Control_FrameAck{FrameAck: b.Frame.Revision}})
 			first.Do(func() { close(framed) })
-		case "input-ack":
-			t.receipts <- message
-		case "exit":
+		case *pb.Event_InputAck:
+			t.receipts <- b.InputAck
+		case *pb.Event_Exit:
 			exit.Do(func() { close(t.exited) })
 		}
 	}
@@ -106,7 +107,7 @@ func (t *terminal) ping() {
 	for {
 		select {
 		case <-ticker.C:
-			t.conn.Send(protocol.Message{Type: "ping"})
+			t.conn.Send(&pb.Control{Body: &pb.Control_Ping{Ping: &pb.Empty{}}})
 		case <-t.closed:
 			return
 		}
@@ -117,11 +118,11 @@ func (t *terminal) ping() {
 func (t *terminal) input(text string) {
 	t.inputs++
 	id := fmt.Sprintf("seed-%d", t.inputs)
-	check(t.conn.Send(protocol.Message{Type: "input", ID: id, Data: []byte(text)}))
+	check(t.conn.Send(&pb.Control{Body: &pb.Control_Input{Input: &pb.Keystrokes{Id: id, Data: []byte(text)}}}))
 	select {
 	case receipt := <-t.receipts:
-		if receipt.ID != id || receipt.Error != "" {
-			fail("input %q: receipt %q %s", text, receipt.ID, receipt.Error)
+		if receipt.Id != id || receipt.Error != "" {
+			fail("input %q: receipt %q %s", text, receipt.Id, receipt.Error)
 		}
 	case <-t.closed:
 		fail("input %q: the server closed the terminal stream", text)
@@ -154,7 +155,7 @@ func output(target client.Target, session history.SessionID, text string, count 
 		strings.ReplaceAll(string(session), "'", "''") + "' AND e.kind='output' ORDER BY e.seq"
 	for deadline := time.Now().Add(timeout); time.Now().Before(deadline); time.Sleep(150 * time.Millisecond) {
 		var recorded strings.Builder
-		for _, row := range call[history.QueryResult](target, protocol.Request{Operation: "query", SQL: sql}).Rows {
+		for _, row := range queryRows(target, sql) {
 			if chunk, ok := row[0].(string); ok {
 				recorded.WriteString(chunk)
 			}

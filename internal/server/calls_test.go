@@ -15,6 +15,7 @@ import (
 
 	pb "bbflow/internal/gen/bbflow/v1"
 	rpc "bbflow/internal/gen/bbflow/v1/bbflowv1connect"
+	"bbflow/internal/gen/bridge"
 	"bbflow/internal/plugin/builtin"
 	"bbflow/internal/protocol"
 	"connectrpc.com/connect/v2"
@@ -102,14 +103,14 @@ func TestRPCConcurrentCancellation(t *testing.T) {
 	}
 }
 
-func revealServer(t *testing.T, reveal func(context.Context, string) error) (*Server, protocol.Request) {
+func revealServer(t *testing.T, reveal func(context.Context, string) error) (*Server, *pb.WorkspaceRevealRequest) {
 	t.Helper()
 	s := diffServer(t)
 	s.reveal = reveal
 	workspace := t.TempDir()
 	writeFiles(t, workspace, map[string]string{"notes.md": "# Notes\n"})
 	id := diffSession(t, s, workspace)
-	return s, protocol.Request{Operation: "workspace-reveal", Session: id, Diff: &protocol.DiffRequest{Path: "notes.md"}}
+	return s, &pb.WorkspaceRevealRequest{Session: string(id), Diff: bridge.ToDiffRequest(protocol.DiffRequest{Path: "notes.md"})}
 }
 
 func TestRPCRecoversPanic(t *testing.T) {
@@ -117,11 +118,7 @@ func TestRPCRecoversPanic(t *testing.T) {
 	client, open := testRPC(t, s, false)
 	ctx, cancel := open()
 	defer cancel()
-	input, err := protocol.Convert[pb.WorkspaceRevealRequest](req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = client.WorkspaceReveal(ctx, input)
+	_, err := client.WorkspaceReveal(ctx, req)
 	var ce *connect.Error
 	if !errors.As(err, &ce) || ce.Code() != connect.CodeInternal || strings.Contains(err.Error(), "fixture panic") {
 		t.Fatal(err)
@@ -150,10 +147,7 @@ func TestRemoteSaveReturnsReplyBeforeRevocation(t *testing.T) {
 	ctx, cancel := open()
 	defer cancel()
 	settings.RemoteOn = false
-	input, err := protocol.Convert[pb.Settings](settings)
-	if err != nil {
-		t.Fatal(err)
-	}
+	input := bridge.ToSettings(settings)
 	reply, err := client.SettingsSave(ctx, &pb.SettingsSaveRequest{Settings: input})
 	if err != nil || reply.RemoteOn {
 		t.Fatal(reply, err)

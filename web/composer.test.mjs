@@ -44,7 +44,7 @@ async function fixture(t, writeInput, host = {}) {
     const upload = { url, init, resolve: result => resolve({ ok: true, text: async () => JSON.stringify(result) }) };
     uploads.push(upload);
     init.signal.addEventListener('abort', () => reject(new DOMException('The upload was aborted.', 'AbortError')));
-    if (!uploadsHeld) upload.resolve({ id: `file-${name}`, name, path: `/fixture/${name}` });
+    if (!uploadsHeld) upload.resolve({ id: uploads.length, name, mediaType: init.body.type, size: init.body.size, path: `/fixture/${name}` });
   });
   class Socket {
     readyState = 1;
@@ -403,7 +403,7 @@ test('the remove button of a new file is off until its upload ends', async t => 
   assert.equal(remove()[0].disabled, true);
   release();
   for (let turn = 0; turn < 5; turn++) await settle();
-  assert.deepEqual(saved.at(-1).attachments, ['file-screen.png']);
+  assert.deepEqual(saved.at(-1).attachments, [1]);
   assert.equal(nodes['composer-attach'].disabled, false);
   assert.equal(remove()[0].disabled, false);
 });
@@ -435,7 +435,7 @@ test('an upload is not an action of the page, and the open of another session st
   text.oninput();
   await composer.flush();
   assert.equal(nodes['composer-status'].textContent, 'Copying photo.jpg…');
-  uploads[0].resolve({ id: 'file-photo.jpg', name: 'photo.jpg', path: '/fixture/photo.jpg' });
+  uploads[0].resolve({ id: 1, name: 'photo.jpg', mediaType: file.type, size: file.size, path: '/fixture/photo.jpg' });
   for (let turn = 0; turn < 5; turn++) await settle();
   await composer.flush();
   assert.equal(nodes['composer-status'].textContent, 'Draft saved');

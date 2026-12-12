@@ -4,7 +4,7 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "generate": "cd .. && web/node_modules/.bin/buf generate",
+    "generate": "cd .. && web/node_modules/.bin/buf generate && go run ./internal/modelgen",
     "build": "npm run generate && tsc --noEmit && node build.mjs",
     "typecheck": "npm run generate && tsc --noEmit",
     "test": "npm run generate && tsc && node --test *.test.mjs"

@@ -12,8 +12,10 @@ import (
 	"testing"
 	"time"
 
+	pb "bbflow/internal/gen/bbflow/v1"
 	rpc "bbflow/internal/gen/bbflow/v1/bbflowv1connect"
 	"bbflow/internal/protocol"
+	"bbflow/internal/testview"
 	"github.com/gorilla/websocket"
 )
 
@@ -36,39 +38,39 @@ func TestBrowserLaunchAndReconnect(t *testing.T) {
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	startTestServer(t, directory)
 	request := shellStartRequest(t, "~/project with spaces", "Browser fixture", protocol.Size{Rows: 25, Cols: 90})
-	conn, err := testTarget(t).Connect(request)
+	conn, err := connectView(testTarget(t), request)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.Close()
 	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-	var session protocol.Message
+	var session testview.Event
 	if session, err = conn.Receive(); err != nil || session.Type != "session" || !session.Active {
 		t.Fatalf("browser launch: %+v %v", session, err)
 	}
 	var output string
 	for !strings.Contains(output, "BBFLOW_SHELL_PROMPT> ") {
-		var message protocol.Message
+		var message testview.Event
 		if message, err = conn.Receive(); err != nil {
 			t.Fatal(err)
 		}
 		if message.Type == "frame" {
-			conn.Send(protocol.Message{Type: "frame-ack", Revision: message.Revision})
+			conn.Send(testview.Ack(message.Revision))
 		}
 		output += string(message.Data)
 	}
 	launch := fixtureInput(executable, "stream")
-	if err = conn.Send(protocol.Message{Type: "input", Data: launch}); err != nil {
+	if err = conn.Send(testview.Input(&pb.Keystrokes{Data: launch})); err != nil {
 		t.Fatal(err)
 	}
 	output = ""
 	for !strings.Contains(output, "READY") {
-		var message protocol.Message
+		var message testview.Event
 		if message, err = conn.Receive(); err != nil {
 			t.Fatal(err)
 		}
 		if message.Type == "frame" {
-			conn.Send(protocol.Message{Type: "frame-ack", Revision: message.Revision})
+			conn.Send(testview.Ack(message.Revision))
 		}
 		output += string(message.Data)
 	}
@@ -83,16 +85,16 @@ func TestBrowserLaunchAndReconnect(t *testing.T) {
 	}
 	// Composer submissions use the ordinary input stream with an optional receipt.
 	input := []byte("\x1b[200~hello café\rsecond line\x1b[201~\r")
-	if err = conn.Send(protocol.Message{Type: "input", ID: "composer-fixture", Data: input}); err != nil {
+	if err = conn.Send(testview.Input(&pb.Keystrokes{Id: "composer-fixture", Data: input})); err != nil {
 		t.Fatal(err)
 	}
 	for {
-		var message protocol.Message
+		var message testview.Event
 		if message, err = conn.Receive(); err != nil {
 			t.Fatal(err)
 		}
 		if message.Type == "frame" {
-			conn.Send(protocol.Message{Type: "frame-ack", Revision: message.Revision})
+			conn.Send(testview.Ack(message.Revision))
 		}
 		if message.Type == "input-ack" {
 			if message.ID != "composer-fixture" || message.Error != "" {
@@ -288,13 +290,13 @@ func TestServerStopClosesIdleAndStalledClients(t *testing.T) {
 	defer idleWS.Close()
 	readGreeting(t, idleWS)
 	request := shellStartRequest(t, t.TempDir(), "", protocol.Size{Rows: 24, Cols: 80})
-	stalled, err := testTarget(t).Connect(request)
+	stalled, err := connectView(testTarget(t), request)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer stalled.Close()
 	stalled.SetReadDeadline(time.Now().Add(5 * time.Second))
-	var session, status, frame protocol.Message
+	var session, status, frame testview.Event
 	if session, err = stalled.Receive(); err != nil || session.Type != "session" {
 		t.Fatalf("stalled session: %+v %v", session, err)
 	}
@@ -327,7 +329,7 @@ func TestServerStopClosesIdleAndStalledClients(t *testing.T) {
 		t.Fatal("WebSocket connection was not closed", err)
 	}
 	stalled.SetReadDeadline(time.Now().Add(time.Second))
-	var m protocol.Message
+	var m testview.Event
 	if m, err = stalled.Receive(); err == nil {
 		t.Fatalf("unexpected stalled stream event: %+v", m)
 	} else if timeout, ok := err.(net.Error); ok && timeout.Timeout() {
@@ -353,20 +355,20 @@ func TestStoppedSessionRestoresFinalScreenWithoutReplayingEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	for attempt := 0; attempt < 2; attempt++ {
-		conn, err := testTarget(t).Connect(protocol.Request{Operation: "session-resume", Session: id, Size: protocol.Size{Rows: 40, Cols: 120}})
+		conn, err := connectView(testTarget(t), &pb.Control{Body: &pb.Control_SessionResume{SessionResume: &pb.Resume{Session: string(id), Size: protocol.WireSize(protocol.Size{Rows: 40, Cols: 120})}}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer conn.Close()
 		conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-		var m protocol.Message
+		var m testview.Event
 		if m, err = conn.Receive(); err != nil || m.Type != "session" || m.Active || m.Status != "stopped" {
 			t.Fatalf("session: %+v %v", m, err)
 		}
 		if m, err = conn.Receive(); err != nil || m.Type != "frame" || !m.Full || !strings.Contains(string(m.Data), "READY") {
 			t.Fatalf("screen: %+v %v", m, err)
 		}
-		conn.Send(protocol.Message{Type: "frame-ack", Revision: m.Revision})
+		conn.Send(testview.Ack(m.Revision))
 		if m, err = conn.Receive(); err != nil || m.Type != "history-end" {
 			t.Fatalf("ended: %+v %v", m, err)
 		}

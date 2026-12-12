@@ -21,6 +21,9 @@ import (
 	"time"
 
 	"bbflow/internal/client"
+	pb "bbflow/internal/gen/bbflow/v1"
+	rpc "bbflow/internal/gen/bbflow/v1/bbflowv1connect"
+	"bbflow/internal/gen/bridge"
 	"bbflow/internal/history"
 	"bbflow/internal/protocol"
 )
@@ -156,15 +159,15 @@ func exists(path string) bool {
 	return err == nil
 }
 
-// call sends one request to the demo server and decodes its result.
-func call[T any](target client.Target, request protocol.Request) T {
-	result, err := target.Call(request)
-	if err != nil {
-		fail("%s: %w", request.Operation, err)
+func must[T any](v T, err error) T { check(err); return v }
+
+func queryRows(target client.Target, sql string) [][]any {
+	result := must(client.Call(target, rpc.WorkspaceServiceClient.Query, &pb.QueryRequest{Sql: sql}))
+	rows := make([][]any, len(result.Rows))
+	for i, row := range result.Rows {
+		check(json.Unmarshal(row, &rows[i]))
 	}
-	var value T
-	check(json.Unmarshal(result, &value))
-	return value
+	return rows
 }
 
 // server runs "bbflow server start" or "bbflow server restart" for the demo instance.
@@ -256,7 +259,7 @@ var newInstanceFiles = map[string]bool{
 // marker lets clean remove the directory, so it must go only on a new instance.
 func (d *demo) requireNew() {
 	const sql = "SELECT (SELECT count(*) FROM projects), (SELECT count(*) FROM sessions), (SELECT count(*) FROM events), (SELECT revision FROM settings WHERE id=1)"
-	if rows := call[history.QueryResult](d.target, protocol.Request{Operation: "query", SQL: sql}).Rows; fmt.Sprint(rows) != "[[0 0 0 0]]" {
+	if rows := queryRows(d.target, sql); fmt.Sprint(rows) != "[[0 0 0 0]]" {
 		fail("%s already has projects, sessions, events, or saved settings; seed only a new instance", d.dir)
 	}
 	entries, err := os.ReadDir(d.dir)
@@ -285,8 +288,8 @@ func (d *demo) sessions(port int) {
 	// One request lists 100 sessions at most, so each group gets its own request. The
 	// pinned sessions are in their own group. Archived has no pinned group.
 	groups := []string{history.PinnedGroup, ""}
-	for _, project := range call[[]history.Project](d.target, protocol.Request{Operation: "project-list"}) {
-		groups = append(groups, string(project.ID))
+	for _, project := range must(client.Call(d.target, rpc.WorkspaceServiceClient.ProjectList, &pb.ProjectListRequest{})).Projects {
+		groups = append(groups, project.Id)
 	}
 	var sessions []protocol.SessionInfo
 	for _, archived := range []bool{false, true} {
@@ -294,8 +297,8 @@ func (d *demo) sessions(port int) {
 			if archived && group == history.PinnedGroup {
 				continue
 			}
-			request := protocol.Request{Operation: "session-list", Limit: history.MaxSessionLimit, Groups: []string{group}, Archived: archived}
-			sessions = append(sessions, call[protocol.SessionPage](d.target, request).Sessions...)
+			request := &pb.SessionListRequest{Limit: history.MaxSessionLimit, Groups: []string{group}, Archived: archived}
+			sessions = append(sessions, bridge.FromSessionPage(must(client.Call(d.target, rpc.WorkspaceServiceClient.SessionList, request))).Sessions...)
 		}
 	}
 	for _, session := range sessions {

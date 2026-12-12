@@ -75,6 +75,9 @@ executable embeds the web UI, so the deployed binary needs no other files.
 
 - Clients use [Connect RPC](PROTOCOL.md#transport) with Protobuf over HTTP.
   Terminals and subscriptions use Connect bidirectional streams over WebSocket.
+  The [build](DEVELOPMENT.md#connect-rpc) generates field assignments between Go
+  models and Protobuf messages. It also generates typed calls and model readers
+  for the browser. The browser rejects integers outside the safe JavaScript range.
   HTTP also serves the web UI, [client configuration](PROTOCOL.md#client-configuration),
   and [uploads](PROTOCOL.md#uploads).
 - The server owns the terminal screens in a headless emulator, independently of client

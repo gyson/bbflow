@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,8 +10,13 @@ import (
 	"testing"
 	"time"
 
+	"bbflow/internal/client"
+	pb "bbflow/internal/gen/bbflow/v1"
+	rpc "bbflow/internal/gen/bbflow/v1/bbflowv1connect"
+	"bbflow/internal/gen/bridge"
 	"bbflow/internal/history"
 	"bbflow/internal/protocol"
+	"bbflow/internal/testview"
 )
 
 // Views, size changes, and output do not move a session in the session list. Input does.
@@ -35,7 +39,7 @@ func TestOnlyInputMovesASession(t *testing.T) {
 	resumed := resumeView(t, firstID)
 	waitFor(t, func() bool { return strings.Contains(resumed.text(), "READY") })
 	// An unchanged viewport must remain display-only.
-	if err := resumed.conn.Send(protocol.Message{Type: "resize", Size: protocol.Size{Rows: 24, Cols: 80}}); err != nil {
+	if err := resumed.conn.Send(testview.Resize(protocol.Size{Rows: 24, Cols: 80})); err != nil {
 		t.Fatal(err)
 	}
 	// Allow the runtime to process controls and any accidental SIGWINCH output.
@@ -59,7 +63,7 @@ func TestOnlyInputMovesASession(t *testing.T) {
 		}
 	}
 	// A real dimension change still reaches the PTY and notifies the application.
-	if err = resumed.conn.Send(protocol.Message{Type: "resize", Size: protocol.Size{Rows: 30, Cols: 100}}); err != nil {
+	if err = resumed.conn.Send(testview.Resize(protocol.Size{Rows: 30, Cols: 100})); err != nil {
 		t.Fatal(err)
 	}
 	// The redraw after a size change is a quiet event. The server marks the output quiet
@@ -127,15 +131,12 @@ func TestStopDoesNotMoveSessions(t *testing.T) {
 	target := testTarget(t)
 	newShell(t, t.TempDir(), "Parent")
 	parent := sessionInfos(t, 10)[0].ID
-	data, err := target.Call(protocol.Request{Operation: "project-draft", Parent: parent})
+	data, err := client.Call(target, rpc.WorkspaceServiceClient.ProjectDraft, &pb.ProjectDraftRequest{Parent: string(parent)})
 	if err != nil {
 		t.Fatalf("sub-session draft: %s %v", data, err)
 	}
-	var child history.Session
-	if err = json.Unmarshal(data, &child); err != nil {
-		t.Fatal(err)
-	}
-	view := openSessionView(t, protocol.Request{Operation: "session-start", Session: child.ID, Revision: child.Preparation.Revision, Size: protocol.Size{Rows: 24, Cols: 80}})
+	child := bridge.FromSessionDetail(data).Session
+	view := openSessionView(t, &pb.Control{Body: &pb.Control_SessionStart{SessionStart: &pb.Start{Session: string(child.ID), Revision: child.Preparation.Revision, Size: protocol.WireSize(protocol.Size{Rows: 24, Cols: 80})}}})
 	waitFor(t, func() bool { return strings.Contains(view.text(), "BBFLOW_SHELL_PROMPT> ") })
 	newShell(t, t.TempDir(), "Single")
 	single := sessionInfos(t, 10)[0].ID
@@ -145,7 +146,7 @@ func TestStopDoesNotMoveSessions(t *testing.T) {
 		t.Fatalf("wrong order before the stops: %+v", before)
 	}
 	stopTestSession(t, single)
-	if output, err := target.Call(protocol.Request{Operation: "session-stop", Session: parent, Members: []history.SessionID{parent, child.ID}}); err != nil {
+	if output, err := client.Call(target, rpc.WorkspaceServiceClient.SessionStop, &pb.SessionStopRequest{Session: string(parent), Members: &pb.Family{Ids: []string{string(parent), string(child.ID)}}}); err != nil {
 		t.Fatalf("stop family: %s %v", output, err)
 	}
 	after := sessionInfos(t, 10)
@@ -235,7 +236,7 @@ func TestOutputThatChangesNothingKeepsTheSessionIdle(t *testing.T) {
 	}
 	// The view shows the frame that turns focus reports on, so the server accepts the
 	// report.
-	if err := view.conn.Send(protocol.Message{Type: "input", Report: true, Data: []byte("\x1b[I")}); err != nil {
+	if err := view.conn.Send(testview.Input(&pb.Keystrokes{Report: true, Data: []byte("\x1b[I")})); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool { return quiet("input", 1) == 1 })
@@ -278,7 +279,7 @@ func TestUnchangedResizeDoesNotHideApplicationOutput(t *testing.T) {
 	waitFor(t, func() bool { return strings.Contains(view.text(), "READY") })
 	listed := func() protocol.SessionStatus { return sessionInfos(t, 10)[0].Status }
 	waitFor(t, func() bool { return listed() == "idle" })
-	if err := view.conn.Send(protocol.Message{Type: "resize", Size: protocol.Size{Rows: 24, Cols: 80}}); err != nil {
+	if err := view.conn.Send(testview.Resize(protocol.Size{Rows: 24, Cols: 80})); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(trigger, nil, 0600); err != nil {
@@ -355,7 +356,7 @@ type statusWatch struct {
 
 func watchStatuses(t *testing.T) *statusWatch {
 	t.Helper()
-	conn, err := testTarget(t).Connect(protocol.Request{Operation: "status-watch"})
+	conn, err := connectView(testTarget(t), &pb.Control{Body: &pb.Control_StatusWatch{StatusWatch: &pb.Empty{}}})
 	if err != nil {
 		t.Fatal(err)
 	}

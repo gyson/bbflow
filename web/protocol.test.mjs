@@ -330,3 +330,17 @@ test('a Connect view verifies its greeting and cancels the same request iterator
   peer.close();
   await closed.promise;
 });
+
+test('model readers preserve empty changes and validate revisions and usage', async () => {
+  const { readWorkspaceFile, readDraft, readUsageWindow, readChatStep } = await import('./dist/gen/api.js');
+  const { WorkspaceFileSchema, DraftSchema, UsageWindowSchema, ChatStepSchema } = await import('./dist/gen/bbflow/v1/model_pb.js');
+  const file = create(WorkspaceFileSchema, { baseline: {}, old: { state: 'missing' }, new: { state: 'text' } });
+  assert.equal(readWorkspaceFile(file).changes, null);
+  file.hasChanges = true;
+  assert.deepEqual(readWorkspaceFile(file).changes, []);
+  assert.equal(readDraft(create(DraftSchema, { revision: 9007199254740991n })).revision, Number.MAX_SAFE_INTEGER);
+  assert.throws(() => readDraft(create(DraftSchema, { revision: 9007199254740992n })), /unsafe integer/);
+  assert.equal(readUsageWindow(create(UsageWindowSchema, { used: 0 })).used, 0);
+  assert.throws(() => readUsageWindow(create(UsageWindowSchema)), /Missing field/);
+  assert.throws(() => readChatStep(create(ChatStepSchema, { kind: 'unknown' })), /Invalid value/);
+});

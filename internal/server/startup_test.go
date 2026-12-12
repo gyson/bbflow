@@ -76,7 +76,7 @@ func stepsDraft(t *testing.T, ctx context.Context, s *Server, toolID, message st
 	if err != nil {
 		t.Fatal(err)
 	}
-	saved, err := s.savePreparation(&protocol.Request{Session: draft.ID, Name: "Steps", Preparation: &protocol.PreparationConfig{
+	saved, err := s.savePreparation(&protocol.Configure{Session: draft.ID, Name: "Steps", Preparation: &protocol.PreparationConfig{
 		Revision: draft.Preparation.Revision, ToolID: toolID, Base: "HEAD", Inputs: map[plugin.InputID]string{"ticket": "ABC-1"},
 	}})
 	if err != nil {

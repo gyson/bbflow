@@ -9,9 +9,13 @@ import (
 	"testing"
 
 	"bbflow/internal/client"
+	pb "bbflow/internal/gen/bbflow/v1"
+	rpc "bbflow/internal/gen/bbflow/v1/bbflowv1connect"
+	"bbflow/internal/gen/bridge"
 	"bbflow/internal/history"
 	"bbflow/internal/plugin"
 	"bbflow/internal/protocol"
+	"bbflow/internal/testview"
 )
 
 // A plugin with startup steps starts its CLI in a real server. The CLI asks for a ticket
@@ -23,18 +27,6 @@ func TestStartupStepsTypeValuesInARealServer(t *testing.T) {
 	directory, workspace := t.TempDir(), t.TempDir()
 	startTestServer(t, directory)
 	target := client.Target{Dir: directory}
-	rpc := func(request protocol.Request, result any) {
-		t.Helper()
-		data, err := target.Call(request)
-		if err != nil {
-			t.Fatal(request.Operation, err)
-		}
-		if result != nil {
-			if err = json.Unmarshal(data, result); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
 	// The CLI writes its variable, its ticket, and its message to a file. Its mode comes
 	// from session.env. It waits first when a file with the name of its ticket exists.
 	bin := t.TempDir()
@@ -57,8 +49,7 @@ sleep 60
 		`"inputs":[{"id":"ticket","label":"Ticket"}],"terminal":{"env":{"STEPS_MODE":"on"},"startup":[` +
 		`{"expect":"Ticket ID \\(required\\):","send":"{input.ticket}","confirm":"Tracking ticket: {input.ticket}\\s"},` +
 		`{"expect":"> Type your message","send":"{message}"}]}}`
-	var added protocol.PluginAddResult
-	rpc(protocol.Request{Operation: "plugin-add", Enable: true, Plugin: json.RawMessage(manifest)}, &added)
+	added := bridge.FromPluginAddResult(testRPC(t, target, rpc.WorkspaceServiceClient.PluginAdd, &pb.PluginAddRequest{Enable: true, Plugin: json.RawMessage(manifest)}))
 	tool := ""
 	for _, saved := range added.Settings.Tools {
 		if saved.Type == "test/steps" {
@@ -67,19 +58,16 @@ sleep 60
 	}
 	settings := added.Settings
 	settings.DefaultTool, settings.Worktree = tool, false
-	rpc(protocol.Request{Operation: "settings-save", Settings: &settings}, nil)
-	var project history.Project
-	rpc(protocol.Request{Operation: "project-add", Workspace: workspace}, &project)
-	var session history.Session
-	rpc(protocol.Request{Operation: "project-draft", Project: project.ID}, &session)
+	testRPC(t, target, rpc.WorkspaceServiceClient.SettingsSave, &pb.SettingsSaveRequest{Settings: bridge.ToSettings(settings)})
+	project := bridge.FromProject(testRPC(t, target, rpc.WorkspaceServiceClient.ProjectAdd, &pb.ProjectAddRequest{Workspace: workspace}))
+	session := bridge.FromSessionDetail(testRPC(t, target, rpc.WorkspaceServiceClient.ProjectDraft, &pb.ProjectDraftRequest{Project: string(project.ID)})).Session
 	inputs := map[plugin.InputID]string{"ticket": "ABC-1"}
-	rpc(protocol.Request{Operation: "session-config", Session: session.ID, Name: "Steps", Preparation: &protocol.PreparationConfig{
+	session = bridge.FromSessionDetail(testRPC(t, target, rpc.WorkspaceServiceClient.SessionConfig, &pb.SessionConfigRequest{Session: string(session.ID), Name: "Steps", Preparation: bridge.ToPreparationConfig(protocol.PreparationConfig{
 		Revision: session.Preparation.Revision, ToolID: tool, Base: "HEAD", Inputs: inputs,
-	}}, &session)
-	var draft protocol.Composer
-	rpc(protocol.Request{Operation: "composer-draft", Session: session.ID, Draft: &protocol.Draft{Text: "Hello from the editor", Attachments: []int64{}}}, &draft)
+	})})).Session
+	draft := bridge.FromComposer(testRPC(t, target, rpc.WorkspaceServiceClient.ComposerDraft, &pb.ComposerDraftRequest{Session: string(session.ID), Draft: &pb.Draft{Text: "Hello from the editor", Attachments: []int64{}}}))
 	size := protocol.Size{Rows: 24, Cols: 80}
-	first := openSessionView(t, protocol.Request{Operation: "session-start", Session: session.ID, Revision: session.Preparation.Revision, Message: draft.Draft.Revision, Size: size})
+	first := openSessionView(t, &pb.Control{Body: &pb.Control_SessionStart{SessionStart: &pb.Start{Session: string(session.ID), Revision: session.Preparation.Revision, Message: draft.Draft.Revision, Size: protocol.WireSize(size)}}})
 	// A view gets the latest state at its status check. This CLI shows its prompts at
 	// once, so the steps can end before the view gets the waiting state.
 	const waiting = "waiting: bbflow sends the message when Steps shows its prompt."
@@ -91,8 +79,7 @@ sleep 60
 	if data, err := os.ReadFile(output); err != nil || string(data) != "on\nABC-1\nHello from the editor\n" {
 		t.Fatalf("the CLI got %q, %v", data, err)
 	}
-	var sent protocol.SentPage
-	rpc(protocol.Request{Operation: "composer-sent", Session: session.ID}, &sent)
+	sent := bridge.FromSentPage(testRPC(t, target, rpc.WorkspaceServiceClient.ComposerSent, &pb.ComposerSentRequest{Session: string(session.ID)}))
 	if len(sent.Messages) != 1 || sent.Messages[0].Text != "Hello from the editor" || !sent.Messages[0].Confirmed {
 		t.Fatalf("sent messages: %+v", sent.Messages)
 	}
@@ -114,16 +101,14 @@ sleep 60
 		t.Fatal(err)
 	}
 	// The next draft follows the clear draft of the first send.
-	rpc(protocol.Request{Operation: "composer-draft", Session: session.ID}, &draft)
-	rpc(protocol.Request{Operation: "composer-draft", Session: session.ID, Draft: &protocol.Draft{Revision: draft.Draft.Revision, Text: "Second message", Attachments: []int64{}}}, &draft)
-	var current history.Session
-	rpc(protocol.Request{Operation: "session-config", Session: session.ID}, &current)
+	draft = bridge.FromComposer(testRPC(t, target, rpc.WorkspaceServiceClient.ComposerDraft, &pb.ComposerDraftRequest{Session: string(session.ID)}))
+	draft = bridge.FromComposer(testRPC(t, target, rpc.WorkspaceServiceClient.ComposerDraft, &pb.ComposerDraftRequest{Session: string(session.ID), Draft: &pb.Draft{Revision: draft.Draft.Revision, Text: "Second message", Attachments: []int64{}}}))
+	current := bridge.FromSessionDetail(testRPC(t, target, rpc.WorkspaceServiceClient.SessionConfig, &pb.SessionConfigRequest{Session: string(session.ID)})).Session
 	// The startup command goes to the shell in one write. Each line of a step writes its
 	// Enter alone.
 	written := func(run history.RunID) []string {
 		t.Helper()
-		var query history.QueryResult
-		rpc(protocol.Request{Operation: "query", SQL: fmt.Sprintf("SELECT CAST(data AS TEXT) FROM %s WHERE kind='input' AND run_id='%s' ORDER BY seq", recording(session.ID), run)}, &query)
+		query := queryResult(t, testRPC(t, target, rpc.WorkspaceServiceClient.Query, &pb.QueryRequest{Sql: fmt.Sprintf("SELECT CAST(data AS TEXT) FROM %s WHERE kind='input' AND run_id='%s' ORDER BY seq", recording(session.ID), run)}))
 		var texts []string
 		for _, row := range query.Rows {
 			texts = append(texts, row[0].(string))
@@ -133,7 +118,7 @@ sleep 60
 	if got := written(current.Run.ID); len(got) != 5 || !strings.HasSuffix(got[0], "\r") || strings.Join(got[1:], "|") != "ABC-1|\r|Hello from the editor|\r" {
 		t.Fatalf("inputs of the first terminal %q", got)
 	}
-	second := openSessionView(t, protocol.Request{Operation: "session-continue", Session: session.ID, LatestRun: current.Run.ID, Tool: tool, Inputs: inputs, Message: draft.Draft.Revision, Size: size})
+	second := openSessionView(t, &pb.Control{Body: &pb.Control_SessionContinue{SessionContinue: &pb.Continue{Session: string(session.ID), LatestRun: string(current.Run.ID), Tool: tool, Inputs: map[string]string{"ticket": inputs["ticket"]}, Message: draft.Draft.Revision, Size: protocol.WireSize(size)}}})
 	// The CLI waits two seconds before its prompt, so the view gets the waiting state.
 	waitFor(t, func() bool {
 		return strings.Contains(second.text(), "Tracking ticket: ABC-1") && second.startup() == waiting
@@ -146,8 +131,7 @@ sleep 60
 		t.Fatalf("startup messages %q, want %q", second.startup(), want)
 	}
 	waitFor(t, func() bool { return strings.Contains(second.text(), "> Type your message") })
-	var latest protocol.Composer
-	rpc(protocol.Request{Operation: "composer-draft", Session: session.ID}, &latest)
+	latest := bridge.FromComposer(testRPC(t, target, rpc.WorkspaceServiceClient.ComposerDraft, &pb.ComposerDraftRequest{Session: string(session.ID)}))
 	if latest.Draft.Text != "Second message" || latest.Draft.Pending {
 		t.Fatalf("the draft after the stop: %+v", latest.Draft)
 	}
@@ -155,10 +139,10 @@ sleep 60
 		t.Fatal("the CLI got a message after the stop")
 	}
 	// A send of the message editor writes its Enter alone. A key of a view stays one write.
-	if err := second.conn.Send(protocol.Message{Type: "input", Data: []byte("Late message\r"), ID: "draft-1"}); err != nil {
+	if err := second.conn.Send(testview.Input(&pb.Keystrokes{Data: []byte("Late message\r"), Id: "draft-1"})); err != nil {
 		t.Fatal(err)
 	}
-	rpc(protocol.Request{Operation: "session-config", Session: session.ID}, &current)
+	current = bridge.FromSessionDetail(testRPC(t, target, rpc.WorkspaceServiceClient.SessionConfig, &pb.SessionConfigRequest{Session: string(session.ID)})).Session
 	waitFor(t, func() bool { got := written(current.Run.ID); return len(got) > 0 && got[len(got)-1] == "\r" })
 	if got := written(current.Run.ID); len(got) != 6 || strings.Join(got[1:], "|") != "ABC-1|\r|x|Late message|\r" {
 		t.Fatalf("inputs of the second terminal %q", got)

@@ -249,7 +249,6 @@ func TestFamilyStopEndsOnlyTheConfirmedMembers(t *testing.T) {
 	for _, id := range []history.SessionID{parent, first, second, otherChild} {
 		s.sessions[id], stopped[id] = fakeTerminal(id)
 	}
-	result := func(value any) bool { return value.(map[string]bool)["stopped"] }
 
 	// A member of another family, a sub-session as the family, and a missing session stop
 	// nothing.
@@ -274,7 +273,7 @@ func TestFamilyStopEndsOnlyTheConfirmedMembers(t *testing.T) {
 	// The confirmed members stop. A live sub-session that the user did not confirm
 	// continues, and so does another family.
 	value, err := s.stopSession(parent, []history.SessionID{parent, first, first})
-	if err != nil || !result(value) {
+	if err != nil || !value {
 		t.Fatal(value, err)
 	}
 	if !stopped[parent]() || !stopped[first]() || stopped[second]() || stopped[otherChild]() {
@@ -284,12 +283,12 @@ func TestFamilyStopEndsOnlyTheConfirmedMembers(t *testing.T) {
 	// Members without a live terminal are skipped.
 	delete(s.sessions, parent)
 	delete(s.sessions, first)
-	if value, err = s.stopSession(parent, []history.SessionID{parent, first}); err != nil || result(value) {
+	if value, err = s.stopSession(parent, []history.SessionID{parent, first}); err != nil || value {
 		t.Fatal(value, err)
 	}
 
 	// Without members, a stop ends only the session itself.
-	if value, err = s.stopSession(second, nil); err != nil || !result(value) || !stopped[second]() || stopped[otherChild]() {
+	if value, err = s.stopSession(second, nil); err != nil || !value || !stopped[second]() || stopped[otherChild]() {
 		t.Fatal(value, err)
 	}
 }

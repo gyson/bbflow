@@ -1,13 +1,15 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"bbflow/internal/client"
+	pb "bbflow/internal/gen/bbflow/v1"
+	rpc "bbflow/internal/gen/bbflow/v1/bbflowv1connect"
+	"bbflow/internal/gen/bridge"
 	"bbflow/internal/history"
 	"bbflow/internal/protocol"
 )
@@ -17,26 +19,13 @@ func TestProjectsLaunchAndRemovalThroughServer(t *testing.T) {
 	startTestServer(t, directory)
 	t.Setenv("BBFLOW_DIR", directory)
 	target := client.Target{Dir: directory}
-	rpc := func(request protocol.Request, result any) {
-		t.Helper()
-		data, err := target.Call(request)
-		if err != nil {
-			t.Fatal(request.Operation, err)
-		}
-		if result != nil {
-			if err = json.Unmarshal(data, result); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	var projects []history.Project
-	rpc(protocol.Request{Operation: "project-list"}, &projects)
+	projects := projectRows(testRPC(t, target, rpc.WorkspaceServiceClient.ProjectList, &pb.ProjectListRequest{}))
 	if len(projects) != 0 {
 		t.Fatalf("new instance has projects: %+v", projects)
 	}
 	var kept, custom history.Project
-	rpc(protocol.Request{Operation: "project-add", Name: "Kept", Workspace: t.TempDir()}, &kept)
-	rpc(protocol.Request{Operation: "project-add", Name: "Custom", Workspace: t.TempDir()}, &custom)
+	kept = bridge.FromProject(testRPC(t, target, rpc.WorkspaceServiceClient.ProjectAdd, &pb.ProjectAddRequest{Name: "Kept", Workspace: t.TempDir()}))
+	custom = bridge.FromProject(testRPC(t, target, rpc.WorkspaceServiceClient.ProjectAdd, &pb.ProjectAddRequest{Name: "Custom", Workspace: t.TempDir()}))
 	var views []*sessionView
 	var customID history.SessionID
 	for _, project := range []history.Project{kept, custom} {
@@ -55,8 +44,7 @@ func TestProjectsLaunchAndRemovalThroughServer(t *testing.T) {
 		if project.ID == custom.ID {
 			customID = info.ID
 		}
-		var count history.QueryResult
-		rpc(protocol.Request{Operation: "query", SQL: fmt.Sprintf("SELECT count(*) FROM %s WHERE kind='input'", recording(info.ID))}, &count)
+		count := queryResult(t, testRPC(t, target, rpc.WorkspaceServiceClient.Query, &pb.QueryRequest{Sql: fmt.Sprintf("SELECT count(*) FROM %s WHERE kind='input'", recording(info.ID))}))
 		if count.Rows[0][0] != float64(0) {
 			t.Fatal("project launch injected terminal input")
 		}
@@ -65,8 +53,7 @@ func TestProjectsLaunchAndRemovalThroughServer(t *testing.T) {
 			t.Fatal(err)
 		}
 		waitFor(t, func() bool {
-			var result history.QueryResult
-			rpc(protocol.Request{Operation: "query", SQL: fmt.Sprintf("SELECT text FROM %s WHERE kind='output' ORDER BY seq", recording(info.ID))}, &result)
+			result := queryResult(t, testRPC(t, target, rpc.WorkspaceServiceClient.Query, &pb.QueryRequest{Sql: fmt.Sprintf("SELECT text FROM %s WHERE kind='output' ORDER BY seq", recording(info.ID))}))
 			var text strings.Builder
 			for _, row := range result.Rows {
 				text.WriteString(row[0].(string))
@@ -74,9 +61,9 @@ func TestProjectsLaunchAndRemovalThroughServer(t *testing.T) {
 			return strings.Contains(text.String(), "WORKSPACE="+project.Workspace)
 		})
 	}
-	rpc(protocol.Request{Operation: "project-rename", Project: custom.ID, Name: "Renamed"}, nil)
-	rpc(protocol.Request{Operation: "session-rename", Session: customID, Name: "Keep working"}, nil)
-	rpc(protocol.Request{Operation: "project-remove", Project: custom.ID}, nil)
+	testRPC(t, target, rpc.WorkspaceServiceClient.ProjectRename, &pb.ProjectRenameRequest{Project: string(custom.ID), Name: "Renamed"})
+	testRPC(t, target, rpc.WorkspaceServiceClient.SessionRename, &pb.SessionRenameRequest{Session: string(customID), Name: "Keep working"})
+	testRPC(t, target, rpc.WorkspaceServiceClient.ProjectRemove, &pb.ProjectRemoveRequest{Project: string(custom.ID)})
 	found := false
 	for _, info := range sessionInfos(t, 100) {
 		if info.ID == customID {
@@ -94,18 +81,17 @@ func TestProjectsLaunchAndRemovalThroughServer(t *testing.T) {
 	}
 	waitFor(t, func() bool { return strings.Contains(views[1].text(), "still-working") })
 	// Session creation for the removed project must fail without leaving a new record.
-	if _, err := target.Call(protocol.Request{Operation: "project-draft", Project: custom.ID}); err == nil {
+	if _, err := client.Call(target, rpc.WorkspaceServiceClient.ProjectDraft, &pb.ProjectDraftRequest{Project: string(custom.ID)}); err == nil {
 		t.Fatal("removed project prepared a draft")
 	}
-	var replacement history.Project
-	rpc(protocol.Request{Operation: "project-add", Workspace: custom.Workspace}, &replacement)
+	replacement := bridge.FromProject(testRPC(t, target, rpc.WorkspaceServiceClient.ProjectAdd, &pb.ProjectAddRequest{Workspace: custom.Workspace}))
 	if replacement.Name != filepath.Base(custom.Workspace) {
 		t.Fatal("folder basename was not the default name")
 	}
 	if output, err := testCommand("server", "restart").CombinedOutput(); err != nil {
 		t.Fatalf("restart: %s %v", output, err)
 	}
-	rpc(protocol.Request{Operation: "project-list"}, &projects)
+	projects = projectRows(testRPC(t, target, rpc.WorkspaceServiceClient.ProjectList, &pb.ProjectListRequest{}))
 	if len(projects) != 2 || projects[0].ID == projects[1].ID ||
 		(projects[0].ID != kept.ID && projects[0].ID != replacement.ID) ||
 		(projects[1].ID != kept.ID && projects[1].ID != replacement.ID) {

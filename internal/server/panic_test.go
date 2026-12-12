@@ -8,9 +8,11 @@ import (
 	"testing"
 	"time"
 
+	pb "bbflow/internal/gen/bbflow/v1"
 	"bbflow/internal/guard"
 	"bbflow/internal/history"
 	"bbflow/internal/protocol"
+	"bbflow/internal/testview"
 )
 
 // A panic in a step of one terminal must end only that terminal. The server stays, the
@@ -49,7 +51,7 @@ func TestPanicInATerminalEndsOnlyThatSession(t *testing.T) {
 	v.read("session")
 	v.ack(v.read("frame"))
 	// The echo of an input is quiet output, so the server writes its quiet flag.
-	v.send(protocol.Message{Type: "input", Data: []byte("echo panic-test\r")})
+	v.send(testview.Input(&pb.Keystrokes{Data: []byte("echo panic-test\r")}))
 	exit := v.read("exit")
 	if !strings.Contains(exit.Error, "failed with an internal error") || strings.Contains(exit.Error, "quiet flag failed") {
 		t.Fatalf("exit error = %q; want the internal error without the cause", exit.Error)
@@ -99,7 +101,7 @@ func TestPanicInAStartStopsTheStartStatuses(t *testing.T) {
 	// A server without a store panics when the start reads the session.
 	s := &Server{}
 	failure := guard.Run("fixture", func() {
-		s.startPrepared(context.Background(), conn, &protocol.Request{Session: "fixture"})
+		s.startPrepared(context.Background(), conn, &protocol.Start{Session: "fixture"})
 	})
 	if failure == nil {
 		t.Fatal("the start did not panic")
@@ -108,8 +110,8 @@ func TestPanicInAStartStopsTheStartStatuses(t *testing.T) {
 	// comes for ten intervals.
 	for received := 0; ; received++ {
 		peer.SetReadDeadline(time.Now().Add(10 * startKeepalive))
-		var message protocol.Message
-		if err := peer.ReadJSON(&message); err != nil {
+		message, err := peer.Receive()
+		if err != nil {
 			return
 		}
 		if received == 3 {

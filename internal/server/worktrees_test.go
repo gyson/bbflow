@@ -13,9 +13,11 @@ import (
 	"testing"
 	"time"
 
+	pb "bbflow/internal/gen/bbflow/v1"
 	"bbflow/internal/history"
 	"bbflow/internal/plugin/builtin"
 	"bbflow/internal/protocol"
+	"bbflow/internal/testview"
 )
 
 func commitFile(t *testing.T, repo, name, text string) string {
@@ -302,18 +304,19 @@ func TestStartingViewGetsRunningStatuses(t *testing.T) {
 	t.Cleanup(func() { startKeepalive = previous })
 	conn, peer := attachmentPair(t)
 	stop := keepStarting(conn)
-	var message protocol.Message
+	var message testview.Event
+	var err error
 	peer.SetReadDeadline(time.Now().Add(5 * time.Second))
 	for range 2 {
-		if err := peer.ReadJSON(&message); err != nil || message.Type != "status" || message.Status != "running" {
+		if message, err = peer.Receive(); err != nil || message.Type != "status" || message.Status != "running" {
 			t.Fatal(message, err)
 		}
 	}
 	stop()
 	// After stop returns, the next message is the reply of the request.
-	conn.Send(protocol.Message{Type: "session", Session: "one"})
+	conn.Send(&pb.Event{Body: &pb.Event_Session{Session: &pb.OpenedSession{Session: "one"}}})
 	for {
-		if err := peer.ReadJSON(&message); err != nil {
+		if message, err = peer.Receive(); err != nil {
 			t.Fatal(err)
 		}
 		if message.Type != "status" {

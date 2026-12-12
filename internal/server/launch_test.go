@@ -59,7 +59,7 @@ func TestProjectDraftsAreIndependentAndCommandsComeFromSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A client cannot replace the command or the owning project/workspace.
-	var request protocol.Request
+	var request protocol.Configure
 	if err = json.Unmarshal([]byte(`{"name":"Keep my draft","preparation":{"revision":1,"toolId":"`+agent+`","command":"echo injected","toolName":"Injected"},"workspace":"/other","project":"other"}`), &request); err != nil {
 		t.Fatal(err)
 	}
@@ -307,7 +307,7 @@ func TestPreparationConflictsAndInterruptedCreation(t *testing.T) {
 	}
 	original := *session.Preparation
 	changed := protocol.PreparationConfig{Revision: original.Revision, Base: "HEAD"}
-	request := &protocol.Request{Session: session.ID, Preparation: &changed, Name: "Saved name"}
+	request := &protocol.Configure{Session: session.ID, Preparation: &changed, Name: "Saved name"}
 	saved, err := s.savePreparation(request)
 	if err != nil {
 		t.Fatal(err)

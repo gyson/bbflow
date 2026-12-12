@@ -8,9 +8,11 @@ import (
 	"testing"
 
 	"bbflow/internal/client"
+	pb "bbflow/internal/gen/bbflow/v1"
+	rpc "bbflow/internal/gen/bbflow/v1/bbflowv1connect"
+	"bbflow/internal/gen/bridge"
 	"bbflow/internal/history"
 	"bbflow/internal/plugin"
-	"bbflow/internal/protocol"
 )
 
 func TestToolAndSettingsCommandsEditSavedSettings(t *testing.T) {
@@ -183,12 +185,12 @@ func TestToolAndSettingsCommandsEditSavedSettings(t *testing.T) {
 	// A settings save cannot add a tool, and a save without the tools keeps them.
 	settings = saved()
 	settings.Tools = append(settings.Tools, history.Tool{ID: "copy", Name: "Copy", Command: "agent"})
-	if _, err := (client.Target{Dir: directory}).Call(protocol.Request{Operation: "settings-save", Settings: &settings}); err == nil || !strings.Contains(err.Error(), "cannot add a tool") {
+	if _, err := client.Call((client.Target{Dir: directory}), rpc.WorkspaceServiceClient.SettingsSave, &pb.SettingsSaveRequest{Settings: bridge.ToSettings(settings)}); err == nil || !strings.Contains(err.Error(), "cannot add a tool") {
 		t.Fatal("a settings save added a tool", err)
 	}
 	settings = saved()
 	settings.Tools = nil
-	if _, err := (client.Target{Dir: directory}).Call(protocol.Request{Operation: "settings-save", Settings: &settings}); err != nil {
+	if _, err := client.Call((client.Target{Dir: directory}), rpc.WorkspaceServiceClient.SettingsSave, &pb.SettingsSaveRequest{Settings: bridge.ToSettings(settings)}); err != nil {
 		t.Fatal(err)
 	}
 	if output := cli("tool", "list"); output != builtins+"Agent\tagent\ton\n" {
@@ -208,7 +210,7 @@ func TestChangeSettingsAppliesTheChangeAgainAfterAConflict(t *testing.T) {
 			conflict = false
 			other := *settings
 			other.Appearance = "light"
-			if _, err := target.Call(protocol.Request{Operation: "settings-save", Settings: &other}); err != nil {
+			if _, err := client.Call(target, rpc.WorkspaceServiceClient.SettingsSave, &pb.SettingsSaveRequest{Settings: bridge.ToSettings(other)}); err != nil {
 				return err
 			}
 		}

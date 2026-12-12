@@ -129,7 +129,17 @@ web package. Generation needs no service account.
 
 Keep the generated directories `internal/gen/` and `web/src/gen/` out of Git.
 Keep existing field numbers stable. Reserve the numbers of deleted fields.
-Use the JSON field names of the Go models for matching Protobuf fields.
+
+After Buf runs, [modelgen](../internal/modelgen/main.go) pairs each shared Go
+model with its Protobuf message. Register each new root pair. The generator follows
+nested models. It matches public fields by their JSON names and rejects missing,
+extra, and incompatible fields. Keep the JSON names of stored models stable.
+
+[The web generator](../internal/modelgen/web.go) derives request and reply types
+from the service and emits calls to the generated client. List the fields that
+callers may omit in `optionalInputs`. List the string choices that the UI checks
+in `values`. The type check includes [invalid call examples](../web/src/protocol.typecheck.ts).
+
 Run `make test check web-check` after a protocol change.
 
 ### Lint tools

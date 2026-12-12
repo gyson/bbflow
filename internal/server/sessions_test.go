@@ -1,15 +1,15 @@
 package server
 
 import (
-	"net/http"
-	"net/http/httptest"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	pb "bbflow/internal/gen/bbflow/v1"
 	"bbflow/internal/protocol"
-	"github.com/gorilla/websocket"
+	"bbflow/internal/testview"
 )
 
 func TestPrepareRunEnvironment(t *testing.T) {
@@ -82,35 +82,54 @@ func TestPrepareRunWorkspaceHome(t *testing.T) {
 	}
 }
 
-func attachmentPair(t *testing.T) (*protocol.Conn, *websocket.Conn) {
+func attachmentPair(t *testing.T) (*protocol.Conn, *testview.View) {
 	t.Helper()
-	conn, peer := socketPair(t)
-	return &protocol.Conn{Read: func() (protocol.Message, error) {
-		var m protocol.Message
-		err := conn.ReadJSON(&m)
-		return m, err
-	}, Write: func(m protocol.Message) error { return conn.WriteJSON(m) }, Cancel: func() { conn.Close() }}, peer
-}
-
-// socketPair returns the server side and the client side of a WebSocket.
-func socketPair(t *testing.T) (*websocket.Conn, *websocket.Conn) {
-	t.Helper()
-	accepted := make(chan *websocket.Conn, 1)
-	upgrader := websocket.Upgrader{}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, err := upgrader.Upgrade(w, r, nil)
-		if err != nil {
-			t.Error(err)
-			return
-		}
-		accepted <- conn
-	}))
-	t.Cleanup(server.Close)
-	peer, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), nil)
-	if err != nil {
-		t.Fatal(err)
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	controls := make(chan *pb.Control, 16)
+	events := make(chan *pb.Event, 16)
+	conn := &protocol.Conn{
+		Cancel: cancel,
+		Read: func() (*pb.Control, error) {
+			select {
+			case v := <-controls:
+				return v, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		},
+		Write: func(v *pb.Event) error {
+			select {
+			case events <- v:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		},
 	}
-	conn := <-accepted
-	t.Cleanup(func() { peer.Close(); conn.Close() })
-	return conn, peer
+	peer := &protocol.ClientConn{
+		Cancel: cancel,
+		Read: func() (*pb.Event, error) {
+			select {
+			case v := <-events:
+				return v, nil
+			default:
+			}
+			select {
+			case v := <-events:
+				return v, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		},
+		Write: func(v *pb.Control) error {
+			select {
+			case controls <- v:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		},
+	}
+	return conn, &testview.View{ClientConn: peer}
 }

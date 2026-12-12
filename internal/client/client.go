@@ -15,12 +15,15 @@ import (
 	"sync/atomic"
 	"time"
 
+	pb "bbflow/internal/gen/bbflow/v1"
 	rpc "bbflow/internal/gen/bbflow/v1/bbflowv1connect"
+	"bbflow/internal/gen/bridge"
 	"bbflow/internal/instance"
 	"bbflow/internal/protocol"
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/gorilla/websocket"
+	"google.golang.org/protobuf/proto"
 )
 
 type Target struct{ Dir string }
@@ -135,7 +138,7 @@ func (t Target) current() (protocol.ServerInfo, error) {
 	return saved, err
 }
 
-func (t Target) Connect(request protocol.Request) (*protocol.Conn, error) {
+func (t Target) Connect(request *pb.Control) (*protocol.ClientConn, error) {
 	saved, err := t.current()
 	if err != nil {
 		return nil, err
@@ -151,21 +154,29 @@ func (t Target) Connect(request protocol.Request) (*protocol.Conn, error) {
 		release()
 		return nil, err
 	}
-	conn := &protocol.Conn{Cancel: func() { cancel(); stream.Close(); release() }}
-	conn.BindClient(stream)
+	conn := &protocol.ClientConn{
+		Read: stream.Receive, Write: stream.Send,
+		Cancel: func() {
+			cancel()
+			stream.Close()
+			release()
+		},
+	}
+
 	conn.SetReadDeadline(time.Now().Add(time.Second))
 	greeting, err := conn.Receive()
 	if err == nil {
-		if greeting.Server == nil {
+		if greeting.GetServer() == nil {
 			err = ErrServerVerification
 		} else {
-			err = verify(saved, *greeting.Server)
+			err = verify(saved, bridge.FromServerInfo(greeting.GetServer()))
 		}
 	}
 	conn.SetReadDeadline(time.Time{})
 	if err == nil {
+		request = proto.CloneOf(request)
 		request.Protocol, request.Instance = protocol.Version, saved.Instance
-		err = conn.Send(protocol.Message{Type: "request", Request: &request})
+		err = conn.Send(request)
 	}
 	if err != nil {
 		conn.Close()
@@ -218,11 +229,14 @@ func StopInstance(saved protocol.ServerInfo) error {
 		_, err := identifyLegacy(saved, true)
 		return err
 	}
-	data, err := invoke(saved, protocol.Request{Operation: "stop", Instance: saved.Instance}, 30*time.Second)
+	data, err := invoke(saved, rpc.WorkspaceServiceClient.Stop, &pb.StopRequest{Instance: saved.Instance}, 30*time.Second)
 	if err != nil {
 		return fmt.Errorf("cannot stop server: %w", err)
 	}
-	return acknowledged(data)
+	if !data.Stopping {
+		return errors.New("server did not acknowledge shutdown")
+	}
+	return nil
 }
 
 func acknowledged(data []byte) error {
@@ -244,7 +258,10 @@ func identifyLegacy(saved protocol.ServerInfo, stop bool) (protocol.ServerInfo, 
 	defer conn.Close()
 	conn.SetReadLimit(protocol.MaxMessage)
 	conn.SetReadDeadline(time.Now().Add(time.Second))
-	var greeting protocol.Message
+	var greeting struct {
+		Type   string
+		Server *protocol.ServerInfo
+	}
 	if err = conn.ReadJSON(&greeting); err != nil {
 		return info, err
 	}
@@ -256,12 +273,15 @@ func identifyLegacy(saved protocol.ServerInfo, stop bool) (protocol.ServerInfo, 
 		return info, err
 	}
 	conn.SetWriteDeadline(time.Now().Add(time.Second))
-	request := protocol.Request{Operation: "stop", Protocol: info.Protocol, Instance: info.Instance}
-	if err = conn.WriteJSON(protocol.Message{Type: "request", Request: &request}); err != nil {
+	request := map[string]string{"operation": "stop", "protocol": info.Protocol, "instance": info.Instance}
+	if err = conn.WriteJSON(map[string]any{"type": "request", "request": request}); err != nil {
 		return info, err
 	}
 	conn.SetReadDeadline(time.Now().Add(30 * time.Second))
-	var reply protocol.Message
+	var reply struct {
+		Type, Error string
+		Result      json.RawMessage
+	}
 	if err = conn.ReadJSON(&reply); err != nil {
 		return info, err
 	}
@@ -269,16 +289,4 @@ func identifyLegacy(saved protocol.ServerInfo, stop bool) (protocol.ServerInfo, 
 		return info, errors.New("server refused shutdown")
 	}
 	return info, acknowledged(reply.Result)
-}
-
-func (t Target) Call(request protocol.Request) (json.RawMessage, error) {
-	return t.CallWithin(request, 30*time.Second)
-}
-
-func (t Target) CallWithin(request protocol.Request, timeout time.Duration) (json.RawMessage, error) {
-	saved, err := t.current()
-	if err != nil {
-		return nil, err
-	}
-	return invoke(saved, request, timeout)
 }

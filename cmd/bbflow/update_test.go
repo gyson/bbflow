@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"bbflow/internal/client"
+	pb "bbflow/internal/gen/bbflow/v1"
+	rpc "bbflow/internal/gen/bbflow/v1/bbflowv1connect"
 	"bbflow/internal/install"
 	"bbflow/internal/protocol"
 	"github.com/creack/pty"
@@ -518,7 +520,7 @@ func watchOffer(t *testing.T, target client.Target, match func(*protocol.Update)
 // watchRelease returns the first release check state of the server that matches.
 func watchRelease(t *testing.T, target client.Target, match func(protocol.Release) bool) protocol.Release {
 	t.Helper()
-	watch, err := target.Connect(protocol.Request{Operation: "status-watch"})
+	watch, err := connectView(target, &pb.Control{Body: &pb.Control_StatusWatch{StatusWatch: &pb.Empty{}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -553,7 +555,7 @@ func TestServerUpdateInstallsAndRestarts(t *testing.T) {
 	if f.downloads() {
 		t.Fatal("the release check downloaded the release")
 	}
-	if _, err = target.Call(protocol.Request{Operation: "update-start", Version: "0.0.2", Revision: 1}); err != nil {
+	if _, err = client.Call(target, rpc.WorkspaceServiceClient.UpdateStart, &pb.UpdateStartRequest{Version: "0.0.2", Revision: 1}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool {
@@ -593,7 +595,7 @@ func TestServerUpdateReportsFailedDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 	watchOffer(t, target, func(u *protocol.Update) bool { return u != nil })
-	if _, err = target.Call(protocol.Request{Operation: "update-start", Version: "0.0.2", Revision: 1}); err != nil {
+	if _, err = client.Call(target, rpc.WorkspaceServiceClient.UpdateStart, &pb.UpdateStartRequest{Version: "0.0.2", Revision: 1}); err != nil {
 		t.Fatal(err)
 	}
 	failed := watchRelease(t, target, func(r protocol.Release) bool { return r.Failed != nil })
@@ -615,7 +617,7 @@ func TestServerUpdateRestartsForInstalledRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = target.Call(protocol.Request{Operation: "update-start", Version: "0.0.2", Revision: 1}); err != nil {
+	if _, err = client.Call(target, rpc.WorkspaceServiceClient.UpdateStart, &pb.UpdateStartRequest{Version: "0.0.2", Revision: 1}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool {
@@ -663,15 +665,15 @@ func TestServerRestartOfferNeverDownloads(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.write(f.destination, f.binary("0.0.1"))
-	restart := protocol.Request{Operation: "update-start", Version: "0.0.2", Revision: 1}
-	if _, err = target.Call(restart); err != nil {
+	restart := &pb.UpdateStartRequest{Version: "0.0.2", Revision: 1}
+	if _, err = client.Call(target, rpc.WorkspaceServiceClient.UpdateStart, restart); err != nil {
 		t.Fatal(err)
 	}
 	offer := watchOffer(t, target, func(u *protocol.Update) bool { return u != nil && u.State == "available" && !u.Installed })
 	if *offer != (protocol.Update{Revision: 2, Version: "0.0.1", Available: "0.0.2", State: "available"}) {
 		t.Fatalf("new offer: %+v", offer)
 	}
-	if _, err = target.Call(restart); err == nil || !strings.Contains(err.Error(), "changed after you opened it") {
+	if _, err = client.Call(target, rpc.WorkspaceServiceClient.UpdateStart, restart); err == nil || !strings.Contains(err.Error(), "changed after you opened it") {
 		t.Fatal("a late restart confirmation started the download:", err)
 	}
 	requests, _ := os.ReadFile(filepath.Join(f.assets, "requests"))

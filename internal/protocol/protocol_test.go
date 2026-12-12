@@ -1,21 +1,24 @@
-package protocol
+package protocol_test
 
 import (
 	"bytes"
-	"reflect"
+	"math"
+	"slices"
 	"sync"
 	"testing"
 
 	pb "bbflow/internal/gen/bbflow/v1"
+	"bbflow/internal/gen/bridge"
 	"bbflow/internal/plugin"
+	"bbflow/internal/protocol"
 	"google.golang.org/protobuf/proto"
 )
 
 func TestZeroUsageSurvivesProtobuf(t *testing.T) {
 	window := plugin.UsageWindow{Label: "Daily", Used: 0}
-	encoded, err := Convert[pb.UsageWindow](window)
-	if err != nil {
-		t.Fatal(err)
+	encoded := bridge.ToUsageWindow(window)
+	if encoded.Used == nil {
+		t.Fatal("missing zero reading")
 	}
 	data, err := proto.Marshal(encoded)
 	if err != nil {
@@ -25,85 +28,77 @@ func TestZeroUsageSurvivesProtobuf(t *testing.T) {
 	if err = proto.Unmarshal(data, &decoded); err != nil {
 		t.Fatal(err)
 	}
-	got, err := Convert[plugin.UsageWindow](&decoded)
-	if err != nil || *got != window {
+	got := bridge.FromUsageWindow(&decoded)
+	if got != window {
 		t.Fatalf("usage: %+v, %v", got, err)
 	}
 }
 
 func TestViewRoundTrip(t *testing.T) {
 	data := []byte{0, 1, 0xff, '<', '&'}
-	for _, m := range []Message{
-		{Type: "input", Data: data, ID: "id", Report: true},
-		{Type: "ping"},
-		{Type: "signal", Signal: 2},
-		{Type: "resize", Size: Size{24, 80}},
-		{Type: "frame-ack", Revision: 23},
-		{Type: "request", Request: &Request{Operation: "session-continue", Instance: "instance", Protocol: Version, Session: "id", Size: Size{24, 80}, LatestRun: "run"}},
-	} {
-		c, err := control(m)
-		if err != nil {
-			t.Fatal(err)
-		}
-		b, err := proto.Marshal(c)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var wire pb.Control
-		if err = proto.Unmarshal(b, &wire); err != nil {
-			t.Fatal(err)
-		}
-		if got, err := readControl(&wire); err != nil || !reflect.DeepEqual(got, m) {
-			t.Fatalf("%+v: %+v %v", m, got, err)
-		}
+	event := &pb.Event{Body: &pb.Event_Frame{Frame: &pb.Frame{Data: data, Size: protocol.WireSize(protocol.Size{Rows: 24, Cols: 80}), Revision: math.MaxInt64, Full: true}}}
+	b, err := proto.Marshal(event)
+	if err != nil || !bytes.Contains(b, data) {
+		t.Fatal(err)
 	}
-	for _, m := range []Message{
-		{Type: "frame", Full: true, Revision: 1, Data: data, Size: Size{24, 80}},
-		{Type: "input-ack", ID: "id", Error: "failed"},
-		{Type: "exit", Status: "stopped", Code: 1, Run: "run"},
-		{Type: "session", Session: "id", Active: true},
-		{Type: "history-end"},
-		{Type: "error", Error: "error"},
-		{Type: "pong"},
-	} {
-		v, err := event(m)
-		if err != nil {
-			t.Fatal(err)
-		}
-		b, err := proto.Marshal(v)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if m.Type == "frame" && !bytes.Contains(b, data) {
-			t.Fatal("changed frame bytes")
-		}
-		var wire pb.Event
-		if err = proto.Unmarshal(b, &wire); err != nil {
-			t.Fatal(err)
-		}
-		if got, err := readEvent(&wire); err != nil || !reflect.DeepEqual(got, m) {
-			t.Fatalf("%+v: %+v %v", m, got, err)
-		}
+	var wire pb.Event
+	if err = proto.Unmarshal(b, &wire); err != nil || !proto.Equal(event, &wire) {
+		t.Fatal("frame changed", err)
 	}
 }
 
-func TestInvalidControl(t *testing.T) {
-	for _, v := range []*pb.Control{{}, {Body: &pb.Control_Resize{Resize: &pb.Size{Rows: 65537}}}} {
-		if _, err := readControl(v); err == nil {
-			t.Fatal("accepted invalid control")
+func TestInvalidSize(t *testing.T) {
+	for _, size := range []*pb.Size{nil, {Rows: 65537}, {Cols: 65536}} {
+		if _, err := protocol.ReadSize(size); err == nil {
+			t.Fatal("accepted invalid size")
 		}
 	}
 }
 
 func TestConcurrentSendsRemainSeparate(t *testing.T) {
-	var messages []Message
-	c := &Conn{Write: func(m Message) error { messages = append(messages, m); return nil }}
+	var messages []*pb.Event
+	c := &protocol.Conn{Write: func(m *pb.Event) error { messages = append(messages, m); return nil }}
 	var wg sync.WaitGroup
 	for i := range 50 {
-		wg.Go(func() { c.Send(Message{Type: "frame", Revision: int64(i)}) })
+		wg.Go(func() { c.Send(&pb.Event{Body: &pb.Event_Frame{Frame: &pb.Frame{Revision: int64(i)}}}) })
 	}
 	wg.Wait()
 	if len(messages) != 50 {
 		t.Fatal(len(messages))
+	}
+}
+
+func TestModelRoundTrip(t *testing.T) {
+	config := protocol.Configure{Session: "id", Preparation: &protocol.PreparationConfig{
+		Revision: math.MaxInt64, ToolID: "tool", Inputs: map[plugin.InputID]string{"ticket": "ABC-1"},
+	}}
+	wire := bridge.ToSessionConfigRequest(config)
+	config.Preparation.Inputs["ticket"] = "changed"
+	var decoded pb.SessionConfigRequest
+	data, err := proto.Marshal(wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = proto.Unmarshal(data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	got := bridge.FromSessionConfigRequest(&decoded)
+	if got.Session != config.Session || got.Preparation == nil || got.Preparation.Revision != math.MaxInt64 || got.Preparation.Inputs["ticket"] != "ABC-1" {
+		t.Fatalf("configuration changed: %+v", got)
+	}
+	for _, changes := range [][]protocol.LineChange{nil, {}, {{OldFrom: 1, NewTo: 2}}} {
+		input := protocol.WorkspaceFile{Changes: changes}
+		data, err := proto.Marshal(bridge.ToWorkspaceFile(input))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var reply pb.WorkspaceFile
+		if err = proto.Unmarshal(data, &reply); err != nil {
+			t.Fatal(err)
+		}
+		file := bridge.FromWorkspaceFile(&reply)
+		if (file.Changes == nil) != (changes == nil) || !slices.Equal(file.Changes, changes) {
+			t.Fatalf("changes: %#v, want %#v", file.Changes, changes)
+		}
 	}
 }

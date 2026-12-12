@@ -1,4 +1,4 @@
-import { call, errorMessage, sessionTitle, VERSION } from './protocol.js';
+import { clientConfig, call, errorMessage, sessionTitle, VERSION } from './protocol.js';
 import type { Handoff, HistoryHit, InputValues, PreparedSession, Project, StartedChat, Preparation, Run, Settings, TerminalInfo, Tool, Worktree, ServerInfo, SessionInfo, Size, StreamRequest } from './protocol.js';
 import { ChatView } from './chat.js';
 import { ComposerMenu } from './composer-menu.js';
@@ -1637,7 +1637,7 @@ async function showSession(session: SessionView, open: number, launch?: Launch, 
   // label that the terminal gets.
   const number = launch?.kind === 'continue' ? Math.max(2, (selected?.id === session.id ? terminalPicker.all.length : 0) + 1) : 0;
   if (start || selected?.id !== session.id) terminalPicker.update([]);
-  if (launch?.kind === 'continue') terminalPicker.reserve({ number, run: '', tool: launch.name, status: 'running', started: '', ended: '' });
+  if (launch?.kind === 'continue') terminalPicker.reserve({ number, run: '', tool: launch.name, inputs: launch.inputs, status: 'running', started: '', ended: '' });
   selected = session;
   // The form of another draft does not stay with this session. Its Start session button
   // would start that draft.
@@ -2818,7 +2818,7 @@ async function initialize() {
   try {
     const response = await fetch('/client-config', { cache: 'no-store' });
     if (!response.ok) throw new Error('Cannot read the local server configuration.');
-    const info = await response.json() as ServerInfo;
+    const info = await clientConfig(response);
     if (info.protocol !== VERSION) throw new Error('Unsupported server protocol. Rebuild and restart bbflow.');
     server = info;
     $('instance-dir').textContent = server.dataDir;

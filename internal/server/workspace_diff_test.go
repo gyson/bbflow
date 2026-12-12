@@ -1,9 +1,7 @@
 package server
 
 import (
-	pb "bbflow/internal/gen/bbflow/v1"
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -15,6 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"bbflow/internal/client"
+	pb "bbflow/internal/gen/bbflow/v1"
+	rpc "bbflow/internal/gen/bbflow/v1/bbflowv1connect"
+	"bbflow/internal/gen/bridge"
 	"bbflow/internal/history"
 	"bbflow/internal/protocol"
 )
@@ -1016,39 +1018,16 @@ func TestDiffParsersDropPartialRecords(t *testing.T) {
 const requestLimit = 30 * time.Second
 
 // requestResult sends one request through the server and returns its result.
-func requestResult(t *testing.T, s *Server, request protocol.Request, result any) {
+func requestResult[In, Out any](t *testing.T, s *Server, method client.Method[In, Out], req *In) *Out {
 	t.Helper()
-	client, open := testRPC(t, s, false)
+	c, open := testRPC(t, s, false)
 	ctx, cancel := open()
 	defer cancel()
-	diff, err := protocol.Convert[pb.DiffRequest](request.Diff)
+	result, err := method(c, ctx, req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var reply any
-	session := string(request.Session)
-	switch request.Operation {
-	case "workspace-open":
-		reply, err = client.WorkspaceOpen(ctx, &pb.WorkspaceOpenRequest{Session: session, Diff: diff})
-	case "workspace-reveal":
-		reply, err = client.WorkspaceReveal(ctx, &pb.WorkspaceRevealRequest{Session: session, Diff: diff})
-	case "workspace-file":
-		reply, err = client.WorkspaceFile(ctx, &pb.WorkspaceFileRequest{Session: session, Diff: diff})
-	case "workspace-folders":
-		reply, err = client.WorkspaceFolders(ctx, &pb.WorkspaceFoldersRequest{Session: session, Diff: diff})
-	default:
-		t.Fatal(request.Operation)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	data, err := json.Marshal(reply)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = json.Unmarshal(data, result); err != nil {
-		t.Fatal(err)
-	}
+	return result
 }
 
 func TestWorkspaceRequestsOverConnect(t *testing.T) {
@@ -1056,21 +1035,18 @@ func TestWorkspaceRequestsOverConnect(t *testing.T) {
 	repo := diffRepository(t, map[string]string{"a b.txt": "old\n"})
 	writeFiles(t, repo, map[string]string{"a b.txt": "new\n"})
 	id := diffSession(t, s, repo)
-	var file protocol.WorkspaceFile
-	requestResult(t, s, protocol.Request{Operation: "workspace-file", Session: id, Diff: &protocol.DiffRequest{Baseline: "head", Path: "a b.txt"}}, &file)
+	file := bridge.FromWorkspaceFile(requestResult(t, s, rpc.WorkspaceServiceClient.WorkspaceFile, &pb.WorkspaceFileRequest{Session: string(id), Diff: bridge.ToDiffRequest(protocol.DiffRequest{Baseline: "head", Path: "a b.txt"})}))
 	if file.Old.Text != "old\n" || file.New.Text != "new\n" {
 		t.Fatalf("file reply: %+v", file)
 	}
-	var folders protocol.WorkspaceFolders
-	requestResult(t, s, protocol.Request{Operation: "workspace-folders", Session: id, Diff: &protocol.DiffRequest{Folders: []string{""}}}, &folders)
+	folders := bridge.FromWorkspaceFolders(requestResult(t, s, rpc.WorkspaceServiceClient.WorkspaceFolders, &pb.WorkspaceFoldersRequest{Session: string(id), Diff: bridge.ToDiffRequest(protocol.DiffRequest{Folders: []string{""}})}))
 	// Two image sides at the limit fit in one message, with their original bytes.
 	old, now := pngData+strings.Repeat("\xff", maxImageSide-len(pngData)), pngData+strings.Repeat("\xfe", maxImageSide-len(pngData))
 	writeFiles(t, repo, map[string]string{"image.png": old})
 	fixtureGit(t, repo, "add", "image.png")
 	fixtureGit(t, repo, "commit", "-q", "-m", "image")
 	writeFiles(t, repo, map[string]string{"image.png": now})
-	var image protocol.WorkspaceFile
-	requestResult(t, s, protocol.Request{Operation: "workspace-file", Session: id, Diff: &protocol.DiffRequest{Baseline: "head", Path: "image.png"}}, &image)
+	image := bridge.FromWorkspaceFile(requestResult(t, s, rpc.WorkspaceServiceClient.WorkspaceFile, &pb.WorkspaceFileRequest{Session: string(id), Diff: bridge.ToDiffRequest(protocol.DiffRequest{Baseline: "head", Path: "image.png"})}))
 	if !reflect.DeepEqual(image.Old, imageSide("image/png", old)) || !reflect.DeepEqual(image.New, imageSide("image/png", now)) {
 		t.Fatalf("image reply: old %s new %s", sideText(image.Old), sideText(image.New))
 	}
@@ -1087,8 +1063,7 @@ func TestWorkspaceRequestsOverConnect(t *testing.T) {
 		fixtureGit(t, repo, "add", "lines.txt")
 		fixtureGit(t, repo, "commit", "-q", "-m", "lines")
 		writeFiles(t, repo, map[string]string{"lines.txt": start + strings.Repeat("?\n\n", count)})
-		var lines protocol.WorkspaceFile
-		requestResult(t, s, protocol.Request{Operation: "workspace-file", Session: id, Diff: &protocol.DiffRequest{Baseline: "head", Path: "lines.txt"}}, &lines)
+		lines := bridge.FromWorkspaceFile(requestResult(t, s, rpc.WorkspaceServiceClient.WorkspaceFile, &pb.WorkspaceFileRequest{Session: string(id), Diff: bridge.ToDiffRequest(protocol.DiffRequest{Baseline: "head", Path: "lines.txt"})}))
 		first := strings.Count(start, "\n")
 		block := func(from, to int) protocol.LineChange {
 			return protocol.LineChange{OldFrom: first + from, OldTo: first + to, NewFrom: first + from, NewTo: first + to}

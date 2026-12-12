@@ -84,7 +84,7 @@ func TestASendWritesItsEnterAlone(t *testing.T) {
 	send := readsOf(t)
 	acked := make(chan time.Time, 1)
 	start := time.Now()
-	got := send(Control{Message: protocol.Message{Type: "input", Data: []byte("hi\r"), ID: "draft-1"}, Submit: true, Ack: func(err error) {
+	got := send(Control{TerminalControl: protocol.TerminalControl{Type: "input", Data: []byte("hi\r"), ID: "draft-1"}, Submit: true, Ack: func(err error) {
 		if err != nil {
 			t.Error(err)
 		}
@@ -96,7 +96,7 @@ func TestASendWritesItsEnterAlone(t *testing.T) {
 	if at := <-acked; at.Sub(start) < enterPause {
 		t.Errorf("the receipt came %v after the send, before the pause", at.Sub(start))
 	}
-	if got = send(Control{Message: protocol.Message{Type: "input", Data: []byte("ab\r")}}, 1); strings.Join(got, " ") != "61620d" {
+	if got = send(Control{TerminalControl: protocol.TerminalControl{Type: "input", Data: []byte("ab\r")}}, 1); strings.Join(got, " ") != "61620d" {
 		t.Errorf("reads of typed input %q, want one read", got)
 	}
 }
@@ -138,12 +138,12 @@ func TestASendWritesNoEnterAfterTheCLIEnded(t *testing.T) {
 	// The echo of the command does not have the prompt, so the CLI has the terminal now.
 	until(t, "the prompt", func() bool { return strings.Contains(text(), "PROMPT> ") })
 	acked := make(chan error, 1)
-	controls <- Control{Message: protocol.Message{Type: "input", Data: []byte("pwd\r"), ID: "draft-1"}, Submit: true, Ack: func(err error) { acked <- err }}
+	controls <- Control{TerminalControl: protocol.TerminalControl{Type: "input", Data: []byte("pwd\r"), ID: "draft-1"}, Submit: true, Ack: func(err error) { acked <- err }}
 	if err := <-acked; err != errLeftAfterText {
 		t.Fatalf("receipt error = %v", err)
 	}
 	// An Enter would make the shell print its folder.
-	controls <- Control{Message: protocol.Message{Type: "input", Data: []byte("\x15echo marker-$((40+2))\r")}}
+	controls <- Control{TerminalControl: protocol.TerminalControl{Type: "input", Data: []byte("\x15echo marker-$((40+2))\r")}}
 	until(t, "the marker", func() bool { return strings.Contains(text(), "marker-42") })
 	if strings.Contains(text(), "\n/") {
 		t.Errorf("the shell ran the text of the send:\n%s", text())

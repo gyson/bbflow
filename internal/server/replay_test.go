@@ -8,17 +8,18 @@ import (
 	"testing"
 	"time"
 
+	pb "bbflow/internal/gen/bbflow/v1"
 	"bbflow/internal/history"
 	"bbflow/internal/protocol"
 	agent "bbflow/internal/runtime"
 	"bbflow/internal/terminal"
-	"github.com/gorilla/websocket"
+	"bbflow/internal/testview"
 )
 
 // Each peer consumes its own acknowledged frame stream.
 type testView struct {
 	t    *testing.T
-	peer *websocket.Conn
+	peer *testview.View
 	done <-chan struct{}
 }
 
@@ -32,21 +33,21 @@ func openTestView(t *testing.T, s *Server, r *runningSession, size protocol.Size
 	v.read("session")
 	return v
 }
-func (v *testView) send(m protocol.Message) {
+func (v *testView) send(m *pb.Control) {
 	v.t.Helper()
-	if err := v.peer.WriteJSON(m); err != nil {
+	if err := v.peer.Send(m); err != nil {
 		v.t.Fatal(err)
 	}
 }
-func (v *testView) ack(m protocol.Message) {
-	v.send(protocol.Message{Type: "frame-ack", Revision: m.Revision})
+func (v *testView) ack(m testview.Event) {
+	v.send(testview.Ack(m.Revision))
 }
-func (v *testView) read(kind string) protocol.Message {
+func (v *testView) read(kind string) testview.Event {
 	v.t.Helper()
 	v.peer.SetReadDeadline(time.Now().Add(5 * time.Second))
 	for {
-		var m protocol.Message
-		if err := v.peer.ReadJSON(&m); err != nil {
+		m, err := v.peer.Receive()
+		if err != nil {
 			v.t.Fatal(err)
 		}
 		if m.Type == kind {
@@ -110,7 +111,7 @@ func (f *sizeFixture) latest() int64 {
 
 // shows acknowledges the frames of a view until it shows the latest state. It returns
 // the last frame.
-func (f *sizeFixture) shows(view *testView) protocol.Message {
+func (f *sizeFixture) shows(view *testView) testview.Event {
 	f.t.Helper()
 	for {
 		m := view.read("frame")
@@ -146,15 +147,15 @@ func TestSharedViewsKeepThePTYSize(t *testing.T) {
 			break
 		}
 	}
-	second.send(protocol.Message{Type: "input", ID: "same-id", Data: []byte("typed")})
+	second.send(testview.Input(&pb.Keystrokes{Id: "same-id", Data: []byte("typed")}))
 	accepted := f.next()
 	if accepted.Type != "input" || string(accepted.Data) != "typed" {
 		t.Fatalf("input of a smaller view: %+v", accepted)
 	}
 	// The receipt must reach its sender, even when another view uses the same input ID.
 	// The first view must acknowledge its baseline before it sends input.
-	first.send(protocol.Message{Type: "frame-ack", Revision: firstFrame.Revision})
-	first.send(protocol.Message{Type: "input", ID: "same-id", Data: []byte("first")})
+	first.send(testview.Ack(firstFrame.Revision))
+	first.send(testview.Input(&pb.Keystrokes{Id: "same-id", Data: []byte("first")}))
 	returned := f.next()
 	if returned.Type != "input" || string(returned.Data) != "first" {
 		t.Fatal(returned)
@@ -167,12 +168,12 @@ func TestSharedViewsKeepThePTYSize(t *testing.T) {
 	if m := first.read("input-ack"); m.ID != "same-id" || m.Error != "" {
 		t.Fatal(m)
 	}
-	second.send(protocol.Message{Type: "signal", Signal: 2})
+	second.send(&pb.Control{Body: &pb.Control_Signal{Signal: 2}})
 	if control := f.next(); control.Type != "signal" {
 		t.Fatalf("a signal: %+v", control)
 	}
 	medium := protocol.Size{Cols: 50, Rows: 12}
-	second.send(protocol.Message{Type: "resize", Size: medium})
+	second.send(testview.Resize(medium))
 	if control := f.next(); control.Type != "resize" || control.Size != medium {
 		t.Fatalf("the resize of a view: %+v", control)
 	}
@@ -201,7 +202,7 @@ func TestResizeGivesAFullFrameOfTheNewSize(t *testing.T) {
 	f.shows(view)
 	f.shows(other)
 	narrow := protocol.Size{Cols: 40, Rows: 24}
-	view.send(protocol.Message{Type: "resize", Size: narrow})
+	view.send(testview.Resize(narrow))
 	if control := f.next(); control.Type != "resize" || control.Size != narrow {
 		t.Fatalf("the runtime got %+v", control)
 	}
@@ -228,15 +229,15 @@ func TestReportsOfEachView(t *testing.T) {
 	f := newSizeFixture(t)
 	report := func(view *testView, reason, data, want string) {
 		t.Helper()
-		view.send(protocol.Message{Type: "input", Report: true, Data: []byte(data)})
+		view.send(testview.Input(&pb.Keystrokes{Report: true, Data: []byte(data)}))
 		if control := f.next(); control.Type != "input" || string(control.Data) != want || !control.Report {
 			t.Fatalf("%s: %+v", reason, control)
 		}
 	}
-	typed := func(view *testView, reason string, message protocol.Message) {
+	typed := func(view *testView, reason string, message *pb.Control) {
 		t.Helper()
 		view.send(message)
-		if control := f.next(); control.Type != "input" || string(control.Data) != string(message.Data) || control.Report {
+		if control := f.next(); control.Type != "input" || string(control.Data) != string(message.GetInput().Data) || control.Report {
 			t.Fatalf("%s: %+v", reason, control)
 		}
 	}
@@ -251,7 +252,7 @@ func TestReportsOfEachView(t *testing.T) {
 	report(second, "a mouse report of a smaller view", "\x1b[<0;3;2M", "\x1b[<0;3;2M")
 	report(second, "its release", "\x1b[<0;3;2m", "\x1b[<0;3;2m")
 	// A receipt does not change a report.
-	second.send(protocol.Message{Type: "input", Report: true, ID: "receipt-1", Data: []byte("\x1b[<0;3;2M")})
+	second.send(testview.Input(&pb.Keystrokes{Report: true, Id: "receipt-1", Data: []byte("\x1b[<0;3;2M")}))
 	receipt := f.next()
 	if receipt.Type != "input" || string(receipt.Data) != "\x1b[<0;3;2M" {
 		t.Fatalf("a report with a receipt: %+v", receipt)
@@ -269,13 +270,13 @@ func TestReportsOfEachView(t *testing.T) {
 	second.ack(held)
 	// Marked input is user input when the frames of the view have the mode off.
 	f.shows(first)
-	typed(first, "input without the focus mode", protocol.Message{Type: "input", Report: true, Data: []byte("\x1b[I")})
+	typed(first, "input without the focus mode", testview.Input(&pb.Keystrokes{Report: true, Data: []byte("\x1b[I")}))
 	// A paste has no report mark. The process and the record get the bytes of the paste.
 	f.publish("output", []byte("\x1b[?1004h"))
 	f.shows(first)
 	f.shows(second)
-	typed(second, "a paste with the bytes of a mouse report", protocol.Message{Type: "input", Data: []byte("\x1b[<0;3;2M")})
-	typed(first, "a message with the bytes of a focus report", protocol.Message{Type: "input", ID: "draft-1", Data: []byte("\x1b[I")})
+	typed(second, "a paste with the bytes of a mouse report", testview.Input(&pb.Keystrokes{Data: []byte("\x1b[<0;3;2M")}))
+	typed(first, "a message with the bytes of a focus report", testview.Input(&pb.Keystrokes{Id: "draft-1", Data: []byte("\x1b[I")}))
 	f.none("a report or input resized the PTY")
 }
 

@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -15,8 +14,10 @@ import (
 	"unicode/utf8"
 
 	"bbflow/internal/client"
+	pb "bbflow/internal/gen/bbflow/v1"
+	rpc "bbflow/internal/gen/bbflow/v1/bbflowv1connect"
+	"bbflow/internal/gen/bridge"
 	"bbflow/internal/history"
-	"bbflow/internal/protocol"
 )
 
 func storage(target client.Target, args []string) error {
@@ -30,14 +31,11 @@ func storage(target client.Target, args []string) error {
 	}
 	fmt.Fprintln(os.Stderr, "Reading the archive. A large archive can take some seconds.")
 	// Wait a little longer than the server, so that its timeout error can arrive.
-	data, err := target.CallWithin(protocol.Request{Operation: "storage-report"}, history.StorageReportTimeout+30*time.Second)
+	data, err := client.CallWithin(target, rpc.WorkspaceServiceClient.StorageReport, &pb.StorageReportRequest{}, history.StorageReportTimeout+30*time.Second)
 	if err != nil {
 		return err
 	}
-	var report history.StorageReport
-	if err = json.Unmarshal(data, &report); err != nil {
-		return err
-	}
+	report := bridge.FromStorageReport(data)
 	if *redact {
 		redactStorage(&report)
 	}

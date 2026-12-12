@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"bbflow/internal/history"
-
 	"bbflow/internal/protocol"
 )
 
@@ -80,7 +79,7 @@ func TestToolsThatAreOffAreNoChoice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := &protocol.Request{Session: draft.ID, Preparation: &protocol.PreparationConfig{Revision: draft.Preparation.Revision, ToolID: "builtin-codex"}}
+	request := &protocol.Configure{Session: draft.ID, Preparation: &protocol.PreparationConfig{Revision: draft.Preparation.Revision, ToolID: "builtin-codex"}}
 	if _, err = s.savePreparation(request); err == nil || !strings.Contains(err.Error(), "is off") {
 		t.Fatal("a draft selected a tool that is off", err)
 	}
@@ -97,7 +96,7 @@ func TestToolsThatAreOffAreNoChoice(t *testing.T) {
 		if _, _, _, _, err = s.continueTool("", "", "", "", nil, false); err == nil || !strings.Contains(err.Error(), "Shell is off") {
 			t.Fatal("a new terminal used Shell that is off", err)
 		}
-		shell := &protocol.Request{Session: draft.ID, Preparation: &protocol.PreparationConfig{Revision: draft.Preparation.Revision, ToolID: script}}
+		shell := &protocol.Configure{Session: draft.ID, Preparation: &protocol.PreparationConfig{Revision: draft.Preparation.Revision, ToolID: script}}
 		moved, err := s.savePreparation(shell)
 		if err != nil {
 			t.Fatal(err)

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -17,9 +16,7 @@ import (
 	"time"
 
 	"bbflow/internal/client"
-	"bbflow/internal/history"
 	"bbflow/internal/instance"
-	"bbflow/internal/protocol"
 )
 
 // TestDemo seeds and cleans real servers with a built bbflow-demo. It finds a seed that
@@ -92,15 +89,7 @@ func TestDemo(t *testing.T) {
 	target := client.Target{Dir: demo}
 	expect := func(sql, want string) {
 		t.Helper()
-		result, err := target.Call(protocol.Request{Operation: "query", SQL: sql})
-		var query history.QueryResult
-		if err == nil {
-			err = json.Unmarshal(result, &query)
-		}
-		if err != nil {
-			t.Fatalf("%s: %v", sql, err)
-		}
-		if got := fmt.Sprint(query.Rows); got != want {
+		if got := fmt.Sprint(queryRows(target, sql)); got != want {
 			t.Errorf("%s:\n got %s\nwant %s", sql, got, want)
 		}
 	}

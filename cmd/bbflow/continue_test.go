@@ -11,6 +11,9 @@ import (
 	"testing"
 
 	"bbflow/internal/client"
+	pb "bbflow/internal/gen/bbflow/v1"
+	rpc "bbflow/internal/gen/bbflow/v1/bbflowv1connect"
+	"bbflow/internal/gen/bridge"
 	"bbflow/internal/history"
 	"bbflow/internal/protocol"
 )
@@ -27,23 +30,10 @@ func TestContinueWorktreeSessionInNewTerminal(t *testing.T) {
 	startTestServer(t, directory)
 	t.Setenv("BBFLOW_DIR", directory)
 	target := client.Target{Dir: directory}
-	rpc := func(request protocol.Request, result any) {
-		t.Helper()
-		data, err := target.Call(request)
-		if err != nil {
-			t.Fatal(request.Operation, err)
-		}
-		if result != nil {
-			if err = json.Unmarshal(data, result); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
 	size := protocol.Size{Rows: 24, Cols: 80}
 	// The Fixture tool prints START_run. Its command line shows START_%s, so the output
 	// does not match the typed command.
-	var added protocol.PluginAddResult
-	rpc(protocol.Request{Operation: "plugin-add", Enable: true, Plugin: json.RawMessage(`{"apiVersion":1,"id":"test/fixture","name":"Fixture","program":"printf","session":{"presetArgs":["START_%s","run"]}}`)}, &added)
+	added := bridge.FromPluginAddResult(testRPC(t, target, rpc.WorkspaceServiceClient.PluginAdd, &pb.PluginAddRequest{Enable: true, Plugin: json.RawMessage(`{"apiVersion":1,"id":"test/fixture","name":"Fixture","program":"printf","session":{"presetArgs":["START_%s","run"]}}`)}))
 	fixture := ""
 	for _, tool := range added.Settings.Tools {
 		if tool.Type == "test/fixture" {
@@ -52,31 +42,27 @@ func TestContinueWorktreeSessionInNewTerminal(t *testing.T) {
 	}
 	settings := added.Settings
 	settings.DefaultTool, settings.Worktree, settings.Base = fixture, true, "HEAD"
-	rpc(protocol.Request{Operation: "settings-save", Settings: &settings}, nil)
-	var project history.Project
-	rpc(protocol.Request{Operation: "project-add", Workspace: repo}, &project)
-	var session history.Session
-	rpc(protocol.Request{Operation: "project-draft", Project: project.ID}, &session)
+	testRPC(t, target, rpc.WorkspaceServiceClient.SettingsSave, &pb.SettingsSaveRequest{Settings: bridge.ToSettings(settings)})
+	project := bridge.FromProject(testRPC(t, target, rpc.WorkspaceServiceClient.ProjectAdd, &pb.ProjectAddRequest{Workspace: repo}))
+	session := bridge.FromSessionDetail(testRPC(t, target, rpc.WorkspaceServiceClient.ProjectDraft, &pb.ProjectDraftRequest{Project: string(project.ID)})).Session
 	if !session.Preparation.Worktree {
 		t.Fatal("worktree default not applied", session.Preparation)
 	}
-	first := openSessionView(t, protocol.Request{Operation: "session-start", Session: session.ID, Revision: session.Preparation.Revision, Size: size})
+	first := openSessionView(t, &pb.Control{Body: &pb.Control_SessionStart{SessionStart: &pb.Start{Session: string(session.ID), Revision: session.Preparation.Revision, Size: protocol.WireSize(size)}}})
 	waitFor(t, func() bool { return strings.Contains(first.text(), "START_run") })
 	// Send one message as the editor does: save it as pending, write it, then clear it.
-	var draft protocol.Composer
-	rpc(protocol.Request{Operation: "composer-draft", Session: session.ID, Draft: &protocol.Draft{Text: "echo first request", Attachments: []int64{}, Pending: true}}, &draft)
+	draft := bridge.FromComposer(testRPC(t, target, rpc.WorkspaceServiceClient.ComposerDraft, &pb.ComposerDraftRequest{Session: string(session.ID), Draft: &pb.Draft{Text: "echo first request", Attachments: []int64{}, Pending: true}}))
 	if _, err := first.Write([]byte("echo first request\r")); err != nil {
 		t.Fatal(err)
 	}
-	rpc(protocol.Request{Operation: "composer-draft", Session: session.ID, Draft: &protocol.Draft{Revision: draft.Draft.Revision, Attachments: []int64{}}}, nil)
+	testRPC(t, target, rpc.WorkspaceServiceClient.ComposerDraft, &pb.ComposerDraftRequest{Session: string(session.ID), Draft: &pb.Draft{Revision: draft.Draft.Revision, Attachments: []int64{}}})
 	waitFor(t, func() bool { return strings.Count(first.text(), "first request") >= 2 })
 	stopTestSession(t, session.ID)
 	first.wait(t, 129)
 
 	latest := func() *history.Run {
 		t.Helper()
-		var current history.Session
-		rpc(protocol.Request{Operation: "session-config", Session: session.ID}, &current)
+		current := bridge.FromSessionDetail(testRPC(t, target, rpc.WorkspaceServiceClient.SessionConfig, &pb.SessionConfigRequest{Session: string(session.ID)})).Session
 		if current.Run == nil {
 			t.Fatal("session has no run")
 		}
@@ -86,8 +72,7 @@ func TestContinueWorktreeSessionInNewTerminal(t *testing.T) {
 	if firstRun.Status != "stopped" {
 		t.Fatal(firstRun)
 	}
-	var handoff protocol.Handoff
-	rpc(protocol.Request{Operation: "session-handoff", Session: session.ID}, &handoff)
+	handoff := bridge.FromHandoff(testRPC(t, target, rpc.WorkspaceServiceClient.SessionHandoff, &pb.SessionHandoffRequest{Session: string(session.ID)}))
 	// The next start writes the folder, so the prompt of the ended session is available,
 	// and a view puts it at the top of the message.
 	if !handoff.Available || !handoff.Offer {
@@ -95,17 +80,17 @@ func TestContinueWorktreeSessionInNewTerminal(t *testing.T) {
 	}
 	// The Fixture plugin has no models. The server rejects the request before it writes
 	// files.
-	rejected := openSessionView(t, protocol.Request{Operation: "session-continue", Session: session.ID, LatestRun: firstRun.ID, Tool: fixture, Model: "gpt-6-luna", Size: size})
+	rejected := openSessionView(t, &pb.Control{Body: &pb.Control_SessionContinue{SessionContinue: &pb.Continue{Session: string(session.ID), LatestRun: string(firstRun.ID), Tool: fixture, Model: "gpt-6-luna", Size: protocol.WireSize(size)}}})
 	if message := <-rejected.done; message.Type != "error" {
 		t.Fatal("accepted a model for a tool without models", message)
 	}
 	if _, err := os.Stat(handoff.Folder); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("a rejected request wrote the handoff folder", err)
 	}
-	second := openSessionView(t, protocol.Request{Operation: "session-continue", Session: session.ID, LatestRun: firstRun.ID, Tool: fixture, Size: size})
+	second := openSessionView(t, &pb.Control{Body: &pb.Control_SessionContinue{SessionContinue: &pb.Continue{Session: string(session.ID), LatestRun: string(firstRun.ID), Tool: fixture, Size: protocol.WireSize(size)}}})
 	waitFor(t, func() bool { return strings.Contains(second.text(), "START_run") })
 	// A second view that saw the same latest run cannot start another terminal.
-	duplicate := openSessionView(t, protocol.Request{Operation: "session-continue", Session: session.ID, LatestRun: firstRun.ID, Tool: fixture, Size: size})
+	duplicate := openSessionView(t, &pb.Control{Body: &pb.Control_SessionContinue{SessionContinue: &pb.Continue{Session: string(session.ID), LatestRun: string(firstRun.ID), Tool: fixture, Size: protocol.WireSize(size)}}})
 	if message := <-duplicate.done; message.Type != "error" || !strings.Contains(message.Error, "live terminal") {
 		t.Fatal("started a second terminal", message)
 	}
@@ -121,8 +106,7 @@ func TestContinueWorktreeSessionInNewTerminal(t *testing.T) {
 		t.Fatal(text)
 	}
 	// A view can show the same prompt again while the new terminal runs.
-	var later protocol.Handoff
-	rpc(protocol.Request{Operation: "session-handoff", Session: session.ID}, &later)
+	later := bridge.FromHandoff(testRPC(t, target, rpc.WorkspaceServiceClient.SessionHandoff, &pb.SessionHandoffRequest{Session: string(session.ID)}))
 	if !later.Available || later.Prompt != handoff.Prompt || later.Folder != handoff.Folder {
 		t.Fatal("handoff prompt is not available later", later)
 	}
@@ -136,8 +120,7 @@ func TestContinueWorktreeSessionInNewTerminal(t *testing.T) {
 	}
 	// The new terminal runs in the same worktree. Compare in the shell, because a long
 	// path wraps in the terminal.
-	var stored history.Session
-	rpc(protocol.Request{Operation: "session-config", Session: session.ID}, &stored)
+	stored := bridge.FromSessionDetail(testRPC(t, target, rpc.WorkspaceServiceClient.SessionConfig, &pb.SessionConfigRequest{Session: string(session.ID)})).Session
 	if _, err = second.Write([]byte(fmt.Sprintf("[ \"$(pwd -P)\" = '%s' ] && printf 'IN_%%s\\n' WORKTREE\r", stored.Worktree.Path))); err != nil {
 		t.Fatal(err)
 	}
@@ -151,12 +134,11 @@ func TestContinueWorktreeSessionInNewTerminal(t *testing.T) {
 	if secondRun.ID == firstRun.ID || secondRun.Status != "stopped" {
 		t.Fatal(secondRun)
 	}
-	third := openSessionView(t, protocol.Request{Operation: "session-continue", Session: session.ID, LatestRun: secondRun.ID, Size: size})
+	third := openSessionView(t, &pb.Control{Body: &pb.Control_SessionContinue{SessionContinue: &pb.Continue{Session: string(session.ID), LatestRun: string(secondRun.ID), Size: protocol.WireSize(size)}}})
 	waitFor(t, func() bool { return strings.Contains(third.text(), "BBFLOW_SHELL_PROMPT> ") })
 	// Each start event records the tool ID, so a new terminal can select the tool of the
 	// latest terminal. Shell has the empty ID.
-	var terminals []protocol.Terminal
-	rpc(protocol.Request{Operation: "session-terminals", Session: session.ID}, &terminals)
+	terminals := terminalRows(testRPC(t, target, rpc.WorkspaceServiceClient.SessionTerminals, &pb.SessionTerminalsRequest{Session: string(session.ID)}))
 	var ids []string
 	for _, terminal := range terminals {
 		if terminal.ToolID == nil {
@@ -184,8 +166,7 @@ func TestContinueWorktreeSessionInNewTerminal(t *testing.T) {
 		t.Fatalf("%+v %q", message, ended.text())
 	}
 	// Each tool run starts with the same command. The only other inputs were sent by the test.
-	var query history.QueryResult
-	rpc(protocol.Request{Operation: "query", SQL: fmt.Sprintf("SELECT run_id,CAST(data AS TEXT) FROM %s WHERE kind='input' ORDER BY seq", recording(session.ID))}, &query)
+	query := queryResult(t, testRPC(t, target, rpc.WorkspaceServiceClient.Query, &pb.QueryRequest{Sql: fmt.Sprintf("SELECT run_id,CAST(data AS TEXT) FROM %s WHERE kind='input' ORDER BY seq", recording(session.ID))}))
 	if len(query.Rows) != 4 ||
 		query.Rows[0][0] != string(firstRun.ID) || query.Rows[1][0] != string(firstRun.ID) ||
 		query.Rows[2][0] != string(secondRun.ID) || query.Rows[3][0] != string(secondRun.ID) ||
@@ -194,7 +175,7 @@ func TestContinueWorktreeSessionInNewTerminal(t *testing.T) {
 		!strings.Contains(query.Rows[3][1].(string), "IN_%s") {
 		t.Fatal("unexpected terminal input", query.Rows)
 	}
-	rpc(protocol.Request{Operation: "query", SQL: fmt.Sprintf("SELECT count(*) FROM runs WHERE session_id='%s'", session.ID)}, &query)
+	query = queryResult(t, testRPC(t, target, rpc.WorkspaceServiceClient.Query, &pb.QueryRequest{Sql: fmt.Sprintf("SELECT count(*) FROM runs WHERE session_id='%s'", session.ID)}))
 	if query.Rows[0][0] != float64(3) {
 		t.Fatal("wrong run count", query.Rows)
 	}

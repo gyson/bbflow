@@ -4,18 +4,19 @@ import (
 	"strings"
 	"testing"
 
+	pb "bbflow/internal/gen/bbflow/v1"
 	"bbflow/internal/protocol"
 )
 
 // A slow session start sends running statuses before its session message.
 func TestAwaitSessionSkipsRunningStatuses(t *testing.T) {
-	messages := []protocol.Message{
-		{Type: "status", Status: "running"},
-		{Type: "status", Status: "running"},
-		{Type: "session", Session: "one", Active: true},
-		{Type: "error", Error: "fixture error"},
+	messages := []*pb.Event{
+		{Body: &pb.Event_Status{Status: "running"}},
+		{Body: &pb.Event_Status{Status: "running"}},
+		{Body: &pb.Event_Session{Session: &pb.OpenedSession{Session: "one", Active: true}}},
+		{Body: &pb.Event_Error{Error: "fixture error"}},
 	}
-	conn := &protocol.Conn{Read: func() (protocol.Message, error) { m := messages[0]; messages = messages[1:]; return m, nil }}
+	conn := &protocol.ClientConn{Read: func() (*pb.Event, error) { m := messages[0]; messages = messages[1:]; return m, nil }}
 	if message, err := awaitSession(conn); err != nil || message.Session != "one" {
 		t.Fatal(message, err)
 	}

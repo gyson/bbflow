@@ -1279,7 +1279,8 @@ starts at protocol 15.
 - [service.proto](../proto/bbflow/v1/service.proto) defines RPCs and requests.
   [model.proto](../proto/bbflow/v1/model.proto) defines the shared data.
   [view.proto](../proto/bbflow/v1/view.proto) defines controls and events.
-- `internal/server/rpc.go` mounts the service. `internal/server/api.go` implements
-  unary calls. `internal/protocol/view.go` maps view messages to the server models.
+- `internal/server/rpc.go` mounts the service and selects the view.
+  `internal/server/api.go` implements unary calls. `internal/protocol/view.go`
+  serializes writes and manages deadlines for the typed streams.
 - `internal/client` and `web/src/protocol.ts` use the generated clients.
   See [code generation](DEVELOPMENT.md#connect-rpc).

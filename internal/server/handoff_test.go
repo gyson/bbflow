@@ -205,10 +205,10 @@ func TestPrepareContinueChecksSessionAndUsesStartupCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	size := protocol.Size{Rows: 24, Cols: 80}
-	request := func(run history.RunID, tool string) *protocol.Request {
-		return &protocol.Request{Session: session.ID, LatestRun: run, Tool: tool, Size: size}
+	request := func(run history.RunID, tool string) *protocol.Continue {
+		return &protocol.Continue{Session: session.ID, LatestRun: run, Tool: tool, Size: size}
 	}
-	fails := func(reason string, r *protocol.Request, want string) {
+	fails := func(reason string, r *protocol.Continue, want string) {
 		t.Helper()
 		if _, _, err := s.prepareContinue(r, false); err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("%s: %v", reason, err)
@@ -224,7 +224,7 @@ func TestPrepareContinueChecksSessionAndUsesStartupCommand(t *testing.T) {
 	fails("a stale view", request("older-run", "builtin-codex"), "another view started")
 	fails("a missing tool", request(first.ID, "missing"), "tool no longer exists")
 	// The model, the effort, and the permission mode follow the rules of a draft.
-	choice := func(tool, model, effort, permission string) *protocol.Request {
+	choice := func(tool, model, effort, permission string) *protocol.Continue {
 		r := request(first.ID, tool)
 		r.Model, r.Effort, r.Permission = model, effort, permission
 		return r

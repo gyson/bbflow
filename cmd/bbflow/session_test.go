@@ -21,9 +21,13 @@ import (
 	"time"
 
 	"bbflow/internal/client"
+	pb "bbflow/internal/gen/bbflow/v1"
+	rpc "bbflow/internal/gen/bbflow/v1/bbflowv1connect"
+	"bbflow/internal/gen/bridge"
 	"bbflow/internal/history"
 	"bbflow/internal/protocol"
 	agent "bbflow/internal/runtime"
+	"bbflow/internal/testview"
 	"github.com/creack/pty"
 	"golang.org/x/term"
 )
@@ -160,8 +164,8 @@ func mustCWD() string { cwd, _ := os.Getwd(); return cwd }
 // A synthetic browser view tests the public session protocol without a terminal client.
 // Only the server owns a PTY.
 type sessionView struct {
-	conn        *protocol.Conn
-	done        chan protocol.Message
+	conn        *testview.View
+	done        chan testview.Event
 	mu          sync.Mutex
 	output      bytes.Buffer
 	statuses    []string // The session statuses that the server sent, in order.
@@ -170,27 +174,27 @@ type sessionView struct {
 	launchInput []byte
 }
 
-func openSessionView(t *testing.T, request protocol.Request) *sessionView {
+func openSessionView(t *testing.T, request *pb.Control) *sessionView {
 	t.Helper()
-	conn, err := testTarget(t).Connect(request)
+	conn, err := connectView(testTarget(t), request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := &sessionView{conn: conn, done: make(chan protocol.Message, 1)}
+	c := &sessionView{conn: conn, done: make(chan testview.Event, 1)}
 	t.Cleanup(func() { c.Close() })
 	go func() {
 		for {
 			m, err := conn.Receive()
 			if err != nil {
-				c.done <- protocol.Message{Type: "error", Error: err.Error()}
+				c.done <- testview.Event{Type: "error", Error: err.Error()}
 				return
 			}
 			if m.Type == "frame" {
 				c.mu.Lock()
 				c.output.Write(m.Data)
 				c.mu.Unlock()
-				if err := conn.Send(protocol.Message{Type: "frame-ack", Revision: m.Revision}); err != nil {
-					c.done <- protocol.Message{Type: "error", Error: err.Error()}
+				if err := conn.Send(testview.Ack(m.Revision)); err != nil {
+					c.done <- testview.Event{Type: "error", Error: err.Error()}
 					return
 				}
 			}
@@ -225,7 +229,7 @@ func newShell(t *testing.T, workspace, title string) *sessionView {
 
 func resumeView(t *testing.T, id history.SessionID) *sessionView {
 	t.Helper()
-	return openSessionView(t, protocol.Request{Operation: "session-resume", Session: id, Size: protocol.Size{Rows: 24, Cols: 80}})
+	return openSessionView(t, &pb.Control{Body: &pb.Control_SessionResume{SessionResume: &pb.Resume{Session: string(id), Size: protocol.WireSize(protocol.Size{Rows: 24, Cols: 80})}}})
 }
 
 // Type a fixture command into an ordinary interactive shell, just as in the UI.
@@ -244,7 +248,7 @@ func launchAgent(t *testing.T, workspace string, args ...string) *sessionView {
 }
 
 func (c *sessionView) Write(data []byte) (int, error) {
-	err := c.conn.Send(protocol.Message{Type: "input", Data: data})
+	err := c.conn.Send(testview.Input(&pb.Keystrokes{Data: data}))
 	if err != nil {
 		return 0, err
 	}
@@ -284,7 +288,7 @@ func waitFor(t *testing.T, check func() bool) {
 }
 
 // wait checks the exit code of the terminal. It returns the exit message.
-func (c *sessionView) wait(t *testing.T, expected int) protocol.Message {
+func (c *sessionView) wait(t *testing.T, expected int) testview.Event {
 	t.Helper()
 	select {
 	case m := <-c.done:
@@ -295,7 +299,7 @@ func (c *sessionView) wait(t *testing.T, expected int) protocol.Message {
 	case <-time.After(8 * time.Second):
 		t.Fatalf("session did not end: %s", c.text())
 	}
-	return protocol.Message{}
+	return testview.Event{}
 }
 
 func archive(t *testing.T, dataDir string) *history.Store {
@@ -323,7 +327,7 @@ func TestShellRunsCommandWithArgumentsBytesAndResize(t *testing.T) {
 		t.Fatal(sessions, err)
 	}
 	session := sessions[0]
-	if err = c.conn.Send(protocol.Message{Type: "resize", Size: protocol.Size{Rows: 40, Cols: 120}}); err != nil {
+	if err = c.conn.Send(testview.Resize(protocol.Size{Rows: 40, Cols: 120})); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool {
@@ -567,9 +571,9 @@ func TestInterruptedHistoryDoesNotBlockNewSessionsOrReplayInput(t *testing.T) {
 // sessionGroups returns the key of each session list group: each project and Standalone.
 func sessionGroups(t *testing.T, target client.Target) []string {
 	t.Helper()
-	output, err := target.Call(protocol.Request{Operation: "project-list"})
-	var projects []history.Project
-	if err != nil || json.Unmarshal(output, &projects) != nil {
+	output, err := client.Call(target, rpc.WorkspaceServiceClient.ProjectList, &pb.ProjectListRequest{})
+	projects := projectRows(output)
+	if err != nil {
 		t.Fatalf("projects: %s: %v", output, err)
 	}
 	groups := []string{""}
@@ -586,20 +590,17 @@ func sessionInfos(t *testing.T, limit int) []protocol.SessionInfo {
 	target := testTarget(t)
 	groups := sessionGroups(t, target)
 	limit = min(limit, history.MaxSessionLimit/len(groups))
-	output, err := target.Call(protocol.Request{Operation: "session-list", Limit: limit, Groups: groups})
+	output, err := client.Call(target, rpc.WorkspaceServiceClient.SessionList, &pb.SessionListRequest{Limit: int32(limit), Groups: groups})
 	if err != nil {
 		t.Fatalf("list: %s: %v", output, err)
 	}
-	var page protocol.SessionPage
-	if err := json.Unmarshal(output, &page); err != nil {
-		t.Fatal(err)
-	}
+	page := bridge.FromSessionPage(output)
 	return page.Sessions
 }
 
 func stopTestSession(t *testing.T, id history.SessionID) {
 	t.Helper()
-	if output, err := testTarget(t).Call(protocol.Request{Operation: "session-stop", Session: id}); err != nil {
+	if output, err := client.Call(testTarget(t), rpc.WorkspaceServiceClient.SessionStop, &pb.SessionStopRequest{Session: string(id)}); err != nil {
 		t.Fatalf("stop: %s: %v", output, err)
 	}
 }
@@ -677,7 +678,7 @@ func TestOnlyAResizeMovesPTYSize(t *testing.T) {
 	waitFor(t, func() bool { return strings.Contains(first.text(), "READY") })
 	store := archive(t, dataDir)
 	id := sessionInfos(t, 1)[0].ID
-	second := openSessionView(t, protocol.Request{Operation: "session-resume", Session: id, Size: protocol.Size{Rows: 30, Cols: 100}})
+	second := openSessionView(t, &pb.Control{Body: &pb.Control_SessionResume{SessionResume: &pb.Resume{Session: string(id), Size: protocol.WireSize(protocol.Size{Rows: 30, Cols: 100})}}})
 	waitFor(t, func() bool { return strings.Contains(second.text(), "READY") })
 	// input waits until the archive has the input of both views, in the order sent.
 	input := func(want []byte) {
@@ -709,7 +710,7 @@ func TestOnlyAResizeMovesPTYSize(t *testing.T) {
 	if output := recordedOutput(t, store, id); strings.Contains(output, "RESIZED=") {
 		t.Fatalf("a new view or input resized the PTY: %q", output)
 	}
-	if err := second.conn.Send(protocol.Message{Type: "resize", Size: protocol.Size{Rows: 30, Cols: 100}}); err != nil {
+	if err := second.conn.Send(testview.Resize(protocol.Size{Rows: 30, Cols: 100})); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool { return strings.Contains(recordedOutput(t, store, id), "RESIZED=30x100") })
@@ -768,34 +769,34 @@ func TestRecentSessionList(t *testing.T) {
 	if _, err := store.Append(first.ID, firstRun.ID, "input", []byte("LATEST"), ""); err != nil {
 		t.Fatal(err)
 	}
-	list := func(request protocol.Request) protocol.SessionPage {
+	list := func(request *pb.SessionListRequest) protocol.SessionPage {
 		t.Helper()
-		request.Operation = "session-list"
+
 		if request.Groups == nil {
 			request.Groups = sessionGroups(t, client.Target{Dir: dataDir})
 		}
-		output, err := (client.Target{Dir: dataDir}).Call(request)
-		var page protocol.SessionPage
-		if err != nil || json.Unmarshal(output, &page) != nil {
+		output, err := client.Call(client.Target{Dir: dataDir}, rpc.WorkspaceServiceClient.SessionList, request)
+		page := bridge.FromSessionPage(output)
+		if err != nil {
 			t.Fatalf("list: %s %v", output, err)
 		}
 		return page
 	}
 	// The groups bound the reply, so a request needs them.
-	if output, err := (client.Target{Dir: dataDir}).Call(protocol.Request{Operation: "session-list"}); err == nil {
+	if output, err := client.Call((client.Target{Dir: dataDir}), rpc.WorkspaceServiceClient.SessionList, &pb.SessionListRequest{}); err == nil {
 		t.Fatalf("list without groups: %s", output)
 	}
 	// Sessions without a saved project form the Standalone group, with the key "".
-	recent := list(protocol.Request{})
+	recent := list(&pb.SessionListRequest{})
 	if len(recent.Sessions) != 10 || recent.Sessions[0].ID != first.ID || !slices.Equal(recent.More, []string{""}) {
 		t.Fatalf("recent list: %+v", recent)
 	}
 	standalone := ""
-	if page := list(protocol.Request{Groups: []string{standalone}, Offset: 10, Limit: 10}); len(page.Sessions) != 2 || page.Sessions[1].ID != oldest.ID || len(page.More) != 0 {
+	if page := list(&pb.SessionListRequest{Groups: []string{standalone}, Offset: 10, Limit: 10}); len(page.Sessions) != 2 || page.Sessions[1].ID != oldest.ID || len(page.More) != 0 {
 		t.Fatalf("group window ignored: %+v", page)
 	}
 	// The selected session stays in the list outside the group limit.
-	included := list(protocol.Request{Session: oldest.ID})
+	included := list(&pb.SessionListRequest{Session: string(oldest.ID)})
 	if len(included.Sessions) != 11 || included.Sessions[10].ID != oldest.ID || !slices.Equal(included.More, []string{""}) {
 		t.Fatalf("selected session missing: %+v", included)
 	}

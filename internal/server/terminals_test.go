@@ -9,6 +9,7 @@ import (
 	"bbflow/internal/protocol"
 	agent "bbflow/internal/runtime"
 	"bbflow/internal/terminal"
+	"bbflow/internal/testview"
 )
 
 func TestTerminalsListEachTerminalWithItsTool(t *testing.T) {
@@ -75,23 +76,23 @@ func TestResumeShowsAnEarlierTerminalWhileTheLatestRuns(t *testing.T) {
 	}
 	foreign := recordRun(t, s, other.ID, map[string]any{"tool": "Other"}, "OTHER SESSION\r\n", "exited", true)
 
-	resume := func(run history.RunID) []protocol.Message {
+	resume := func(run history.RunID) []testview.Event {
 		t.Helper()
 		conn, peer := attachmentPair(t)
 		done := make(chan struct{})
 		go func() { defer close(done); s.resumeSession(conn, session.ID, run, size) }()
 		t.Cleanup(func() { peer.Close(); <-done })
-		var messages []protocol.Message
+		var messages []testview.Event
 		peer.SetReadDeadline(time.Now().Add(5 * time.Second))
 		for {
-			var m protocol.Message
-			if err := peer.ReadJSON(&m); err != nil {
+			m, err := peer.Receive()
+			if err != nil {
 				t.Fatalf("run %q: %v after %+v", run, err, messages)
 			}
 			messages = append(messages, m)
 			switch m.Type {
 			case "frame":
-				if err := peer.WriteJSON(protocol.Message{Type: "frame-ack", Revision: m.Revision}); err != nil {
+				if err := peer.Send(testview.Ack(m.Revision)); err != nil {
 					t.Fatal(err)
 				}
 				if live.run() == run || run == "" {
@@ -103,7 +104,7 @@ func TestResumeShowsAnEarlierTerminalWhileTheLatestRuns(t *testing.T) {
 			}
 		}
 	}
-	frameText := func(messages []protocol.Message) string {
+	frameText := func(messages []testview.Event) string {
 		for _, m := range messages {
 			if m.Type == "frame" {
 				return string(m.Data)
