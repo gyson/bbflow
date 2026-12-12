@@ -2393,7 +2393,28 @@ has no **Messages** view, because the chat shows the messages.
   turn. It shows only when the view can start the next turn.
 - The details of a turn give the label of its permission mode from the plugin of its
   tool. A tool that the settings no longer have shows the recorded value.
-- **Stop session** ends a running turn.
+- During a turn, the button of the message editor is **Stop**. It sends
+  [`session-stop`](PROTOCOL.md#session-stop), without a confirmation, and it shows
+  **Stopping…** until the process ends. Then the view reads the
+  [handoff offer](#next-turn), because the status watch reports no end of the turn. It
+  also reads it when the turn ended just before the stop.
+- With text or a file in the editor, the button is **Stop and send**. The click saves
+  the draft. From the click, the text, inserts, and files are off, and a draft from
+  another view waits, as in a [start with a message](#message-at-the-start). When the
+  server rejects the save after a send from another view, nothing stops.
+- After the stop, **Stop and send** sends the message as the next turn only when that
+  turn resumes the native session with the tool of the bar. Otherwise the message stays
+  in the editor with the reason, and the user sends it. Such a turn starts a new native
+  session, for example after a first turn that stopped before the CLI printed its
+  session ID. The message can then get the [handoff block](#handoff-block).
+- The message also stays when the bar cannot start the turn, when the view could not
+  read the handoff information, when the view still holds the start for the handoff
+  offer, and when another view changed the draft during the stop.
+- The send shortcut does what **Stop and send** does. With an empty editor, it does
+  nothing, so a repeated shortcut does not stop the turn that it started.
+- **Stop session** also ends a running turn.
+- The stop ends the CLI as described in [Turn process](#turn-process). A tool call that
+  the stop cut off does not continue, and its changes to files stay.
 - The [side terminal](#side-terminal) and the Changes and Files views work as in a
   terminal session.
 
@@ -2407,7 +2428,7 @@ has no **Messages** view, because the chat shows the messages.
 - Pi prints an event for each token, so its recording is large. `chat-turns` reads all
   recorded lines of each turn at each read.
 - A turn can block when the CLI waits for an answer. `codex exec` was seen to wait in a
-  loop after it asked a question. **Stop session** ends the turn.
+  loop after it asked a question. **Stop** ends the turn.
 - A resume depends on the session files of the CLI. bbflow keeps no native state.
 - Codex and Pi have no handoff options. They read the handoff folder only with their
   usual file access. An ACP CLI without additional directories does the same.
@@ -3847,7 +3868,11 @@ the tool cards, the **Not confirmed** badge of a message in a chat, the time of 
 call, the line of the steps, the rule at a change of tool, the details of a turn,
 **Show in chat**, and the join of the pages of a chat after a refresh and after a
 repeated read. A fixture of the draft checks that the command preview of a chat draft
-asks for the command of a chat turn.
+asks for the command of a chat turn. Composer fixtures check **Stop** and **Stop and
+send** during a turn, the send shortcut with and without a message, the lock of the
+message during a slow stop, a draft from another view during the stop, a rejected save
+before the stop, a start that the view holds, and a reason that stays after the save
+delay when the next turn cannot start.
 
 After a change of the chat options, of a chat format, or of the turn process, run a
 chat with each installed CLI. Send a second turn with the same tool, and check that it

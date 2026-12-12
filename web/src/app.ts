@@ -19,7 +19,7 @@ import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import './style.css';
 import { element, showCommand } from './dom.js';
-import { Composer } from './composer.js';
+import { Composer, stopKept } from './composer.js';
 import { ActionMenu } from './action-menu.js';
 import { RowMenus } from './row-menu.js';
 import type { RowAction } from './row-menu.js';
@@ -277,6 +277,21 @@ const composer = new Composer({
   // A send of this view reached the terminal, so a note about a message that the
   // startup steps did not send is over.
   delivered: () => { closeEditor(); startupHint(); },
+  turn: () => chatActive() && live(selected?.status),
+  async stopTurn() {
+    const id = selected?.id;
+    if (!id) return stopKept;
+    await stopSelected();
+    if (selected?.id !== id) return stopKept;
+    await continueLoading;
+    if (selected?.id !== id || !continueShown() || !continueReady || continueProblem() || continueInputs.missing) return stopKept;
+    // Without the handoff information, the view cannot tell whether the turn resumes.
+    if (handoff?.session !== id) return stopKept;
+    // A turn without a resume starts a new native session, and the message can have the
+    // handoff block now. The user checks it first.
+    if (!chatResumes()) return 'The turn stopped. The next turn starts a new session. Check the message, then send it.';
+    return '';
+  },
 });
 const chatView = new ChatView($('chat-view'), {
   server: () => server,
@@ -1840,6 +1855,30 @@ function followChat(running: boolean): void {
   controls();
 }
 
+// Stop the live terminal or the running chat turn of the selected session. The request
+// replies after the process ended.
+async function stopSelected(): Promise<void> {
+  const id = selected?.id;
+  if (!server || !id) return;
+  const { stopped } = await call(server, { operation: 'session-stop', session: id });
+  // The status and the exit hint show a stop. The hint also shows a stop without effect.
+  if (stopped && selected?.id === id) selected.status = 'ended';
+  else if (!stopped) hint('The session has no live terminal. Nothing was stopped.', 'info');
+  // A view of an earlier terminal gets no exit message. The refresh reads the stored
+  // status of the stopped run.
+  await refreshSessions();
+  if (selected?.id !== id) return;
+  if (stopped) showStatus();
+  await loadTerminals(id);
+  // The status is ended now, so the status watch does not report the end of a chat
+  // turn. Read the handoff offer here, and show the bar of the next turn. A turn that
+  // ended just before the stop also needs this, so stopped does not matter.
+  if (selected?.id === id && chatActive() && !live(selected.status)) {
+    controls();
+    await settleHandoff(id, loadHandoff(id));
+  }
+}
+
 // A chat session shows no terminal.
 function clearTerminal(): void {
   terminal?.dispose();
@@ -1959,6 +1998,8 @@ let continueLast: { tool: string | undefined; choices: ProfileChoices | undefine
 // continueStarting tells that the bar starts a new terminal. The bar then hides before the
 // first fit, so that the size of the request is the size after the start.
 let continueKey = '', continueReady = false, continueOpen = false, continueLoadProblem = '', continueStarting = false;
+// The load of the bar that runs or ran last.
+let continueLoading: Promise<void> = Promise.resolve();
 const continueProfiles = new ProfileRow('continue', {
   apply: profile => {
     continueModels.set(continueTool()?.type ?? '', profile.model, profile.effort, profile.permission);
@@ -2128,7 +2169,7 @@ function renderContinueBar(): void {
     return;
   }
   const key = `${selected?.id}:${selected?.run?.id ?? ''}`;
-  if (continueKey !== key) void loadContinue();
+  if (continueKey !== key) continueLoading = loadContinue();
   const open = continueReady && (continueOpen || continueInputs.missing || !!continuePreviewProblem);
   $('continue-box').hidden = !open;
   $('continue-change').textContent = open ? 'Done' : 'Change';
@@ -2766,16 +2807,8 @@ async function initialize() {
   };
   $('fit-terminal').onclick = () => { void fitToView(); };
   $('stop-session').onclick = () => action(async () => {
-    if (!server || !selected?.id || terminalPicker.shownRun) return;
-    const { stopped } = await call(server, { operation: 'session-stop', session: selected.id });
-    // The status and the exit hint show a stop. The hint also shows a stop without effect.
-    if (stopped) selected.status = 'ended';
-    else hint('The session has no live terminal. Nothing was stopped.', 'info');
-    // A view of an earlier terminal gets no exit message. The refresh reads the stored
-    // status of the stopped run.
-    await refreshSessions();
-    if (stopped) showStatus();
-    await loadTerminals(selected.id);
+    if (terminalPicker.shownRun) return;
+    await stopSelected();
   }, failed('stop', selected));
   new ResizeObserver(() => requestFit(true)).observe($('terminal'));
   stopGlide = touchScroll($('terminal'), () => terminal);

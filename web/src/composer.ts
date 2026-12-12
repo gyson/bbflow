@@ -6,6 +6,8 @@ import type { Attachment, ComposerState, Draft, Peer, ServerInfo } from './proto
 const encoder = new TextEncoder();
 const empty = (): ComposerState => ({ draft: { revision: 0, text: '', attachments: [], pending: false }, attachments: [] });
 const sentElsewhere = 'A message was sent from another view. Your last edit here was not saved.';
+export const stopKept = 'The turn stopped. The message stays in the editor.';
+const stopChanged = 'The turn stopped. Another view changed the message, so it was not sent.';
 
 // Decide whether a pushed draft replaces the draft in this view. The latest save wins,
 // so this view keeps its own unsaved edits. A pushed pending draft always applies,
@@ -90,6 +92,11 @@ interface Host {
   start?(message: number): Promise<void>;
   // A send of this view reached the terminal, and the draft is clear.
   delivered?(): void;
+  // True while a turn of the chat runs. The button then stops the turn.
+  turn?(): boolean;
+  // Stop the running turn. It gives the reason why the next turn cannot start now with
+  // the message, or an empty text.
+  stopTurn?(): Promise<string>;
 }
 
 export class Composer {
@@ -122,6 +129,7 @@ export class Composer {
   private remote: ComposerState | undefined; // The newest pushed draft not yet applied.
   private generation = 0; // Changes when a draft from the server replaces this view's draft.
   private sending = false;
+  private stopping = false;
   private syncLost = false;
   // starting tells that a start passes the message in the startup command. The text is
   // off, as during a send. launching tells that the start request went out. The server
@@ -146,7 +154,8 @@ export class Composer {
     this.text.onkeydown = event => {
       if (!sendShortcut(event)) return;
       event.preventDefault();
-      if (event.repeat || this.submit.disabled) return;
+      // During a turn, the shortcut stops the turn only to send a message.
+      if (event.repeat || this.submit.disabled || (this.host.turn?.() && this.empty)) return;
       // The send disables the editor, so the browser moves the focus to the page. Then
       // give the focus back to the editor, unless the user moved it to another control.
       void this.host.action(() => this.submitted()).then(() => {
@@ -215,16 +224,31 @@ export class Composer {
     this.attach.disabled = this.filesOff;
     // On a draft, the button starts the session, also without a message. A chat needs a
     // message.
-    const empty = !this.state.draft.text.trim() && !this.state.attachments.length;
-    if (draft) this.submit.disabled = unavailable || !draft.ready || this.state.draft.pending || this.held > 0 || (!!draft.message && empty);
+    const empty = this.empty;
+    const turn = this.stopping || !!this.host.turn?.();
+    this.submit.classList.toggle('stop', turn);
+    this.submit.classList.toggle('stop-only', turn && empty);
+    if (turn) {
+      this.submit.disabled = unavailable || this.stopping || this.state.draft.pending;
+      this.submitLabel.textContent = this.stopping ? 'Stopping…' : empty ? 'Stop' : 'Stop and send';
+      this.submit.title = empty ? 'Stop the turn' : 'Stop the turn, then send the message (⌘Enter or Ctrl+Enter)';
+      this.help.textContent = empty ? 'Enter adds a line.' : 'Enter adds a line. Command+Enter or Ctrl+Enter stops the turn and sends the message.';
+    } else if (draft) this.submit.disabled = unavailable || !draft.ready || this.state.draft.pending || this.held > 0 || (!!draft.message && empty);
     else this.submit.disabled = unavailable || !active || this.state.draft.pending || empty;
-    this.submitLabel.textContent = draft ? draft.label : 'Send';
-    this.help.textContent = `Enter adds a line. Command+Enter or Ctrl+Enter ${draft ? `starts ${draft.target}` : 'sends the message'}.`;
-    this.submit.title = draft ? `Start ${draft.target} (⌘Enter or Ctrl+Enter)` : 'Send (⌘Enter or Ctrl+Enter)';
+    if (!turn) {
+      this.submitLabel.textContent = draft ? draft.label : 'Send';
+      this.help.textContent = `Enter adds a line. Command+Enter or Ctrl+Enter ${draft ? `starts ${draft.target}` : 'sends the message'}.`;
+      this.submit.title = draft ? `Start ${draft.target} (⌘Enter or Ctrl+Enter)` : 'Send (⌘Enter or Ctrl+Enter)';
+    }
     this.review.hidden = !this.state.draft.pending;
     this.review.disabled = unavailable;
     for (const button of this.files.querySelectorAll('button')) button.disabled = this.filesOff;
     this.host.controls?.();
+  }
+
+  // True when the draft has no text and no file.
+  private get empty(): boolean {
+    return !this.state.draft.text.trim() && !this.state.attachments.length;
   }
 
   // True when the user cannot add or remove a file now.
@@ -238,9 +262,44 @@ export class Composer {
   }
 
   // The button and its shortcut start the session of a draft. Otherwise they send the
-  // message.
+  // message. During a turn of a chat, the button stops the turn.
   private submitted(): Promise<void> {
+    if (this.host.turn?.()) return this.stopAndSend();
     return this.host.draft?.() ? this.begin() : this.send();
+  }
+
+  // Stop the running turn. A message in the editor then starts the next turn with the
+  // choices of the bar. The message is fixed from the click, as in a start: the text, the
+  // inserts, and the files are off, and a draft from another view waits. When the next
+  // turn cannot start, or another view changed the message, the message stays.
+  private async stopAndSend(): Promise<void> {
+    if (!this.host.stopTurn) return;
+    const filled = !this.empty;
+    const session = this.session, generation = this.generation;
+    this.stopping = true;
+    this.starting = filled;
+    this.controls();
+    let problem = stopKept;
+    try {
+      if (filled) {
+        await this.flush();
+        // The server rejected the save after a send from another view. That view can
+        // have started the next turn, so nothing stops, and the warning stays.
+        if (generation !== this.generation) return;
+      }
+      problem = await this.host.stopTurn();
+    } finally {
+      if (session === this.session) {
+        this.stopping = this.starting = false;
+        this.reconcile();
+        this.controls();
+      }
+    }
+    if (!filled || session !== this.session) return;
+    if (!problem && generation !== this.generation) problem = stopChanged;
+    if (!problem && (!this.host.draft?.()?.ready || this.held > 0)) problem = stopKept;
+    if (problem) this.message(problem);
+    else await this.begin();
   }
 
   // Start the session of the draft. A tool can take the message in its startup command.
